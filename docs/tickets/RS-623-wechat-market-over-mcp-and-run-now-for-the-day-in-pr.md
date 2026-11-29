@@ -7,7 +7,7 @@ priority: P2
 created: 2026-11-29
 reporter: jinhu
 branch: feat/wechat-mcp-run-now
-pr:
+pr: 1274
 version: 1.487.0
 related: []
 ---
