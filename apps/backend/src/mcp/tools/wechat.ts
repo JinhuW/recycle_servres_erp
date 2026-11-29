@@ -23,9 +23,10 @@ const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
 
 const BACKGROUND =
   'Source: memtrade reads the team\'s Chinese WeChat memory-module (RAM) trading groups and builds one report per ' +
-  'day. A report day covers 08:00 → 08:00 America/New_York and is named by the day its window STARTS (2026-11-29 = ' +
-  'Nov 29 08:00 → Nov 30 08:00 ET), so today\'s date is the day in progress. A day marked partial was read only up ' +
-  'to readThrough (a manager\'s Run now) and is replaced by the full day after the next 08:00 ET run. Buy posts (收货) are bids, sell posts (出货) are asks. ' +
+  'day. A report day is one calendar day in America/New_York, midnight to midnight (2026-11-29 = Nov 29 00:00 → ' +
+  'Nov 30 00:00 ET; days before 2026-11-29 ran 08:00 → 08:00 ET), so today\'s date is the day in progress. A day ' +
+  'marked partial was read only up to readThrough (a manager\'s Run now) and is replaced by the full day after ' +
+  'memtrade\'s run just past midnight ET. Buy posts (收货) are bids, sell posts (出货) are asks. ' +
   'Prices are in buckets: RMB含税 (RMB incl. VAT), RMB未税 (RMB excl. VAT), RMB (basis not given), USD. Never compare ' +
   'or subtract prices across buckets. A median is over each trader\'s latest price, outliers dropped. signal is ' +
   'memtrade\'s supply read from buy vs sell posts: 紧缺 short, 偏紧 tight, 均衡 balanced, 偏松 loose, 过剩 glut. ' +
@@ -238,7 +239,7 @@ export const WECHAT_TOOL_DEFS = [
       'Read-only. How busy the WeChat groups were over the last N report days, oldest first: each day\'s messages, ' +
       'active groups, trade posts, buyers, sellers, units, sentiment score and warnings; the busiest groups\' ' +
       'messages per day (null = not in that day\'s report); and the last day\'s trade posts by hour from its window ' +
-      'start (08:00 ET). Use it to tell a quiet market from a gap in the data. ' + BACKGROUND +
+      'start. Use it to tell a quiet market from a gap in the data. ' + BACKGROUND +
       ' Requires the wechat:read scope.',
     inputSchema: {
       type: 'object',

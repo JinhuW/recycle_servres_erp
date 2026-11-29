@@ -3529,11 +3529,12 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   and the tab marks those alerts *no receipts* and explains why.
 - **WeChat market** — **Monitors ▸ WeChat** (`/wechat`, v1.312.0), managers
   only. memtrade, a tool on the office Mac, reads the team's WeChat trading
-  groups and builds a daily memory-module report for each 08:00 → 08:00 ET
-  window. A day is named by the day its window starts (v1.488.0): Nov 29 is
-  Nov 29 08:00 → Nov 30 08:00 ET, so today's date is the day in progress.
-  memtrade names days by the end of the window, and the push routes convert.
-  It pushes each day here after its 08:00 run and again whenever it
+  groups and builds a daily memory-module report for each calendar day in
+  ET, midnight to midnight (v1.489.0; days before Nov 29, 2026 ran 08:00 →
+  08:00 ET). A day carries its own date (v1.488.0), so today's date is the
+  day in progress at any hour. memtrade names a day by the midnight that ends
+  it, and the push routes convert.
+  It pushes each day here after its run at 00:05 ET and again whenever it
   redoes a day; a push replaces the whole day. The ERP only stores and shows
   it: nothing feeds Market values or any order.
   - One report day at a time, picked from a dropdown or with the arrows.
@@ -3625,11 +3626,11 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     `wechat:write` token (`/push/reruns/claim`, `/push/reruns/<id>/finish`).
   - **Run now** (v1.487.0) asks memtrade for the report day still in progress,
     read up to the minute memtrade takes the request. Re-run only redoes a
-    stored day, so before memtrade's 08:00 run the day in progress has no
+    stored day, so the day in progress has no
     report. Run now gives "<today> so far". The
     button shows while that day isn't stored or is still partial, and it opens
     the day. The day then carries a *So far · through <time> ET* chip, until
-    memtrade's 08:00 ET run replaces it with the full day. The ERP takes a
+    memtrade's 00:05 ET run replaces it with the full day. The ERP takes a
     re-run for a date it hasn't stored only when that date is the day in
     progress. memtrade reads to the cut-off once it adopts the claim's
     `untilNow` (`docs/handoffs/memtrade-run-until-now.md`). Until then, a day
@@ -4806,7 +4807,7 @@ inventory search, sell-order draft creation, and the WeChat market report.
   - `wechat_get_activity`.
 
   Moves and spreads compare within one price bucket only, as on the page.
-  Each description explains the 08:00 → 08:00 ET naming and the buckets.
+  Each description explains the day naming and the buckets.
 - `pool:write` (v1.434.0) has the same limits and is for the `fb-pool-add`
   skill's service client. It opens one route,
   `POST /api/facebook-pool/push/accounts`, which adds a batch all-or-nothing,

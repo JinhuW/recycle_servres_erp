@@ -192,19 +192,17 @@ describe('WeChat market mood and flow (RS-599)', () => {
 });
 
 describe('currentReportDate', () => {
-  it('names the day in progress by the 08:00 ET that starts it', () => {
-    // EST (UTC−5): 08:00 ET is 13:00Z.
-    expect(currentReportDate(new Date('2026-11-29T11:47:00Z'))).toBe('2026-11-28');
-    expect(currentReportDate(new Date('2026-11-29T12:59:59Z'))).toBe('2026-11-28');
-    expect(currentReportDate(new Date('2026-11-29T13:00:00Z'))).toBe('2026-11-29');
-    expect(currentReportDate(new Date('2026-11-29T14:22:50Z'))).toBe('2026-11-29');
-    // Late evening ET is already the next UTC day.
-    expect(currentReportDate(new Date('2026-11-30T03:00:00Z'))).toBe('2026-11-29');
-    // EDT (UTC−4): 08:00 ET is 12:00Z.
-    expect(currentReportDate(new Date('2026-10-21T11:59:00Z'))).toBe('2026-10-20');
-    expect(currentReportDate(new Date('2026-10-21T12:00:00Z'))).toBe('2026-10-21');
-    // Month and year ends.
-    expect(currentReportDate(new Date('2027-01-01T12:00:00Z'))).toBe('2026-12-31');
-    expect(currentReportDate(new Date('2027-01-01T13:00:00Z'))).toBe('2027-01-01');
+  it('names the day in progress by its ET calendar date', () => {
+    // EST (UTC−5): midnight ET is 05:00Z.
+    expect(currentReportDate(new Date('2026-11-29T11:47:00Z'))).toBe('2026-11-29');
+    expect(currentReportDate(new Date('2026-11-29T22:14:59Z'))).toBe('2026-11-29');
+    expect(currentReportDate(new Date('2026-11-30T04:59:59Z'))).toBe('2026-11-29');
+    expect(currentReportDate(new Date('2026-11-30T05:00:00Z'))).toBe('2026-11-30');
+    // EDT (UTC−4): midnight ET is 04:00Z.
+    expect(currentReportDate(new Date('2026-10-21T03:59:00Z'))).toBe('2026-10-20');
+    expect(currentReportDate(new Date('2026-10-21T04:00:00Z'))).toBe('2026-10-21');
+    // Year end.
+    expect(currentReportDate(new Date('2027-01-01T04:59:00Z'))).toBe('2026-12-31');
+    expect(currentReportDate(new Date('2027-01-01T05:00:00Z'))).toBe('2027-01-01');
   });
 });
