@@ -2,7 +2,7 @@
 id: RS-621
 title: Fleet worker session saves over 1 MiB are refused with 413
 type: bug
-status: in-review
+status: done
 priority: P1
 created: 2026-11-28
 reporter: nightly-railway-inspection
