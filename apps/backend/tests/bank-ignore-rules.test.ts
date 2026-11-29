@@ -306,11 +306,18 @@ describe('bank ignore rules', () => {
         { externalId: 'm-transfer', amount: -90, counterparty: 'Old Seller', postedAt: jul, category: 'transfer' },
       ]),
     ]);
+    // The rows are pinned to the migration's Aug 2026 boundary, so they age
+    // out of autoPair's 120-day reach as the calendar moves; pair the legs
+    // here so the test keeps exercising the migration, not today's clock.
+    await getTestDb()`
+      UPDATE bank_transactions SET pair_id = '00000000-0000-4000-8000-000000000136'
+      WHERE external_id IN ('P-old', 'm-settle')`;
     const sqlText = readFileSync(
       fileURLToPath(new URL('../migrations/0136_ignore_unlinked_before_aug_2026.sql', import.meta.url)), 'utf8');
     await getTestDb().unsafe(sqlText);
 
     const r = await rows();
+    expect(r.get('P-old')?.pair_id).not.toBeNull();
     expect(r.get('P-old')?.pair_id).toBe(r.get('m-settle')?.pair_id);
     expect(r.get('m-old')?.ignored).toBe(true);
     expect(r.get('P-old')?.ignored).toBe(true);
