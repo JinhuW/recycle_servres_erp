@@ -62,7 +62,7 @@ import '../../styles/facebookPool.css';
 
 // ─── Monitors ▸ WeChat ────────────────────────────────────────────────────────
 // The daily memory-module market memtrade reads out of the team's WeChat
-// trading groups and pushes here after its 08:00 ET run. One report day at a
+// trading groups and pushes here after its run just past midnight ET. One report day at a
 // time, in the Facebook fleet page's chrome: a signal legend and the
 // inventory page's refine chips that filter the price board — what buyers bid and sellers ask for each module, how many
 // traders stand behind each price, against the day before, and the posts
@@ -75,7 +75,7 @@ const TOP_N = 6;
 const HISTORY_DAYS = 30;
 // How often the page asks after an open re-run; memtrade polls every minute.
 const RERUN_POLL_MS = 15_000;
-// Report days are cut at 08:00 New York time, so their windows read in ET.
+// Report days are cut at midnight New York time, so their windows read in ET.
 const REPORT_TZ = 'America/New_York';
 
 type Loaded = { day: WechatDay; rows: WechatRow[] };
