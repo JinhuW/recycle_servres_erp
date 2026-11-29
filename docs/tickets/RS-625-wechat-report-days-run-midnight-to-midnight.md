@@ -7,7 +7,7 @@ priority: P2
 created: 2026-11-29
 reporter: jinhu
 branch: feat/wechat-midnight-days
-pr:
+pr: 1279
 version: 1.489.0
 related: [RS-623, RS-624]
 ---
