@@ -5,7 +5,8 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-623](./RS-623-wechat-market-over-mcp-and-run-now-for-the-day-in-pr.md) | done | story | P2 | WeChat market over MCP, and Run now for the day in progress | — |
+| [RS-624](./RS-624-wechat-report-days-named-by-the-day-their-window-sta.md) | done | feature | P2 | WeChat report days named by the day their window starts | 1.488.0 |
+| [RS-623](./RS-623-wechat-market-over-mcp-and-run-now-for-the-day-in-pr.md) | done | story | P2 | WeChat market over MCP, and Run now for the day in progress | 1.487.0 |
 | [RS-622](./RS-622-backend-ci-fails-from-2026-11-29-migration-0136-test.md) | done | bug | P1 | Backend CI fails from 2026-11-29: migration 0136 test ages out of the pairing window | 1.486.2 |
 | [RS-621](./RS-621-fleet-worker-session-saves-over-1-mib-are-refused-wi.md) | done | bug | P1 | Fleet worker session saves over 1 MiB are refused with 413 | 1.486.1 |
 | [RS-620](./RS-620-home-remind-managers-to-add-cash-flow-for-their-unba.md) | done | feature | P2 | Home: remind managers to add cash flow for their unbacked payments | 1.486.0 |

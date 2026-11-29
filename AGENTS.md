@@ -91,7 +91,10 @@ report to `/api/wechat-market/push/*` (`routes/wechatMarket.ts`) with a
 then reports through `/push/reruns/<id>/finish`. A claim for the day still in
 progress (Run now) adds `untilNow: true` and `until`; memtrade reads that day
 up to `until` and pushes it with `partial: true` (its half is
-`docs/handoffs/memtrade-run-until-now.md`). The payload is
+`docs/handoffs/memtrade-run-until-now.md`). memtrade names a day by the 08:00
+ET its window ends; the ERP stores and shows it by the day it starts, and
+converts at the push routes (the `:date` memtrade pushes to and the `date` a
+claim returns are memtrade's). The payload is
 `packages/shared/src/wechatMarket.ts` on this side and memtrade's `src/erp.ts`
 on that one; test `apps/backend/tests/wechat-market.test.ts`. The ERP side has
 to keep accepting what the deployed memtrade sends.

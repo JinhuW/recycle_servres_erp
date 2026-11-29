@@ -225,7 +225,7 @@ export function DesktopWechat() {
     wechatApi.rerun(date).then(setRerun).catch(handleFetchError).finally(() => setAsking(false));
   };
   // Run now: the report day still in progress, read up to the minute memtrade
-  // takes the request. Named, as every report day is, by the day its window ends.
+  // takes the request. Named, as every report day is, by the day its window starts.
   const today = currentReportDate();
   const todaySummary = days?.find(d => d.date === today) ?? null;
   const canRunNow = !!days && (!todaySummary || todaySummary.partial) && !(date === today && open);

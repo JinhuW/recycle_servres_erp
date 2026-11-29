@@ -4,6 +4,7 @@ import {
   WECHAT_PROMPT_MAX,
   WECHAT_RERUN_STALE_MS,
   currentReportDate,
+  shiftDate,
   isWechatRowKind,
   type WechatDay,
   type WechatDayPush,
@@ -53,10 +54,17 @@ function badDate(date: string) {
 
 // ── Push ──────────────────────────────────────────────────────────────────────
 
+// memtrade names a day by the 08:00 ET its window ends; the ERP stores and
+// shows it by the day the window starts. The push routes are the only place
+// that speaks memtrade's date.
+const dayOfPushDate = (pushed: string) => shiftDate(pushed, -1);
+const pushDateOfDay = (day: string) => shiftDate(day, 1);
+
 wechat.put('/push/days/:date', async (c) => {
-  const date = c.req.param('date');
-  const bad = badDate(date);
+  const pushed = c.req.param('date');
+  const bad = badDate(pushed);
   if (bad) return c.json(bad, 400);
+  const date = dayOfPushDate(pushed);
   let day: WechatDayPush;
   try {
     day = parseDayPush(await c.req.json().catch(() => null));
@@ -132,13 +140,14 @@ wechat.put('/push/days/:date', async (c) => {
     module: 'wechatMarket', date, rows: day.rows.length, groups: day.groups.length,
     pointCount: day.pointCount, degraded: day.degraded, partial: day.partial ?? false, clientId: c.var.oauthCtx.clientId,
   });
-  return c.json({ date, rows: day.rows.length, groups: day.groups.length, pushId });
+  return c.json({ date: pushed, rows: day.rows.length, groups: day.groups.length, pushId });
 });
 
 wechat.post('/push/days/:date/points', async (c) => {
-  const date = c.req.param('date');
-  const bad = badDate(date);
+  const pushed = c.req.param('date');
+  const bad = badDate(pushed);
   if (bad) return c.json(bad, 400);
+  const date = dayOfPushDate(pushed);
   let points: WechatPoint[];
   let pushId: string | null;
   try {
@@ -202,7 +211,7 @@ wechat.post('/push/days/:date/points', async (c) => {
   if (stored === 'replaced') {
     return c.json({ error: 'day_replaced', detail: 'the day was pushed again since; push it again from the start' }, 409);
   }
-  return c.json({ date, stored });
+  return c.json({ date: pushed, stored });
 });
 
 // ── Re-run ────────────────────────────────────────────────────────────────────
@@ -293,8 +302,8 @@ wechat.post('/push/reruns/claim', async (c) => {
   if (!row) return c.body(null, 204);
   // A plain rerun answers as it always has; only a Run now adds its cut-off.
   const claimed: WechatRerunClaim = row.until_now
-    ? { id: row.id, date: row.date, untilNow: true, until: row.claimed_at.toISOString() }
-    : { id: row.id, date: row.date };
+    ? { id: row.id, date: pushDateOfDay(row.date), untilNow: true, until: row.claimed_at.toISOString() }
+    : { id: row.id, date: pushDateOfDay(row.date) };
   log.info('wechat market rerun claimed', { module: 'wechatMarket', ...claimed, clientId: c.var.oauthCtx.clientId });
   return c.json(claimed);
 });

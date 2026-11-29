@@ -3530,7 +3530,10 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
 - **WeChat market** — **Monitors ▸ WeChat** (`/wechat`, v1.312.0), managers
   only. memtrade, a tool on the office Mac, reads the team's WeChat trading
   groups and builds a daily memory-module report for each 08:00 → 08:00 ET
-  window. It pushes each day here after its 08:00 run and again whenever it
+  window. A day is named by the day its window starts (v1.488.0): Nov 29 is
+  Nov 29 08:00 → Nov 30 08:00 ET, so today's date is the day in progress.
+  memtrade names days by the end of the window, and the push routes convert.
+  It pushes each day here after its 08:00 run and again whenever it
   redoes a day; a push replaces the whole day. The ERP only stores and shows
   it: nothing feeds Market values or any order.
   - One report day at a time, picked from a dropdown or with the arrows.
@@ -3622,8 +3625,8 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     `wechat:write` token (`/push/reruns/claim`, `/push/reruns/<id>/finish`).
   - **Run now** (v1.487.0) asks memtrade for the report day still in progress,
     read up to the minute memtrade takes the request. Re-run only redoes a
-    stored day, and a day is named by the day its window ends, so at 07:00 ET
-    on Nov 29 the newest day is Nov 28. Run now gives "Nov 29 so far". The
+    stored day, so before memtrade's 08:00 run the day in progress has no
+    report. Run now gives "<today> so far". The
     button shows while that day isn't stored or is still partial, and it opens
     the day. The day then carries a *So far · through <time> ET* chip, until
     memtrade's 08:00 ET run replaces it with the full day. The ERP takes a
