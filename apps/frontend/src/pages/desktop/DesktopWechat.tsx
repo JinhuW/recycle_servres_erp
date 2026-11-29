@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import {
+  currentReportDate,
   headlinePrice,
   priceChange,
   priceSpread,
@@ -193,7 +194,15 @@ export function DesktopWechat() {
   // memtrade's push replaces the day, and the page reloads it on done.
   const [rerun, setRerun] = useState<WechatRerun | null>(null);
   const [asking, setAsking] = useState(false);
-  useEffect(() => { setRerun(day?.rerun ?? null); }, [day]);
+  useEffect(() => {
+    setRerun(day?.rerun ?? null);
+    // The day in progress has no report until memtrade sends one, but a Run
+    // now for it may already be open.
+    if (loaded !== 'missing' || !date || date !== currentReportDate()) return;
+    let alive = true;
+    wechatApi.rerunStatus(date).then(r => { if (alive) setRerun(r); }).catch(() => {});
+    return () => { alive = false; };
+  }, [day, loaded, date]);
   const open = rerunOpen(rerun);
   useEffect(() => {
     if (!date || !open) return;
@@ -214,6 +223,21 @@ export function DesktopWechat() {
     if (!date) return;
     setAsking(true);
     wechatApi.rerun(date).then(setRerun).catch(handleFetchError).finally(() => setAsking(false));
+  };
+  // Run now: the report day still in progress, read up to the minute memtrade
+  // takes the request. Named, as every report day is, by the day its window ends.
+  const today = currentReportDate();
+  const todaySummary = days?.find(d => d.date === today) ?? null;
+  const canRunNow = !!days && (!todaySummary || todaySummary.partial) && !(date === today && open);
+  const runNow = () => {
+    setAsking(true);
+    wechatApi.rerun(today)
+      .then(r => {
+        if (date !== today) navigate(wechatDayPath(today));
+        setRerun(r);
+      })
+      .catch(handleFetchError)
+      .finally(() => setAsking(false));
   };
   // Acks are the team's, not the report's: kept beside the day so a click
   // doesn't reload the board, and the day's cached families dropped so the
@@ -248,7 +272,15 @@ export function DesktopWechat() {
         <h1 className="page-title">{t('wxTitle')}</h1></div>
       {days && days.length > 0 && date && (
         <div className="page-actions wx-actions">
-          {day && <RerunControl rerun={rerun} asking={asking} onRerun={askRerun} />}
+          {day?.partial && <PartialChip through={day.readThrough} />}
+          {canRunNow && (
+            <button type="button" className="btn" disabled={asking} onClick={runNow} title={t('wxRunNowHint')}>
+              <Icon name="refresh" size={14} />{t('wxRunNow')}
+            </button>
+          )}
+          {(day || (date === today && open)) && (
+            <RerunControl rerun={rerun} asking={asking} onRerun={date === today ? runNow : askRerun} />
+          )}
           <DayNav days={days} date={date} prev={day?.prevDate ?? null} next={day?.nextDate ?? null} />
         </div>
       )}
@@ -418,6 +450,14 @@ function DayNav({ days, date, prev, next }: {
       </button>
     </div>
   );
+}
+
+function PartialChip({ through }: { through: string }) {
+  const { t, locale } = useT();
+  const at = new Date(through).toLocaleString(locale, {
+    timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+  return <span className="chip info" title={t('wxSoFarHint')}>{t('wxSoFar', { at })}</span>;
 }
 
 function RerunControl({ rerun, asking, onRerun }: {

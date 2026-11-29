@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { currentReportDate } from '@recycle-erp/shared';
 import type { WechatActivity, WechatDay, WechatDayPush, WechatRerun, WechatSettings, WechatWarningAck, WechatEvidence, WechatHistoryDay, WechatPoint, WechatRow } from '@recycle-erp/shared';
 import { createOAuthClient } from '../src/oauth/clients';
 import { generateSigningKey, signAccessToken } from '../src/oauth/tokens';
@@ -414,6 +415,43 @@ describe('WeChat market (/api/wechat-market)', () => {
       await claim();
       expect((await finish(rerun.id, { ok: false, error: 'claude exited 1' })).status).toBe(200);
       expect(await dayRerun(token)).toMatchObject({ status: 'failed', error: 'claude exited 1' });
+    });
+
+    it('runs the day still in progress up to the claim, before it is stored (Run now)', async () => {
+      const { token } = await loginAs(ALEX);
+      const today = currentReportDate();
+      const { status, body: { rerun } } = await ask(token, today);
+      expect(status).toBe(200);
+      expect(rerun).toMatchObject({ date: today, status: 'queued', untilNow: true });
+      const c = await claim();
+      expect(c.body).toEqual({ id: rerun.id, date: today, untilNow: true, until: expect.any(String) });
+      expect(Date.now() - Date.parse((c.body as { until: string }).until)).toBeLessThan(60_000);
+
+      // memtrade cuts the window at the claim and says so.
+      const end = new Date(Date.now() - 1000).toISOString();
+      const start = new Date(Date.now() - 6 * 3_600_000).toISOString();
+      expect((await push(today, dayPush({ windowStart: start, windowEnd: end, partial: true }))).status).toBe(200);
+      expect((await finish(rerun.id, { ok: true })).status).toBe(200);
+      const read = await api<{ day: WechatDay }>('GET', `/api/wechat-market/days/${today}`, { token });
+      expect(read.body.day).toMatchObject({ partial: true, readThrough: new Date(end).toISOString(), rerun: { untilNow: true, status: 'done' } });
+
+      // One that predates the flag sends the scheduled end; it still reads as partial, through the push.
+      const later = new Date(Date.now() + 3 * 3_600_000).toISOString();
+      await push(today, dayPush({ windowStart: start, windowEnd: later }));
+      const old = (await api<{ day: WechatDay }>('GET', `/api/wechat-market/days/${today}`, { token })).body.day;
+      expect(old.partial).toBe(true);
+      expect(Date.parse(old.readThrough)).toBeLessThan(Date.parse(later));
+
+      // The full scheduled push is a whole day again.
+      await push(today, dayPush({ windowStart: start, windowEnd: end }));
+      expect((await api<{ day: WechatDay }>('GET', `/api/wechat-market/days/${today}`, { token })).body.day.partial).toBe(false);
+    });
+
+    it('refuses a day that is neither stored nor in progress', async () => {
+      const { token } = await loginAs(ALEX);
+      expect((await ask(token, '2026-10-25')).status).toBe(404);
+      const r = await ask(token);
+      expect(r.body.rerun.untilNow).toBe(false);
     });
 
     it('takes a claim nobody finished in 2 hours as failed, and lets the day be asked for again', async () => {

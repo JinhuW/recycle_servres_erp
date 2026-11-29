@@ -11,6 +11,10 @@ import { TOOL_DEFS, callListMarketValues, callGetMarketValue, callSetMarketPrice
 import {
   SELL_ORDER_TOOL_DEFS, callSearchSellableInventory, callCreateSellOrderDraft,
 } from './tools/sellOrders';
+import {
+  WECHAT_TOOL_DEFS, callActivity, callGetMarketDay, callLineHistory, callLinePosts, callListReportDays,
+  callMarketMovers,
+} from './tools/wechat';
 import type { OAuthCtx, OAuthScope, Env } from '../types';
 import { mcpToolCallsTotal } from '../metrics';
 
@@ -27,7 +31,7 @@ const CAPABILITIES = { tools: { listChanged: false } };
 // don't have.
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
-const ALL_TOOLS = [...TOOL_DEFS, ...SELL_ORDER_TOOL_DEFS];
+const ALL_TOOLS = [...TOOL_DEFS, ...SELL_ORDER_TOOL_DEFS, ...WECHAT_TOOL_DEFS];
 
 type ToolCall = (sql: Sql, args: any, ctx: OAuthCtx) => Promise<unknown>;
 const writeCtx = (ctx: OAuthCtx) => ({ source: `mcp:${ctx.clientId}`, actorUserId: ctx.userId });
@@ -50,6 +54,12 @@ const TOOLS: Record<string, { scope: OAuthScope; call: ToolCall }> = {
     scope: 'sellorder:write',
     call: (sql, args, ctx) => callCreateSellOrderDraft(sql, args, writeCtx(ctx)),
   },
+  wechat_list_report_days: { scope: 'wechat:read', call: (sql, args) => callListReportDays(sql, args) },
+  wechat_get_market_day: { scope: 'wechat:read', call: (sql, args) => callGetMarketDay(sql, args) },
+  wechat_market_movers: { scope: 'wechat:read', call: (sql, args) => callMarketMovers(sql, args) },
+  wechat_get_line_history: { scope: 'wechat:read', call: (sql, args) => callLineHistory(sql, args) },
+  wechat_get_line_posts: { scope: 'wechat:read', call: (sql, args) => callLinePosts(sql, args) },
+  wechat_get_activity: { scope: 'wechat:read', call: (sql, args) => callActivity(sql, args) },
 };
 
 // Read only through Object.hasOwn: `name` is caller-supplied, and a plain

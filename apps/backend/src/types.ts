@@ -180,6 +180,7 @@ export const OAUTH_SCOPES = [
   'market:write',
   'sellorder:read',
   'sellorder:write',
+  'wechat:read',
   'wechat:write',
   'fleet:read',
   'pool:write',
