@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { currentReportDate } from '@recycle-erp/shared';
+import { currentReportDate, shiftDate } from '@recycle-erp/shared';
 import type { WechatActivity, WechatDay, WechatDayPush, WechatRerun, WechatSettings, WechatWarningAck, WechatEvidence, WechatHistoryDay, WechatPoint, WechatRow } from '@recycle-erp/shared';
 import { createOAuthClient } from '../src/oauth/clients';
 import { generateSigningKey, signAccessToken } from '../src/oauth/tokens';
@@ -136,7 +136,7 @@ describe('WeChat market (/api/wechat-market)', () => {
     expect((await pushPoints('2026-10-21', [point({ senderName: '' })])).body.stored).toBe(1);
     const { token } = await loginAs(ALEX);
     const r = await api<{ points: WechatEvidence[] }>(
-      'GET', `/api/wechat-market/days/2026-10-21/points?kind=spec&key=${encodeURIComponent('64G 5600')}`, { token },
+      'GET', `/api/wechat-market/days/2026-10-20/points?kind=spec&key=${encodeURIComponent('64G 5600')}`, { token },
     );
     expect(r.body.points[0]).toMatchObject({ senderName: '', groups: ['g2@chatroom', '深圳内存群'] });
   });
@@ -157,7 +157,7 @@ describe('WeChat market (/api/wechat-market)', () => {
     expect(refused.body.error).toBe('day_replaced');
     expect((await batch(current)).body.stored).toBe(1);
     const [{ stored_points }] = await getTestDb()<{ stored_points: number }[]>`
-      SELECT stored_points FROM wechat_market_days WHERE report_date = '2026-10-21'
+      SELECT stored_points FROM wechat_market_days WHERE report_date = '2026-10-20'
     `;
     expect(stored_points).toBe(1);
   });
@@ -203,18 +203,18 @@ describe('WeChat market (/api/wechat-market)', () => {
       const list = await api<{ days: { totals: object }[] }>('GET', '/api/wechat-market/days', { token });
       expect(list.body.days[0]!.totals).toMatchObject(flow);
       const spec = await api<{ day: WechatDay; rows: WechatRow[] }>(
-        'GET', '/api/wechat-market/days/2026-10-21?kind=spec', { token },
+        'GET', '/api/wechat-market/days/2026-10-20?kind=spec', { token },
       );
       expect(spec.body.day.traders).toEqual(traders);
       expect(spec.body.day.sentiment).toEqual(sentiment);
       expect(spec.body.rows[0]!.sentiment).toEqual({ score: 50, bullish: 3, neutral: 1, bearish: 0 });
-      const quote = await api<{ rows: WechatRow[] }>('GET', '/api/wechat-market/days/2026-10-21?kind=quote', { token });
+      const quote = await api<{ rows: WechatRow[] }>('GET', '/api/wechat-market/days/2026-10-20?kind=quote', { token });
       expect(quote.body.rows[0]!.sentiment).toBeNull();
       const ev = await api<{ points: WechatEvidence[] }>(
-        'GET', `/api/wechat-market/days/2026-10-21/points?kind=spec&key=${encodeURIComponent('64G 5600')}`, { token },
+        'GET', `/api/wechat-market/days/2026-10-20/points?kind=spec&key=${encodeURIComponent('64G 5600')}`, { token },
       );
       expect(ev.body.points[0]).toMatchObject({ mood: 'bearish', urgent: true });
-      const act = await api<WechatActivity>('GET', '/api/wechat-market/activity?until=2026-10-21', { token });
+      const act = await api<WechatActivity>('GET', '/api/wechat-market/activity?until=2026-10-20', { token });
       expect(act.body.days[0]).toMatchObject({ buyQty: 1200, sellQty: 3400, sentiment: 25 });
     });
 
@@ -222,16 +222,16 @@ describe('WeChat market (/api/wechat-market)', () => {
       await push('2026-10-21', dayPush());
       await pushPoints('2026-10-21', [point()]);
       const { token } = await loginAs(ALEX);
-      const r = await api<{ day: WechatDay; rows: WechatRow[] }>('GET', '/api/wechat-market/days/2026-10-21?kind=spec', { token });
+      const r = await api<{ day: WechatDay; rows: WechatRow[] }>('GET', '/api/wechat-market/days/2026-10-20?kind=spec', { token });
       expect(r.body.day.totals).toMatchObject({ buyQty: null, both: null, newSellers: null });
       expect(r.body.day.traders).toBeNull();
       expect(r.body.day.sentiment).toBeNull();
       expect(r.body.rows[0]!.sentiment).toBeNull();
       const ev = await api<{ points: WechatEvidence[] }>(
-        'GET', `/api/wechat-market/days/2026-10-21/points?kind=spec&key=${encodeURIComponent('64G 5600')}`, { token },
+        'GET', `/api/wechat-market/days/2026-10-20/points?kind=spec&key=${encodeURIComponent('64G 5600')}`, { token },
       );
       expect(ev.body.points[0]).toMatchObject({ mood: null, urgent: false });
-      const act = await api<WechatActivity>('GET', '/api/wechat-market/activity?until=2026-10-21', { token });
+      const act = await api<WechatActivity>('GET', '/api/wechat-market/activity?until=2026-10-20', { token });
       expect(act.body.days[0]).toMatchObject({ buyQty: null, sellQty: null, sentiment: null });
     });
 
@@ -253,12 +253,12 @@ describe('WeChat market (/api/wechat-market)', () => {
 
   describe('warning acknowledgements', () => {
     const GAP = '数据可能不完整：2026-10-21 08:00 → 2026-10-21 13:17 共 5.3 小时没有任何群消息。';
-    const ack = (token: string, warning: string, acked: boolean, date = '2026-10-21') =>
+    const ack = (token: string, warning: string, acked: boolean, date = '2026-10-20') =>
       api<{ warningAcks: WechatWarningAck[] }>('PUT', `/api/wechat-market/days/${date}/warning-acks`, {
         token, body: { warning, acked },
       });
     const dayAcks = async (token: string) =>
-      (await api<{ day: WechatDay }>('GET', '/api/wechat-market/days/2026-10-21', { token })).body.day.warningAcks;
+      (await api<{ day: WechatDay }>('GET', '/api/wechat-market/days/2026-10-20', { token })).body.day.warningAcks;
 
     beforeEach(async () => {
       await push('2026-10-21', dayPush({ warnings: [GAP, 'other'] }));
@@ -270,7 +270,7 @@ describe('WeChat market (/api/wechat-market)', () => {
       const { token } = await loginAs(ALEX);
       expect(await dayAcks(token)).toEqual([]);
       expect((await ack(token, 'not on the day', true)).status).toBe(404);
-      expect((await ack(token, GAP, true, '2026-10-22')).status).toBe(404);
+      expect((await ack(token, GAP, true, '2026-10-21')).status).toBe(404);
       expect((await ack(token, GAP, 'yes' as never)).status).toBe(400);
       const res = await ack(token, GAP, true);
       expect(res.status).toBe(200);
@@ -318,7 +318,7 @@ describe('WeChat market (/api/wechat-market)', () => {
   });
 
   describe('activity', () => {
-    const activity = (token: string, q = 'until=2026-10-22&days=30') =>
+    const activity = (token: string, q = 'until=2026-10-21&days=30') =>
       api<WechatActivity>('GET', `/api/wechat-market/activity?${q}`, { token });
 
     it('lines up each group\'s messages by day and buckets the last day\'s posts by hour', async () => {
@@ -339,8 +339,8 @@ describe('WeChat market (/api/wechat-market)', () => {
       expect((await activity(token, 'until=nope')).status).toBe(400);
       const { body } = await activity(token);
       expect(body.days.map((d) => [d.date, d.messages, d.warnings])).toEqual([
-        ['2026-10-21', 8000, []],
-        ['2026-10-22', 8000, ['gap']],
+        ['2026-10-20', 8000, []],
+        ['2026-10-21', 8000, ['gap']],
       ]);
       expect(body.groups.map((g) => [g.id, g.name, g.messages])).toEqual([
         ['g1@chatroom', '深圳内存群 (new)', [6000, 50]],
@@ -348,7 +348,7 @@ describe('WeChat market (/api/wechat-market)', () => {
       ]);
       expect(body.hours).toHaveLength(24);
       expect(body.hours.slice(0, 4)).toEqual([2, 0, 0, 1]);
-      expect((await activity(token, 'until=2026-10-21&days=30')).body.days).toHaveLength(1);
+      expect((await activity(token, 'until=2026-10-20&days=30')).body.days).toHaveLength(1);
       expect((await activity(token, 'until=2026-10-01')).body).toEqual({ days: [], groups: [], hours: [] });
     });
   });
@@ -362,10 +362,10 @@ describe('WeChat market (/api/wechat-market)', () => {
       api('POST', `/api/wechat-market/push/reruns/${id}/finish`, {
         body, headers: { authorization: `Bearer ${pushBearer}`, 'X-Requested-By': '' },
       });
-    const ask = (token: string, date = '2026-10-21') =>
+    const ask = (token: string, date = '2026-10-20') =>
       api<{ rerun: WechatRerun }>('POST', `/api/wechat-market/days/${date}/rerun`, { token });
     const dayRerun = async (token: string) =>
-      (await api<{ day: WechatDay }>('GET', '/api/wechat-market/days/2026-10-21', { token })).body.day.rerun;
+      (await api<{ day: WechatDay }>('GET', '/api/wechat-market/days/2026-10-20', { token })).body.day.rerun;
 
     beforeEach(async () => {
       await push('2026-10-21', dayPush({ degraded: true }));
@@ -376,10 +376,10 @@ describe('WeChat market (/api/wechat-market)', () => {
       expect((await ask(purchaser)).status).toBe(403);
       const { token } = await loginAs(ALEX);
       expect(await dayRerun(token)).toBeNull();
-      expect((await ask(token, '2026-10-22')).status).toBe(404);
+      expect((await ask(token, '2026-10-21')).status).toBe(404);
       const first = await ask(token);
       expect(first.status).toBe(200);
-      expect(first.body.rerun).toMatchObject({ date: '2026-10-21', status: 'queued', claimedAt: null });
+      expect(first.body.rerun).toMatchObject({ date: '2026-10-20', status: 'queued', claimedAt: null });
       expect(first.body.rerun.requestedBy).toEqual(expect.any(String));
       const second = await ask(token);
       expect(second.body.rerun.id).toBe(first.body.rerun.id);
@@ -420,30 +420,32 @@ describe('WeChat market (/api/wechat-market)', () => {
     it('runs the day still in progress up to the claim, before it is stored (Run now)', async () => {
       const { token } = await loginAs(ALEX);
       const today = currentReportDate();
+      // memtrade names the day by the 08:00 ET that ends it.
+      const pushDate = shiftDate(today, 1);
       const { status, body: { rerun } } = await ask(token, today);
       expect(status).toBe(200);
       expect(rerun).toMatchObject({ date: today, status: 'queued', untilNow: true });
       const c = await claim();
-      expect(c.body).toEqual({ id: rerun.id, date: today, untilNow: true, until: expect.any(String) });
+      expect(c.body).toEqual({ id: rerun.id, date: pushDate, untilNow: true, until: expect.any(String) });
       expect(Date.now() - Date.parse((c.body as { until: string }).until)).toBeLessThan(60_000);
 
       // memtrade cuts the window at the claim and says so.
       const end = new Date(Date.now() - 1000).toISOString();
       const start = new Date(Date.now() - 6 * 3_600_000).toISOString();
-      expect((await push(today, dayPush({ windowStart: start, windowEnd: end, partial: true }))).status).toBe(200);
+      expect((await push(pushDate, dayPush({ windowStart: start, windowEnd: end, partial: true }))).status).toBe(200);
       expect((await finish(rerun.id, { ok: true })).status).toBe(200);
       const read = await api<{ day: WechatDay }>('GET', `/api/wechat-market/days/${today}`, { token });
       expect(read.body.day).toMatchObject({ partial: true, readThrough: new Date(end).toISOString(), rerun: { untilNow: true, status: 'done' } });
 
       // One that predates the flag sends the scheduled end; it still reads as partial, through the push.
       const later = new Date(Date.now() + 3 * 3_600_000).toISOString();
-      await push(today, dayPush({ windowStart: start, windowEnd: later }));
+      await push(pushDate, dayPush({ windowStart: start, windowEnd: later }));
       const old = (await api<{ day: WechatDay }>('GET', `/api/wechat-market/days/${today}`, { token })).body.day;
       expect(old.partial).toBe(true);
       expect(Date.parse(old.readThrough)).toBeLessThan(Date.parse(later));
 
       // The full scheduled push is a whole day again.
-      await push(today, dayPush({ windowStart: start, windowEnd: end }));
+      await push(pushDate, dayPush({ windowStart: start, windowEnd: end }));
       expect((await api<{ day: WechatDay }>('GET', `/api/wechat-market/days/${today}`, { token })).body.day.partial).toBe(false);
     });
 
@@ -488,17 +490,17 @@ describe('WeChat market (/api/wechat-market)', () => {
       const { token } = await loginAs(ALEX);
       const r = await api<{ days: WechatDay[] }>('GET', '/api/wechat-market/days', { token });
       expect(r.body.days.map((d) => [d.date, d.pointCount, d.storedPoints])).toEqual([
-        ['2026-10-21', 2, 2],
-        ['2026-10-20', 2, 0],
+        ['2026-10-20', 2, 2],
+        ['2026-10-19', 2, 0],
       ]);
       expect(r.body.days[0]!.totals.buyers).toBe(20);
     });
 
     it('returns one kind of line, each with the day before', async () => {
       const { token } = await loginAs(ALEX);
-      const r = await api<{ day: WechatDay; rows: WechatRow[] }>('GET', '/api/wechat-market/days/2026-10-21?kind=quote', { token });
+      const r = await api<{ day: WechatDay; rows: WechatRow[] }>('GET', '/api/wechat-market/days/2026-10-20?kind=quote', { token });
       expect(r.status).toBe(200);
-      expect(r.body.day).toMatchObject({ prevDate: '2026-10-20', nextDate: null, summary: '- **64G 5600** 需求最旺' });
+      expect(r.body.day).toMatchObject({ prevDate: '2026-10-19', nextDate: null, summary: '- **64G 5600** 需求最旺' });
       expect(r.body.day.groups.map((g) => g.name)).toEqual(['深圳内存群', '港深30群']);
       expect(r.body.rows).toHaveLength(1);
       const [row] = r.body.rows;
@@ -506,15 +508,15 @@ describe('WeChat market (/api/wechat-market)', () => {
       expect(row!.sell.prices[0]!.median).toBe(16000);
       expect(row!.prev).toEqual({ buy: expect.objectContaining({ median: 14500 }), sell: expect.objectContaining({ median: 15000 }) });
 
-      const spec = await api<{ rows: WechatRow[] }>('GET', '/api/wechat-market/days/2026-10-21?kind=spec', { token });
+      const spec = await api<{ rows: WechatRow[] }>('GET', '/api/wechat-market/days/2026-10-20?kind=spec', { token });
       expect(spec.body.rows.map((x) => [x.key, x.prev])).toEqual([['64G 5600', null]]);
-      expect((await api('GET', '/api/wechat-market/days/2026-10-22', { token })).status).toBe(404);
-      expect((await api('GET', '/api/wechat-market/days/2026-10-21?kind=brand', { token })).status).toBe(400);
+      expect((await api('GET', '/api/wechat-market/days/2026-10-21', { token })).status).toBe(404);
+      expect((await api('GET', '/api/wechat-market/days/2026-10-20?kind=brand', { token })).status).toBe(400);
     });
 
     it('finds the posts behind a line, with group names', async () => {
       const { token } = await loginAs(ALEX);
-      const q = (qs: string) => api<{ points: WechatEvidence[] }>('GET', `/api/wechat-market/days/2026-10-21/points?${qs}`, { token });
+      const q = (qs: string) => api<{ points: WechatEvidence[] }>('GET', `/api/wechat-market/days/2026-10-20/points?${qs}`, { token });
       const all = await q(`kind=spec&key=${encodeURIComponent('64G 5600')}`);
       expect(all.body.points.map((p) => p.senderName).sort()).toEqual(['小李', '老王']);
       const sells = await q(`kind=quote&key=${encodeURIComponent('三星 64G 5600 DM0')}&side=sell`);
@@ -526,12 +528,12 @@ describe('WeChat market (/api/wechat-market)', () => {
       await push('2026-10-22', dayPush({ windowStart: '2026-10-21T12:00:00Z', windowEnd: '2026-10-22T12:00:00Z', rows: [] }));
       const { token } = await loginAs(ALEX);
       const r = await api<{ history: WechatHistoryDay[] }>(
-        'GET', `/api/wechat-market/history?kind=quote&key=${encodeURIComponent('三星 64G 5600 DM0')}&until=2026-10-22`, { token },
+        'GET', `/api/wechat-market/history?kind=quote&key=${encodeURIComponent('三星 64G 5600 DM0')}&until=2026-10-21`, { token },
       );
       expect(r.body.history.map((h) => [h.date, h.sell.senders, h.sell.price?.median ?? null])).toEqual([
-        ['2026-10-20', 2, 15000],
-        ['2026-10-21', 4, 16000],
-        ['2026-10-22', 0, null],
+        ['2026-10-19', 2, 15000],
+        ['2026-10-20', 4, 16000],
+        ['2026-10-21', 0, null],
       ]);
     });
   });

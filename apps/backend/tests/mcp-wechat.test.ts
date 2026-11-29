@@ -109,13 +109,13 @@ describe('MCP WeChat tools', () => {
 
   it('lists report days newest first', async () => {
     const r = await call('wechat_list_report_days');
-    expect(r.days.map((d: any) => d.date)).toEqual(['2026-11-28', '2026-11-27']);
+    expect(r.days.map((d: any) => d.date)).toEqual(['2026-11-27', '2026-11-26']);
     expect(r.days[0]).toMatchObject({ partial: false, degraded: false, totals: { buyers: 3 } });
   });
 
   it('reads the newest day by default, filtered, with moves against the day before', async () => {
     const r = await call('wechat_get_market_day', { ddr: 'ddr5' });
-    expect(r).toMatchObject({ date: '2026-11-28', prevDate: '2026-11-27', summary: expect.any(String), linesTotal: 3, linesMatched: 2 });
+    expect(r).toMatchObject({ date: '2026-11-27', prevDate: '2026-11-26', summary: expect.any(String), linesTotal: 3, linesMatched: 2 });
     const dm0 = r.lines.find((l: any) => l.code === 'DM0');
     expect(dm0).toMatchObject({ bid: { median: 15950, bucket: 'RMB含税' }, bidChangePct: 10, askChangePct: -5, signal: '偏紧' });
     expect(dm0.spread).toEqual({ value: 15200 - 15950, bucket: 'RMB含税' });
@@ -137,9 +137,9 @@ describe('MCP WeChat tools', () => {
     expect(h.history.map((d: any) => d.bid.median)).toEqual([14500, 15950]);
     const p = await call('wechat_get_line_posts', { key: '三星 64G 5600 DM0', side: 'buy' });
     expect(p.posts).toEqual([expect.objectContaining({ trader: '老王', price: 15950, qty: 50, groups: ['深圳内存群'], urgent: true })]);
-    expect((await call('wechat_get_line_posts', { date: '2026-11-28', key: 'x', side: 'both' })).isError).toMatch(/invalid_side/);
+    expect((await call('wechat_get_line_posts', { date: '2026-11-27', key: 'x', side: 'both' })).isError).toMatch(/invalid_side/);
     const a = await call('wechat_get_activity', { days: 7 });
-    expect(a.days.map((d: any) => d.date)).toEqual(['2026-11-27', '2026-11-28']);
+    expect(a.days.map((d: any) => d.date)).toEqual(['2026-11-26', '2026-11-27']);
     expect(a.groups[0]).toEqual({ name: '深圳内存群', messages: [100, 100] });
   });
 });
