@@ -1,8 +1,20 @@
 # memtrade: Run now (read the day in progress up to the claim)
 
 The ERP side shipped with RS-623. memtrade lives on the office Mac
-(`~/Projects/wehat_ai/memtrade`), outside this repo, and this session couldn't
-reach it over SSH. This file is the memtrade half.
+(`~/Projects/wehat_ai/memtrade`), outside this repo. This file is the memtrade half.
+
+**Status: done on 2026-11-29.**
+- `src/erp.ts`: `claimRerun` passes `until` on through when the claim says
+  `untilNow`. `buildErpDay` sends `partial: true` for a day whose saved window
+  ends before its 08:00.
+- `src/cli.ts`: `run --date D --until ISO` cuts the window off at `until`, and
+  `rerun` passes the claim's `until` through.
+- `tests/erp.test.ts` covers both changes.
+
+That day memtrade pushed 2026-11-30 as a partial day (Nov 29 08:00 →
+09:00:58 ET), and the ERP accepted it. The files as they were before the change
+are in `~/memtrade-backup-2026-11-29/` on that Mac, because memtrade's git repo has no
+commits.
 
 ## What the ERP sends now
 
