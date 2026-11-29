@@ -2,7 +2,7 @@
 id: RS-622
 title: Backend CI fails from 2026-11-29: migration 0136 test ages out of the pairing window
 type: bug
-status: in-review
+status: done
 priority: P1
 created: 2026-11-29
 reporter: jinhu
