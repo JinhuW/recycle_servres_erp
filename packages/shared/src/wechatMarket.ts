@@ -381,7 +381,8 @@ export function priceSpread(row: Pick<WechatLine, 'buy' | 'sell'>): { value: num
 // ── Report days ───────────────────────────────────────────────────────────────
 
 // A report day covers 08:00 → 08:00 America/New_York and is named by the day
-// its window ends: 2026-11-29 is Nov 28 08:00 → Nov 29 08:00 ET.
+// its window starts: 2026-11-29 is Nov 29 08:00 → Nov 30 08:00 ET. (memtrade
+// names it by the day the window ends; the ERP converts at its push routes.)
 export const WECHAT_REPORT_TZ = 'America/New_York';
 export const WECHAT_REPORT_HOUR = 8;
 
@@ -389,12 +390,17 @@ const etParts = new Intl.DateTimeFormat('en-US', {
   timeZone: WECHAT_REPORT_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
 });
 
-/** The report day whose window holds `now`: the ET date of the next 08:00 ET after it. */
+/** The report day whose window holds `now`: the ET date of the last 08:00 ET at or before it. */
 export function currentReportDate(now: Date = new Date()): string {
   const p = Object.fromEntries(etParts.formatToParts(now).map(x => [x.type, x.value]));
   const date = `${p.year}-${p.month}-${p.day}`;
-  if (Number(p.hour) < WECHAT_REPORT_HOUR) return date;
-  const next = new Date(`${date}T12:00:00Z`);
-  next.setUTCDate(next.getUTCDate() + 1);
-  return next.toISOString().slice(0, 10);
+  if (Number(p.hour) >= WECHAT_REPORT_HOUR) return date;
+  return shiftDate(date, -1);
+}
+
+/** A YYYY-MM-DD date `days` days later (or earlier, when negative). */
+export function shiftDate(date: string, days: number): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }

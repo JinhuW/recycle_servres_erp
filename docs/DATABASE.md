@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-11-29:** ERP migration `0259`, Reddit tracker migration `0012`,
+**As of 2026-11-29:** ERP migration `0260`, Reddit tracker migration `0012`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -2088,7 +2088,7 @@ One row per report day of memtrade's WeChat market report (an 08:00 → 08:00 ET
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `report_date` | `date` | ✓ |  | The report day; every child table cascades from it. |
+| `report_date` | `date` | ✓ |  | The report day, named by the ET date its 08:00 window starts (since 0260; memtrade's push date is one day later). Every child table cascades from it, on delete and on update. |
 | `window_start` | `timestamptz` | ✓ |  | Start of the window memtrade read. |
 | `window_end` | `timestamptz` | ✓ |  | End of the window; must be after window_start. |
 | `degraded` | `boolean` | ✓ | `false` | TRUE when Claude was unavailable and memtrade parsed the day with its rules; it pushes the day again once redone. |
