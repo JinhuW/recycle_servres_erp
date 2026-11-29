@@ -2,13 +2,13 @@
 id: RS-622
 title: Backend CI fails from 2026-11-29: migration 0136 test ages out of the pairing window
 type: bug
-status: in-progress
+status: in-review
 priority: P1
 created: 2026-11-29
 reporter: jinhu
 branch: fix/bank-ignore-test-clock
-pr:
-version:
+pr: 1271
+version: 1.486.2
 related: [RS-621]
 ---
 
