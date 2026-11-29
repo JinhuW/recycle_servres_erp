@@ -36,6 +36,7 @@ const SCOPE_OPTIONS = [
   { scope: 'market:write', labelKey: 'connectorsScopeMarketWrite' },
   { scope: 'sellorder:read', labelKey: 'connectorsScopeSellOrderRead' },
   { scope: 'sellorder:write', labelKey: 'connectorsScopeSellOrderWrite' },
+  { scope: 'wechat:read', labelKey: 'connectorsScopeWechatRead' },
   { scope: 'wechat:write', labelKey: 'connectorsScopeWechatWrite' },
   { scope: 'fleet:read', labelKey: 'connectorsScopeFleetRead' },
   { scope: 'pool:write', labelKey: 'connectorsScopePoolWrite' },
@@ -92,7 +93,7 @@ export function DesktopSettingsConnectors() {
   const [idCopied, setIdCopied] = useState(false);
   const [urlCopied, setUrlCopied] = useState(false);
   const [connName, setConnName] = useState('');
-  const [connScopes, setConnScopes] = useState<string[]>(['market:read', 'sellorder:read']);
+  const [connScopes, setConnScopes] = useState<string[]>(['market:read', 'sellorder:read', 'wechat:read']);
   const [redirectUris, setRedirectUris] = useState('');
   // Revoking is irreversible, so it asks first — in the app's own dialog, not
   // the browser's, which the shell can't style or translate.

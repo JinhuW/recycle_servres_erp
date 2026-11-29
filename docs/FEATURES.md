@@ -3620,6 +3620,17 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     memtrade doesn't finish within 2 hours is marked failed, so the day
     can be asked for again. memtrade claims and finishes with the same
     `wechat:write` token (`/push/reruns/claim`, `/push/reruns/<id>/finish`).
+  - **Run now** (v1.487.0) asks memtrade for the report day still in progress,
+    read up to the minute memtrade takes the request. Re-run only redoes a
+    stored day, and a day is named by the day its window ends, so at 07:00 ET
+    on Nov 29 the newest day is Nov 28. Run now gives "Nov 29 so far". The
+    button shows while that day isn't stored or is still partial, and it opens
+    the day. The day then carries a *So far · through <time> ET* chip, until
+    memtrade's 08:00 ET run replaces it with the full day. The ERP takes a
+    re-run for a date it hasn't stored only when that date is the day in
+    progress. memtrade reads to the cut-off once it adopts the claim's
+    `untilNow` (`docs/handoffs/memtrade-run-until-now.md`). Until then, a day
+    whose window ends after its push still reads as partial.
   - **Activity** (v1.459.0, `?view=activity`) shows the groups' history up to
     the selected day. *Messages per day* covers 14, 30 or 60 report days,
     marks days memtrade flagged, and opens a day on click. Above it, the
@@ -4763,7 +4774,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
 ## MCP and OAuth connectors
 
 `/api/mcp` is Bearer-only and CSRF-exempt. Tools: market read/write, sellable
-inventory search, sell-order draft creation.
+inventory search, sell-order draft creation, and the WeChat market report.
 
 - Connectable from both Claude and ChatGPT (v1.46.0).
 - **Interactive consent lets the user choose which permissions a connector
@@ -4776,6 +4787,23 @@ inventory search, sell-order draft creation.
 - `wechat:write` (v1.312.0) is for memtrade's service client, which pushes the
   WeChat market report. Self-registration never grants it, even to a client
   that names no scope; a manager mints it under Settings → Connectors.
+- **WeChat market over MCP** (v1.487.0, `wechat:read`, `mcp/tools/wechat.ts`), so
+  Claude or ChatGPT can read memtrade's report. A manager can grant it;
+  anyone else's consent drops it, because the posts carry traders' names and
+  numbers. Connectors that registered with every scope got it added to
+  their client (migration 0259), so reconnecting is enough. Six read-only tools:
+  - `wechat_list_report_days`.
+  - `wechat_get_market_day`: Claude's notes, totals, mood, top traders, and
+    the board lines, filtered by terms, brand, DDR, capacity, speed and form
+    factor. Each line has its bid, ask, day-over-day move in percent and spread.
+  - `wechat_market_movers`: risers, fallers, most wanted, most offered and
+    tight supply.
+  - `wechat_get_line_history`.
+  - `wechat_get_line_posts`.
+  - `wechat_get_activity`.
+
+  Moves and spreads compare within one price bucket only, as on the page.
+  Each description explains the 08:00 → 08:00 ET naming and the buckets.
 - `pool:write` (v1.434.0) has the same limits and is for the `fb-pool-add`
   skill's service client. It opens one route,
   `POST /api/facebook-pool/push/accounts`, which adds a batch all-or-nothing,

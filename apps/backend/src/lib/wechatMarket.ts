@@ -266,6 +266,7 @@ export function parseDayPush(body: unknown): WechatDayPush {
     pointCount: count(b.pointCount, 'pointCount'),
     traders: b.traders === null || b.traders === undefined ? null : traders(b.traders, 'traders'),
     sentiment: b.sentiment === null || b.sentiment === undefined ? null : sentiment(b.sentiment, 'sentiment'),
+    partial: b.partial === undefined ? false : bool(b.partial, 'partial'),
   };
 }
 
