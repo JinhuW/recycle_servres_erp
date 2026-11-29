@@ -2084,11 +2084,11 @@ Only internal-sales (the team's last-30-day PO sell prices) has a value; every o
 
 #### `wechat_market_days`
 
-One row per report day of memtrade's WeChat market report (an 08:00 → 08:00 ET window), pushed from the office Mac with a wechat:write service token. A push deletes the day with its children and writes it again; the evidence points follow in batches.
+One row per report day of memtrade's WeChat market report (one ET calendar day, midnight to midnight; 08:00 → 08:00 ET before 2026-11-29), pushed from the office Mac with a wechat:write service token. A push deletes the day with its children and writes it again; the evidence points follow in batches.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `report_date` | `date` | ✓ |  | The report day, named by the ET date its 08:00 window starts (since 0260; memtrade's push date is one day later). Every child table cascades from it, on delete and on update. |
+| `report_date` | `date` | ✓ |  | The report day, named by the ET date its window starts (since 0260; memtrade's push date is one day later). Every child table cascades from it, on delete and on update. |
 | `window_start` | `timestamptz` | ✓ |  | Start of the window memtrade read. |
 | `window_end` | `timestamptz` | ✓ |  | End of the window; must be after window_start. |
 | `degraded` | `boolean` | ✓ | `false` | TRUE when Claude was unavailable and memtrade parsed the day with its rules; it pushes the day again once redone. |

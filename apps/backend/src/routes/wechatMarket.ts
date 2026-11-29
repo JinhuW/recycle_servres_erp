@@ -54,7 +54,7 @@ function badDate(date: string) {
 
 // ── Push ──────────────────────────────────────────────────────────────────────
 
-// memtrade names a day by the 08:00 ET its window ends; the ERP stores and
+// memtrade names a day by the midnight ET its window ends; the ERP stores and
 // shows it by the day the window starts. The push routes are the only place
 // that speaks memtrade's date.
 const dayOfPushDate = (pushed: string) => shiftDate(pushed, -1);
