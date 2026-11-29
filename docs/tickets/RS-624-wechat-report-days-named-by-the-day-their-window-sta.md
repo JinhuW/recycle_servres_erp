@@ -7,7 +7,7 @@ priority: P2
 created: 2026-11-29
 reporter: jinhu
 branch: feat/wechat-name-by-start-day
-pr:
+pr: 1277
 version: 1.488.0
 related: [RS-623]
 ---
