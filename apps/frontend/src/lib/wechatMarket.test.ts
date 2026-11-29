@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { priceChange, priceSpread, sentimentLean, type WechatPrice, type WechatRow } from '@recycle-erp/shared';
+import { currentReportDate, priceChange, priceSpread, sentimentLean, type WechatPrice, type WechatRow } from '@recycle-erp/shared';
 import {
   boardOrder, boardRows, FACETS, facetCounts, facetOrder, fmtPrice, fmtScore, ladder, parseNotes, sideShare,
   signalCounts, SIGNALS, UNBRANDED, wechatHaystack,
@@ -188,5 +188,21 @@ describe('WeChat market mood and flow (RS-599)', () => {
     expect(sideShare(1, 3)).toBe(25);
     expect(sideShare(4, 0)).toBe(100);
     expect(sideShare(0, 0)).toBeNull();
+  });
+});
+
+describe('currentReportDate', () => {
+  it('names the day in progress by the 08:00 ET that ends it', () => {
+    // EST (UTC−5): 08:00 ET is 13:00Z.
+    expect(currentReportDate(new Date('2026-11-29T11:47:00Z'))).toBe('2026-11-29');
+    expect(currentReportDate(new Date('2026-11-29T12:59:59Z'))).toBe('2026-11-29');
+    expect(currentReportDate(new Date('2026-11-29T13:00:00Z'))).toBe('2026-11-30');
+    // Late evening ET is already the next UTC day.
+    expect(currentReportDate(new Date('2026-11-30T03:00:00Z'))).toBe('2026-11-30');
+    // EDT (UTC−4): 08:00 ET is 12:00Z.
+    expect(currentReportDate(new Date('2026-10-21T11:59:00Z'))).toBe('2026-10-21');
+    expect(currentReportDate(new Date('2026-10-21T12:00:00Z'))).toBe('2026-10-22');
+    // Month and year ends.
+    expect(currentReportDate(new Date('2026-12-31T15:00:00Z'))).toBe('2027-01-01');
   });
 });

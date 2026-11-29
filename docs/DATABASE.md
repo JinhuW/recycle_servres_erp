@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-11-25:** ERP migration `0257`, Reddit tracker migration `0012`,
+**As of 2026-11-29:** ERP migration `0259`, Reddit tracker migration `0012`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -2118,6 +2118,7 @@ One row per report day of memtrade's WeChat market report (an 08:00 → 08:00 ET
 | `new_sellers` | `integer` |  |  | Sellers not seen selling in the 30 report days before. |
 | `traders` | `jsonb` |  |  | The ten most active traders a side, {buy: [...], sell: [...]}, each {senderId, name, posts, lines, qty, groups, both, mood}. |
 | `sentiment` | `jsonb` |  |  | The day's mood: {score, bullish, neutral, bearish, urgent, buy: {…}, sell: {…}}. One vote per trader (their latest post's mood); score = (bullish − bearish) / voters × 100, NULL under 3 voters. NULL when no post has a mood. |
+| `partial` | `boolean` | ✓ | `false` | memtrade cut the window short at window_end for a Run now (0258); the next full push replaces the day. A day whose window_end is after its pushed_at also reads as partial. |
 
 - **Primary key:** `report_date`
 - **Checks:** `window_end > window_start`
@@ -2245,6 +2246,7 @@ A manager's Re-run on Monitors ▸ WeChat (v1.363.0). The ERP can't reach memtra
 | `finished_at` | `timestamptz` |  |  |  |
 | `degraded` | `boolean` | ✓ | `false` | Done, but Claude was still unavailable and memtrade fell back to its rules. |
 | `error` | `text` |  |  | Why it failed, as memtrade reported it (up to 2000 characters). |
+| `until_now` | `boolean` | ✓ | `false` | A Run now (0258): the report day still in progress, which may not be stored yet. The claim tells memtrade to read it up to the claim time. |
 
 - **References:** `requested_by` → `users.id` (on delete set null)
 - **Checks:** `status IN ('queued', 'running', 'done', 'failed')`

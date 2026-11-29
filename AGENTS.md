@@ -88,7 +88,10 @@ this repo, at `~/Projects/wehat_ai/memtrade`) pushes its daily WeChat market
 report to `/api/wechat-market/push/*` (`routes/wechatMarket.ts`) with a
 `wechat:write` service-client token, and with the same token polls
 `/push/reruns/claim` every minute for a day a manager asked to have redone,
-then reports through `/push/reruns/<id>/finish`. The payload is
+then reports through `/push/reruns/<id>/finish`. A claim for the day still in
+progress (Run now) adds `untilNow: true` and `until`; memtrade reads that day
+up to `until` and pushes it with `partial: true` (its half is
+`docs/handoffs/memtrade-run-until-now.md`). The payload is
 `packages/shared/src/wechatMarket.ts` on this side and memtrade's `src/erp.ts`
 on that one; test `apps/backend/tests/wechat-market.test.ts`. The ERP side has
 to keep accepting what the deployed memtrade sends.

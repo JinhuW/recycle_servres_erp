@@ -171,6 +171,9 @@ export type WechatDayPush = {
   // Optional in a push (RS-599).
   traders: WechatTraders | null;
   sentiment: WechatSentiment | null;
+  // Optional in a push: the window was cut short at `windowEnd` because a
+  // manager asked for the day so far (Run now). The scheduled run replaces it.
+  partial?: boolean;
 };
 
 // POST /api/wechat-market/push/days/:date/points, in batches of
@@ -226,6 +229,12 @@ export type WechatDaySummary = {
   totals: WechatTotals;
   pointCount: number;
   storedPoints: number;
+  // The day so far, not its full window: memtrade said so, or its window ends
+  // after it was pushed. The scheduled run replaces it with the whole day.
+  partial: boolean;
+  // Up to when a partial day reads: its window end, or the push time when
+  // memtrade sent the scheduled end still to come.
+  readThrough: string;
 };
 
 export type WechatDay = WechatDaySummary & {
@@ -258,6 +267,8 @@ export type WechatRerun = {
   id: string;
   date: string;
   status: WechatRerunStatus;
+  // A Run now: the day still in progress, read up to when memtrade took it.
+  untilNow: boolean;
   requestedBy: string | null;
   requestedAt: string;
   claimedAt: string | null;
@@ -291,6 +302,11 @@ export type WechatSettings = { summaryPrompt: WechatPromptSetting };
 // as `{ defaults: { summaryPrompt } }` and gets back the one to use, null
 // meaning its own.
 export type WechatSettingsPulled = { summaryPrompt: string | null };
+
+// POST /api/wechat-market/push/reruns/claim answers 204, or this. `untilNow`
+// is set for the day still in progress (Run now): memtrade reads its window up
+// to `until`, the claim time, and pushes it with `partial: true`.
+export type WechatRerunClaim = { id: string; date: string; untilNow?: true; until?: string };
 
 /** What memtrade reports once it has rerun a claimed day. */
 export type WechatRerunFinish = { ok: boolean; degraded?: boolean; error?: string };
@@ -360,4 +376,25 @@ export function priceSpread(row: Pick<WechatLine, 'buy' | 'sell'>): { value: num
     if (s) return { value: s.median - b.median, bucket: b.bucket };
   }
   return null;
+}
+
+// ── Report days ───────────────────────────────────────────────────────────────
+
+// A report day covers 08:00 → 08:00 America/New_York and is named by the day
+// its window ends: 2026-11-29 is Nov 28 08:00 → Nov 29 08:00 ET.
+export const WECHAT_REPORT_TZ = 'America/New_York';
+export const WECHAT_REPORT_HOUR = 8;
+
+const etParts = new Intl.DateTimeFormat('en-US', {
+  timeZone: WECHAT_REPORT_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
+});
+
+/** The report day whose window holds `now`: the ET date of the next 08:00 ET after it. */
+export function currentReportDate(now: Date = new Date()): string {
+  const p = Object.fromEntries(etParts.formatToParts(now).map(x => [x.type, x.value]));
+  const date = `${p.year}-${p.month}-${p.day}`;
+  if (Number(p.hour) < WECHAT_REPORT_HOUR) return date;
+  const next = new Date(`${date}T12:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
 }
