@@ -19,6 +19,7 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { getDb, type SqlLike } from '../db';
 import { log } from '../lib/log';
 import { isEmail } from '../lib/email';
+import { clipText } from '../lib/clipText';
 import { nextHumanId } from '../lib/id-seq';
 import { createRateLimiter } from '../lib/rate-limit';
 import { clientIp } from '../lib/clientIp';
@@ -187,7 +188,7 @@ const UNSTORABLE_ERROR = 'text contains characters that cannot be stored';
 function text(v: unknown, max = MAX_TEXT): string | null {
   if (typeof v !== 'string') return null;
   const t = v.trim();
-  return t ? t.slice(0, max) : null;
+  return t ? clipText(t, max) : null;
 }
 
 function email(v: unknown): string | null {
@@ -445,7 +446,7 @@ publicForms.post('/intake', async (c) => {
         await tx`
           INSERT INTO web_submission_photos
             (submission_id, line_index, filename, size_bytes, mime_type, storage_key, delivery_url, position)
-          VALUES (${id}, ${u.line}, ${(u.file.name.replace(/\0/g, '') || 'photo.jpg').slice(0, STORED_FILENAME_MAX)}, ${u.file.size},
+          VALUES (${id}, ${u.line}, ${clipText(u.file.name.replace(/\0/g, '') || 'photo.jpg', STORED_FILENAME_MAX)}, ${u.file.size},
                   ${u.file.type || 'image/jpeg'}, ${u.storageKey}, ${u.deliveryUrl}, ${u.pos})
         `;
       }
