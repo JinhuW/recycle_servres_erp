@@ -2,12 +2,12 @@
 id: RS-632
 title: Reddit tracker cleanup: Telegram flood waits, docs, indexes, old failed posts
 type: chore
-status: in-progress
+status: done
 priority: P3
 created: 2026-11-29
 reporter: jinhu
 branch: chore/reddit-tracker-cleanup
-pr:
+pr: 1296
 version:
 related: [RS-630, RS-631]
 ---
