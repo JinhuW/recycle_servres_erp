@@ -3,15 +3,16 @@ import { Hono, type Context } from 'hono';
 import { authMiddleware } from '../auth';
 import { getDb } from '../db';
 import { getIdentityUser, EbayClient } from '../ebay/client';
-import { ebayConfig, ebayEnvironment } from '../ebay/config';
+import { ebayAppStatus, saveEbayApp } from '../ebay/appCredentials';
+import { buildEbayConfig, ebayConfig, invalidateEbayConfig, keysetMismatch, parseEbayEnvironment } from '../ebay/config';
 import {
   ebayFailure, ebayTokenCache, missingDefaults, pickAccountDefaults, TOKEN_UNREADABLE, tokenOpens, type ConnectionRow,
 } from '../ebay/connection';
-import { consentUrl, EBAY_SCOPES, EbayOAuthError, exchangeCode } from '../ebay/oauth';
+import { consentUrl, EBAY_SCOPES, EbayOAuthError, exchangeCode, verifyAppCredentials } from '../ebay/oauth';
 import { syncEbayOrders } from '../ebay/sync';
 import { log } from '../lib/log';
 import { requireManager } from '../lib/role';
-import { ebayKey, seal } from '../lib/sealed';
+import { ebayAppKey, ebayKey, seal, unseal } from '../lib/sealed';
 import type { Env, User } from '../types';
 
 // Settings ▸ eBay: the seller account the desk publishes to and the sync reads
@@ -38,14 +39,13 @@ export const settingsUrl = (outcome: { ok: true } | { error: string }) =>
 
 async function connectionJson(c: Context<{ Bindings: Env; Variables: { user: User } }>) {
   const sql = getDb(c.env);
-  const cfg = ebayConfig(c.env);
-  const environment = ebayEnvironment(c.env);
+  const cfg = await ebayConfig(c.env);
   const key = ebayKey(c.env);
   const [row] = await sql<(ConnectionRow & { connected_by_name: string | null })[]>`
     SELECT ec.*, u.name AS connected_by_name
     FROM ebay_connection ec LEFT JOIN users u ON u.id = ec.connected_by WHERE ec.id = 1
   `;
-  const conn = row && row.environment === environment ? row : null;
+  const conn = row && cfg && row.environment === cfg.environment ? row : null;
   const now = Date.now();
   const [{ n: publishedListings }] = await sql<{ n: number }[]>`
     SELECT COUNT(*)::int AS n FROM ebay_listings
@@ -58,10 +58,11 @@ async function connectionJson(c: Context<{ Bindings: Env; Variables: { user: Use
     keyAvailable: key !== null,
     // False when EBAY_KEY changed since the account was connected.
     tokenReadable: conn ? (key !== null && tokenOpens(conn.refresh_token_sealed, key)) : null,
-    environment,
+    // Null until the app keys are saved: the environment is part of them.
+    environment: cfg?.environment ?? null,
     connected: conn !== null,
     // A row made with the other keyset: it has to be connected again here.
-    otherEnvironment: row && !conn ? row.environment : null,
+    otherEnvironment: row && cfg && !conn ? row.environment : null,
     account: conn ? { userId: conn.ebay_user_id, username: conn.ebay_username } : null,
     marketplaceId: conn?.marketplace_id ?? null,
     refreshTokenExpiresAt: conn?.refresh_token_expires_at ?? null,
@@ -86,6 +87,82 @@ async function connectionJson(c: Context<{ Bindings: Env; Variables: { user: Use
   };
 }
 
+const MAX_FIELD = 200;
+const MAX_SECRET = 500;
+
+// A key field as pasted: trimmed, and never with whitespace inside it.
+const keyField = (v: unknown, max: number): string | null =>
+  (typeof v === 'string' && v.trim() !== '' && v.trim().length <= max && !/\s/.test(v.trim()) ? v.trim() : null);
+
+// The eBay developer app's keys. The Cert ID never leaves the backend.
+app.get('/app', requireManager, async (c) => c.json(await ebayAppStatus(getDb(c.env), c.env)));
+
+app.put('/app', requireManager, async (c) => {
+  const key = ebayAppKey(c.env);
+  if (!key) return c.json({ error: 'Keys can’t be stored until EBAY_KEY is set on the server' }, 503);
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const environment = parseEbayEnvironment(body?.environment);
+  if (!environment) return c.json({ error: 'environment must be sandbox or production' }, 400);
+  const clientId = keyField(body?.clientId, MAX_FIELD);
+  const ruName = keyField(body?.ruName, MAX_FIELD);
+  if (!clientId || !ruName) return c.json({ error: 'clientId (App ID) and ruName are required, without spaces' }, 400);
+  if (keysetMismatch(clientId, environment)) {
+    return c.json({ error: `that App ID is not a ${environment} keyset — check the environment` }, 400);
+  }
+
+  const sql = getDb(c.env);
+  // A blank Cert ID keeps the saved one, so the RuName can be corrected
+  // without pasting the secret again.
+  const blankSecret = body?.clientSecret === undefined || body?.clientSecret === null || body?.clientSecret === '';
+  let clientSecret = blankSecret ? null : keyField(body?.clientSecret, MAX_SECRET);
+  if (!blankSecret && !clientSecret) return c.json({ error: 'clientSecret (Cert ID) must be text without spaces' }, 400);
+  const [saved] = await sql<{ environment: string; client_id: string; client_secret_enc: string }[]>`
+    SELECT environment, client_id, client_secret_enc FROM ebay_app_credentials WHERE id = 1`;
+  if (!clientSecret) {
+    try {
+      clientSecret = saved ? unseal(saved.client_secret_enc, key) : null;
+    } catch {
+      // Sealed under a key this server no longer has: it has to be pasted again.
+      clientSecret = null;
+    }
+    if (!clientSecret) return c.json({ error: 'clientSecret (Cert ID) is required' }, 400);
+  }
+  // The stored sign-in was granted to the saved keyset; another keyset can't use it.
+  const [conn] = await sql`SELECT 1 FROM ebay_connection WHERE id = 1`;
+  if (conn && saved && (saved.environment !== environment || saved.client_id !== clientId)) {
+    return c.json({ error: 'Disconnect the eBay account before changing the environment or the App ID' }, 409);
+  }
+
+  // Tested before it is stored: an application token costs nothing and is
+  // refused for a wrong pair, or a pair sent to the other environment.
+  try {
+    await verifyAppCredentials(buildEbayConfig({ clientId, clientSecret, ruName, environment }));
+  } catch (e) {
+    if (!(e instanceof EbayOAuthError) && !ebayFailure(e)) throw e;
+    ebayLog.info('eBay app key test failed', { environment });
+    const why = e instanceof EbayOAuthError
+      ? `${e.error}${e.errorDescription ? ` (${e.errorDescription})` : ''}`
+      : 'eBay could not be reached';
+    return c.json({ error: `eBay rejected these keys for ${environment}: ${why.slice(0, 200)}` }, 400);
+  }
+  await saveEbayApp(sql, key, { environment, clientId, clientSecret, ruName }, c.var.user.id);
+  ebayTokenCache.clear();
+  ebayLog.info('eBay app keys saved', { environment });
+  return c.json({ ok: true, ...(await ebayAppStatus(sql, c.env)) });
+});
+
+app.delete('/app', requireManager, async (c) => {
+  const sql = getDb(c.env);
+  const [conn] = await sql`SELECT 1 FROM ebay_connection WHERE id = 1`;
+  if (conn) {
+    return c.json({ error: 'An eBay account is still connected with these keys. Disconnect it first.', usedBy: ['eBay connection'] }, 409);
+  }
+  await sql`DELETE FROM ebay_app_credentials WHERE id = 1`;
+  invalidateEbayConfig();
+  ebayTokenCache.clear();
+  return c.json({ ok: true });
+});
+
 app.get('/connection', requireManager, async (c) => c.json(await connectionJson(c)));
 
 // Forgets the account: the sealed token goes, and with it publishing and the
@@ -99,7 +176,7 @@ app.delete('/connection', requireManager, async (c) => {
 // A full-page navigation from the Connect button, so every refusal after the
 // role check goes back to the page rather than leaving a JSON body on screen.
 app.get('/oauth/start', requireManager, async (c) => {
-  const cfg = ebayConfig(c.env);
+  const cfg = await ebayConfig(c.env);
   if (!cfg) return c.redirect(settingsUrl({ error: 'not_configured' }), 302);
   if (!ebayKey(c.env)) return c.redirect(settingsUrl({ error: 'no_key' }), 302);
   const state = randomBytes(32).toString('base64url');
@@ -131,7 +208,7 @@ app.get('/oauth/callback', async (c) => {
     : [];
   if (!st || !st.live || st.user_id !== user.id) return c.redirect(settingsUrl({ error: 'state' }), 302);
   if (user.role !== 'manager') return c.redirect(settingsUrl({ error: 'forbidden' }), 302);
-  const cfg = ebayConfig(c.env);
+  const cfg = await ebayConfig(c.env);
   const key = ebayKey(c.env);
   if (!cfg || !key) return c.redirect(settingsUrl({ error: 'not_configured' }), 302);
   const code = c.req.query('code');
@@ -159,7 +236,7 @@ app.get('/oauth/callback', async (c) => {
   const client = new EbayClient({ cfg, getAccessToken: async () => tokens.accessToken });
   const defaults = await pickAccountDefaults(client);
 
-  const environment = ebayEnvironment(c.env);
+  const environment = cfg.environment;
   await sql`
     INSERT INTO ebay_connection (
       id, environment, refresh_token_sealed, refresh_token_expires_at, ebay_user_id, ebay_username,

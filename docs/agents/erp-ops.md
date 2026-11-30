@@ -122,12 +122,16 @@ seller account (Settings ▸ eBay, manager-only; `routes/ebayConnection.ts`,
    `inventory.recycleservers.com`, dev `inventory-dev.recycleservers.com`). The Worker forwards `/api/*` to Railway with
    `redirect: 'manual'`, so the callback's 302 back to the SPA reaches the
    browser untouched; nothing in `deploy/cloudflare/worker.js` needs a change.
-2. On the backend's Railway service set `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`,
-   `EBAY_RU_NAME` (the RuName string, not the URL), `EBAY_ENV` (`sandbox` or
-   `production`, matching the keyset) and, in production, `EBAY_KEY`
-   (`openssl rand -hex 32`), which seals the refresh token. Without
-   `EBAY_KEY` production refuses to store a connection; outside production
-   one is derived from `JWT_SECRET`.
+2. On Settings ▸ eBay ▸ **eBay developer app**, choose the environment and
+   paste the App ID, the Cert ID and the RuName (the RuName string, not the
+   URL). **Test and save** checks the App ID / Cert ID pair with eBay before
+   storing it, and it applies within a minute, with no deploy. The Cert ID is
+   sealed (`ebay_app_credentials.client_secret_enc`) and only its last four
+   characters are ever shown. On the backend's Railway service only `EBAY_KEY`
+   is set (`openssl rand -hex 32`, production): it seals the Cert ID and the
+   refresh token. Without it production can store neither; outside production
+   one is derived from `JWT_SECRET`. The environment and the App ID can't be
+   changed while an account is connected: disconnect first.
 3. The seller account needs business policies (shipping, payment, returns),
    one marked default each or only one of each, and an enabled inventory
    location. There are no pickers in the ERP: on connect it takes the
@@ -139,9 +143,29 @@ seller account (Settings ▸ eBay, manager-only; `routes/ebayConnection.ts`,
 The consent asks for `sell.inventory`, `sell.fulfillment`, `sell.account`,
 `sell.finances` and `commerce.identity.readonly` (only to show the username).
 The sync runs every 10 minutes while a connection exists (`ebay/sync.ts`,
-advisory-locked, so instances and *Sync now* never overlap). The nightly
-prod→dev copy empties `ebay_connection`, so dev connects its own sandbox
-account. Rotating `EBAY_KEY` makes the stored token unreadable: reconnect.
+advisory-locked, so instances and *Sync now* never overlap); a run with no
+keys or no connection does nothing.
+
+- **`EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_RU_NAME` and `EBAY_ENV` are
+  import only.** The first boot against a database copies them onto the page,
+  once (`importEnvEbayApp`, `src/ebay/appCredentials.ts`), before the server
+  listens; the `workspace_settings.ebay_env_imported` marker stops every later
+  boot, and keys already saved on the page win. After a deploy that ran it,
+  check the card shows the right environment, App ID and last four, then
+  delete the four variables from **prod**. Dev keeps its own: see below.
+- **An `EBAY_ENV` that is not `sandbox` or `production` is refused**, as is an
+  App ID of the other keyset (`-PRD-` under sandbox, `-SBX-` under
+  production), or keys with no `EBAY_KEY` to seal them. The import logs
+  `eBay app keys in env were not imported: …` and writes no marker, so it runs
+  on the first boot after the variable is fixed; until then eBay shows as not
+  set up and the card takes the keys directly. Unset still means sandbox.
+  Boot never fails over it.
+- **The nightly prod→dev copy** empties `ebay_connection` and
+  `ebay_app_credentials` and deletes the import marker, so dev never holds
+  prod's keyset: the backend redeploy that follows the restore imports dev's
+  own sandbox variables again, and dev connects its own sandbox account.
+- **Rotating `EBAY_KEY`** makes the stored Cert ID and sign-in unreadable:
+  paste the Cert ID again, then reconnect.
 
 ## Facebook chat hub on Telegram
 

@@ -1388,7 +1388,7 @@ A row counts only while its fingerprint matches the order's current one, so an e
 
 After-sales cases (AS-n) record a customer coming back about goods on a sell order. Each has a snapshot of the affected lines and a timeline. eBay listings (EB-n) are stock offered on eBay, and their sales become sell orders. The group also holds inbound shipping: `packages` tracks boxes sellers ship to us through Shippo until each becomes a PO. `shipments` is the unread remainder of the removed prepaid-label flow.
 
-Tables: [`after_sales_cases`](#erp-after-sales-cases), [`after_sales_case_lines`](#erp-after-sales-case-lines), [`after_sales_case_events`](#erp-after-sales-case-events), [`ebay_listings`](#erp-ebay-listings), [`ebay_sales`](#erp-ebay-sales), [`ebay_listing_events`](#erp-ebay-listing-events), [`ebay_connection`](#erp-ebay-connection), [`ebay_oauth_states`](#erp-ebay-oauth-states), [`shipments`](#erp-shipments), [`packages`](#erp-packages)
+Tables: [`after_sales_cases`](#erp-after-sales-cases), [`after_sales_case_lines`](#erp-after-sales-case-lines), [`after_sales_case_events`](#erp-after-sales-case-events), [`ebay_listings`](#erp-ebay-listings), [`ebay_sales`](#erp-ebay-sales), [`ebay_listing_events`](#erp-ebay-listing-events), [`ebay_app_credentials`](#erp-ebay-app-credentials), [`ebay_connection`](#erp-ebay-connection), [`ebay_oauth_states`](#erp-ebay-oauth-states), [`shipments`](#erp-shipments), [`packages`](#erp-packages)
 
 ```mermaid
 erDiagram
@@ -1401,6 +1401,7 @@ erDiagram
   sell_orders |o--o{ ebay_sales : "sell_order_id"
   ebay_listings ||--o{ ebay_listing_events : "listing_id"
   users |o--o| ebay_connection : "connected_by"
+  users |o--o| ebay_app_credentials : "updated_by"
   users ||--o{ ebay_oauth_states : "user_id"
   orders ||--o{ shipments : "order_id"
   orders |o--o{ packages : "order_id"
@@ -1568,6 +1569,28 @@ Timeline of a listing, written by routes/ebay.ts in the same transaction as the 
 - **Indexes:** `ebay_listing_events_listing_idx` (listing_id, created_at); `ebay_listing_events_actor_id_idx` (actor_id); `ebay_listing_events_feed_idx` (created_at DESC, id DESC)
 - **Triggers:** `ebay_listing_events_no_update`, `ebay_listing_events_no_delete` → `ebay_listing_events_lock()`
 
+<a id="erp-ebay-app-credentials"></a>
+
+#### `ebay_app_credentials`
+
+The eBay developer app the ERP connects through (migration 0266): one row, set on Settings ▸ eBay and read by `ebay/config.ts`. It replaced the `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_RU_NAME` and `EBAY_ENV` variables, which the boot import copies in once (`workspace_settings.ebay_env_imported` is its marker). The prod → dev copy empties it and deletes the marker.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `smallint` | ✓ | `1` | Always 1: one ERP uses one keyset. |
+| `environment` | `text` | ✓ |  | `sandbox` or `production`: which eBay hosts the keys are for. Stored, never guessed. |
+| `client_id` | `text` | ✓ |  | The App ID. |
+| `client_secret_enc` | `text` | ✓ |  | The Cert ID, sealed (lib/sealed.ts) under a key derived from `EBAY_KEY` with the label `ebay-app`. Never returned by any route. |
+| `client_secret_last4` | `text` | ✓ |  | The Cert ID's last four characters: all the page shows of it. |
+| `ru_name` | `text` | ✓ |  | The RuName (eBay redirect URL name), the `redirect_uri` of every grant. |
+| `updated_by` | `uuid` |  |  | → users: who saved it; NULL when the boot import did. |
+| `updated_at` | `timestamptz` | ✓ | `now()` |  |
+
+- **Primary key:** `id`
+- **References:** `updated_by` → `users.id` (on delete set null)
+- **Checks:** `id = 1`; `environment IN ('sandbox', 'production')`
+- **Indexes:** `ebay_app_credentials_updated_by_idx` (updated_by)
+
 <a id="erp-ebay-connection"></a>
 
 #### `ebay_connection`
@@ -1577,7 +1600,7 @@ The eBay seller account the desk publishes to and the sync (ebay/sync.ts) reads 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
 | `id` | `smallint` | ✓ | `1` | Always 1. |
-| `environment` | `text` | ✓ |  | sandbox or production: the EBAY_ENV it was made under. A row from the other environment is treated as no connection. |
+| `environment` | `text` | ✓ |  | sandbox or production: the environment of the app keys (`ebay_app_credentials`) it was made under. A row from the other environment is treated as no connection. |
 | `refresh_token_sealed` | `text` | ✓ |  | The seller's refresh token, sealed with ebayKey (lib/sealed.ts). Access tokens are minted from it and kept only in memory. |
 | `refresh_token_expires_at` | `timestamptz` | ✓ |  | When eBay stops honouring it (about 18 months); the page asks for a reconnect 30 days before. |
 | `ebay_user_id` | `text` |  |  | From the Commerce Identity API, when it answered. A reconnect to the same account keeps the sync cursor. |

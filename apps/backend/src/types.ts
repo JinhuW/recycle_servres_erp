@@ -58,10 +58,11 @@ export type Env = {
   // Seals the Facebook account pool's credentials (lib/sealed.ts): 64 hex
   // chars. Unset in production disables the pool routes (503), nothing else.
   FB_POOL_KEY?: string;
-  // eBay seller connection (src/ebay/). All three of CLIENT_ID, CLIENT_SECRET
-  // and RU_NAME unset leaves the eBay sync off ("not configured"); EBAY_ENV is
-  // 'sandbox' (default) or 'production'. EBAY_KEY (64 hex chars) seals the
-  // stored refresh token; unset in production answers 503 on the connection.
+  // eBay (src/ebay/). The app keys live in the database (Settings ▸ eBay);
+  // CLIENT_ID, CLIENT_SECRET, RU_NAME and EBAY_ENV are read only by the
+  // one-time boot import (importEnvEbayApp). EBAY_KEY (64 hex chars) seals the
+  // stored app secret and refresh token; unset in production, neither can be
+  // stored and the eBay routes answer 503.
   EBAY_CLIENT_ID?: string;
   EBAY_CLIENT_SECRET?: string;
   EBAY_RU_NAME?: string;

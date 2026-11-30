@@ -2556,6 +2556,14 @@ shown.
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
   opens the item on eBay), with an All / On eBay / Not on eBay filter. A PO
   line held by a listing reads "On eBay · EB-n".
+- **eBay developer app** (v1.493.0, managers). Settings ▸ eBay holds the
+  keyset the ERP signs in with: environment (sandbox or production), App ID,
+  Cert ID and RuName. **Test and save** checks the keys with eBay before
+  storing them and applies without a deploy; the Cert ID is sealed and only
+  its last four characters are shown. The environment and App ID are fixed
+  while an account is connected. The old `EBAY_*` variables are imported once
+  at boot; an `EBAY_ENV` that isn't `sandbox` or `production` is refused
+  rather than read as sandbox.
 - **eBay connection** (v1.477.0, managers). Settings ▸ eBay connects the
   seller account through eBay's consent page; the refresh token is sealed
   (`EBAY_KEY`) and never returned. Listings use the account's default
@@ -2586,8 +2594,8 @@ shown.
   order line that can't be recorded is skipped, shown on the card and retried
   for a week, and managers are notified after an hour of failed runs
   (v1.490.0).
-- The prod → dev copy empties the connection, so dev can't act on the live
-  eBay account.
+- The prod → dev copy empties the connection and the app keys (v1.493.0),
+  so dev can't act on the live eBay account or keyset.
 
 ## After-sales
 

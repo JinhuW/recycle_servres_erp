@@ -112,3 +112,17 @@ BEGIN
            updated_by = NULL, updated_at = pg_catalog.now(), env_imported_at = NULL;
   END IF;
 END $$;
+
+-- Prod's eBay developer app keys. The Cert ID is sealed (client_secret_enc,
+-- so the sweep above blanks it), but the row would still point dev at prod's
+-- production keyset with no secret. Dev uses its own sandbox keyset: with the
+-- row and the import marker gone, dev's next boot imports its own EBAY_*
+-- variables again. Guarded: prod gains the table only when the release
+-- reaches main.
+DO $$
+BEGIN
+  IF pg_catalog.to_regclass('public.ebay_app_credentials') IS NOT NULL THEN
+    TRUNCATE public.ebay_app_credentials;
+  END IF;
+  DELETE FROM public.workspace_settings WHERE key = 'ebay_env_imported';
+END $$;

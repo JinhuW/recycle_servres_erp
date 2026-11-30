@@ -1,24 +1,22 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ebayConfig, ebayConfigured } from '../src/ebay/config';
+import { buildEbayConfig, keysetMismatch, parseEbayEnvironment } from '../src/ebay/config';
 import {
   EBAY_SCOPES, EbayOAuthError, EbayTokenCache, accessTokenProvider, consentUrl, exchangeCode,
   refreshAccessToken,
 } from '../src/ebay/oauth';
 import { EbayApiError, EbayClient, EbayRateLimitError, type EbayOrder } from '../src/ebay/client';
-import { ebayKey, seal, unseal } from '../src/lib/sealed';
+import { ebayAppKey, ebayKey, seal, unseal } from '../src/lib/sealed';
 import { buildEnv } from '../src/env';
 import type { Env } from '../src/types';
 
 // The eBay client never reaches eBay here: every call goes through an
 // injected fetch that records the request and answers from a script.
 
-const env = {
-  EBAY_CLIENT_ID: 'RecycleS-erp-SBX-abc',
-  EBAY_CLIENT_SECRET: 'SBX-secret',
-  EBAY_RU_NAME: 'Recycle_Servers-RecycleS-erp-SB-xyz',
-  JWT_SECRET: 'test-jwt-secret',
-} as unknown as Env;
-const cfg = ebayConfig(env)!;
+const env = { JWT_SECRET: 'test-jwt-secret' } as unknown as Env;
+const cfg = buildEbayConfig({
+  environment: 'sandbox', clientId: 'RecycleS-erp-SBX-abc', clientSecret: 'SBX-secret', // pragma: allowlist secret
+  ruName: 'Recycle_Servers-RecycleS-erp-SB-xyz',
+});
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(body === undefined ? null : JSON.stringify(body), {
@@ -43,24 +41,30 @@ function fakeFetch(answer: (call: Call, n: number) => Response) {
 }
 
 describe('ebay config', () => {
-  it('needs all three credentials and defaults to the sandbox', () => {
+  it('the stored environment picks the hosts, and only the two words are environments', () => {
     expect(cfg).toMatchObject({
       environment: 'sandbox',
       apiBase: 'https://api.sandbox.ebay.com',
       authBase: 'https://auth.sandbox.ebay.com',
     });
-    expect(ebayConfigured({ ...env, EBAY_RU_NAME: ' ' } as Env)).toBe(false);
-    expect(ebayConfig({ ...env, EBAY_ENV: 'production' } as Env)).toMatchObject({
+    expect(buildEbayConfig({ ...cfg, environment: 'production' })).toMatchObject({
       apiBase: 'https://api.ebay.com', authBase: 'https://auth.ebay.com',
     });
+    expect(parseEbayEnvironment(' Production ')).toBe('production');
+    expect(parseEbayEnvironment('sandbox')).toBe('sandbox');
+    for (const typo of ['prod', 'live', '', undefined, 1]) expect(parseEbayEnvironment(typo)).toBeNull();
   });
 
-  it('reaches Env from process.env, and a malformed EBAY_KEY fails the boot', () => {
+  it('an App ID of the other keyset is a mismatch; one with no marker passes', () => {
+    expect(keysetMismatch('RecycleS-erp-SBX-abc', 'production')).toBe(true);
+    expect(keysetMismatch('RecycleS-erp-PRD-abc', 'sandbox')).toBe(true);
+    expect(keysetMismatch('RecycleS-erp-PRD-abc', 'production')).toBe(false);
+    expect(keysetMismatch('RecycleS-erp-sbx-abc', 'sandbox')).toBe(false);
+    expect(keysetMismatch('plain-id', 'production')).toBe(false);
+  });
+
+  it('a malformed EBAY_KEY fails the boot', () => {
     const base = { DATABASE_URL: 'postgres://x', JWT_SECRET: 's', OPENROUTER_API_KEY: 'k' };
-    const built = buildEnv({
-      ...base, EBAY_CLIENT_ID: 'id', EBAY_CLIENT_SECRET: 'sec', EBAY_RU_NAME: 'ru', EBAY_ENV: 'production',
-    } as NodeJS.ProcessEnv);
-    expect(ebayConfig(built)).toMatchObject({ clientId: 'id', ruName: 'ru', environment: 'production' });
     expect(() => buildEnv({ ...base, EBAY_KEY: 'short' } as NodeJS.ProcessEnv)).toThrow(/EBAY_KEY/);
   });
 
@@ -68,6 +72,11 @@ describe('ebay config', () => {
     const key = ebayKey(env)!;
     expect(unseal(seal('v^1.1#refresh', key), key)).toBe('v^1.1#refresh');
     expect(ebayKey({ ...env, NODE_ENV: 'production' } as Env)).toBeNull();
+    // The app secret's key is another key, from the same variable.
+    const appKey = ebayAppKey(env)!;
+    expect(appKey.equals(key)).toBe(false);
+    expect(() => unseal(seal('cert', appKey), key)).toThrow();
+    expect(ebayAppKey({ ...env, NODE_ENV: 'production' } as Env)).toBeNull();
     const hex = 'ab'.repeat(32);
     expect(ebayKey({ ...env, NODE_ENV: 'production', EBAY_KEY: hex } as Env)?.toString('hex')).toBe(hex);
   });

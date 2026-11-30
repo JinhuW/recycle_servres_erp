@@ -21,6 +21,27 @@ export type EbaySyncResult = {
   skipped_lines?: { ebayOrderId: string; ebayLineItemId: string; listingId: string; error: string }[];
 };
 
+export type EbayEnvironment = 'sandbox' | 'production';
+
+/** The eBay developer app's keys as the page may see them: never the Cert ID. */
+export type EbayApp = {
+  /** False when the server has no EBAY_KEY to seal the Cert ID with. */
+  canStore: boolean;
+  saved: boolean;
+  /** Saved and openable: a saved secret the server's key no longer opens serves nothing. */
+  configured: boolean;
+  environment: EbayEnvironment | null;
+  clientId: string | null;
+  secretLast4: string | null;
+  ruName: string | null;
+  updatedAt: string | null;
+  updatedBy: { id: string; name: string | null } | null;
+};
+
+export const loadEbayApp = () => api.get<EbayApp>('/api/ebay/app');
+export const saveEbayApp = (body: { environment: EbayEnvironment; clientId: string; clientSecret?: string; ruName: string }) =>
+  api.put<EbayApp & { ok: true }>('/api/ebay/app', body);
+
 export type EbayConnection = {
   configured: boolean;
   keyAvailable: boolean;
@@ -28,9 +49,10 @@ export type EbayConnection = {
   publishedListings: number;
   /** False when the stored sign-in can't be opened (EBAY_KEY changed); null when not connected. */
   tokenReadable: boolean | null;
-  environment: 'sandbox' | 'production';
+  /** Null until the app keys are saved. */
+  environment: EbayEnvironment | null;
   connected: boolean;
-  otherEnvironment: 'sandbox' | 'production' | null;
+  otherEnvironment: EbayEnvironment | null;
   account: { userId: string | null; username: string | null } | null;
   marketplaceId: string | null;
   refreshTokenExpiresAt: string | null;

@@ -36,6 +36,11 @@ const DENIED: [string, string][] = [
   ['GET', '/api/oauth/clients'],
   ['POST', '/api/scan/label'],
   ['PATCH', '/api/workspace'],
+  // The developer app's keys are a manager's, like the connection.
+  ['GET', '/api/ebay/app'],
+  ['PUT', '/api/ebay/app'],
+  ['DELETE', '/api/ebay/app'],
+  ['GET', '/api/ebay/connection'],
 ];
 
 const ALLOWED: string[] = [

@@ -6,7 +6,7 @@ import type { SqlLike } from '../db';
 import { ebayKey, unseal } from '../lib/sealed';
 import type { Env } from '../types';
 import { EbayApiError, EbayClient } from './client';
-import { ebayConfig, ebayEnvironment, type EbayConfig } from './config';
+import { ebayConfig, type EbayConfig } from './config';
 import { accessTokenProvider, EbayOAuthError, EbayTokenCache, type FetchFn } from './oauth';
 
 /** Access tokens minted for the connection. A reconnect or disconnect clears it. */
@@ -53,9 +53,9 @@ export type AccountDefaults = {
 };
 
 /** The row, or null when there is none for the environment the keys are for. */
-export async function loadConnection(sql: SqlLike, env: Env): Promise<ConnectionRow | null> {
+export async function loadConnection(sql: SqlLike, cfg: EbayConfig): Promise<ConnectionRow | null> {
   const [row] = await sql<ConnectionRow[]>`SELECT * FROM ebay_connection WHERE id = 1`;
-  if (!row || row.environment !== ebayEnvironment(env)) return null;
+  if (!row || row.environment !== cfg.environment) return null;
   return row;
 }
 
@@ -87,11 +87,11 @@ export const tokenOpens = (sealed: string, key: Buffer): boolean => openToken(se
 export async function openEbay(
   env: Env, sql: SqlLike, fetchFn?: FetchFn,
 ): Promise<EbayContext | EbayUnavailable> {
-  const cfg = ebayConfig(env);
-  if (!cfg) return { status: 503, reason: 'not_configured', error: 'eBay is not configured on this server (EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RU_NAME)' };
+  const cfg = await ebayConfig(env, sql);
+  if (!cfg) return { status: 503, reason: 'not_configured', error: 'eBay is not set up — a manager enters the eBay app keys in Settings ▸ eBay' };
   const key = ebayKey(env);
   if (!key) return { status: 503, reason: 'no_key', error: 'EBAY_KEY is not set on this server' };
-  const conn = await loadConnection(sql, env);
+  const conn = await loadConnection(sql, cfg);
   if (!conn) return { status: 409, reason: 'not_connected', error: 'eBay is not connected — a manager connects it in Settings ▸ eBay' };
   const refreshToken = openToken(conn.refresh_token_sealed, key);
   // Sealed under a key this server no longer has: nothing eBay can fix.
