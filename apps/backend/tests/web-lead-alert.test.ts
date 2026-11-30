@@ -196,7 +196,7 @@ describe('website lead alerts on Telegram', () => {
       const first = await post<{ ref: string }>('quote', quote);
       const second = await post<{ ref: string }>('quote', { ...quote, name: 'Sam Second' });
       fail = (c) => (String(c.params.text).includes(first.body.ref) ? TOO_LONG() : null);
-      await tick({ WEB_LEAD_TELEGRAM_CHAT_ID: LEADS });
+      await tick({ leadChatId: LEADS });
       expect(sentTexts()).toEqual([expect.stringContaining(second.body.ref)]);
       const leads = await getTestDb()<{ attempts: number; alerted: boolean }[]>`
         SELECT alert_attempts AS attempts, alerted_at IS NOT NULL AS alerted FROM fb_chat_events
@@ -208,12 +208,12 @@ describe('website lead alerts on Telegram', () => {
       const LEADS = '-1005550005';
       refuse = LEADS;
       await post('quote', quote);
-      await tick({ WEB_LEAD_TELEGRAM_CHAT_ID: LEADS });
+      await tick({ leadChatId: LEADS });
       // A 400 that names the chat, as the Bot API words a wrong chat id.
       refuse = null;
       resetLeadRetryForTests();
       fail = (c) => (c.params.chat_id === LEADS ? new TelegramError('Bad Request: chat not found', 400, null) : null);
-      await tick({ WEB_LEAD_TELEGRAM_CHAT_ID: LEADS });
+      await tick({ leadChatId: LEADS });
       const [lead] = await getTestDb()<{ attempts: number; failed: boolean }[]>`
         SELECT alert_attempts AS attempts, alert_failed_at IS NOT NULL AS failed FROM fb_chat_events WHERE kind = 'web_lead'`;
       expect(lead).toEqual({ attempts: 0, failed: false });
@@ -230,7 +230,7 @@ describe('website lead alerts on Telegram', () => {
       const LEADS = '-1005550006';
       await post('quote', quote);
       fail = (c) => (c.params.chat_id === LEADS ? new TelegramError('AUTH_KEY_UNREGISTERED', 401, null) : null);
-      await expect(tick({ WEB_LEAD_TELEGRAM_CHAT_ID: LEADS })).rejects.toThrow(/AUTH_KEY_UNREGISTERED/);
+      await expect(tick({ leadChatId: LEADS })).rejects.toThrow(/AUTH_KEY_UNREGISTERED/);
       const [lead] = await getTestDb()<{ attempts: number }[]>`
         SELECT alert_attempts AS attempts FROM fb_chat_events WHERE kind = 'web_lead'`;
       expect(lead!.attempts).toBe(0);

@@ -132,7 +132,7 @@ export async function postAlerts(sql: postgres.Sql, cfg: FbChatTelegramConfig, b
       // Leads sharing the hub's group fail with it, as account alerts do.
       if (!leadChat) throw e;
       leadRetryAt = Date.now() + LEAD_RETRY_MS;
-      flog.warn('web lead alert: could not post to WEB_LEAD_TELEGRAM_CHAT_ID', { error: e instanceof Error ? e.message : String(e) });
+      flog.warn('web lead alert: could not post to the lead chat', { error: e instanceof Error ? e.message : String(e) });
       return;
     }
     await posted(sql, a);
