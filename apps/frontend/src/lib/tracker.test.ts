@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  EVALUATOR_MODEL, evaluatorModelProblem, funnelCounts, parseTrackerKeys, summarizeTrial, trackerProviderStatus,
+  EVALUATOR_MODEL, evaluatorModelProblem, funnelCounts, parseNumberSetting, parseTrackerKeys, summarizeTrial,
+  trackerProviderStatus,
   TRIAL_MIN_LABELLED, workerHaystack, type TrackerWorker, type VsLive,
 } from './tracker';
 import type { AiProviderStatus } from './aiModels';
@@ -137,5 +138,27 @@ describe("the tracker's own key status", () => {
     expect(trackerProviderStatus(list, null).map(p => p.configured)).toEqual([false, true, false]);
     expect(trackerProviderStatus([erp({ id: 'anthropic', source: 'ui', trackerSynced: true, unreadable: true })], {})
       .map(p => p.configured)).toEqual([false]);
+  });
+});
+
+describe('parseNumberSetting', () => {
+  const tokens = { min: 256, max: 32_000, whole: true };
+  const dollars = { min: 0, max: 10_000, whole: false };
+
+  it('takes only digits for a whole-number setting, within its range', () => {
+    expect(parseNumberSetting(' 4096 ', tokens)).toBe(4096);
+    expect(parseNumberSetting('255', tokens)).toBeNull();
+    expect(parseNumberSetting('32001', tokens)).toBeNull();
+    expect(parseNumberSetting('1e3', tokens)).toBeNull();
+    expect(parseNumberSetting('512.5', tokens)).toBeNull();
+    expect(parseNumberSetting('', tokens)).toBeNull();
+  });
+
+  it('takes a decimal amount, and 0 for off', () => {
+    expect(parseNumberSetting('2.5', dollars)).toBe(2.5);
+    expect(parseNumberSetting('0', dollars)).toBe(0);
+    expect(parseNumberSetting('-1', dollars)).toBeNull();
+    expect(parseNumberSetting('10000.01', dollars)).toBeNull();
+    expect(parseNumberSetting('.5', dollars)).toBeNull();
   });
 });

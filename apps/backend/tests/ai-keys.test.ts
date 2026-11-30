@@ -16,8 +16,16 @@ const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]).buffer;
 
 type Call = { url: string; method: string; headers: Headers; body: string | null };
 
-/** Fakes Anthropic's model list and messages, and the tracker's key route. */
-function stubUpstreams({ anthropic = 200, tracker = 200 } = {}) {
+const TRACKER_SETTINGS = { llm_model: 'openai/gpt-4o-mini', candidate_eval_prompt: '', candidate_llm_model: '' };
+
+/**
+ * Fakes Anthropic's model list and messages, and the tracker's key route and
+ * settings. `trackerSettings: null` fails the settings read with `tracker`'s status.
+ */
+function stubUpstreams({
+  anthropic = 200, tracker = 200,
+  trackerSettings = TRACKER_SETTINGS as Record<string, unknown> | null,
+} = {}) {
   const calls: Call[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
@@ -27,6 +35,9 @@ function stubUpstreams({ anthropic = 200, tracker = 200 } = {}) {
     });
     const json = (status: number, body: unknown) =>
       new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (url === 'http://tracker.test/api/settings' && trackerSettings) {
+      return json(200, { settings: trackerSettings });
+    }
     if (url.startsWith('http://tracker.test')) return json(tracker, tracker === 200 ? { ok: true, last4: '1234' } : {});
     if (url.includes('/v1/models')) {
       if (anthropic !== 200) return json(anthropic, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
@@ -168,7 +179,7 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     invalidateAiKeys();
   });
 
-  type Sync = { ok?: boolean; trackerSynced?: boolean; trackerError?: string; error?: string; usedBy?: string[] };
+  type Sync = { ok?: boolean; trackerSynced?: boolean; trackerError?: string; error?: string; usedBy?: string[]; code?: string };
   const put = (env: Partial<Env> = TRACKER) => api<Sync>('PUT', '/api/ai/keys/anthropic', { token, env, body: { key: KEY } });
   const del = (env: Partial<Env> = TRACKER) => api<Sync>('DELETE', '/api/ai/keys/anthropic', { token, env });
   const sync = (env: Partial<Env> = TRACKER) => api<Sync>('POST', '/api/ai/keys/anthropic/sync', { token, env });
@@ -183,6 +194,8 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     const inner = globalThis.fetch;
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
+      // The usage check reads settings before a removal; it is not a key push.
+      if (url === 'http://tracker.test/api/settings') return inner(input, init);
       if (url.startsWith('http://tracker.test')) {
         const rows = await db()`SELECT 1 FROM ai_provider_keys WHERE provider = 'anthropic'`;
         seen.push({ method: init?.method ?? 'GET', rowExisted: rows.length > 0 });
@@ -272,6 +285,58 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     await db()`DELETE FROM workspace_settings WHERE key = 'ai_models'`;
     await db()`UPDATE workspace_settings SET value = ${db().json({ enabled: false, model: null })} WHERE key = 'po_ai_review'`;
     expect((await del()).status).toBe(200);
+  });
+
+  it("refuses to remove a key the Reddit tracker's live model runs on", async () => {
+    const calls = stubUpstreams({ trackerSettings: { ...TRACKER_SETTINGS, llm_model: 'anthropic:claude-sonnet-5-5' } });
+    await put();
+    const r = await del();
+    expect(r.status).toBe(409);
+    expect(r.body.usedBy).toEqual(['Monitors ▸ Reddit (live model)']);
+    expect(r.body.error).toMatch(/still picked on Monitors ▸ Reddit \(live model\)/);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(1);
+    expect(calls.filter(c => c.method === 'DELETE')).toHaveLength(0);
+    expect(calls.find(c => c.url === 'http://tracker.test/api/settings')!.headers.get('authorization')).toBe('Bearer tracker-token');
+  });
+
+  it('names the candidate model too, but only while a candidate prompt is on trial', async () => {
+    const idle = { ...TRACKER_SETTINGS, candidate_llm_model: 'anthropic:claude-sonnet-5-5' };
+    stubUpstreams({ trackerSettings: { ...idle, llm_model: 'anthropic:claude-haiku-5-5', candidate_eval_prompt: 'Judge it.' } });
+    await put();
+    expect((await del()).body.usedBy).toEqual(['Monitors ▸ Reddit (live model, candidate model)']);
+
+    stubUpstreams({ trackerSettings: idle });
+    expect((await del()).status).toBe(200);
+  });
+
+  it('refuses to remove a key while the tracker cannot be read', async () => {
+    stubUpstreams();
+    await put();
+    const calls = stubUpstreams({ tracker: 500, trackerSettings: null });
+    const r = await del();
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('trackerUnknown');
+    expect(r.body.error).toMatch(/the tracker answered 500/);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(1);
+    expect(calls.filter(c => c.method === 'DELETE')).toHaveLength(0);
+
+    // An answer without the live model is not a "no".
+    stubUpstreams({ trackerSettings: {} });
+    expect((await del()).body).toMatchObject({ code: 'trackerUnknown' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ECONNREFUSED'); }));
+    expect((await del()).body.error).toMatch(/the tracker is unreachable/);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(1);
+  });
+
+  it('skips the tracker check when no tracker is configured', async () => {
+    const calls = stubUpstreams();
+    await put({});
+    calls.length = 0;
+    const r = await del({});
+    expect(r.status).toBe(200);
+    expect(calls.filter(c => c.url.startsWith('http://tracker.test'))).toHaveLength(0);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(0);
   });
 
   it('shows a saved key it cannot unseal as not configured', async () => {

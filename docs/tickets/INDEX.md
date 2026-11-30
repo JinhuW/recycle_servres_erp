@@ -16,7 +16,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-640](./RS-640-ebay-sales-correctness.md) | done | bug | P1 | eBay sales correctness | 1.490.0 |
 | [RS-632](./RS-632-reddit-tracker-cleanup-telegram-flood-waits-docs-inde.md) | done | chore | P3 | Reddit tracker cleanup: Telegram flood waits, docs, indexes, old failed posts | — |
 | [RS-631](./RS-631-reddit-tracker-correctness-dedup-stall-alert-vendor-s.md) | in-progress | bug | P2 | Reddit tracker correctness: dedup, stall alert, vendor subscription, DM cap, opt-out | — |
-| [RS-630](./RS-630-reddit-a-refused-or-out-of-credit-ai-key-must-not-bu.md) | in-progress | bug | P1 | Reddit: a refused or out-of-credit AI key must not burn posts | — |
+| [RS-630](./RS-630-reddit-a-refused-or-out-of-credit-ai-key-must-not-bu.md) | done | bug | P1 | Reddit: a refused or out-of-credit AI key must not burn posts | 1.493.0 |
 | [RS-628](./RS-628-telegram-hub-must-not-share-its-session-or-lose-it-s.md) | done | bug | P1 | Telegram hub must not share its session or lose it silently | 1.489.16 |
 | [RS-627](./RS-627-label-printer-across-tabs-a-label-is-skipped-while-a.md) | done | bug | P1 | Label printer across tabs: a label is skipped while another tab prints, and a dead owner tab stalls the rest | 1.489.2 |
 | [RS-626](./RS-626-railway-logs-no-errors-on-a-good-night-and-a-runbook.md) | in-progress | chore | P3 | Railway logs: no errors on a good night, and a runbook for database credentials | — |

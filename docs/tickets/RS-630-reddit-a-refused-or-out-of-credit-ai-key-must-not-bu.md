@@ -2,13 +2,13 @@
 id: RS-630
 title: Reddit: a refused or out-of-credit AI key must not burn posts
 type: bug
-status: in-progress
+status: done
 priority: P1
 created: 2026-11-29
 reporter: jinhu
 branch: fix/reddit-ai-key-defer
-pr:
-version:
+pr: 1293
+version: 1.493.0
 related: []
 ---
 
@@ -33,7 +33,7 @@ Two PRs: A1 (tracker) and A2 (ERP).
 - [ ] A1: only the api imports `*_API_KEY` env vars, after checking each with its provider; a refused key is never imported.
 - [ ] A1: every provider call carries an output cap (`llm_max_tokens`, default 4096), and the watch pages when OpenRouter refuses the key or the balance is under `llm_credit_alert_usd`.
 - [ ] A1: the tracker's `DELETE /api/llm-keys/:provider` answers 409 while the live or candidate model runs on that provider.
-- [ ] A2: Settings ▸ AI models refuses to remove a key the Reddit tracker's live or candidate model runs on, and Monitors ▸ Reddit ▸ Evaluate edits the two new settings.
+- [x] A2: Settings ▸ AI models refuses to remove a key the Reddit tracker's live or candidate model runs on, and Monitors ▸ Reddit ▸ Evaluate edits the two new settings.
 
 ## Out of scope
 
@@ -41,4 +41,4 @@ Removing the stale `*_API_KEY` variables from Railway (the owner's step).
 
 ## Notes
 
-Plan: `docs/review-2026-11-29/plans/WP2-WP8-reddit-tracker.md`, PRs A1 and A2.
+Plan: `docs/review-2026-11-29/plans/WP2-WP8-reddit-tracker.md`. A1 (tracker) is #1290; A2 (ERP) is #1293, v1.493.0.

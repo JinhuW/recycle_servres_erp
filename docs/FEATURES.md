@@ -3517,6 +3517,11 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   trial on Prompts. Since v1.481.0 (RS-614), Evaluate also has an editable
   **Stall alert**: the minutes posts may wait unjudged before ops are paged
   (default 60, 0 is off).
+  Since v1.493.0 (RS-630), it has two more: the **Output cap**, the most
+  output tokens one verdict may use (default 4096, 256 to 32000), and the
+  **Low-credit alert**, the OpenRouter balance in dollars under which ops are
+  paged before evaluation stops (default 5, 0 is off). Against a tracker too
+  old to know them, both read "—" and can't be edited.
   Fleet shows the worker legend, workers table and recent matches.
   The workers toolbar matches
   the Facebook one. A search box on the left finds a worker by id or role,
@@ -4950,7 +4955,11 @@ inventory search, sell-order draft creation, and the WeChat market report.
     so, the removal is remembered, and **Retry sync** pushes it again
     (`POST /api/ai/keys/:provider/sync`). Remove is refused while a model
     picked on this page or for the PO AI review still needs that provider,
-    and the message names those settings. A saved
+    and the message names those settings. Since v1.493.0 (RS-630) it is also
+    refused while the Reddit tracker's live model, or the candidate model of
+    a prompt on trial, runs on that provider (the message names Monitors ▸
+    Reddit), and while a configured tracker can't be asked: the tracker
+    holds a copy of the key and judges posts with it. A saved
     key the server can't unseal (FB_POOL_KEY changed) shows as unreadable and
     counts as no key. Saving a model, the PO review's included, is refused
     when its provider has no key. Choosing a provider preselects only a model
