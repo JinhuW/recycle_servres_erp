@@ -94,3 +94,21 @@ BEGIN
     TRUNCATE public.ebay_connection, public.ebay_oauth_states;
   END IF;
 END $$;
+
+-- Prod's Telegram setup for the Facebook chat hub: the account session that
+-- signs in as the owner, or the bot token. Its secrets are *_enc, so the
+-- sweep above has blanked them already; this also clears the group ids and
+-- the import marker, so dev starts as "not set up" rather than pointed at
+-- prod's group. A second sign-in with prod's session gets it revoked for
+-- both ERPs (2026-11-22). Guarded: prod gains the table only when its release
+-- reaches main.
+DO $$
+BEGIN
+  IF pg_catalog.to_regclass('public.fb_chat_telegram_settings') IS NOT NULL THEN
+    UPDATE public.fb_chat_telegram_settings
+       SET chat_id = NULL, lead_chat_id = NULL, user_ids = '', api_id = NULL,
+           api_hash_enc = NULL, session_enc = NULL, session_last4 = NULL,
+           bot_token_enc = NULL, bot_token_last4 = NULL,
+           updated_by = NULL, updated_at = pg_catalog.now(), env_imported_at = NULL;
+  END IF;
+END $$;

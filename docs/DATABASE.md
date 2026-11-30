@@ -3065,6 +3065,30 @@ One row: the reply cursors and the connection's last state. A bot reads updates;
 
 - **Primary key:** `id`
 - **Checks:** `id`; `session_state IN ('off', 'connected', 'dead')`
+
+#### `fb_chat_telegram_settings`
+
+One row: the hub's Telegram setup, saved on Leads ▸ Facebook ▸ Settings ▸ Telegram (0262). It is the only place the hub reads it from. The `*_enc` columns are `lib/sealed.ts` output under a key derived from `FB_POOL_KEY` (label `fb-chat-telegram`). The nightly prod→dev scrub blanks them with every other `*_enc` column and resets the rest of the row.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `boolean` | ✓ | `true` | Always true. |
+| `chat_id` | `text` |  |  | The forum supergroup the hub posts to (`-100…`). |
+| `lead_chat_id` | `text` |  |  | Where website lead alerts go. Null: the group's General topic. |
+| `user_ids` | `text` | ✓ | `''` | Telegram user ids allowed to reply, comma-separated. Empty: any member. |
+| `api_id` | `integer` |  |  | Account mode: the app id from my.telegram.org. |
+| `api_hash_enc` | `text` |  |  | Account mode: the app hash, sealed. |
+| `session_enc` | `text` |  |  | Account mode: the session string, sealed. Full access to the account. |
+| `session_last4` | `text` |  |  | The session's last four characters, all a page shows of it. |
+| `bot_token_enc` | `text` |  |  | Bot mode: the token, sealed. A complete account wins over it. |
+| `bot_token_last4` | `text` |  |  | The token's last four characters. |
+| `updated_at` | `timestamptz` | ✓ | `now()` | The last save. |
+| `updated_by` | `uuid` |  |  | Who saved it → `users.id` (`ON DELETE SET NULL`). Null after the env import. |
+| `env_imported_at` | `timestamptz` |  |  | When the old env variables were copied in, or found overtaken by a save on the page. Null: not yet. |
+
+- **Primary key:** `id`
+- **Checks:** `id`
+- **Indexes:** `fb_chat_telegram_settings_updated_by_idx (updated_by)`
 ### Reddit leads
 
 Sellers from the swap subreddits' trade-bot records (u/LabB0T on

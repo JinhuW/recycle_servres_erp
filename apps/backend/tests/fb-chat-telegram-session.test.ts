@@ -8,6 +8,7 @@ import {
   telegramFingerprint,
 } from '../src/services/fbChatTelegram';
 import { FB_CHAT_TELEGRAM_REFUSAL_TEXT, fbChatTelegramRefusal } from '../src/services/fbChatTelegramGuard';
+import { invalidateTelegramSettings, sealTelegramSecret } from '../src/services/fbChatTelegramSettings';
 import { getDb } from '../src/db';
 import { testEnv } from './helpers/app';
 import { getTestDb, resetDb } from './helpers/db';
@@ -18,10 +19,15 @@ import { getTestDb, resetDb } from './helpers/db';
 
 const CHAT = '-1001234567';
 const SESSION = { apiId: 123, apiHash: 'abc', session: 'session-one', chatId: CHAT };
-const env = {
-  ...testEnv, FB_CHAT_TELEGRAM_CHAT_ID: CHAT, FB_CHAT_TELEGRAM_API_ID: '123',
-  FB_CHAT_TELEGRAM_API_HASH: 'abc', FB_CHAT_TELEGRAM_SESSION: 'session-one',
-} as typeof testEnv;
+const env = testEnv;
+const LIVE = { userIds: new Set<string>(), leadChatId: undefined };
+/** Saves the account the way the Settings page does, without the HTTP. */
+async function saveAccount(): Promise<void> {
+  await getTestDb()`
+    UPDATE fb_chat_telegram_settings SET chat_id = ${CHAT}, api_id = 123,
+      api_hash_enc = ${sealTelegramSecret(testEnv, 'abc')}, session_enc = ${sealTelegramSecret(testEnv, 'session-one')}`;
+  invalidateTelegramSettings();
+}
 const rpc = (code: number, name: string) => new RPCError(name, undefined as never, code);
 const USER_LOCK = 'fb-chat-telegram-session';
 
@@ -77,6 +83,7 @@ describe('the chat hub’s Telegram session', () => {
 
   describe('which ERP may run it', () => {
     it('does not start outside production', async () => {
+      await saveAccount();
       const loop = startFbChatTelegramLoop({ ...env, RAILWAY_ENVIRONMENT_NAME: 'dev' });
       try {
         await vi.waitFor(() => expect(fbChatTelegramState().error).toBe(FB_CHAT_TELEGRAM_REFUSAL_TEXT.non_production));
@@ -90,6 +97,7 @@ describe('the chat hub’s Telegram session', () => {
     it('does not start on a copy of production', async () => {
       await getTestDb()`CREATE TABLE env_marker (name TEXT PRIMARY KEY)`;
       await getTestDb()`INSERT INTO env_marker VALUES ('dev')`;
+      await saveAccount();
       const loop = startFbChatTelegramLoop(env);
       try {
         await vi.waitFor(() => expect(fbChatTelegramState().error).toBe(FB_CHAT_TELEGRAM_REFUSAL_TEXT.copy));
@@ -101,6 +109,7 @@ describe('the chat hub’s Telegram session', () => {
     });
 
     it('starts on production, and where the override says so', async () => {
+      await saveAccount();
       for (const over of [
         { RAILWAY_ENVIRONMENT_NAME: 'production' },
         { RAILWAY_ENVIRONMENT_NAME: 'dev', FB_CHAT_TELEGRAM_ALLOW_NONPROD: '1' },
@@ -134,7 +143,7 @@ describe('the chat hub’s Telegram session', () => {
     it('stops for good, says so once, and stays stopped across a restart until it is replaced', async () => {
       const sql = getTestDb();
       connect.mockRejectedValue(rpc(406, 'AUTH_KEY_DUPLICATED'));
-      const loop = fbChatUserSessionLoopForTests(env, SESSION);
+      const loop = fbChatUserSessionLoopForTests(env, SESSION, LIVE);
       try {
         await loop.tick();
         for (let i = 0; i < 480; i++) {
@@ -160,7 +169,7 @@ describe('the chat hub’s Telegram session', () => {
 
       // A new process, the same session.
       resetFbChatTelegramStateForTests();
-      const again = fbChatUserSessionLoopForTests(env, SESSION);
+      const again = fbChatUserSessionLoopForTests(env, SESSION, LIVE);
       try {
         await again.tick();
         expect(connect).toHaveBeenCalledTimes(1);
@@ -172,7 +181,7 @@ describe('the chat hub’s Telegram session', () => {
       }
 
       connect.mockResolvedValue({ client: fakeClient(), disconnect });
-      const replaced = fbChatUserSessionLoopForTests(env, { ...SESSION, session: 'session-two' });
+      const replaced = fbChatUserSessionLoopForTests(env, { ...SESSION, session: 'session-two' }, LIVE);
       try {
         await replaced.tick();
         expect(connect).toHaveBeenCalledTimes(2);
@@ -187,7 +196,7 @@ describe('the chat hub’s Telegram session', () => {
     it('a pass that Telegram refuses for good ends the session', async () => {
       const client = fakeClient({ async history() { throw rpc(401, 'AUTH_KEY_UNREGISTERED'); } });
       connect.mockResolvedValue({ client, disconnect });
-      const loop = fbChatUserSessionLoopForTests(env, SESSION);
+      const loop = fbChatUserSessionLoopForTests(env, SESSION, LIVE);
       try {
         await loop.tick();
         expect(fbChatTelegramState().state).toBe('connected');
@@ -207,7 +216,7 @@ describe('the chat hub’s Telegram session', () => {
     it('checks the session every five minutes while connected', async () => {
       const ping = vi.fn(async () => {});
       connect.mockResolvedValue({ client: fakeClient({ ping }), disconnect });
-      const loop = fbChatUserSessionLoopForTests(env, SESSION);
+      const loop = fbChatUserSessionLoopForTests(env, SESSION, LIVE);
       try {
         await loop.tick();
         advance(60_000);
@@ -248,7 +257,7 @@ describe('the chat hub’s Telegram session', () => {
 
   it('backs off a failure that may pass, and retries', async () => {
     connect.mockRejectedValueOnce(new Error('ETIMEDOUT'));
-    const loop = fbChatUserSessionLoopForTests(env, SESSION);
+    const loop = fbChatUserSessionLoopForTests(env, SESSION, LIVE);
     try {
       await loop.tick();
       expect(connect).toHaveBeenCalledTimes(1);
@@ -271,7 +280,7 @@ describe('the chat hub’s Telegram session', () => {
   it('a standby instance holds no connection and unlocks nothing, and answers what the holder recorded', async () => {
     const sql = getTestDb();
     const other = await sql.reserve();
-    const loop = fbChatUserSessionLoopForTests(env, SESSION);
+    const loop = fbChatUserSessionLoopForTests(env, SESSION, LIVE);
     try {
       await other`SELECT pg_advisory_lock(hashtextextended(${USER_LOCK}, 0))`;
       await loop.tick();
@@ -296,7 +305,7 @@ describe('the chat hub’s Telegram session', () => {
     let lockedAtDisconnect = -1;
     disconnect.mockImplementation(async () => { lockedAtDisconnect = await locksHeld(); });
     connect.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
-    const loop = fbChatUserSessionLoopForTests(env, SESSION);
+    const loop = fbChatUserSessionLoopForTests(env, SESSION, LIVE);
     const ticking = loop.tick();
     await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
     const stopping = loop.stop();

@@ -8,6 +8,7 @@ import { handleFetchError } from '../../../../lib/errorToast';
 import { FB_CHAT_POLL_MS, fbChatAccountName, fbChatApi, usePolled } from '../../../../lib/fbChat';
 import { useT } from '../../../../lib/i18n';
 import type { FbChatTabProps } from './FbChatsPage';
+import { TelegramSetup } from './TelegramSetup';
 import {
   SETTINGS_COPY, accountsThatDiffer, draftOf, groupSettings, hasOwnValue, itemKeys, orphanEntries, parseDraft,
   rangeCommit, settingProblem,
@@ -99,11 +100,12 @@ export function SettingsTab({ showToast }: FbChatTabProps) {
       onScope={setScope}
       onSave={save}
       onReset={reset}
+      setup={<TelegramSetup onChanged={() => void telegram.reload()} />}
     />
   );
 }
 
-export function SettingsForm({ page, accounts, telegram, scope, onScope, onSave, onReset }: {
+export function SettingsForm({ page, accounts, telegram, scope, onScope, onSave, onReset, setup }: {
   page: FbChatConfigPage;
   accounts: ScopeAccount[];
   telegram: FbChatTelegramStatus | null;
@@ -111,6 +113,8 @@ export function SettingsForm({ page, accounts, telegram, scope, onScope, onSave,
   onScope: (scope: number | null) => void;
   onSave: (writes: Write[]) => Promise<void>;
   onReset: (keys: string[]) => Promise<void>;
+  /** The Telegram setup card; it loads itself, so the form's tests leave it out. */
+  setup?: ReactNode;
 }) {
   const { t, locale } = useT();
   const root = useRef<HTMLDivElement>(null);
@@ -240,6 +244,7 @@ export function SettingsForm({ page, accounts, telegram, scope, onScope, onSave,
               <p>{t('fbcs_tgAlertsSub')}</p>
             </div>
           </div></div>
+          {setup}
         </Section>
       </div>
     </div>

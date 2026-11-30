@@ -5,6 +5,7 @@ import { TelegramError, TelegramUpload, telegramCaller, type TelegramCall } from
 import { createOAuthClient } from '../src/oauth/clients';
 import { generateSigningKey, signAccessToken } from '../src/oauth/tokens';
 import { fbChatTelegramConfig, runFbChatTelegramTick, setFbChatTelegramForTests } from '../src/services/fbChatTelegram';
+import { NO_TELEGRAM_SETTINGS } from '../src/services/fbChatTelegramSettings';
 import { api, testEnv } from './helpers/app';
 import { ALEX } from './helpers/auth';
 import { getTestDb, resetDb } from './helpers/db';
@@ -48,11 +49,12 @@ describe('Facebook chat photo replies from Telegram', () => {
   let updateId: number;
   let tgMessageId: number;
 
-  const env = { ...testEnv, FB_CHAT_TELEGRAM_CHAT_ID: CHAT } as typeof testEnv;
+  const env = testEnv;
+  const settings = { ...NO_TELEGRAM_SETTINGS, chatId: CHAT };
   const push = (body: unknown) =>
     api('POST', '/api/fb-chat/push/sync', { body, headers: { authorization: `Bearer ${bearer}`, 'X-Requested-By': '' } });
   const tick = (over: Partial<typeof env> = {}) =>
-    runFbChatTelegramTick(getTestDb(), { ...fbChatTelegramConfig(env)!, env: { ...env, ...over } as typeof env });
+    runFbChatTelegramTick(getTestDb(), { ...fbChatTelegramConfig(settings, env)!, env: { ...env, ...over } as typeof env });
   const sent = (method: string) => calls.filter((c) => c.method === method);
   const texts = () => sent('sendMessage').map((c) => String(c.params.text));
   const replies = () => getTestDb()<Reply[]>`
@@ -224,7 +226,7 @@ describe('Facebook chat photo replies from Telegram', () => {
     await seeded();
     post({ ...photo('a', await jpeg(1)), caption: '/for us only' });
     post(photo('b', await jpeg(2)), { id: 99 });
-    const cfg = { ...fbChatTelegramConfig(env)!, userIds: new Set(['7']) };
+    const cfg = { ...fbChatTelegramConfig(settings, env)!, userIds: new Set(['7']) };
     expect((await runFbChatTelegramTick(getTestDb(), cfg)).queued).toBe(0);
     expect(await replies()).toEqual([]);
     expect(sent('downloadFile')).toEqual([]);

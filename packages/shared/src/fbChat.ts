@@ -552,6 +552,33 @@ export type FbChatTelegramStatus = {
   topics: number;
 };
 
+/** `GET`/`PUT /telegram/settings`. No secret is ever in it. */
+export type FbChatTelegramSettingsView = {
+  chatId: string | null;
+  leadChatId: string | null;
+  userIds: string[];
+  apiId: number | null;
+  apiHashSet: boolean;
+  sessionLast4: string | null;
+  botTokenLast4: string | null;
+  /** What the saved values add up to. */
+  mode: 'account' | 'bot' | null;
+  /** A saved secret was sealed under a key this server no longer has. */
+  unreadable: boolean;
+  /** False when the server has no key to seal a secret with. */
+  canStore: boolean;
+  /** Why this ERP will not run the hub whatever is saved, or null. */
+  refusal: 'non_production' | 'copy' | null;
+  updatedAt: string;
+};
+/** `PUT /telegram/settings`: a field left out keeps what is stored; null clears it. */
+export type FbChatTelegramSettingsWrite = Partial<{
+  chatId: string | null; leadChatId: string | null; userIds: string[]; apiId: number | null;
+  apiHash: string | null; session: string | null; botToken: string | null;
+}>;
+/** `POST /telegram/test`: null is sent; a string is why not; `leads` is absent with no lead chat. */
+export type FbChatTelegramTestAnswer = { group: string | null; leads?: string | null };
+
 /** `GET /config`: what Settings draws its form from. */
 export type FbChatKnownConfigField = FbChatConfigField & {
   /** Recent extension versions that report this field, newest first. */

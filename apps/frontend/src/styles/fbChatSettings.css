@@ -88,6 +88,18 @@
 .fbcs-tg b { font-weight: 600; font-size: 14px; color: var(--fg); }
 .fbcs-tg p { margin: 2px 0 0; font-size: 12px; color: var(--fg-subtle); }
 
+.fbcs-tgsetup { padding: 16px 18px; margin-top: 12px; }
+.fbcs-tgsetup h4 { margin: 18px 0 2px; font-size: 13px; font-weight: 600; color: var(--fg); }
+.fbcs-tgsetup > .help { margin-bottom: 10px; }
+.fbcs-tghint { margin: 0 0 8px; font-size: 12px; color: var(--fg-subtle); }
+.fbcs-tggrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; }
+.fbcs-tgf { display: block; min-width: 0; }
+.fbcs-tgf small { display: block; font-size: 12px; color: var(--fg-subtle); margin-bottom: 4px; }
+.fbcs-tgf .input { width: 100%; }
+.fbcs-tgf p { margin: 4px 0 0; font-size: 12px; color: var(--fg-subtle); }
+.fbcs-tgactions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.fbcs-tgtest { font-size: 12px; color: var(--fg-muted); overflow-wrap: anywhere; }
+
 @media (max-width: 900px) {
   .fbcs-grid { grid-template-columns: minmax(0, 1fr); }
   .fbcs-nav { display: none; }
@@ -97,4 +109,5 @@
   .fbcs-tg { grid-template-columns: minmax(0, 1fr); }
   .fbcs-tg > div { border-right: 0; border-bottom: 1px solid var(--border); }
   .fbcs-tg > div:last-child { border-bottom: 0; }
+  .fbcs-tggrid { grid-template-columns: minmax(0, 1fr); }
 }

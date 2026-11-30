@@ -2,12 +2,12 @@
 id: RS-628
 title: Telegram hub must not share its session or lose it silently
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-11-29
 reporter: owner
 branch: fix/telegram-hub-session
-pr:
+pr: 1289
 version: 1.489.16
 related: [RS-578, RS-430]
 ---

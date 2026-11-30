@@ -1551,7 +1551,7 @@ The sidebar row shows the number of unread chats.
   when the extension reports it sent, and says so in the topic when it failed
   or could not be confirmed. A reply never reported is marked uncertain after
   five minutes and is not sent again. A line starting with `/` is a note and
-  goes nowhere. `FB_CHAT_TELEGRAM_USER_IDS` limits who may reply. In account
+  goes nowhere. *Who may reply* on Settings ▸ Telegram limits who may reply. In account
   mode a reply may also be typed from the hub's own Telegram account, on a phone
   signed in to it (v1.453.3): the hub tells its own posts apart by the ids and
   texts it sent. A message from that account dated before the hub's session
@@ -1585,18 +1585,27 @@ The sidebar row shows the number of unread chats.
   Paused, Time between replies, Typing pace, Quiet thread wait, Buyer profile
   refresh, the inbox reload window and the Settings check interval itself.
   Paused stops claiming and typing replies; queued replies wait in the ERP.
-- **Setup.** `FB_CHAT_TELEGRAM_CHAT_ID` on the backend, plus either a bot
-  (`FB_CHAT_TELEGRAM_BOT_TOKEN`) or, from v1.452.0, an ordinary Telegram
-  account (`FB_CHAT_TELEGRAM_API_ID`, `FB_CHAT_TELEGRAM_API_HASH` and
-  `FB_CHAT_TELEGRAM_SESSION`, made with `apps/backend/scripts/telegram-session.ts`).
-  The account wins when both are set. Either must be an admin of the group with
+- **Setup.** From v1.492.0 (RS-660) a manager sets it on Leads ▸ Facebook ▸
+  Settings ▸ Telegram: the group id, where website lead alerts go, who may
+  reply, and either a bot token or, from v1.452.0, an ordinary Telegram
+  account (api_id, api_hash and a session made with
+  `apps/backend/scripts/telegram-session.ts`). Secrets are stored sealed and
+  the page shows only their last four characters. A save applies within 15
+  seconds with no deploy: a new group, account or token reconnects, and a new
+  lead chat or reply list applies to the running connection. **Send a test
+  message** posts to the group and the lead chat and says which worked. A bot
+  token is checked with Telegram before it is stored; a session is not, since
+  checking it is a second sign-in. The old `FB_CHAT_TELEGRAM_*` and
+  `WEB_LEAD_TELEGRAM_CHAT_ID` variables are copied in once on production and
+  not read after that, and the nightly prod→dev copy empties the setup. The
+  account wins when both are set. Either must be an admin of the group with
   *Manage topics*, and the group must have Topics on. An account must be one
   nobody types in, since its own messages are taken for the hub's posts, and
-  only one backend instance signs it in at a time. Without any of them the
+  only one backend instance signs it in at a time. With nothing set the
   chats are stored and Telegram is not called.
 - **One ERP, and a state that is true.** From v1.489.16 (RS-628) the hub refuses
   to start outside the production environment, or on a copy of prod's
-  database, unless `FB_CHAT_TELEGRAM_ALLOW_NONPROD=1`: two ERPs signed in with
+  database, unless `FB_CHAT_TELEGRAM_ALLOW_NONPROD=1` is set on that backend: two ERPs signed in with
   one session get it revoked for both. When Telegram ends the session the hub
   stops instead of retrying, tells managers once in the app, and the uptime
   monitor posts to ERP · Uptime once a day. Settings ▸ Telegram shows
@@ -4769,8 +4778,8 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   recycleservers.com quote form (`POST /api/public/quote`) each store a
   `WS-nnnn` row and notify managers, in the app and, since v1.462.0, with a
   lead alert on Telegram (form, reference, contact, lines or hardware, notes),
-  posted by the Facebook chat hub's account to the group named by
-  `WEB_LEAD_TELEGRAM_CHAT_ID` (v1.464.0), or else to the hub group's General topic; nothing anonymous touches orders. The page
+  posted by the Facebook chat hub's account to the lead-alert chat set on
+  Leads ▸ Facebook ▸ Settings ▸ Telegram (v1.464.0), or else to the hub group's General topic; nothing anonymous touches orders. The page
   lists them by status (new / contacted / converted / archived / spam) with
   counts, a site filter and search; a submission opens with its details, line
   photos, a status + staff-note triage panel and its email conversation. **Create

@@ -3,6 +3,7 @@ import type { TelegramCall } from '../src/lib/telegramBot';
 import { formatWebLead } from '../src/lib/webLeadAlert';
 import { TelegramError } from '../src/lib/telegramBot';
 import { fbChatTelegramConfig, resetLeadRetryForTests, runFbChatTelegramTick, setFbChatTelegramForTests } from '../src/services/fbChatTelegram';
+import { NO_TELEGRAM_SETTINGS } from '../src/services/fbChatTelegramSettings';
 import { api, testEnv } from './helpers/app';
 import { getTestDb, resetDb } from './helpers/db';
 
@@ -36,8 +37,9 @@ describe('website lead alerts on Telegram', () => {
     calls.push({ method, params });
     return (method === 'getUpdates' ? [] : { message_id: calls.length }) as T;
   };
-  const env = { ...testEnv, FB_CHAT_TELEGRAM_CHAT_ID: CHAT } as typeof testEnv;
-  const tick = (over: Partial<typeof env> = {}) => runFbChatTelegramTick(getTestDb(), fbChatTelegramConfig({ ...env, ...over })!);
+  const settings = { ...NO_TELEGRAM_SETTINGS, chatId: CHAT };
+  const tick = (over: Partial<typeof settings> = {}) =>
+    runFbChatTelegramTick(getTestDb(), fbChatTelegramConfig({ ...settings, ...over }, testEnv)!);
   const sentTexts = () => calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.params.text));
 
   beforeEach(async () => {
@@ -84,7 +86,7 @@ describe('website lead alerts on Telegram', () => {
     const LEADS = '-1005550001';
     const r = await post<{ ref: string }>('quote', quote);
     await getTestDb()`INSERT INTO fb_chat_events (kind, alert) VALUES ('restricted', 'account alert')`;
-    await tick({ WEB_LEAD_TELEGRAM_CHAT_ID: LEADS });
+    await tick({ leadChatId: LEADS });
     const sends = calls.filter((c) => c.method === 'sendMessage');
     expect(sends.map((c) => [c.params.chat_id, String(c.params.text).split('\n')[0]])).toEqual([
       [LEADS, `🟢 New quote request ${r.body.ref} · recycleservers.com`],
@@ -97,14 +99,14 @@ describe('website lead alerts on Telegram', () => {
     refuse = LEADS;
     await post('quote', quote);
     await getTestDb()`INSERT INTO fb_chat_events (kind, alert) VALUES ('restricted', 'account alert')`;
-    await tick({ WEB_LEAD_TELEGRAM_CHAT_ID: LEADS });
+    await tick({ leadChatId: LEADS });
     expect(sentTexts()).toEqual(['account alert']);
     const [lead] = await getTestDb()`SELECT alerted_at FROM fb_chat_events WHERE kind = 'web_lead'`;
     expect(lead.alerted_at).toBeNull();
 
     refuse = null;
     resetLeadRetryForTests();
-    await tick({ WEB_LEAD_TELEGRAM_CHAT_ID: LEADS });
+    await tick({ leadChatId: LEADS });
     expect(calls.at(-1)!.params.chat_id).toBe(LEADS);
   });
 
