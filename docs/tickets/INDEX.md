@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-655](./RS-655-po-cost-payment-search-shows-while-the-ledger-loads.md) | done | bug | P2 | PO cost payment: search shows while the ledger loads, hides after a reversed link, and two tabs can both link | 1.489.15 |
 | [RS-642](./RS-642-public-forms-a-long-note-with-an-emoji-is-lost-and-l.md) | in-review | bug | P2 | Public forms: a long note with an emoji is lost, and lead alerts can block the Telegram queue | 1.489.8 |
 | [RS-641](./RS-641-wechat-run-now-a-late-partial-push-can-replace-the-f.md) | in-review | bug | P2 | WeChat Run now: a late partial push can replace the full day, and the page decides the day itself | 1.489.13 |
 | [RS-631](./RS-631-reddit-tracker-correctness-dedup-stall-alert-vendor-s.md) | in-progress | bug | P2 | Reddit tracker correctness: dedup, stall alert, vendor subscription, DM cap, opt-out | — |

@@ -401,6 +401,86 @@ describe('bank transactions API', () => {
     expect(after.every((l) => l.order_id === null && l.no_auto_link === true)).toBe(true);
   });
 
+  // The PO page's picker asks for one payment per PO (`sole`); the Payments
+  // page does not, and links a second on purpose.
+  const seedThreeWires = () => syncBankTransactions(testEnv, [fakeProvider('mercury', [
+    { externalId: 'w-1', amount: -300, counterparty: 'Seller One', postedAt: new Date(NOW - 2 * DAY) },
+    { externalId: 'w-2', amount: -400, counterparty: 'Seller Two', postedAt: new Date(NOW - 3 * DAY) },
+    { externalId: 'w-3', amount: -50, counterparty: 'Purchaser', postedAt: new Date(NOW - 4 * DAY) },
+  ])]);
+
+  it('a sole link is refused once the PO has a live payment, and allowed again when it died', async () => {
+    await seedThreeWires();
+    const { token } = await loginAs(ALEX);
+    const poId = await createPO(token);
+    const [t1, t2, t3] = [await idOf('w-1'), await idOf('w-2'), await idOf('w-3')];
+    const db = getTestDb();
+    const sole = { orderId: poId, kind: 'cost', onlyUnlinked: true, sole: true };
+
+    expect((await api('POST', `/api/bank-transactions/${t1}/link`, { token, body: sole })).status).toBe(200);
+
+    const second = await api<{ error: string }>('POST', `/api/bank-transactions/${t2}/link`, { token, body: sole });
+    expect(second.status).toBe(409);
+    expect(second.body.error).toBe('This order already has a linked payment');
+    expect((await db`SELECT order_id FROM bank_transactions WHERE id = ${t2}`)[0].order_id).toBeNull();
+
+    // A commission is not the PO's cost: the flag says nothing about it.
+    const commission = await api<{ linkKind: string }>('POST', `/api/bank-transactions/${t3}/link`,
+      { token, body: { orderId: poId, kind: 'commission', onlyUnlinked: true, sole: true } });
+    expect(commission.status).toBe(200);
+    expect(commission.body.linkKind).toBe('commission');
+
+    // The Payments page sends no flag, and its second payment goes through.
+    const plain = await api('POST', `/api/bank-transactions/${t2}/link`, { token, body: { orderId: poId, kind: 'cost' } });
+    expect(plain.status).toBe(200);
+    expect((await api('POST', `/api/bank-transactions/${t2}/unlink`, { token })).status).toBe(200);
+
+    // Pending is money on its way, and still the PO's payment.
+    await db`UPDATE bank_transactions SET settle_status = 'pending' WHERE id = ${t1}`;
+    expect((await api('POST', `/api/bank-transactions/${t2}/link`, { token, body: sole })).status).toBe(409);
+
+    for (const dead of ['failed', 'reversed']) {
+      await db`UPDATE bank_transactions SET settle_status = ${dead} WHERE id = ${t1}`;
+      const again = await api('POST', `/api/bank-transactions/${t2}/link`, { token, body: sole });
+      expect(again.status, dead).toBe(200);
+      expect((await api('POST', `/api/bank-transactions/${t2}/unlink`, { token })).status).toBe(200);
+    }
+  });
+
+  it('two sole links at once leave one payment on the PO', async () => {
+    await seedThreeWires();
+    const { token } = await loginAs(ALEX);
+    const poId = await createPO(token);
+    const sole = { orderId: poId, kind: 'cost', onlyUnlinked: true, sole: true };
+
+    const both = await Promise.all([await idOf('w-1'), await idOf('w-2')].map((id) =>
+      api('POST', `/api/bank-transactions/${id}/link`, { token, body: sole })));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    const linked = await getTestDb()`SELECT id FROM bank_transactions WHERE order_id = ${poId}`;
+    expect(linked).toHaveLength(1);
+  });
+
+  // A pair links both legs, and PayPal reverses in place: the Mercury leg that
+  // funded the payment stays settled beside it and must not read as a payment.
+  it('a sole link reads a paired payment by its PayPal leg', async () => {
+    await seedPairedAndSingles();
+    const { token } = await loginAs(ALEX);
+    const poId = await createPO(token);
+    const sole = { orderId: poId, kind: 'cost', onlyUnlinked: true, sole: true };
+    const wire = await idOf('m-wire');
+
+    expect((await api('POST', `/api/bank-transactions/${await idOf('m-settle')}/link`, { token, body: sole })).status).toBe(200);
+    const db = getTestDb();
+    expect(await db`SELECT id FROM bank_transactions WHERE order_id = ${poId}`).toHaveLength(2);
+    expect((await api('POST', `/api/bank-transactions/${wire}/link`, { token, body: sole })).status).toBe(409);
+
+    await db`UPDATE bank_transactions SET settle_status = 'reversed' WHERE external_id = ${TXN_A}`;
+    const ledger = await api<{ payments: { linkKind: string; settleStatus: string }[] }>(
+      'GET', `/api/bank-transactions/by-order/${poId}`, { token });
+    expect(ledger.body.payments.map((p) => [p.linkKind, p.settleStatus])).toEqual([['payment', 'reversed']]);
+    expect((await api('POST', `/api/bank-transactions/${wire}/link`, { token, body: sole })).status).toBe(200);
+  });
+
   // The PO list reads the same net the ledger does, and only for a manager:
   // the figure opens a page a purchaser cannot reach.
   it('the PO list carries the net linked payments, managers only', async () => {

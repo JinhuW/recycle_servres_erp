@@ -4,6 +4,7 @@ import { fmtUSD, fmtDateShort } from '../../../lib/format';
 import { useT } from '../../../lib/i18n';
 import { paymentsForOrderPath, paymentsForSellOrderPath } from '../../../lib/route';
 import { RouteLink } from '../../../components/RouteLink';
+import type { LedgerLink } from '../../../lib/poPayments';
 
 // Which of a bank row's three link targets this ledger reads: a PO's cost
 // (what the supplier was paid), a PO's commission (what the purchaser was),
@@ -12,14 +13,15 @@ export type LedgerScope =
   | { orderId: string; kind: 'cost' | 'commission' }
   | { sellOrderId: string };
 
-type LinkKind = 'payment' | 'refund' | 'commission' | null;
+type LinkKind = LedgerLink['linkKind'];
 
 // Read-only ledger of bank transactions linked to an order on the Payments
 // page. Renders nothing until a payment is linked, so most orders pay no cost.
 // Manager-only by its API (everyone else 403s), so the host gates it.
 export function PoPaymentsLedger({ scope, locale, className, onLoaded }: {
   scope: LedgerScope; locale: string; className?: string;
-  onLoaded?: (payments: { linkKind: LinkKind }[]) => void;
+  // null: the read failed.
+  onLoaded?: (payments: LedgerLink[] | null) => void;
 }) {
   const { t } = useT();
   const [ledger, setLedger] = useState<{
@@ -52,7 +54,7 @@ export function PoPaymentsLedger({ scope, locale, className, onLoaded }: {
       .then(r => { if (alive) { setLedger(r); loaded.current?.(r.payments); } })
       // Silent: the ledger is a side panel, not the page — a fetch hiccup
       // must not throw a dialog over an otherwise working order edit.
-      .catch(() => {});
+      .catch(() => { if (alive) loaded.current?.(null); });
     return () => { alive = false; };
   }, [url]);
 

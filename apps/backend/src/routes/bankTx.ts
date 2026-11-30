@@ -23,6 +23,7 @@ import { actAsTx, getDb, type SqlLike } from '../db';
 import { poRealizedLateral } from '../lib/po-cost';
 import { lockBankGroupTx } from '../services/bankTxLocks';
 import { writeOrderEvent } from '../services/orderAudit';
+import { hasLiveCostPayment } from '../services/orderTxnRule';
 import { clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, parseSort, UUID_RE } from '../lib/pagination';
 import type { Env, User } from '../types';
 import { PAYMENT_NOTE_MAX } from '@recycle-erp/shared';
@@ -516,7 +517,7 @@ async function ledgerOf(sql: SqlClient, targetFrag: ReturnType<SqlClient>) {
 // paid figure never counts it — or a sell order, money the buyer sent us.
 bankTx.post('/:id/link', async (c) => {
   const sql = getDb(c.env);
-  type Body = { orderId?: string; sellOrderId?: string; kind?: string; onlyUnlinked?: boolean };
+  type Body = { orderId?: string; sellOrderId?: string; kind?: string; onlyUnlinked?: boolean; sole?: boolean };
   const body = await c.req.json<Body>().catch(() => ({} as Body));
   const orderId = body.orderId?.trim();
   const sellOrderId = body.sellOrderId?.trim();
@@ -564,13 +565,21 @@ bankTx.post('/:id/link', async (c) => {
       }
 
       if (orderId) {
+        // `sole` is the PO page's rule, one payment per PO, which two pages
+        // could each pass on their own snapshot: the PO's row lock makes them
+        // take turns. The Payments page links a second on purpose and sends
+        // no such flag.
+        const sole = body.sole === true && !commission;
         const order = await tx<{ archived_at: Date | null }[]>`
-          SELECT archived_at FROM orders WHERE id = ${orderId} LIMIT 1`;
+          SELECT archived_at FROM orders WHERE id = ${orderId} ${sole ? tx`FOR NO KEY UPDATE` : tx``}`;
         if (order.length === 0) throw new BankRefusal(404, 'Order not found');
         // The picker never offers an archived PO; a typed or stale id is refused
         // the same way, since an archived PO is out of every money reader and a
         // payment linked to it would vanish from both sides.
         if (order[0].archived_at) throw new BankRefusal(409, 'Order is archived — unarchive it first');
+        if (sole && await hasLiveCostPayment(tx, orderId)) {
+          throw new BankRefusal(409, 'This order already has a linked payment');
+        }
       } else {
         const so = await tx<{ archived_at: Date | null; status: string }[]>`
           SELECT archived_at, status FROM sell_orders WHERE id = ${sellOrderId!} LIMIT 1`;
