@@ -63,6 +63,18 @@ export class RefusalError extends Error {
   }
 }
 
+/**
+ * The turn stopped before its answer was whole: the token cap, or a web
+ * search that never finished. Asking again stops the same way, so it is
+ * neither retried nor re-asked. Billed like any other turn.
+ */
+export class IncompleteTurnError extends Error {
+  constructor(provider: string, reason: string, readonly usage?: AiUsage) {
+    super(`${provider}: the answer was cut short (${reason})`);
+    this.name = 'IncompleteTurnError';
+  }
+}
+
 export function sniffMime(b: Uint8Array): 'image/png' | 'image/webp' | 'image/jpeg' {
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
   if (
