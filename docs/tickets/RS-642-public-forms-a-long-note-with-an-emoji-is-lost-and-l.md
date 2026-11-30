@@ -29,8 +29,8 @@ Telegram hub session change it shares a file with.
 - [x] A note or name cut at a surrogate pair is stored and answers 201.
 - [ ] Lead alerts are sent with link previews off.
 - [ ] An alert Telegram refuses for its content is skipped after 5 tries and never stops the mirror or later alerts.
-- [ ] A submission with the hidden field filled is stored as `spam`, with what the field held, and raises no notification or Telegram alert.
-- [ ] The ERP accepts the old field name (`website`) and the new one (`rs_hp`).
+- [x] A submission with the hidden field filled is stored as `spam`, with what the field held, and raises no notification or Telegram alert.
+- [x] The ERP accepts the old field name (`website`) and the new one (`rs_hp`).
 - [ ] ram4cash and home_page send the new field and no longer drop the lead in the browser.
 
 ## Out of scope
