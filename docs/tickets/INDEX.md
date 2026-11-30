@@ -9,6 +9,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-642](./RS-642-public-forms-a-long-note-with-an-emoji-is-lost-and-l.md) | in-review | bug | P2 | Public forms: a long note with an emoji is lost, and lead alerts can block the Telegram queue | 1.489.8 |
 | [RS-641](./RS-641-wechat-run-now-a-late-partial-push-can-replace-the-f.md) | in-review | bug | P2 | WeChat Run now: a late partial push can replace the full day, and the page decides the day itself | 1.489.13 |
 | [RS-640](./RS-640-ebay-sales-correctness.md) | in-review | bug | P1 | eBay sales correctness | 1.490.0 |
+| [RS-632](./RS-632-reddit-tracker-cleanup-telegram-flood-waits-docs-inde.md) | done | chore | P3 | Reddit tracker cleanup: Telegram flood waits, docs, indexes, old failed posts | — |
 | [RS-631](./RS-631-reddit-tracker-correctness-dedup-stall-alert-vendor-s.md) | in-progress | bug | P2 | Reddit tracker correctness: dedup, stall alert, vendor subscription, DM cap, opt-out | — |
 | [RS-630](./RS-630-reddit-a-refused-or-out-of-credit-ai-key-must-not-bu.md) | in-progress | bug | P1 | Reddit: a refused or out-of-credit AI key must not burn posts | — |
 | [RS-628](./RS-628-telegram-hub-must-not-share-its-session-or-lose-it-s.md) | backlog | bug | P1 | Telegram hub must not share its session or lose it silently | 1.489.16 |

@@ -227,7 +227,7 @@ through the API — no redeploy, and changes reach every worker within 60 s.
 | `API_PORT` / `API_TOKEN` | api role | `8080` / — |
 | `WORKER_ID` | no | `hostname-pid-random` |
 | `REDDIT_USER_AGENT` | no | `recycle-servers-tracker/1.0 (contact: …)` |
-| `REDDITAPIS_WEBHOOK_SECRET` | api role, when `poll_source` is `webhook` | — (`/webhooks/redditapis` answers 404) |
+| `REDDITAPIS_WEBHOOK_SECRET` | api role, when `poll_source` is `webhook` | — (`/webhooks/redditapis` answers 503, so the vendor keeps retrying) |
 | `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` | no, both or neither | — (no direct Reddit reads: the poll loop and the PM tracer stay off; posts come only from the webhook) |
 | `REDDIT_MAX_RPM` | no | `1` |
 | `COMMENT_TRACER` | no | `on` (`off` keeps this worker from taking the PM tracer lease; the tracer also needs `REDDIT_CLIENT_ID`) |
@@ -340,7 +340,7 @@ Everything except `/health` and `/webhooks/redditapis` needs `Authorization: Bea
 | `GET` | `/api/matches?limit&since` | **The deliverable**: summary, price and link for every target. |
 | `GET` | `/api/subreddits` | Watched subreddits with polling health and, per subreddit, `vendor_status` (`synced`, `pending`, `refused` or null), `vendor_error` and `vendor_checked_at`. Also `vendor`: `pollSource`, `keyConfigured`, `monitorId`, `lastOkAt`, `lastError` of the vendor sync. |
 | `POST` | `/api/subreddits/vendor-sync` | Ask the vendor sync for a pass now. `202 {"requested": true}`; the api's loop runs it within a minute. |
-| `POST` | `/api/subreddits` | Add or re-enable one. `{"name": "homelabsales", "pollIntervalSeconds": 90}` |
+| `POST` | `/api/subreddits` | Add or re-enable one. `{"name": "homelabsales", "pollIntervalSeconds": 90}`; the interval is 30 to 86400. |
 | `PATCH` | `/api/subreddits/:name` | Enable/disable, change interval. |
 | `DELETE` | `/api/subreddits/:name` | Stop watching. |
 | `GET` | `/api/workers?status&limit&offset` | Fleet heartbeats, newest first. `status` is `all`, `live`, `stale` (90 s silent) or `dead` (10 min). |
@@ -358,7 +358,7 @@ Everything except `/health` and `/webhooks/redditapis` needs `Authorization: Bea
 | `GET` | `/api/secrets` | Per secret (`redditapis_key`): `configured` and `last4`. Never the value. |
 | `PUT` | `/api/secrets/:name` | Store or replace a secret. `{"value": "…"}`, with the shape rules of a provider key. Returns `{"ok": true, "last4": "…"}` and asks for a vendor sync. |
 | `DELETE` | `/api/secrets/:name` | Remove it. The vendor sync idles without its key. |
-| `GET` | `/api/stats?since` | Counts by status (only posts discovered since `since`, when given), per-subreddit health, the oldest pending post, failed posts. |
+| `GET` | `/api/stats?since` | Counts by status (only posts discovered since `since`, when given), per-subreddit health, the oldest pending post, failed posts, and `lastEvaluateError` (`{error, at}` from the last 4 hours, or null). |
 | `POST` | `/api/posts/:id/requeue` | Retry a post that gave up. |
 | `POST` | `/api/telegram/test` | Send a test message to the configured chats. |
 | `GET` | `/api/analytics?window` | The ERP's Analytics tab, over `24h`, `7d` (default) or `30d`. Volume, reactions, time to alert, duplicates, PM demand and the missing list, per subreddit and per prompt version. PM figures cover the same span a day earlier, since posts are traced a day after posting. |
@@ -447,6 +447,12 @@ fleet to the "Homelab Alerts" Telegram group through the ops alert relay
   digest per minute grouped by message, with a count and the workers it came
   from.
 
+For a check from outside (a cron or scheduled task on another machine), use
+`scripts/health-probe.sh` with `TRACKER_URL` and `TRACKER_API_TOKEN`. It asks
+`/health`, the webhook route and `/api/stats`, and exits 1 with a reason. It
+never reads the database: a probe that did broke on a schema change and logged
+a Postgres error every four hours.
+
 Each process collects its warn/error lines through the logger's problem hook
 and writes them with its heartbeat (`loop_failures`, `worker_errors`). So the
 OCI workers need nothing beyond `DATABASE_URL`, and only the api holds the
@@ -512,7 +518,9 @@ a different provider.
 
 ## Verifying a deployment
 
-1. `GET /health` returns `ok: true`.
+1. `GET /health` returns `ok: true`. `POST /webhooks/redditapis` with no
+   signature answers 401; a 503 means `REDDITAPIS_WEBHOOK_SECRET` is missing
+   on the api service.
 2. `GET /api/workers?status=live` lists every VM, the Railway worker and the
    api.
 3. `GET /api/stats` shows every subreddit with `last_status: "ok"` and a
@@ -524,7 +532,9 @@ a different provider.
 7. Two workers running at once produce no duplicate alerts.
 8. Killing a worker mid-poll: its claims free up within 5 minutes.
 9. A reaction on a new alert shows up in `GET /api/prompt-stats` within a
-   minute, and the api log has no `another process is polling` warnings.
+   minute, and the api log has no `another process is polling` warnings. An
+   info line with that text right after an api deploy is expected: the old
+   copy is still polling for a moment. It warns only if it lasts 10 minutes.
 10. `GET /api/analytics` names a `tracer` worker, and `posts.comments_checked_at`
     fills in for posts a day old.
 
@@ -537,6 +547,7 @@ migrations/        raw SQL, applied in order, once each
 scripts/
   migrate.ts       migration runner (advisory-locked, safe from any number of VMs)
   deploy-workers.sh  push env + image to every OCI VM
+  health-probe.sh  health check over HTTP, for a scheduler outside the tracker
 src/
   index.ts         entry point; ROLE picks the worker loops or the API
   config.ts        env parsing, fails fast on a bad boot

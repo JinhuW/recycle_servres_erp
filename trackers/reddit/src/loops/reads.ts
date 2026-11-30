@@ -16,6 +16,12 @@ export interface ReadsDeps {
   logger: Logger;
 }
 
+/** Seconds Telegram said to wait, from a FloodWaitError's own text; null for any other error. */
+function floodWaitSeconds(e: unknown): number | null {
+  const m = /A wait of (\d+) seconds is required/.exec(errorText(e));
+  return m ? Number(m[1]) : null;
+}
+
 export async function readsOnce(deps: ReadsDeps): Promise<boolean> {
   const {sql, user, logger} = deps;
 
@@ -25,6 +31,13 @@ export async function readsOnce(deps: ReadsDeps): Promise<boolean> {
       await refreshMembers(sql, chatId, members.filter((m) => m.userId !== user.selfId), complete);
       if (!complete) logger.info('chat lists only part of its members; nobody marked as left', {chatId});
     } catch (e) {
+      const wait = floodWaitSeconds(e);
+      if (wait !== null) {
+        // Every further request would land inside the same wait, and ignored
+        // flood waits on a user account grow. The next pass is 5 minutes away.
+        logger.info('telegram asked the reads loop to wait; stopping this pass', {seconds: wait});
+        return false;
+      }
       logger.info('could not list chat members', {chatId, error: errorText(e)});
     }
   }
@@ -51,6 +64,11 @@ export async function readsOnce(deps: ReadsDeps): Promise<boolean> {
     try {
       receipts = await user.readers(m.chat_id, Number(m.message_id));
     } catch (e) {
+      const wait = floodWaitSeconds(e);
+      if (wait !== null) {
+        logger.info('telegram asked the reads loop to wait; stopping this pass', {seconds: wait});
+        break;
+      }
       // A chat past 100 members or a message past 7 days answers with an
       // error rather than an empty list; neither is worth paging about.
       logger.info('could not read receipts', {chatId: m.chat_id, messageId: m.message_id, error: errorText(e)});

@@ -277,6 +277,32 @@ describe('reads and /api/seen', () => {
     expect(asked).toBe(0);
   });
 
+  it('stops the pass when Telegram asks it to wait', async () => {
+    await seedTarget('t3_j');
+    await seedTarget('t3_k');
+    await seedTarget('t3_l');
+    const user = new FakeUser();
+    await notifyOnce(deps(createUserFirstSender(user, fakeBot())));
+    const flood = new Error('A wait of 61 seconds is required (caused by messages.GetMessageReadParticipants)');
+
+    let asked = 0;
+    user.readers = async () => { asked++; throw flood; };
+    await readsOnce({sql: db.sql, user, settings: new SettingsStore(db.sql, 0), logger});
+    expect(asked).toBe(1);
+
+    // An ordinary error is one message's own, and the pass goes on.
+    asked = 0;
+    user.readers = async () => { asked++; throw new Error('MSG_TOO_OLD'); };
+    await readsOnce({sql: db.sql, user, settings: new SettingsStore(db.sql, 0), logger});
+    expect(asked).toBe(3);
+
+    // A wait on the roster skips the receipts too.
+    asked = 0;
+    user.members = async () => { throw flood; };
+    await readsOnce({sql: db.sql, user, settings: new SettingsStore(db.sql, 0), logger});
+    expect(asked).toBe(0);
+  });
+
   it('leaves alerts outside the last 24 hours out', async () => {
     await seedTarget('t3_g');
     await notifyOnce(deps(createUserFirstSender(new FakeUser(), fakeBot())));

@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-11-29:** ERP migration `0276`, Reddit tracker migration `0014`,
+**As of 2026-11-29:** ERP migration `0276`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -3536,7 +3536,7 @@ Every Reddit post any worker fetched that was younger than `max_post_age_hours`,
 - **Primary key:** `reddit_id`
 - **References:** `prompt_version_id` → `prompt_versions.id` (on delete no action); `duplicate_of` → `posts.reddit_id` (on delete no action)
 - **Checks:** `status IN ('new', 'rejected', 'target', 'notified', 'failed', 'duplicate')`
-- **Indexes:** `idx_posts_pending_eval` (next_retry_at) where `status = 'new'`; `idx_posts_pending_notify` (next_retry_at) where `status = 'target'`; `idx_posts_prompt_version` (prompt_version_id) where `prompt_version_id IS NOT NULL`; `CREATE INDEX idx_posts_targets ON public.posts USING btree (discovered_at DESC) WHERE is_target`; `idx_posts_author` (lower(author), posted_at) where `author IS NOT NULL`, for finding a listing's copies; `idx_posts_pending_trace` (posted_at DESC) where `comments_checked_at IS NULL`
+- **Indexes:** `idx_posts_judged_discovered` (discovered_at DESC) where `status IN ('rejected', 'target', 'notified', 'duplicate')` and `idx_posts_waiting_discovered` (discovered_at) where `status IN ('new', 'failed')`, which serve the watch's stall query and repeat its two status lists exactly (migration 0015); `idx_posts_pending_eval` (next_retry_at) where `status = 'new'`; `idx_posts_pending_notify` (next_retry_at) where `status = 'target'`; `idx_posts_prompt_version` (prompt_version_id) where `prompt_version_id IS NOT NULL`; `CREATE INDEX idx_posts_targets ON public.posts USING btree (discovered_at DESC) WHERE is_target`; `idx_posts_author` (lower(author), posted_at) where `author IS NOT NULL`, for finding a listing's copies; `idx_posts_pending_trace` (posted_at DESC) where `comments_checked_at IS NULL`
 
 Posts are never deleted. `rejected` and `duplicate` are terminal; `failed` waits for `POST /api/posts/:id/requeue`, which sends a judged target back to notify and anything else back to evaluation.
 

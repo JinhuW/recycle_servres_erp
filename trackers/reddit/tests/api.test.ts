@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import type {Hono} from 'hono';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createApi} from '../src/api.ts';
@@ -194,6 +195,24 @@ describe('subreddit management', () => {
     });
 
     expect(res.status).toBe(400);
+  });
+
+  it('refuses a polling interval above a day, on add and on change', async () => {
+    const add = (pollIntervalSeconds: number) => request('/api/subreddits', {
+      method: 'POST',
+      body: JSON.stringify({name: 'homelab', pollIntervalSeconds}),
+    });
+    expect((await add(1e10)).status).toBe(400);
+    expect((await add(86_400)).status).toBe(201);
+
+    const change = (pollIntervalSeconds: number) => request('/api/subreddits/homelab', {
+      method: 'PATCH',
+      body: JSON.stringify({pollIntervalSeconds}),
+    });
+    const refused = await change(86_401);
+    expect(refused.status).toBe(400);
+    expect((await refused.json() as {error: string}).error).toBe('pollIntervalSeconds must be from 30 to 86400');
+    expect((await change(3600)).status).toBe(200);
   });
 
   it('refuses a name that is not a subreddit', async () => {
@@ -602,6 +621,48 @@ describe('stats and requeue', () => {
     expect(body.posts['notified']).toBe(1);
     expect(body.posts['failed']).toBe(1);
     expect(body.failed[0]?.reddit_id).toBe('t3_f');
+  });
+
+  it('reports the last evaluate error of the past four hours, for an outside probe', async () => {
+    const stats = async () => (await (await request('/api/stats')).json() as {
+      lastEvaluateError: {error: string; at: string} | null;
+    }).lastEvaluateError;
+    const worker = (id: string, error: string, at: Date) => db.sql`
+      INSERT INTO workers (worker_id, role, started_at, last_heartbeat_at, loops, loop_failures)
+      VALUES (${id}, 'worker', NOW(), NOW(), '{}'::jsonb,
+              ${db.sql.json({evaluate: {consecutiveFailures: 0, lastError: error, lastErrorAt: at.toISOString()}})})`;
+
+    expect(await stats()).toBeNull();
+
+    await worker('w-old', 'evaluation failed: stale', new Date(Date.now() - 5 * 3600_000));
+    expect(await stats()).toBeNull();
+
+    const recent = new Date(Date.now() - 10 * 60_000);
+    await worker('w-new', 'provider key refused', recent);
+    expect(await stats()).toEqual({error: 'provider key refused', at: recent.toISOString()});
+  });
+
+  it('archives old failed posts that never had a verdict, and leaves the rest', async () => {
+    const add = (id: string, discovered: string, isTarget: boolean | null) => db.sql`
+      INSERT INTO posts (reddit_id, subreddit, title, url, posted_at, discovered_at, status, attempts,
+                         is_target, claimed_by, claimed_at)
+      VALUES (${id}, 'homelab', ${id}, 'https://x', ${discovered}, ${discovered}, 'failed', 5,
+              ${isTarget}, 'dead-worker', NOW())`;
+    await add('t3_oct', '2026-10-22T12:00:00Z', null);
+    await add('t3_target', '2026-10-22T12:00:00Z', true);
+    await add('t3_nov', '2026-11-24T12:00:00Z', null);
+
+    // Applied once already, on an empty table; its statement is run again here.
+    await db.sql.unsafe(readFileSync(
+      new URL('../migrations/0016_archive_old_failed_posts.sql', import.meta.url), 'utf8'));
+
+    const rows = await db.sql`
+      SELECT reddit_id, status, is_target, reject_reason, claimed_by FROM posts ORDER BY reddit_id`;
+    expect(rows).toEqual([
+      {reddit_id: 't3_nov', status: 'failed', is_target: null, reject_reason: null, claimed_by: 'dead-worker'},
+      {reddit_id: 't3_oct', status: 'rejected', is_target: false, reject_reason: 'too_old', claimed_by: null},
+      {reddit_id: 't3_target', status: 'failed', is_target: true, reject_reason: null, claimed_by: 'dead-worker'},
+    ]);
   });
 
   it('counts only posts discovered since the given time', async () => {
