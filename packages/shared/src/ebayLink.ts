@@ -27,3 +27,15 @@ export function parseEbayListingRef(raw: string): EbayListingRef {
   const id = parts[parts.length - 1];
   return ITEM_ID.test(id) ? { itemId: id, url: ebayItemUrl(id) } : { error: 'no_item' };
 }
+
+const ORDER_ID = /^[0-9A-Z][0-9A-Z!-]{5,59}$/;
+
+/**
+ * An eBay order number as the sync stores it, from however it was typed or
+ * pasted: no "#", no spaces, upper case. Null when it can't be one, so a
+ * typo is refused instead of saved as a number the sync will never match.
+ */
+export function normalizeEbayOrderId(raw: string): string | null {
+  const s = raw.replace(/[\s#]/g, '').toUpperCase();
+  return ORDER_ID.test(s) && /\d/.test(s) ? s : null;
+}

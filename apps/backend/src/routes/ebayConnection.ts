@@ -5,7 +5,7 @@ import { getDb } from '../db';
 import { getIdentityUser, EbayClient } from '../ebay/client';
 import { ebayConfig, ebayEnvironment } from '../ebay/config';
 import {
-  ebayFailure, ebayTokenCache, missingDefaults, pickAccountDefaults, type ConnectionRow,
+  ebayFailure, ebayTokenCache, missingDefaults, pickAccountDefaults, TOKEN_UNREADABLE, tokenOpens, type ConnectionRow,
 } from '../ebay/connection';
 import { consentUrl, EBAY_SCOPES, EbayOAuthError, exchangeCode } from '../ebay/oauth';
 import { syncEbayOrders } from '../ebay/sync';
@@ -40,6 +40,7 @@ async function connectionJson(c: Context<{ Bindings: Env; Variables: { user: Use
   const sql = getDb(c.env);
   const cfg = ebayConfig(c.env);
   const environment = ebayEnvironment(c.env);
+  const key = ebayKey(c.env);
   const [row] = await sql<(ConnectionRow & { connected_by_name: string | null })[]>`
     SELECT ec.*, u.name AS connected_by_name
     FROM ebay_connection ec LEFT JOIN users u ON u.id = ec.connected_by WHERE ec.id = 1
@@ -48,7 +49,9 @@ async function connectionJson(c: Context<{ Bindings: Env; Variables: { user: Use
   const now = Date.now();
   return {
     configured: cfg !== null,
-    keyAvailable: ebayKey(c.env) !== null,
+    keyAvailable: key !== null,
+    // False when EBAY_KEY changed since the account was connected.
+    tokenReadable: conn ? (key !== null && tokenOpens(conn.refresh_token_sealed, key)) : null,
     environment,
     connected: conn !== null,
     // A row made with the other keyset: it has to be connected again here.
@@ -194,6 +197,7 @@ app.post('/sync', requireManager, async (c) => {
   try {
     const result = await syncEbayOrders(c.env);
     if (result.skipped === 'busy') return c.json({ error: 'an eBay sync is already running — try again in a minute' }, 409);
+    if (result.skipped === 'reconnect_needed') return c.json({ error: TOKEN_UNREADABLE }, 409);
     if (result.skipped) return c.json({ error: 'eBay is not connected' }, 409);
     return c.json({ ok: true, result });
   } catch (e) {

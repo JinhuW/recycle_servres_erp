@@ -2509,16 +2509,25 @@ shown.
   Ended — open on the first with work. Live rows show a time-on-eBay bar that
   turns amber after 30 days. The side panel shows the lot's other listings, a
   **stock check** (on hand / held for eBay / still sellable, with a warning
-  when they don't add up), and the history.
+  when they don't add up), and the history. Sales to confirm can show the
+  dismissed sales instead, and **Restore to confirm** brings one back
+  (v1.490.0). A sale that arrives after its listing ended or sold out, or for
+  more than the listing has left, confirms from the lot's free stock; when the
+  lot can't supply it the refusal names who holds the units (v1.490.0). A
+  reported sale that looks like one recorded by hand without an order # asks
+  first: **Same sale** links the two, **Another sale** confirms it (v1.490.0).
 - **Linking** a listing posted by hand: paste the eBay listing link (or the
   item number) and it moves to **Live**. The link is stored as
   `https://www.ebay.com/itm/<id>`; one eBay item can't be linked twice.
 - **Sold or not sold.** **Mark sold** takes qty, price each and the eBay order
-  #. Each confirmed sale creates a sell order to customer **eBay** at Awaiting
+  #, which is required and can't be one already recorded or waiting on that
+  listing (v1.490.0). Each confirmed sale creates a sell order to customer **eBay** at Awaiting
   payment, which a manager finishes as usual; the listing is **Sold** when
   nothing is left. **End, not sold** takes a reason and returns the units.
   Closing an eBay sale's sell order undoes the sale and puts a sold-out
-  listing back to Live.
+  listing back to Live, still holding the unit; a published one is then
+  checked against eBay by the next sync and ended if eBay no longer sells it
+  (v1.490.0).
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
   opens the item on eBay), with an All / On eBay / Not on eBay filter. A PO
   line held by a listing reads "On eBay · EB-n".
@@ -2527,15 +2536,25 @@ shown.
   (`EBAY_KEY`) and never returned. Listings use the account's default
   shipping, payment and return policies and its first enabled location, so
   the ERP has no policy settings. The card shows the account, when it must be
-  reconnected, and the last sync or eBay's error word for word.
+  reconnected, and the last sync or eBay's error word for word. It shows
+  **Reconnect needed** when the stored sign-in can't be opened because
+  `EBAY_KEY` changed (v1.490.0).
 - **Publish** (manager or eBay role) posts a To post listing to eBay and makes
   it Live; a retry after a partial failure reuses the offer eBay already has.
+  The offer's id is saved before the offer is published, so a publish that
+  reached eBay without being recorded shows "may be live": Publish again
+  records it without touching eBay's quantity, Cancel takes it down on eBay
+  first, Split is refused while it is live, and an order for it makes the
+  sync mark it Live (v1.490.0).
   A price change on a published listing, and ending it, go to eBay first, and
   eBay's refusal stops the ERP change.
 - **Sync** every 10 minutes (and **Sync now** for managers) reads eBay orders
   and adds each matching line as a sale under **Sales to confirm**. It never
   creates a sell order: a person confirms each one. A cancelled order drops
-  its unconfirmed sale; a confirmed one is only flagged for a manager.
+  its unconfirmed sale; a confirmed one is only flagged for a manager. An
+  order line that can't be recorded is skipped, shown on the card and retried
+  for a week, and managers are notified after an hour of failed runs
+  (v1.490.0).
 - The prod → dev copy empties the connection, so dev can't act on the live
   eBay account.
 

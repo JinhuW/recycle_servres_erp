@@ -31,9 +31,14 @@ async function linkItem(token: string, id: string, itemId: string) {
   expect(r.body.status).toBe('Listed');
 }
 
+// Each hand-recorded sale gets its own eBay order #, as each real one has.
+let orderSeq = 0;
+
 async function markSold(token: string, id: string, qty: number, extra: Record<string, unknown> = {}) {
   return api<{ sellOrderId: string; listingStatus: string; remaining: number; saleId: string; error?: string }>(
-    'POST', `/api/ebay/listings/${id}/sales`, { token, body: { qty, unitPrice: 39, ...extra } });
+    'POST', `/api/ebay/listings/${id}/sales`, {
+      token, body: { qty, unitPrice: 39, ebayOrderId: `12-00000-${String(++orderSeq).padStart(5, '0')}`, ...extra },
+    });
 }
 
 describe('eBay listings', () => {
@@ -430,5 +435,69 @@ describe('eBay listings', () => {
     // The item stays unique, whichever way it was named.
     const taken = await patch(b, 'https://ebay.com/itm/256712340999');
     expect(taken.status).toBe(409);
+  });
+
+  it('Mark sold needs the eBay order #', async () => {
+    const { token } = await loginAs(ALEX);
+    const { token: op } = await loginAs(EBAY);
+    const line = await freeSellableLine(token, 3);
+    const { body: { ids: [id] } } = await list(token, line.id, [{ qty: 3, listPrice: 45 }]);
+    await linkItem(op, id, '255012345681');
+
+    const none = await markSold(op, id, 1, { ebayOrderId: undefined });
+    expect(none.status).toBe(400);
+    expect(none.body.error).toContain('ebayOrderId');
+    for (const bad of ['abc', '', '   ', 42, null]) {
+      expect((await markSold(op, id, 1, { ebayOrderId: bad })).status, String(bad)).toBe(400);
+    }
+    expect((await getTestDb()`SELECT 1 FROM ebay_sales WHERE listing_id = ${id}`).length).toBe(0);
+
+    // Stored as the sync stores eBay's own, so its exact match finds the row.
+    const ok = await markSold(op, id, 1, { ebayOrderId: ' #12-04129-88231 ' });
+    expect(ok.status).toBe(201);
+    const [row] = await getTestDb()<{ ebay_order_id: string }[]>`SELECT ebay_order_id FROM ebay_sales WHERE id = ${ok.body.saleId}`;
+    expect(row.ebay_order_id).toBe('12-04129-88231');
+    // And the same order # is one sale: typed twice, it is refused.
+    const twice = await markSold(op, id, 1, { ebayOrderId: '12-04129-88231' });
+    expect(twice.status).toBe(409);
+    expect(twice.body.error).toContain('already recorded');
+    expect(await pickerQty(token, line.id)).toBe(line.qty - 3);
+  });
+
+  it('two links of one eBay item # at once: one wins, the other is a 409', async () => {
+    const { token } = await loginAs(ALEX);
+    const line = await freeSellableLine(token, 2);
+    const { body: { ids: [a, b] } } = await list(token, line.id, [{ qty: 1, listPrice: 1 }, { qty: 1, listPrice: 1 }]);
+    const link = (id: string) => api<{ error?: string }>('PATCH', `/api/ebay/listings/${id}`, { token, body: { ebayItemId: '256712340987' } });
+    const got = await Promise.all([link(a), link(b)]);
+    expect(got.map(r => r.status).sort()).toEqual([200, 409]);
+    const rows = await getTestDb()<{ status: string }[]>`SELECT status FROM ebay_listings WHERE id IN (${a}, ${b}) ORDER BY status`;
+    expect(rows.map(r => r.status)).toEqual(['Listed', 'Queued']);
+  });
+
+  it('dismissing a sale that is not there is a 404', async () => {
+    const { token: op } = await loginAs(EBAY);
+    for (const id of ['7b0e5f0e-3d0c-4f4e-9a55-2d1f7a3c9b10', 'not-a-uuid']) {
+      expect((await api('POST', `/api/ebay/sales/${id}/dismiss`, { token: op, body: {} })).status).toBe(404);
+      expect((await api('POST', `/api/ebay/sales/${id}/restore`, { token: op })).status).toBe(404);
+    }
+  });
+
+  it('a hand-linked listing is not flagged for recheck', async () => {
+    const { token } = await loginAs(ALEX);
+    const { token: op } = await loginAs(EBAY);
+    const line = await freeSellableLine(token, 2);
+    const { body: { ids: [id] } } = await list(token, line.id, [{ qty: 1, listPrice: 30 }]);
+    await linkItem(op, id, '255012345682');
+    const sold = await markSold(op, id, 1);
+    expect(sold.body.listingStatus).toBe('Sold');
+    expect((await api('POST', `/api/sell-orders/${sold.body.sellOrderId}/status`, {
+      token, body: { to: 'Closed', closeReasonId: 'customer_cancelled', note: 'buyer cancelled on eBay' },
+    })).status).toBe(200);
+    // There is no offer for the ERP to ask eBay about: the operator ends it.
+    const [row] = await getTestDb()<{ status: string; ebay_recheck: boolean }[]>`
+      SELECT status, ebay_recheck FROM ebay_listings WHERE id = ${id}`;
+    expect(row).toEqual({ status: 'Listed', ebay_recheck: false });
+    expect(await pickerQty(token, line.id)).toBe(line.qty - 1);
   });
 });
