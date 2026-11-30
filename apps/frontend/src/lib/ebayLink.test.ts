@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseEbayListingRef } from '@recycle-erp/shared';
+import { normalizeEbayOrderId, parseEbayListingRef } from '@recycle-erp/shared';
 
 const canon = (id: string) => ({ itemId: id, url: `https://www.ebay.com/itm/${id}` });
 
@@ -27,5 +27,17 @@ describe('parseEbayListingRef', () => {
     expect(parseEbayListingRef('https://www.ebay.com/itm/some-title')).toEqual({ error: 'no_item' });
     expect(parseEbayListingRef('12345')).toEqual({ error: 'not_ebay' });
     expect(parseEbayListingRef('   ')).toEqual({ error: 'empty' });
+  });
+});
+
+describe('normalizeEbayOrderId', () => {
+  it('stores an order number the way the sync does, however it was typed', () => {
+    expect(normalizeEbayOrderId(' #12-04129-88231 ')).toBe('12-04129-88231');
+    expect(normalizeEbayOrderId('12 04129 88231')).toBe('120412988231');
+    expect(normalizeEbayOrderId('27-12345-67890!a1b2')).toBe('27-12345-67890!A1B2');
+  });
+
+  it('refuses what can’t be an order number', () => {
+    for (const raw of ['abc', '', '12-0', 'order no', '-12345678']) expect(normalizeEbayOrderId(raw), raw).toBeNull();
   });
 });

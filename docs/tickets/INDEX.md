@@ -8,9 +8,10 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-655](./RS-655-po-cost-payment-search-shows-while-the-ledger-loads.md) | done | bug | P2 | PO cost payment: search shows while the ledger loads, hides after a reversed link, and two tabs can both link | 1.489.15 |
 | [RS-642](./RS-642-public-forms-a-long-note-with-an-emoji-is-lost-and-l.md) | in-review | bug | P2 | Public forms: a long note with an emoji is lost, and lead alerts can block the Telegram queue | 1.489.8 |
 | [RS-641](./RS-641-wechat-run-now-a-late-partial-push-can-replace-the-f.md) | in-review | bug | P2 | WeChat Run now: a late partial push can replace the full day, and the page decides the day itself | 1.489.13 |
+| [RS-640](./RS-640-ebay-sales-correctness.md) | in-review | bug | P1 | eBay sales correctness | 1.490.0 |
 | [RS-631](./RS-631-reddit-tracker-correctness-dedup-stall-alert-vendor-s.md) | in-progress | bug | P2 | Reddit tracker correctness: dedup, stall alert, vendor subscription, DM cap, opt-out | — |
 | [RS-630](./RS-630-reddit-a-refused-or-out-of-credit-ai-key-must-not-bu.md) | in-progress | bug | P1 | Reddit: a refused or out-of-credit AI key must not burn posts | — |
-| [RS-628](./RS-628-telegram-hub-must-not-share-its-session-or-lose-it-s.md) | backlog | bug | P1 | Telegram hub must not share its session or lose it silently | 1.489.9 |
+| [RS-628](./RS-628-telegram-hub-must-not-share-its-session-or-lose-it-s.md) | backlog | bug | P1 | Telegram hub must not share its session or lose it silently | 1.489.16 |
 | [RS-627](./RS-627-label-printer-across-tabs-a-label-is-skipped-while-a.md) | done | bug | P1 | Label printer across tabs: a label is skipped while another tab prints, and a dead owner tab stalls the rest | 1.489.2 |
 | [RS-626](./RS-626-railway-logs-no-errors-on-a-good-night-and-a-runbook.md) | in-progress | chore | P3 | Railway logs: no errors on a good night, and a runbook for database credentials | — |
 | [RS-625](./RS-625-wechat-report-days-run-midnight-to-midnight.md) | done | feature | P2 | WeChat report days run midnight to midnight | 1.489.0 |

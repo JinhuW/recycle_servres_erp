@@ -6,15 +6,26 @@
 // One run is one transaction under an advisory lock, so the interval and a
 // manager's "Sync now" (or a second instance) never run side by side: the
 // orders are read, the sales written and the cursor advanced together, and a
-// failed run leaves the cursor where it was for a clean retry.
+// failed run leaves the cursor where it was for a clean retry. Each order line
+// is written in its own savepoint, so one that can't be recorded is skipped
+// and reported instead of failing the run for all the others.
+//
+// The run also repairs two things only eBay can answer: a listing still to
+// post that has an order (its publish reached eBay unrecorded) is marked
+// Listed, and a listing put back to Listed by an undone sale is ended when
+// eBay no longer sells it (recheckReleased).
 
 import { getDb, type SqlLike } from '../db';
 import { log } from '../lib/log';
+import { notifyManagers } from '../lib/notify';
+import { ebayRemainingSql } from '../lib/sellCommitment';
+import { endListingTx, markListedTx } from '../services/ebayListings';
 import type { Env } from '../types';
 import { ebayConfigured } from './config';
-import { allowSlowEbayTx, ebayFailure, isUnavailable, openEbay } from './connection';
+import { allowSlowEbayTx, ebayFailure, isUnavailable, openEbay, type EbayContext } from './connection';
 import { matchOrders, type ListingLookup, type SaleCandidate } from './match';
 import type { FetchFn } from './oauth';
+import { ebayItemUrl, ebayStillSells, withdrawTx } from './publish';
 
 const ebayLog = log.child({ module: 'ebay-sync' });
 
@@ -31,6 +42,13 @@ const FIRST_RUN_LOOKBACK_MS = 30 * DAY_MS;
 // (bought just before it came down), so the sync still matches against it.
 const RECENT_LISTING_MS = 60 * DAY_MS;
 const MAX_FLAGS = 50;
+// A line that couldn't be recorded is retried for this long (the cursor is
+// held back for it) before the sync gives up on it.
+const SKIP_RETRY_MS = 7 * DAY_MS;
+const MAX_SKIPPED = 20;
+const MAX_RECHECKS = 20;
+// An hour of failed runs is no longer a blip: managers are told once.
+const FAILED_RUNS_TO_NOTIFY = 6;
 export const EBAY_SYNC_LOCK = 'ebay-sync';
 
 /** A sale already confirmed whose eBay order was cancelled since: a manager decides what to undo. */
@@ -39,8 +57,11 @@ export type SyncFlag = {
   reason: 'cancelled_after_confirm'; seenAt: string;
 };
 
+/** An order line the run could not record; the rest of the run stood. */
+export type SyncSkip = { ebayOrderId: string; ebayLineItemId: string; listingId: string; error: string };
+
 export type EbaySyncResult = {
-  skipped?: 'busy' | 'not_connected' | 'not_configured';
+  skipped?: 'busy' | 'not_connected' | 'not_configured' | 'reconnect_needed';
   from?: string;
   to?: string;
   ordersSeen: number;
@@ -49,18 +70,27 @@ export type EbaySyncResult = {
   updatedSales: number;
   linkedManual: number;
   dismissed: number;
+  /** Listings still to post that had an order, so were marked Listed. */
+  recoveredListings: number;
+  /** Listings Listed again by an undone sale that eBay no longer sells, so were ended. */
+  endedReleased: number;
   flags: SyncFlag[];
+  /** Named so it can't be read as `skipped`, which is why a whole run didn't happen. */
+  skipped_lines: SyncSkip[];
 };
 
 const empty = (skipped?: EbaySyncResult['skipped']): EbaySyncResult => ({
   ...(skipped ? { skipped } : {}),
-  ordersSeen: 0, matched: 0, newSales: 0, updatedSales: 0, linkedManual: 0, dismissed: 0, flags: [],
+  ordersSeen: 0, matched: 0, newSales: 0, updatedSales: 0, linkedManual: 0, dismissed: 0,
+  recoveredListings: 0, endedReleased: 0, flags: [], skipped_lines: [],
 });
 
 async function listingLookup(tx: SqlLike, now: Date): Promise<ListingLookup> {
   const rows = await tx<{ id: string; ebay_sku: string; ebay_item_id: string | null }[]>`
     SELECT id, ebay_sku, ebay_item_id FROM ebay_listings
-    WHERE status = 'Listed'
+    -- A listing still to post is matched too: the SKU is the ERP's own, so an
+    -- order for it means a publish reached eBay without being saved.
+    WHERE status IN ('Queued', 'Listed')
        OR (status IN ('Sold', 'Ended')
            AND COALESCE(sold_out_at, ended_at) > ${new Date(now.getTime() - RECENT_LISTING_MS)})
   `;
@@ -156,6 +186,69 @@ async function carriedFlags(tx: SqlLike, previous: unknown): Promise<SyncFlag[]>
   return prev.filter((f) => ids.has(f.saleId));
 }
 
+/**
+ * A listing still to post that eBay has an order for is live: a publish
+ * reached eBay and the ERP never recorded it. It is marked Listed with what
+ * eBay says of its offer, or failing that the item # on the order.
+ */
+async function recoverQueued(tx: SqlLike, ctx: EbayContext, c: SaleCandidate, sku: string): Promise<void> {
+  const offer = (await ctx.client.getOffers(sku)).find((o) => o.status === 'PUBLISHED');
+  const itemId = offer?.listing?.listingId ?? c.ebayItemId;
+  await markListedTx(tx, c.listingId, null, {
+    itemId, url: ebayItemUrl(ctx, itemId), offerId: offer?.offerId, recovered: true,
+  });
+  ebayLog.warn('a listing still to post had an eBay order: marked Live', { listingId: c.listingId, itemId });
+}
+
+/**
+ * Listings Listed again after selling out (ebay_recheck): ask eBay whether
+ * each is still for sale. One that isn't is taken down if need be and ended,
+ * which hands its units back to the lot. One with a sale waiting, or with an
+ * order line this run couldn't record, is left for the next run: ending it
+ * would return a unit a buyer has. Returns how many it ended.
+ */
+async function recheckReleased(
+  tx: SqlLike, ctx: EbayContext, unrecorded: ReadonlySet<string>,
+): Promise<number> {
+  const flagged = await tx<{ id: string }[]>`
+    SELECT id FROM ebay_listings WHERE ebay_recheck AND status = 'Listed' ORDER BY id LIMIT ${MAX_RECHECKS}
+  `;
+  let ended = 0;
+  for (const { id } of flagged) {
+    if (unrecorded.has(id)) continue;
+    const [l] = await tx<{
+      status: string; inventory_id: string | null; remaining: number; detected: number;
+      ebay_sku: string; ebay_offer_id: string | null; ebay_recheck: boolean;
+    }[]>`
+      SELECT el.status, el.inventory_id, ${ebayRemainingSql(tx, tx`el`)} AS remaining,
+             el.ebay_sku, el.ebay_offer_id, el.ebay_recheck,
+             (SELECT COUNT(*)::int FROM ebay_sales d WHERE d.listing_id = el.id AND d.status = 'Detected') AS detected
+      FROM ebay_listings el WHERE el.id = ${id} FOR UPDATE
+    `;
+    if (!l || !l.ebay_recheck || l.status !== 'Listed' || l.ebay_offer_id === null || l.detected > 0) continue;
+    const offer = (await ctx.client.getOffers(l.ebay_sku)).find((o) => o.offerId === l.ebay_offer_id);
+    // No such offer on this account: it can't be told apart from another
+    // account's listing, so a person decides (the flag stays).
+    if (!offer) continue;
+    if (ebayStillSells(offer)) {
+      await tx`UPDATE ebay_listings SET ebay_recheck = FALSE WHERE id = ${id}`;
+      continue;
+    }
+    // Out of stock is still a listing on eBay: it comes down, so nothing can
+    // restock it behind the ERP's back.
+    if (offer.status === 'PUBLISHED' && offer.listing?.listingStatus !== 'ENDED') {
+      await withdrawTx(tx, ctx, { ebay_sku: l.ebay_sku, ebay_offer_id: l.ebay_offer_id });
+    }
+    await endListingTx(tx, id, null, {
+      from: 'Listed', inventoryId: l.inventory_id, remaining: l.remaining, reason: 'other',
+      note: 'no longer for sale on eBay after a sale was undone — send the units to eBay again to relist',
+      detail: { via: 'sync', ebayListingStatus: offer.listing?.listingStatus ?? offer.status },
+    });
+    ended++;
+  }
+  return ended;
+}
+
 export type SyncOptions = { fetch?: FetchFn; now?: () => Date };
 
 /** One sync run. Skips (without error) when another run holds the lock or nothing is connected. */
@@ -170,7 +263,14 @@ export async function syncEbayOrders(env: Env, opts: SyncOptions = {}): Promise<
       `;
       if (!ok) return empty('busy');
       const ctx = await openEbay(env, tx, opts.fetch);
-      if (isUnavailable(ctx)) return empty('not_connected');
+      if (isUnavailable(ctx)) {
+        if (ctx.reason !== 'token_unreadable') return empty('not_connected');
+        // Not a failed run: there is nothing to retry until someone reconnects.
+        await tx`
+          UPDATE ebay_connection SET last_sync_at = ${now}, last_error = ${ctx.error}, updated_at = NOW() WHERE id = 1
+        `;
+        return empty('reconnect_needed');
+      }
       await allowSlowEbayTx(tx);
 
       const out = empty();
@@ -182,26 +282,71 @@ export async function syncEbayOrders(env: Env, opts: SyncOptions = {}): Promise<
       const orders = [];
       for await (const o of ctx.client.iterateOrdersSince(from)) orders.push(o);
       out.ordersSeen = orders.length;
-      const candidates = matchOrders(orders, await listingLookup(tx, now))
+      const candidates = matchOrders(orders, await listingLookup(tx, now), now)
         .sort((a, b) => a.listingId.localeCompare(b.listingId)
           || a.ebayOrderId.localeCompare(b.ebayOrderId) || a.ebayLineItemId.localeCompare(b.ebayLineItemId));
       out.matched = candidates.length;
 
       let locked: string | null = null;
+      // The locked listing's SKU while it is still to post, else null.
+      let queuedSku: string | null = null;
+      const unrecorded = new Set<string>();
       for (const c of candidates) {
         if (c.listingId !== locked) {
-          await tx`SELECT 1 FROM ebay_listings WHERE id = ${c.listingId} FOR UPDATE`;
+          const [l] = await tx<{ status: string; ebay_sku: string }[]>`
+            SELECT status, ebay_sku FROM ebay_listings WHERE id = ${c.listingId} FOR UPDATE
+          `;
           locked = c.listingId;
+          queuedSku = l?.status === 'Queued' ? l.ebay_sku : null;
         }
-        await applyCandidate(tx, c, out, now);
+        // Counted on a copy: a line that fails after bumping a counter must
+        // not leave the bump behind.
+        const tally = { ...out, flags: [...out.flags] };
+        const sku = queuedSku;
+        try {
+          // Its own savepoint: one line eBay sent malformed fails alone.
+          await tx.savepoint(async (sp) => {
+            if (sku !== null) {
+              await recoverQueued(sp, ctx, c, sku);
+              tally.recoveredListings++;
+            }
+            await applyCandidate(sp, c, tally, now);
+          });
+          Object.assign(out, tally);
+          queuedSku = null;
+        } catch (e) {
+          if (ebayFailure(e)) throw e;
+          const error = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+          ebayLog.error('eBay order line could not be recorded', {
+            ebayOrderId: c.ebayOrderId, ebayLineItemId: c.ebayLineItemId, listingId: c.listingId, error,
+          });
+          unrecorded.add(c.listingId);
+          if (out.skipped_lines.length < MAX_SKIPPED) {
+            out.skipped_lines.push({ ebayOrderId: c.ebayOrderId, ebayLineItemId: c.ebayLineItemId, listingId: c.listingId, error });
+          }
+        }
+      }
+
+      try {
+        out.endedReleased = await tx.savepoint((sp) => recheckReleased(sp, ctx, unrecorded));
+      } catch (e) {
+        // An eBay hiccup here must not cost the orders just recorded; the
+        // flagged listings stay held and are asked about again next run.
+        if (!ebayFailure(e)) throw e;
+        ebayLog.warn('recheck of released listings failed', { error: e instanceof Error ? e.message : String(e) });
       }
 
       const seen = new Set(out.flags.map((f) => f.saleId));
       out.flags = [...out.flags, ...(await carriedFlags(tx, ctx.conn.last_result)).filter((f) => !seen.has(f.saleId))]
         .slice(0, MAX_FLAGS);
+      // With a line skipped the cursor stays (never more than a week back),
+      // so the next run reads that order again.
+      const cursor = unrecorded.size
+        ? new Date(Math.max(base.getTime(), now.getTime() - SKIP_RETRY_MS))
+        : now;
       await tx`
         UPDATE ebay_connection
-           SET sync_cursor = ${now}, last_sync_at = ${now}, last_error = NULL,
+           SET sync_cursor = ${cursor}, last_sync_at = ${now}, last_error = NULL,
                last_result = ${tx.json(out as never)}, updated_at = NOW()
          WHERE id = 1
       `;
@@ -219,23 +364,42 @@ export async function syncEbayOrders(env: Env, opts: SyncOptions = {}): Promise<
 
 export function reportEbaySync(result: EbaySyncResult): void {
   if (result.skipped) return;
-  const { flags, ...counts } = result;
-  ebayLog.info('sync pass', { ...counts, flags: flags.length });
+  const { flags, skipped_lines: skippedLines, ...counts } = result;
+  ebayLog.info('sync pass', { ...counts, flags: flags.length, skippedLines: skippedLines.length });
   // Carried flags were reported when first seen.
   const fresh = flags.filter((f) => f.seenAt === result.to);
   if (fresh.length) ebayLog.warn('confirmed eBay sales cancelled on eBay', { saleIds: fresh.map((f) => f.saleId) });
+}
+
+/**
+ * Counts a failed run of the loop. An hour of them in a row tells the
+ * managers, once: the count only passes the threshold on one run, and a good
+ * run starts it over.
+ */
+export async function noteSyncFailure(env: Env, error: string, state: { failedRuns: number }): Promise<void> {
+  if (++state.failedRuns !== FAILED_RUNS_TO_NOTIFY) return;
+  ebayLog.error('eBay order sync has failed for an hour', { error });
+  await notifyManagers(getDb(env), {
+    kind: 'ebay_sync_failing', tone: 'warn', icon: 'alert',
+    title: 'eBay order sync has been failing for an hour',
+    body: `${error.slice(0, 300)} — see Settings ▸ eBay.`,
+  }).catch(() => undefined);
 }
 
 /** Every 10 minutes while eBay is configured; a run with no connection is a no-op. */
 export function startEbaySyncLoop(env: Env): { stop: () => void } {
   if (!ebayConfigured(env)) return { stop: () => {} };
   let stopped = false;
+  const failures = { failedRuns: 0 };
   const tick = async () => {
     if (stopped) return;
     try {
       reportEbaySync(await syncEbayOrders(env));
+      failures.failedRuns = 0;
     } catch (err) {
-      ebayLog.warn('sync pass failed', { error: err instanceof Error ? err.message : String(err) });
+      const error = err instanceof Error ? err.message : String(err);
+      ebayLog.warn('sync pass failed', { error });
+      await noteSyncFailure(env, error, failures);
     }
   };
   void tick();

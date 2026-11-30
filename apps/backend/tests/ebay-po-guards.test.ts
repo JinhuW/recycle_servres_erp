@@ -114,4 +114,26 @@ describe('PO guards for lots on eBay', () => {
     expect(r.body.offendingLineIds).toEqual([a.id]);
     expect(r.body.ebayListingIds).toEqual([listingId]);
   });
+
+  it('a late sale drawn from the lot is held by its sell order, so the qty can’t be edited below it', async () => {
+    const { id, alex, a, listingId } = await listedOrder('reviewing');
+    const sql = getTestDb();
+    expect((await api('PATCH', `/api/ebay/listings/${listingId}`, { token: alex.token, body: { ebayItemId: '255012345690' } })).status).toBe(200);
+    const sold = await api<{ listingStatus: string }>('POST', `/api/ebay/listings/${listingId}/sales`, {
+      token: alex.token, body: { qty: 1, unitPrice: 40, ebayOrderId: '12-10000-00001' } });
+    expect(sold.body.listingStatus).toBe('Sold');
+    // eBay reports one more than the listing ever offered; the lot has it free.
+    const [late] = await sql<{ id: string }[]>`
+      INSERT INTO ebay_sales (listing_id, qty, unit_price, ebay_order_id, ebay_line_item_id, status)
+      VALUES (${listingId}, 1, 40, '12-10000-00002', 'L9', 'Detected') RETURNING id`;
+    expect((await api('POST', `/api/ebay/sales/${late.id}/confirm`, { token: alex.token })).status).toBe(200);
+    const [row] = await sql<{ status: string; qty: number }[]>`SELECT status, qty FROM ebay_listings WHERE id = ${listingId}`;
+    expect(row).toEqual({ status: 'Sold', qty: 2 });
+
+    // Both of line A's units are on sell orders now.
+    const r = await api<Refusal>('PATCH', `/api/orders/${id}`, { token: alex.token, body: { lines: [{ id: a.id, qty: 1 }] } });
+    expect(r.status).toBe(409);
+    expect(r.body.sellOrderIds.length).toBeGreaterThan(0);
+    expect(r.body.ebayListingIds).toEqual([]);
+  });
 });

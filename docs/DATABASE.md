@@ -1497,7 +1497,7 @@ Part of an inventory lot offered on eBay (migration 0254), numbered EB-n. A mana
 | `notes` | `text` |  |  | The manager's note to the operator. |
 | `status` | `text` | ✓ | `'Queued'` | Queued (to post), Listed (on eBay), Sold (every unit sold) or Ended (taken down; the remainder went back to stock). Final for the desk; closing the sell order of a Sold listing's sale puts it back to Listed. |
 | `ebay_sku` | `text` |  |  | Generated: 'RS-' ‖ id. The SKU the ERP publishes under, so a synced eBay order finds its listing. Unique. |
-| `ebay_offer_id` | `text` |  |  | eBay's offer id, once published through the API. |
+| `ebay_offer_id` | `text` |  |  | eBay's offer id. Saved on the still-Queued row before the offer is published, so a Queued listing that has one may be live on eBay: End, Split and the order sync ask eBay before treating it as not posted. NULL for a listing linked by hand. |
 | `ebay_item_id` | `text` |  |  | eBay's item number. Setting it on a Queued listing makes it Listed. Unique where set. |
 | `ebay_url` | `text` |  |  | The item page; derived from the item number when only that was given. |
 | `end_reason` | `text` |  |  | Set exactly when Ended: no_buyer, damaged, sold_elsewhere, other, or cancelled (a manager took back a Queued listing). |
@@ -1506,13 +1506,14 @@ Part of an inventory lot offered on eBay (migration 0254), numbered EB-n. A mana
 | `listed_at` | `timestamptz` |  |  | When it went Listed; the start of its shelf time. |
 | `ended_at` | `timestamptz` |  |  | Set exactly when Ended. |
 | `sold_out_at` | `timestamptz` |  |  | Set exactly when Sold. |
+| `ebay_recheck` | `boolean` | ✓ | `false` | Set when closing a sale's sell order puts a sold-out, API-published listing back to Listed (migration 0265): eBay may have taken the item down when it sold out. The order sync asks eBay and either clears the flag or ends the listing. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
 
 - **Primary key:** `id`
 - **References:** `created_by` → `users.id` (on delete set null); `inventory_id` → `order_lines.id` (on delete set null)
 - **Checks:** `qty > 0`; `list_price >= 0`; `status IN ('Queued', 'Listed', 'Sold', 'Ended')`; `end_reason IN ('no_buyer', 'damaged', 'sold_elsewhere', 'other', 'cancelled')`; `(status = 'Ended') = (end_reason IS NOT NULL)`; `(status = 'Ended') = (ended_at IS NOT NULL)`; `(status = 'Sold') = (sold_out_at IS NOT NULL)`
-- **Indexes:** `ebay_listings_ebay_sku_key` (ebay_sku) unique; `ebay_listings_item_id_key` (ebay_item_id) unique where `ebay_item_id IS NOT NULL`; `ebay_listings_inventory_id_idx` (inventory_id); `ebay_listings_created_by_idx` (created_by); `ebay_listings_status_created_idx` (status, created_at DESC, id DESC)
+- **Indexes:** `ebay_listings_ebay_sku_key` (ebay_sku) unique; `ebay_listings_item_id_key` (ebay_item_id) unique where `ebay_item_id IS NOT NULL`; `ebay_listings_inventory_id_idx` (inventory_id); `ebay_listings_created_by_idx` (created_by); `ebay_listings_recheck_idx` (id) where `ebay_recheck`; `ebay_listings_status_created_idx` (status, created_at DESC, id DESC)
 
 <a id="erp-ebay-sales"></a>
 

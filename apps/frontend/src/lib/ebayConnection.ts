@@ -14,11 +14,18 @@ export type EbaySyncResult = {
   from?: string; to?: string;
   ordersSeen: number; matched: number; newSales: number; updatedSales: number;
   linkedManual: number; dismissed: number; flags: EbaySyncFlag[];
+  // Absent from results stored before these were counted.
+  recoveredListings?: number;
+  endedReleased?: number;
+  /** Order lines the run couldn't record; they are retried. */
+  skipped_lines?: { ebayOrderId: string; ebayLineItemId: string; listingId: string; error: string }[];
 };
 
 export type EbayConnection = {
   configured: boolean;
   keyAvailable: boolean;
+  /** False when the stored sign-in can't be opened (EBAY_KEY changed); null when not connected. */
+  tokenReadable: boolean | null;
   environment: 'sandbox' | 'production';
   connected: boolean;
   otherEnvironment: 'sandbox' | 'production' | null;

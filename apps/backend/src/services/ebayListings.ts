@@ -95,8 +95,10 @@ export async function lotStock(sql: SqlLike, inventoryId: string): Promise<LotSt
 /**
  * A sell order raised from an eBay sale was Closed: the buyer cancelled or
  * sent it back. Its sales are Dismissed, so their units count against the
- * listing's remainder again — a sold-out listing is Listed once more, and an
- * Ended one stays Ended, which hands the units back to the lot. Runs in the
+ * listing's remainder again — a sold-out listing is Listed once more (and, if
+ * it was published through the API, marked for the order sync to check
+ * against eBay), and an Ended one stays Ended, which hands the units back to
+ * the lot. Runs in the
  * close's transaction, after the sell order's lock; the listing is locked
  * here, as confirming a sale locks it.
  */
@@ -109,8 +111,8 @@ export async function releaseEbaySalesTx(
     ORDER BY listing_id, id
   `;
   for (const s of sales) {
-    const [listing] = await tx<{ status: string }[]>`
-      SELECT status FROM ebay_listings WHERE id = ${s.listing_id} FOR UPDATE
+    const [listing] = await tx<{ status: string; ebay_offer_id: string | null }[]>`
+      SELECT status, ebay_offer_id FROM ebay_listings WHERE id = ${s.listing_id} FOR UPDATE
     `;
     await tx`UPDATE ebay_sales SET status = 'Dismissed' WHERE id = ${s.id}`;
     await tx`
@@ -119,8 +121,13 @@ export async function releaseEbaySalesTx(
               ${tx.json({ saleId: s.id, qty: s.qty, sellOrderId, closeReason: reason })}, ${actorId})
     `;
     if (listing.status === 'Sold') {
+      // Listed again, so the units stay held until eBay has been asked: an
+      // item published through the API may have come down when it sold out
+      // (the order sync checks, ebay/sync.ts → recheckReleased).
       await tx`
-        UPDATE ebay_listings SET status = 'Listed', sold_out_at = NULL, updated_at = NOW()
+        UPDATE ebay_listings
+           SET status = 'Listed', sold_out_at = NULL, updated_at = NOW(),
+               ebay_recheck = ${listing.ebay_offer_id !== null}
          WHERE id = ${s.listing_id}
       `;
       await tx`
@@ -132,13 +139,45 @@ export async function releaseEbaySalesTx(
 }
 
 /**
- * A Queued listing goes up on eBay: by hand (the operator links the item #)
- * or through the API (publish, which also knows the offer). The caller holds
- * the listing's lock and has checked it is Queued.
+ * Ends a listing and hands what it still offered back to the lot. The caller
+ * holds the listing's lock, has checked the transition and has dealt with eBay.
+ */
+export async function endListingTx(
+  tx: SqlLike, listingId: string, actorId: string | null,
+  f: {
+    from: string; inventoryId: string | null; remaining: number; reason: string; note: string | null;
+    detail?: Record<string, unknown>;
+  },
+): Promise<void> {
+  await tx`
+    UPDATE ebay_listings
+       SET status = 'Ended', end_reason = ${f.reason}, end_note = ${f.note},
+           ended_at = NOW(), updated_at = NOW(), ebay_recheck = FALSE
+     WHERE id = ${listingId}
+  `;
+  await tx`
+    INSERT INTO ebay_listing_events (listing_id, kind, from_status, to_status, note, detail, actor_id)
+    VALUES (${listingId}, 'ended', ${f.from}, 'Ended', ${f.note},
+            ${tx.json({ reason: f.reason, returnedQty: f.remaining, ...(f.detail ?? {}) } as never)}, ${actorId})
+  `;
+  if (f.inventoryId) {
+    await tx`
+      INSERT INTO inventory_events (order_line_id, actor_id, kind, detail)
+      VALUES (${f.inventoryId}, ${actorId}, 'ebay_ended',
+              ${tx.json({ listing: listingId, reason: f.reason, returnedQty: f.remaining })})
+    `;
+  }
+}
+
+/**
+ * A Queued listing goes up on eBay: by hand (the operator links the item #),
+ * through the API (publish, which also knows the offer), or found live by the
+ * order sync after a publish that reached eBay unrecorded (no actor). The
+ * caller holds the listing's lock and has checked it is Queued.
  */
 export async function markListedTx(
-  tx: SqlLike, listingId: string, actorId: string,
-  f: { itemId: string; url: string; offerId?: string },
+  tx: SqlLike, listingId: string, actorId: string | null,
+  f: { itemId: string; url: string; offerId?: string; recovered?: boolean },
 ): Promise<void> {
   await tx`
     UPDATE ebay_listings
@@ -150,7 +189,11 @@ export async function markListedTx(
   await tx`
     INSERT INTO ebay_listing_events (listing_id, kind, from_status, to_status, detail, actor_id)
     VALUES (${listingId}, 'listed', 'Queued', 'Listed',
-            ${tx.json({ itemId: f.itemId, url: f.url, ...(f.offerId ? { offerId: f.offerId, via: 'api' } : {}) })},
+            ${tx.json({
+              itemId: f.itemId, url: f.url,
+              ...(f.offerId ? { offerId: f.offerId, via: 'api' } : {}),
+              ...(f.recovered ? { recovered: true, via: 'sync' } : {}),
+            })},
             ${actorId})
   `;
 }

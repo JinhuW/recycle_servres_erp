@@ -14,6 +14,8 @@ export interface SaleCandidate {
   listingId: string;
   ebayOrderId: string;
   ebayLineItemId: string;
+  /** The eBay item number the line was bought from. */
+  ebayItemId: string;
   qty: number;
   /** USD per unit, before discounts. */
   unitPrice: number;
@@ -46,6 +48,11 @@ function apportion(totalCents: number, weights: number[]): number[] {
   return shares;
 }
 
+const when = (s: string | undefined): Date | null => {
+  const d = s ? new Date(s) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+};
+
 function listingFor(line: EbayOrder['lineItems'][number], lookup: ListingLookup): string | null {
   if (line.sku) {
     const bySku = lookup.bySku.get(line.sku);
@@ -60,7 +67,9 @@ function listingFor(line: EbayOrder['lineItems'][number], lookup: ListingLookup)
  * over all its lines by line total, so a line for an unknown listing still
  * takes its share rather than loading it onto ours.
  */
-export function matchOrders(orders: Iterable<EbayOrder>, lookup: ListingLookup): SaleCandidate[] {
+export function matchOrders(
+  orders: Iterable<EbayOrder>, lookup: ListingLookup, now: Date = new Date(),
+): SaleCandidate[] {
   const out: SaleCandidate[] = [];
   for (const order of orders) {
     const lines = order.lineItems ?? [];
@@ -69,6 +78,9 @@ export function matchOrders(orders: Iterable<EbayOrder>, lookup: ListingLookup):
       lines.map((l) => toCents(l.total?.value)),
     );
     const cancelled = order.cancelStatus?.cancelState === 'CANCELED';
+    // A date eBay sent unreadable must not cost the sale: the order's last
+    // change, or now, is close enough for a sell order.
+    const soldAt = when(order.creationDate) ?? when(order.lastModifiedDate) ?? now;
     lines.forEach((line, i) => {
       const listingId = listingFor(line, lookup);
       if (listingId === null) return;
@@ -77,11 +89,12 @@ export function matchOrders(orders: Iterable<EbayOrder>, lookup: ListingLookup):
         listingId,
         ebayOrderId: order.orderId,
         ebayLineItemId: line.lineItemId,
+        ebayItemId: line.legacyItemId,
         qty,
         unitPrice: round2(toCents(line.lineItemCost?.value) / 100 / Math.max(qty, 1)),
         fees: fees[i] / 100,
         buyer: order.buyer?.username ?? '',
-        soldAt: new Date(order.creationDate),
+        soldAt,
         cancelled,
       });
     });

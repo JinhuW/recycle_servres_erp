@@ -47,6 +47,7 @@ describe('matchOrders', () => {
       listingId: 'EB-1',
       ebayOrderId: '01-00001-00001',
       ebayLineItemId: '10001',
+      ebayItemId: '335500000001',
       qty: 3,
       unitPrice: 89.99,
       fees: 17.85,
@@ -119,5 +120,14 @@ describe('matchOrders', () => {
   it('returns nothing for an order with no known listing', () => {
     expect(matchOrders([order({ lineItems: [line({ lineItemId: '1', sku: 'X', legacyItemId: '1' })] })], lookup))
       .toEqual([]);
+  });
+
+  it('an unreadable order date falls back to the last change, then to now', () => {
+    const now = new Date('2026-11-29T12:00:00.000Z');
+    const lines = [line({ lineItemId: '1', sku: 'RS-EB-1' })];
+    const [a] = matchOrders([order({ creationDate: 'not-a-date', lineItems: lines })], lookup, now);
+    expect(a.soldAt).toEqual(new Date('2026-11-21T09:00:00.000Z'));
+    const [b] = matchOrders([order({ creationDate: 'not-a-date', lastModifiedDate: '', lineItems: lines })], lookup, now);
+    expect(b.soldAt).toBe(now);
   });
 });

@@ -60,7 +60,25 @@ export async function loadConnection(sql: SqlLike, env: Env): Promise<Connection
 }
 
 export type EbayContext = { client: EbayClient; conn: ConnectionRow; cfg: EbayConfig };
-export type EbayUnavailable = { status: 409 | 503; error: string };
+export type EbayUnavailable = {
+  status: 409 | 503; error: string;
+  reason: 'not_configured' | 'no_key' | 'not_connected' | 'token_unreadable';
+};
+
+export const TOKEN_UNREADABLE = 'the stored eBay sign-in can no longer be opened on this server (EBAY_KEY changed)'
+  + ' — a manager has to reconnect eBay in Settings ▸ eBay';
+
+/** The sealed refresh token, or null when it doesn't open under this server's key. */
+function openToken(sealed: string, key: Buffer): string | null {
+  try {
+    return unseal(sealed, key);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the sealed refresh token opens under this server's key. */
+export const tokenOpens = (sealed: string, key: Buffer): boolean => openToken(sealed, key) !== null;
 
 /**
  * A client for the connected account, or why there is none. `fetch` is for
@@ -70,12 +88,14 @@ export async function openEbay(
   env: Env, sql: SqlLike, fetchFn?: FetchFn,
 ): Promise<EbayContext | EbayUnavailable> {
   const cfg = ebayConfig(env);
-  if (!cfg) return { status: 503, error: 'eBay is not configured on this server (EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RU_NAME)' };
+  if (!cfg) return { status: 503, reason: 'not_configured', error: 'eBay is not configured on this server (EBAY_CLIENT_ID, EBAY_CLIENT_SECRET, EBAY_RU_NAME)' };
   const key = ebayKey(env);
-  if (!key) return { status: 503, error: 'EBAY_KEY is not set on this server' };
+  if (!key) return { status: 503, reason: 'no_key', error: 'EBAY_KEY is not set on this server' };
   const conn = await loadConnection(sql, env);
-  if (!conn) return { status: 409, error: 'eBay is not connected — a manager connects it in Settings ▸ eBay' };
-  const refreshToken = unseal(conn.refresh_token_sealed, key);
+  if (!conn) return { status: 409, reason: 'not_connected', error: 'eBay is not connected — a manager connects it in Settings ▸ eBay' };
+  const refreshToken = openToken(conn.refresh_token_sealed, key);
+  // Sealed under a key this server no longer has: nothing eBay can fix.
+  if (refreshToken === null) return { status: 409, reason: 'token_unreadable', error: TOKEN_UNREADABLE };
   const fetcher = fetchFn ?? ((...a: Parameters<FetchFn>) => fetch(...a));
   const client = new EbayClient({
     cfg,

@@ -3,8 +3,9 @@ import { resetDb, getTestDb } from './helpers/db';
 import { api, testEnv } from './helpers/app';
 import { loginAs, ALEX, SOFIA, MARCUS, EBAY } from './helpers/auth';
 import { freeSellableLine } from './helpers/inventory';
-import { ebayTokenCache } from '../src/ebay/connection';
-import { EBAY_SYNC_LOCK, syncEbayOrders } from '../src/ebay/sync';
+import { ebayTokenCache, requireEbay } from '../src/ebay/connection';
+import { prepareOfferTx, PublishRefusal, publishPreparedTx } from '../src/ebay/publish';
+import { EBAY_SYNC_LOCK, noteSyncFailure, syncEbayOrders } from '../src/ebay/sync';
 import { ebayKey, seal, unseal } from '../src/lib/sealed';
 import type { Env } from '../src/types';
 
@@ -80,10 +81,12 @@ async function connect(over: Record<string, unknown> = {}) {
 const usedLines = new Set<string>();
 beforeEach(() => { usedLines.clear(); });
 
-/** A Queued listing on a RAM lot with one uploaded photo. */
-async function queuedListing(token: string, qty = 2, price = 45): Promise<{ id: string; lineId: string }> {
+/** A Queued listing on a RAM lot (of at least `lotMin` units) with one uploaded photo. */
+async function queuedListing(
+  token: string, qty = 2, price = 45, lotMin = qty,
+): Promise<{ id: string; lineId: string; lotQty: number }> {
   const db = getTestDb();
-  const line = await freeSellableLine(token, qty, usedLines);
+  const line = await freeSellableLine(token, lotMin, usedLines);
   usedLines.add(line.id);
   await db`
     UPDATE order_lines SET category = 'RAM', brand = 'Samsung', capacity = '32GB', generation = 'DDR4',
@@ -99,12 +102,12 @@ async function queuedListing(token: string, qty = 2, price = 45): Promise<{ id: 
     token, body: { inventoryId: line.id, listings: [{ qty, listPrice: price, title: 'Samsung 32GB DDR4 RDIMM' }] },
   });
   expect(r.status).toBe(201);
-  return { id: r.body.ids[0], lineId: line.id };
+  return { id: r.body.ids[0], lineId: line.id, lotQty: line.qty };
 }
 
 /** A listing already published as offer off-9 (item 110555000999); `n` varies both for a second one. */
-async function listedListing(token: string, qty = 3, n = 9) {
-  const l = await queuedListing(token, qty);
+async function listedListing(token: string, qty = 3, n = 9, lotMin = qty) {
+  const l = await queuedListing(token, qty, 45, lotMin);
   const itemId = `11055500099${n}`;
   await getTestDb()`
     UPDATE ebay_listings SET status = 'Listed', listed_at = NOW(), ebay_offer_id = ${`off-${n}`},
@@ -116,8 +119,32 @@ async function listedListing(token: string, qty = 3, n = 9) {
 
 const listing = async (id: string) => (await getTestDb()<{
   status: string; ebay_offer_id: string | null; ebay_item_id: string | null; ebay_url: string | null;
-  list_price: string;
-}[]>`SELECT status, ebay_offer_id, ebay_item_id, ebay_url, list_price FROM ebay_listings WHERE id = ${id}`)[0];
+  list_price: string; qty: number; ebay_recheck: boolean; sold_out_at: Date | null; end_reason: string | null;
+}[]>`
+  SELECT status, ebay_offer_id, ebay_item_id, ebay_url, list_price, qty, ebay_recheck, sold_out_at, end_reason
+  FROM ebay_listings WHERE id = ${id}`)[0];
+
+// What the sell-order picker offers of a lot: absent means nothing.
+async function pickerQty(token: string, lineId: string): Promise<number> {
+  const r = await api<{ items: { inventoryId: string; availableQty: number }[] }>(
+    'GET', '/api/sell-orders/sellable?q=M393A4K40CB2-CTD', { token });
+  expect(r.status).toBe(200);
+  return r.body.items.find(i => i.inventoryId === lineId)?.availableQty ?? 0;
+}
+
+type SaleOutcome = {
+  sellOrderId: string; saleId: string; listingStatus: string; remaining: number; error?: string;
+  possibleDuplicateOf?: { saleId: string; sellOrderId: string | null };
+};
+const markSold = (token: string, id: string, qty: number, ebayOrderId: string) =>
+  api<SaleOutcome>('POST', `/api/ebay/listings/${id}/sales`, { token, body: { qty, unitPrice: 40, ebayOrderId } });
+const confirmSale = (token: string, saleId: string, body: Record<string, unknown> = {}) =>
+  api<SaleOutcome>('POST', `/api/ebay/sales/${saleId}/confirm`, { token, body });
+const closeSellOrder = (token: string, soId: string) => api('POST', `/api/sell-orders/${soId}/status`, {
+  token, body: { to: 'Closed', closeReasonId: 'customer_cancelled', note: 'buyer cancelled on eBay' },
+});
+const events = (id: string, kind: string) => getTestDb()<{ detail: Record<string, unknown>; actor_id: string | null }[]>`
+  SELECT detail, actor_id FROM ebay_listing_events WHERE listing_id = ${id} AND kind = ${kind} ORDER BY created_at, id`;
 
 describe('eBay connection: OAuth', () => {
   beforeEach(async () => { await resetDb(); });
@@ -257,6 +284,39 @@ describe('eBay connection: OAuth', () => {
     expect(r.status).toBe(302);
     expect(r.headers.get('location')).toBe('/#/settings?section=ebay&ebay=error&reason=not_configured');
   });
+
+  it('an unreadable stored sign-in asks for a reconnect instead of failing', async () => {
+    const { token } = await loginAs(ALEX);
+    // Sealed under a key this server doesn't have, as after an EBAY_KEY change.
+    await connect({ refresh_token_sealed: seal(REFRESH, Buffer.alloc(32, 7)) });
+    const queued = await queuedListing(token);
+    const live = await listedListing(token);
+
+    const publish = await api<{ error: string }>('POST', `/api/ebay/listings/${queued.id}/publish`, { token, env: EBAY_ENV });
+    expect(publish.status).toBe(409);
+    expect(publish.body.error).toContain('reconnect');
+    expect((await api('POST', `/api/ebay/listings/${live.id}/end`, { token, env: EBAY_ENV, body: { reason: 'no_buyer' } })).status).toBe(409);
+    expect((await api('PATCH', `/api/ebay/listings/${live.id}`, { token, env: EBAY_ENV, body: { listPrice: 30 } })).status).toBe(409);
+    expect((await listing(live.id)).status).toBe('Listed');
+
+    const card = await api<Record<string, unknown>>('GET', '/api/ebay/connection', { token, env: EBAY_ENV });
+    expect(card.body).toMatchObject({ connected: true, tokenReadable: false });
+
+    expect(await syncEbayOrders(env)).toMatchObject({ skipped: 'reconnect_needed' });
+    const [conn] = await getTestDb()<{ last_error: string }[]>`SELECT last_error FROM ebay_connection`;
+    expect(conn.last_error).toContain('reconnect');
+    const now = await api<{ error: string }>('POST', '/api/ebay/sync', { token, env: EBAY_ENV });
+    expect(now.status).toBe(409);
+    expect(now.body.error).toBe(conn.last_error);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('a readable sign-in says so', async () => {
+    const { token } = await loginAs(ALEX);
+    await connect();
+    const card = await api<Record<string, unknown>>('GET', '/api/ebay/connection', { token, env: EBAY_ENV });
+    expect(card.body).toMatchObject({ connected: true, tokenReadable: true });
+  });
 });
 
 describe('eBay publish and the listing hooks', () => {
@@ -321,7 +381,9 @@ describe('eBay publish and the listing hooks', () => {
     expect(first.status).toBe(502);
     expect(first.body.ebay).toEqual([expect.objectContaining({ errorId: 25001, message: 'A system error has occurred.' })]);
     expect(first.body.error).toContain('A system error has occurred.');
-    expect(await listing(id)).toMatchObject({ status: 'Queued', ebay_offer_id: null });
+    // The offer's id is on record before the offer is published: it is what
+    // says this listing may be live.
+    expect(await listing(id)).toMatchObject({ status: 'Queued', ebay_offer_id: 'off-1' });
 
     calls = [];
     handlers = handlers.slice(-1);
@@ -344,6 +406,145 @@ describe('eBay publish and the listing hooks', () => {
     expect(r.status).toBe(200);
     expect(called('POST', /\/publish$/)).toHaveLength(0);
     expect(await listing(id)).toMatchObject({ status: 'Listed', ebay_item_id: '110555000222' });
+  });
+
+  /** A listing whose publish got an offer made (off-1) and then failed: Queued, with the offer id. */
+  async function halfPublished(token: string, qty = 2) {
+    const l = await queuedListing(token, qty);
+    publishAnswers({ publish: () => ebayError(500, 25001, 'A system error has occurred.') });
+    expect((await api('POST', `/api/ebay/listings/${l.id}/publish`, { token, env: EBAY_ENV })).status).toBe(502);
+    expect(await listing(l.id)).toMatchObject({ status: 'Queued', ebay_offer_id: 'off-1' });
+    calls = [];
+    handlers = handlers.slice(-1);
+    return l;
+  }
+  const LIVE = { offerId: 'off-1', status: 'PUBLISHED', listing: { listingId: '110555000999', listingStatus: 'ACTIVE' } };
+  const NOT_LIVE = { offerId: 'off-1', status: 'UNPUBLISHED' };
+  /** eBay's side of that offer: what GET /offer says, and how a withdraw is answered. */
+  function offerOnEbay(state: () => unknown, withdraw: () => Response = () => ebayError(400, 25002, 'The listing cannot be ended.')) {
+    onEbay((c) => {
+      if (c.method === 'GET' && c.path === '/sell/inventory/v1/offer') return json({ offers: [state()] });
+      if (c.method === 'POST' && /\/offer\/[^/]+\/withdraw$/.test(c.path)) return withdraw();
+      return undefined;
+    });
+  }
+
+  it('a retry on an offer that is already live records it without rewriting eBay’s quantity', async () => {
+    const { token } = await loginAs(ALEX);
+    const { id } = await halfPublished(token);
+    publishAnswers({ offers: [LIVE] });
+    const r = await api('POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV });
+    expect(r.status).toBe(200);
+    expect(await listing(id)).toMatchObject({ status: 'Listed', ebay_offer_id: 'off-1', ebay_item_id: '110555000999' });
+    // The inventory item carries the quantity: rewriting it would put units
+    // eBay sold since back on sale.
+    expect(called('PUT', /inventory_item/)).toHaveLength(0);
+    expect(called('PUT', /\/offer\//)).toHaveLength(0);
+    expect(called('POST', /\/publish$/)).toHaveLength(0);
+  });
+
+  it('a first publish still goes through when eBay answers an unknown SKU with a request error', async () => {
+    const { token } = await loginAs(ALEX);
+    const { id } = await queuedListing(token);
+    publishAnswers();
+    let known = false;
+    onEbay((c) => {
+      if (c.method === 'PUT' && c.path.startsWith('/sell/inventory/v1/inventory_item/')) { known = true; return noContent(); }
+      if (c.method === 'GET' && c.path === '/sell/inventory/v1/offer' && !known) return ebayError(400, 25702, 'SKU could not be found.');
+      return undefined;
+    });
+    expect((await api('POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV })).status).toBe(200);
+    expect(await listing(id)).toMatchObject({ status: 'Listed', ebay_offer_id: 'off-1' });
+  });
+
+  it('cancelling a listing whose publish reached eBay takes it down first', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await halfPublished(token);
+    const end = () => api<{ alreadyEnded: boolean }>('POST', `/api/ebay/listings/${a.id}/end`, {
+      token, env: EBAY_ENV, body: { reason: 'cancelled' } });
+    let withdraw = () => ebayError(400, 25002, 'The listing cannot be ended.');
+    let state: unknown = LIVE;
+    offerOnEbay(() => state, () => withdraw());
+
+    // Live, and eBay won't take it down: the ERP keeps holding the units.
+    expect((await end()).status).toBe(422);
+    expect((await listing(a.id)).status).toBe('Queued');
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 2);
+
+    withdraw = () => json({ listingId: '110555000999' });
+    const ok = await end();
+    expect(ok.status).toBe(200);
+    expect(ok.body.alreadyEnded).toBe(false);
+    expect(called('POST', '/sell/inventory/v1/offer/off-1/withdraw')).toHaveLength(2);
+    expect((await listing(a.id)).status).toBe('Ended');
+    expect((await events(a.id, 'ended'))[0].detail).toMatchObject({ ebayWithdrawn: true, reason: 'cancelled' });
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty);
+
+    // Never published: eBay refuses the withdraw, and there is nothing to take down.
+    const b = await halfPublished(token);
+    state = NOT_LIVE;
+    offerOnEbay(() => state);
+    const moot = await api<{ alreadyEnded: boolean }>('POST', `/api/ebay/listings/${b.id}/end`, {
+      token, env: EBAY_ENV, body: { reason: 'cancelled' } });
+    expect(moot.status).toBe(200);
+    expect(moot.body.alreadyEnded).toBe(true);
+    expect((await listing(b.id)).status).toBe('Ended');
+  });
+
+  it('a listing that is live on eBay can’t be split', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await halfPublished(token);
+    const split = (id: string) => api<{ error: string; newIds: string[] }>('POST', `/api/ebay/listings/${id}/split`, {
+      token, env: EBAY_ENV, body: { parts: [{ qty: 1, listPrice: 40 }, { qty: 1, listPrice: 50 }] } });
+    let state: unknown = LIVE;
+    offerOnEbay(() => state);
+    const live = await split(a.id);
+    expect(live.status).toBe(409);
+    expect(live.body.error).toContain('already live');
+    expect((await listing(a.id)).qty).toBe(2);
+
+    state = NOT_LIVE;
+    expect((await split(a.id)).status).toBe(201);
+
+    // With no offer id nothing ever reached eBay, so eBay isn't asked.
+    const b = await queuedListing(token);
+    calls = [];
+    expect((await split(b.id)).status).toBe(201);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('publish refuses when the listing changed between its two halves', async () => {
+    const { token } = await loginAs(ALEX);
+    const { id } = await queuedListing(token, 2, 45);
+    publishAnswers();
+    const db = getTestDb();
+    const ctx = await requireEbay(env, db);
+    const prepared = await db.begin((tx) => prepareOfferTx(tx, ctx, id));
+    expect(prepared).toMatchObject({ offerId: 'off-1', qty: 2, price: 45, liveItemId: null });
+    // The offer on eBay is for $45; the listing now says $50.
+    expect((await api('PATCH', `/api/ebay/listings/${id}`, { token, env: EBAY_ENV, body: { listPrice: 50 } })).status).toBe(200);
+    const [{ id: actor }] = await db<{ id: string }[]>`SELECT id FROM users WHERE email = ${ALEX}`;
+    const second = db.begin((tx) => publishPreparedTx(tx, ctx, id, actor, prepared));
+    await expect(second).rejects.toBeInstanceOf(PublishRefusal);
+    await expect(second).rejects.toMatchObject({ status: 409 });
+    expect(called('POST', /\/publish$/)).toHaveLength(0);
+    expect((await listing(id)).status).toBe('Queued');
+  });
+
+  it('ending a listing whose offer is out of stock succeeds', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await listedListing(token);
+    onEbay((c) => {
+      if (c.method === 'POST' && c.path === '/sell/inventory/v1/offer/off-9/withdraw') return ebayError(409, 25002, 'The listing cannot be ended.');
+      if (c.method === 'GET' && c.path === '/sell/inventory/v1/offer') {
+        return json({ offers: [{ offerId: 'off-9', status: 'PUBLISHED', listing: { listingId: '110555000999', listingStatus: 'OUT_OF_STOCK' } }] });
+      }
+      return undefined;
+    });
+    const r = await api<{ alreadyEnded: boolean }>('POST', `/api/ebay/listings/${a.id}/end`, { token, env: EBAY_ENV, body: { reason: 'no_buyer' } });
+    expect(r.status).toBe(200);
+    expect(r.body.alreadyEnded).toBe(true);
+    expect((await listing(a.id)).status).toBe('Ended');
   });
 
   it('a request eBay rejects is a 422 with eBay’s errors; the eBay role may publish, a purchaser may not', async () => {
@@ -584,5 +785,413 @@ describe('eBay order sync', () => {
     const ok = await api<{ result: { skipped?: string } }>('POST', '/api/ebay/sync', { token, env: EBAY_ENV });
     expect(ok.status).toBe(200);
     expect(ok.body.result.skipped).toBeUndefined();
+  });
+
+  // ── Sales on listings that are no longer live ──────────────────────────────
+
+  const one = (listingId: string, quantity: number, over: Record<string, unknown> = {}) => order(listingId, {
+    lineItems: [{ ...order(listingId).lineItems[0], quantity, lineItemCost: { value: (40 * quantity).toFixed(2), currency: 'USD' } }],
+    ...over,
+  });
+  /** A hand-linked listing (no offer), so ending it never asks eBay. */
+  async function handLinked(token: string, qty: number, lotMin = qty) {
+    const a = await listedListing(token, qty, 9, lotMin);
+    await getTestDb()`UPDATE ebay_listings SET ebay_offer_id = NULL WHERE id = ${a.id}`;
+    return a;
+  }
+  const endByHand = async (token: string, id: string) =>
+    expect((await api('POST', `/api/ebay/listings/${id}/end`, { token, body: { reason: 'no_buyer' } })).status).toBe(200);
+  // qty less the confirmed sales: what a relisted listing would hold again.
+  const remainder = async (id: string) => (await getTestDb()<{ n: number }[]>`
+    SELECT el.qty - COALESCE((SELECT SUM(qty) FROM ebay_sales WHERE listing_id = el.id AND status = 'Confirmed'), 0)::int AS n
+    FROM ebay_listings el WHERE el.id = ${id}`)[0].n;
+
+  it('a sale detected after the listing ended confirms from the lot’s free stock', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await handLinked(token, 3);
+    await endByHand(token, a.id);
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty);
+    orders = [one(a.id, 1)];
+    await syncEbayOrders(env);
+    const [sale] = await sales(a.id);
+    expect(sale.status).toBe('Detected');
+
+    const r = await confirmSale(token, sale.id);
+    expect(r.status).toBe(200);
+    expect(r.body.listingStatus).toBe('Ended');
+    expect(await listing(a.id)).toMatchObject({ status: 'Ended', sold_out_at: null, qty: 3 });
+    const [so] = await getTestDb()<{ status: string; qty: number }[]>`
+      SELECT so.status, sol.qty FROM sell_orders so JOIN sell_order_lines sol ON sol.sell_order_id = so.id
+      WHERE so.id = ${r.body.sellOrderId}`;
+    expect(so).toEqual({ status: 'Awaiting payment', qty: 1 });
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 1);
+    expect((await events(a.id, 'sale_confirmed'))[0].detail).toMatchObject({ afterEnd: true, listingStatus: 'Ended' });
+    expect(await remainder(a.id)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('…and is refused, naming the holder, when the lot’s units went elsewhere', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await handLinked(token, 3);
+    await endByHand(token, a.id);
+    orders = [one(a.id, 1)];
+    await syncEbayOrders(env);
+    const [sale] = await sales(a.id);
+
+    // Someone else's sell order takes the whole lot while the sale waits.
+    const [{ id: customerId }] = await getTestDb()<{ id: string }[]>`SELECT id FROM customers WHERE name <> 'eBay' LIMIT 1`;
+    const other = await api<{ id: string }>('POST', '/api/sell-orders', {
+      token, body: { customerId, lines: [{ inventoryId: a.lineId, category: 'RAM', label: 'x', qty: a.lotQty, unitPrice: 50 }] },
+    });
+    expect(other.status).toBe(201);
+    expect((await api('POST', `/api/sell-orders/${other.body.id}/status`, { token, body: { to: 'Awaiting payment', note: 'a' } })).status).toBe(200);
+    const [{ n: before }] = await getTestDb()<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM sell_orders`;
+
+    const r = await confirmSale(token, sale.id);
+    expect(r.status).toBe(409);
+    expect(r.body.error).toContain(`sell order ${other.body.id}`);
+    // Rolled back whole: the sale still waits and no order was half-made.
+    expect((await sales(a.id))[0].status).toBe('Detected');
+    const [{ n: after }] = await getTestDb()<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM sell_orders`;
+    expect(after).toBe(before);
+    expect(await pickerQty(token, a.lineId)).toBe(0);
+  });
+
+  it('a sale detected on a sold-out listing raises the listing’s qty, never a negative remainder', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await handLinked(token, 1, 4);
+    expect((await markSold(token, a.id, 1, '12-11111-11111')).body.listingStatus).toBe('Sold');
+    orders = [one(a.id, 1)];
+    await syncEbayOrders(env);
+    const [, sale] = await sales(a.id);
+    const r = await confirmSale(token, sale.id);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ listingStatus: 'Sold', remaining: 0 });
+    expect(await listing(a.id)).toMatchObject({ status: 'Sold', qty: 2 });
+    expect(await remainder(a.id)).toBe(0);
+    // Both units are on sell orders; nothing is counted twice or freed.
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 2);
+
+    // Undoing the late sale puts the listing back with that one unit held, not minus one.
+    expect((await closeSellOrder(token, r.body.sellOrderId)).status).toBe(200);
+    expect((await listing(a.id)).status).toBe('Listed');
+    expect(await remainder(a.id)).toBe(1);
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 2);
+  });
+
+  it('eBay selling more than the listing has left draws the rest from the lot', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await handLinked(token, 2, 5);
+    orders = [one(a.id, 3)];
+    await syncEbayOrders(env);
+    const [sale] = await sales(a.id);
+    const r = await confirmSale(token, sale.id);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ listingStatus: 'Sold', remaining: 0 });
+    expect((await listing(a.id)).qty).toBe(3);
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 3);
+    expect((await events(a.id, 'sale_confirmed'))[0].detail).toMatchObject({ fromLotStock: 1 });
+  });
+
+  it('a hand-typed sale still needs a live listing with enough left', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await handLinked(token, 2);
+    const over = await markSold(token, a.id, 3, '12-22222-22222');
+    expect(over.status).toBe(409);
+    expect(over.body.error).toContain('only 2 left');
+    await endByHand(token, a.id);
+    const late = await markSold(token, a.id, 1, '12-22222-22222');
+    expect(late.status).toBe(409);
+    expect(late.body.error).toContain('takes no sales');
+    expect(await sales(a.id)).toHaveLength(0);
+  });
+
+  it('a dismissed sale can be restored and then confirmed', async () => {
+    const { token } = await loginAs(ALEX);
+    const { token: op } = await loginAs(EBAY);
+    const { token: purchaser } = await loginAs(MARCUS);
+    const a = await handLinked(token, 3);
+    orders = [one(a.id, 1)];
+    await syncEbayOrders(env);
+    const [sale] = await sales(a.id);
+    const restore = (t: string) => api('POST', `/api/ebay/sales/${sale.id}/restore`, { token: t });
+
+    expect((await restore(op)).status).toBe(409);
+    expect((await api('POST', `/api/ebay/sales/${sale.id}/dismiss`, { token: op, body: {} })).status).toBe(200);
+    const dismissed = await api<{ sales: { id: string }[] }>('GET', '/api/ebay/sales?status=Dismissed', { token: op });
+    expect(dismissed.body.sales.map(x => x.id)).toEqual([sale.id]);
+    expect((await restore(purchaser)).status).toBe(403);
+    expect((await restore(op)).status).toBe(200);
+    expect((await sales(a.id))[0].status).toBe('Detected');
+    expect((await events(a.id, 'sale_detected')).at(-1)!.detail).toMatchObject({ saleId: sale.id, restored: true });
+    // A sync that sees the same order again leaves the restored sale as it is.
+    expect(await syncEbayOrders(env)).toMatchObject({ newSales: 0 });
+
+    expect((await confirmSale(op, sale.id)).status).toBe(200);
+    expect((await restore(op)).status).toBe(409);
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 3);
+  });
+
+  it('Mark sold refuses an order # the sync already reported or that is already recorded', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await handLinked(token, 5);
+    orders = [one(a.id, 1)];
+    await syncEbayOrders(env);
+    const [sale] = await sales(a.id);
+
+    const waiting = await markSold(token, a.id, 1, ' #12-34567-89012 ');
+    expect(waiting.status).toBe(409);
+    expect(waiting.body.error).toContain('confirm it under Sales to confirm');
+    expect((await confirmSale(token, sale.id)).status).toBe(200);
+    const recorded = await markSold(token, a.id, 1, '12-34567-89012');
+    expect(recorded.status).toBe(409);
+    expect(recorded.body.error).toContain('already recorded');
+    expect(await sales(a.id)).toHaveLength(1);
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 5);
+  });
+
+  /** A sale recorded by hand before order numbers were required: Confirmed, with a sell order and no order #. */
+  async function legacyHandSale(token: string, listingId: string, qty: number) {
+    const r = await markSold(token, listingId, qty, '12-99999-99999');
+    expect(r.status).toBe(201);
+    await getTestDb()`UPDATE ebay_sales SET ebay_order_id = NULL, sold_at = '2026-11-21T08:00:00Z' WHERE id = ${r.body.saleId}`;
+    return r.body;
+  }
+
+  it('a detected sale that matches a hand record without an order # carries the duplicate hint and asks before confirming', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await handLinked(token, 5);
+    const manual = await legacyHandSale(token, a.id, 2);
+    orders = [order(a.id)];
+    expect(await syncEbayOrders(env)).toMatchObject({ newSales: 1, linkedManual: 0 });
+    const detected = (await sales(a.id)).find(x => x.status === 'Detected')!;
+
+    const queue = await api<{ sales: { id: string; possibleDuplicateOf: unknown }[] }>('GET', '/api/ebay/sales', { token });
+    expect(queue.body.sales).toEqual([expect.objectContaining({
+      id: detected.id, possibleDuplicateOf: { saleId: manual.saleId, sellOrderId: manual.sellOrderId },
+    })]);
+
+    const asked = await confirmSale(token, detected.id);
+    expect(asked.status).toBe(409);
+    expect(asked.body.possibleDuplicateOf).toEqual({ saleId: manual.saleId, sellOrderId: manual.sellOrderId });
+    expect(asked.body.error).toContain(manual.sellOrderId);
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 5);
+
+    // It really was another buyer.
+    const another = await confirmSale(token, detected.id, { notDuplicate: true });
+    expect(another.status).toBe(200);
+    expect(another.body.remaining).toBe(1);
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 5);
+  });
+
+  it('"same sale" hands eBay’s order and line item to the hand record', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await handLinked(token, 5);
+    const manual = await legacyHandSale(token, a.id, 2);
+    const other = await legacyHandSale(token, a.id, 1);
+    orders = [order(a.id)];
+    await syncEbayOrders(env);
+    const detected = (await sales(a.id)).find(x => x.status === 'Detected')!;
+    const same = (sameAs: unknown) => api<{ error: string }>('POST', `/api/ebay/sales/${detected.id}/dismiss`, { token, body: { sameAs } });
+
+    expect((await same('nope')).status).toBe(400);
+    const wrongQty = await same(other.saleId);
+    expect(wrongQty.status).toBe(409);
+    expect(wrongQty.body.error).toContain('quantities differ');
+
+    expect((await same(manual.saleId)).status).toBe(200);
+    const rows = await getTestDb()<{ id: string; status: string; ebay_order_id: string | null; ebay_line_item_id: string | null; fees: string | null }[]>`
+      SELECT id, status, ebay_order_id, ebay_line_item_id, fees FROM ebay_sales WHERE listing_id = ${a.id} ORDER BY created_at`;
+    expect(rows.map(x => x.id)).toEqual([manual.saleId, other.saleId]);
+    expect(rows[0]).toMatchObject({ status: 'Confirmed', ebay_order_id: '12-34567-89012', ebay_line_item_id: '10055' });
+    expect(Number(rows[0].fees)).toBe(5.2);
+    expect((await events(a.id, 'sale_dismissed'))[0].detail).toMatchObject({ saleId: detected.id, mergedInto: manual.saleId });
+    // One sale, one sell order: 3 on orders, 2 left on the listing.
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 5);
+    expect(await remainder(a.id)).toBe(2);
+
+    // The sync now knows the hand record as that order.
+    expect(await syncEbayOrders(env)).toMatchObject({ newSales: 0, linkedManual: 0 });
+    orders = [order(a.id, { cancelStatus: { cancelState: 'CANCELED' } })];
+    const cancelled = await syncEbayOrders(env);
+    expect(cancelled.flags).toEqual([expect.objectContaining({
+      saleId: manual.saleId, sellOrderId: manual.sellOrderId, reason: 'cancelled_after_confirm',
+    })]);
+
+    // The merged copy is gone, and so is any way to act on it.
+    expect((await api('POST', `/api/ebay/sales/${detected.id}/dismiss`, { token, body: {} })).status).toBe(404);
+    expect((await confirmSale(token, detected.id)).status).toBe(404);
+    expect((await api('POST', '/api/ebay/sales/7b0e5f0e-3d0c-4f4e-9a55-2d1f7a3c9b10/dismiss', { token, body: {} })).status).toBe(404);
+  });
+
+  // ── Bad order lines and failing runs ───────────────────────────────────────
+
+  it('an order with an unreadable date is still recorded', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await listedListing(token);
+    orders = [order(a.id, { creationDate: 'not-a-date' })];
+    expect(await syncEbayOrders(env)).toMatchObject({ newSales: 1, skipped_lines: [] });
+    const [{ sold_at }] = await getTestDb()<{ sold_at: Date }[]>`SELECT sold_at FROM ebay_sales WHERE listing_id = ${a.id}`;
+    expect(sold_at.toISOString()).toBe('2026-11-20T10:05:00.000Z');
+  });
+
+  it('one line that can’t be recorded is skipped, reported and retried; the others stand', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await listedListing(token, 3);
+    const b = await listedListing(token, 3, 8);
+    const second = (quantity: number) => order(b.id, {
+      orderId: '12-00000-00002',
+      lineItems: [{ ...order(b.id).lineItems[0], lineItemId: '20077', legacyItemId: '110555000998', quantity }],
+    });
+    const good = a.id < b.id ? [order(a.id), second(0)] : [second(0), order(a.id)];
+    orders = good;
+    const now = new Date();
+    const r = await syncEbayOrders(env, { now: () => now });
+    expect(r).toMatchObject({ matched: 2, newSales: 1 });
+    expect(r.skipped_lines).toEqual([expect.objectContaining({ ebayOrderId: '12-00000-00002', ebayLineItemId: '20077', listingId: b.id })]);
+    expect(r.skipped_lines[0].error).toBeTruthy();
+    expect((await sales(a.id)).map(x => x.status)).toEqual(['Detected']);
+    expect(await sales(b.id)).toHaveLength(0);
+    const conn = async () => (await getTestDb()<{ sync_cursor: Date; last_error: string | null; last_result: { skipped_lines: unknown[] } }[]>`
+      SELECT sync_cursor, last_error, last_result FROM ebay_connection`)[0];
+    const held = await conn();
+    expect(held.last_error).toBeNull();
+    expect(held.last_result.skipped_lines).toHaveLength(1);
+    // Held back, so the order is read again: a week at most.
+    expect(held.sync_cursor.getTime()).toBe(now.getTime() - 7 * 86_400_000);
+
+    orders = [order(a.id), second(1)];
+    const retry = await syncEbayOrders(env);
+    expect(retry).toMatchObject({ newSales: 1, skipped_lines: [] });
+    expect((await sales(b.id)).map(x => x.status)).toEqual(['Detected']);
+    expect((await conn()).sync_cursor.getTime()).toBeGreaterThan(now.getTime() - 60_000);
+  });
+
+  it('an hour of failed runs notifies managers once', async () => {
+    const db = getTestDb();
+    const count = async () => (await db<{ n: number }[]>`
+      SELECT COUNT(*)::int AS n FROM notifications WHERE kind = 'ebay_sync_failing'`)[0].n;
+    const [{ managers }] = await db<{ managers: number }[]>`
+      SELECT COUNT(*)::int AS managers FROM users WHERE role = 'manager' AND COALESCE(active, true)`;
+    expect(managers).toBeGreaterThan(0);
+    const state = { failedRuns: 0 };
+    for (let i = 0; i < 5; i++) await noteSyncFailure(env, 'eBay: Internal error', state);
+    expect(await count()).toBe(0);
+    await noteSyncFailure(env, 'eBay: Internal error', state);
+    expect(await count()).toBe(managers);
+    await noteSyncFailure(env, 'eBay: Internal error', state);
+    expect(await count()).toBe(managers);
+  });
+
+  // ── A publish that reached eBay unrecorded ─────────────────────────────────
+
+  it('an order for a listing still to post marks it Live and raises the sale', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await queuedListing(token, 2);
+    await getTestDb()`UPDATE ebay_listings SET ebay_offer_id = 'off-1' WHERE id = ${a.id}`;
+    onEbay((c) => (c.method === 'GET' && c.path === '/sell/inventory/v1/offer'
+      ? json({ offers: [{ offerId: 'off-1', status: 'PUBLISHED', listing: { listingId: '110555000321', listingStatus: 'ACTIVE' } }] })
+      : undefined));
+    orders = [order(a.id)];
+    const r = await syncEbayOrders(env);
+    expect(r).toMatchObject({ recoveredListings: 1, newSales: 1, skipped_lines: [] });
+    expect(await listing(a.id)).toMatchObject({
+      status: 'Listed', ebay_offer_id: 'off-1', ebay_item_id: '110555000321', ebay_url: 'https://sandbox.ebay.com/itm/110555000321',
+    });
+    const [ev] = await events(a.id, 'listed');
+    expect(ev.detail).toMatchObject({ recovered: true, via: 'sync', offerId: 'off-1' });
+    expect(ev.actor_id).toBeNull();
+    const [sale] = await sales(a.id);
+    const confirmed = await confirmSale(token, sale.id);
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body.listingStatus).toBe('Sold');
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 2);
+
+    // A listing stranded before offer ids were kept: the order's own item # is used.
+    const b = await queuedListing(token, 2);
+    onEbay((c) => (c.method === 'GET' && c.path === '/sell/inventory/v1/offer' ? ebayError(404, 25713, 'This Offer is not available.') : undefined));
+    orders = [order(b.id, { orderId: '12-00000-00003', lineItems: [{ ...order(b.id).lineItems[0], lineItemId: '30011', legacyItemId: '110555000777' }] })];
+    expect(await syncEbayOrders(env)).toMatchObject({ recoveredListings: 1, newSales: 1 });
+    expect(await listing(b.id)).toMatchObject({ status: 'Listed', ebay_offer_id: null, ebay_item_id: '110555000777' });
+  });
+
+  it('a recovered listing whose item # another listing holds is skipped and reported, not marked', async () => {
+    const { token } = await loginAs(ALEX);
+    const taken = await listedListing(token);
+    const b = await queuedListing(token, 2);
+    onEbay((c) => (c.method === 'GET' && c.path === '/sell/inventory/v1/offer' ? ebayError(404, 25713, 'This Offer is not available.') : undefined));
+    // The order names this listing's SKU but the other listing's item #.
+    orders = [order(b.id)];
+    const r = await syncEbayOrders(env);
+    expect(r).toMatchObject({ recoveredListings: 0, newSales: 0 });
+    expect(r.skipped_lines).toHaveLength(1);
+    expect((await listing(b.id)).status).toBe('Queued');
+    expect((await listing(taken.id)).status).toBe('Listed');
+  });
+
+  // ── A sold-out listing whose sale is undone ────────────────────────────────
+
+  /** A published one-unit listing, sold out by hand and then put back by closing its sell order. */
+  async function soldOutThenUndone(token: string) {
+    const a = await listedListing(token, 1, 9, 2);
+    const sold = await markSold(token, a.id, 1, '12-55555-55555');
+    expect(sold.body.listingStatus).toBe('Sold');
+    expect((await closeSellOrder(token, sold.body.sellOrderId)).status).toBe(200);
+    // Listed again and still holding the unit: eBay hasn't been asked yet.
+    expect(await listing(a.id)).toMatchObject({ status: 'Listed', ebay_recheck: true });
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 1);
+    return a;
+  }
+  function offer9(listingStatus: string) {
+    onEbay((c) => {
+      if (c.method === 'GET' && c.path === '/sell/inventory/v1/offer') {
+        return json({ offers: [{ offerId: 'off-9', status: 'PUBLISHED', listing: { listingId: '110555000999', listingStatus } }] });
+      }
+      if (c.method === 'POST' && c.path === '/sell/inventory/v1/offer/off-9/withdraw') return ebayError(400, 25002, 'The listing cannot be ended.');
+      return undefined;
+    });
+  }
+
+  it('a sold-out published listing whose sale is undone stays held until eBay is asked, then ends', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await soldOutThenUndone(token);
+    offer9('OUT_OF_STOCK');
+    expect(await syncEbayOrders(env)).toMatchObject({ endedReleased: 1 });
+    expect(await listing(a.id)).toMatchObject({ status: 'Ended', end_reason: 'other', ebay_recheck: false });
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty);
+    expect((await events(a.id, 'ended'))[0]).toMatchObject({ actor_id: null, detail: { via: 'sync', ebayListingStatus: 'OUT_OF_STOCK', returnedQty: 1 } });
+    const [inv] = await getTestDb()<{ actor_id: string | null; detail: Record<string, unknown> }[]>`
+      SELECT actor_id, detail FROM inventory_events WHERE order_line_id = ${a.lineId} AND kind = 'ebay_ended'`;
+    expect(inv).toMatchObject({ actor_id: null, detail: { listing: a.id, returnedQty: 1 } });
+  });
+
+  it('…and stays live when eBay still sells it', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await soldOutThenUndone(token);
+    offer9('ACTIVE');
+    expect(await syncEbayOrders(env)).toMatchObject({ endedReleased: 0 });
+    expect(await listing(a.id)).toMatchObject({ status: 'Listed', ebay_recheck: false });
+    expect(called('POST', /\/withdraw$/)).toHaveLength(0);
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 1);
+  });
+
+  it('…and waits while a sale is waiting on it', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await soldOutThenUndone(token);
+    offer9('OUT_OF_STOCK');
+    orders = [one(a.id, 1)];
+    expect(await syncEbayOrders(env)).toMatchObject({ newSales: 1, endedReleased: 0 });
+    expect(await listing(a.id)).toMatchObject({ status: 'Listed', ebay_recheck: true });
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 1);
+  });
+
+  it('…and an eBay failure while asking keeps the unit held and the orders recorded', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await soldOutThenUndone(token);
+    const b = await listedListing(token, 3, 8);
+    onEbay((c) => (c.method === 'GET' && c.path === '/sell/inventory/v1/offer' ? ebayError(500, 25001, 'A system error has occurred.') : undefined));
+    orders = [order(b.id, { lineItems: [{ ...order(b.id).lineItems[0], legacyItemId: '110555000998' }] })];
+    expect(await syncEbayOrders(env)).toMatchObject({ newSales: 1, endedReleased: 0 });
+    expect(await listing(a.id)).toMatchObject({ status: 'Listed', ebay_recheck: true });
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 1);
   });
 });
