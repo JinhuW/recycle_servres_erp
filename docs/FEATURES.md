@@ -2537,7 +2537,8 @@ shown.
   Closing an eBay sale's sell order undoes the sale and puts a sold-out
   listing back to Live, still holding the unit; a published one is then
   checked against eBay by the next sync and ended if eBay no longer sells it
-  (v1.490.0).
+  (v1.490.0). A closed eBay-sale order can't be reopened: restore the sale on
+  the desk and confirm it again, which raises a new sell order (v1.491.4).
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
   opens the item on eBay), with an All / On eBay / Not on eBay filter. A PO
   line held by a listing reads "On eBay · EB-n".
@@ -2548,7 +2549,10 @@ shown.
   the ERP has no policy settings. The card shows the account, when it must be
   reconnected, and the last sync or eBay's error word for word. It shows
   **Reconnect needed** when the stored sign-in can't be opened because
-  `EBAY_KEY` changed (v1.490.0).
+  `EBAY_KEY` changed (v1.490.0). A reconnect keeps the order history only
+  when eBay names the same account both times; otherwise the sync reads the
+  last 30 days again. Disconnect says how many published listings it leaves
+  behind (v1.491.4).
 - **Publish** (manager or eBay role) posts a To post listing to eBay and makes
   it Live; a retry after a partial failure reuses the offer eBay already has.
   The offer's id is saved before the offer is published, so a publish that
@@ -2557,7 +2561,10 @@ shown.
   first, Split is refused while it is live, and an order for it makes the
   sync mark it Live (v1.490.0).
   A price change on a published listing, and ending it, go to eBay first, and
-  eBay's refusal stops the ERP change.
+  eBay's refusal stops the ERP change. When eBay can't be asked (disconnected,
+  or the connected account has no such offer), a manager can end the listing
+  in the ERP only, with a note saying how it came down on eBay; the history
+  records that it was not withdrawn there (v1.491.4).
 - **Sync** every 10 minutes (and **Sync now** for managers) reads eBay orders
   and adds each matching line as a sale under **Sales to confirm**. It never
   creates a sell order: a person confirms each one. A cancelled order drops

@@ -2,7 +2,7 @@
 id: RS-640
 title: eBay sales correctness
 type: bug
-status: in-review
+status: done
 priority: P1
 created: 2026-11-29
 reporter: jinhu
@@ -26,15 +26,15 @@ sale or strand a listing, and two give 500s.
 
 ## Acceptance criteria
 
-- [ ] A Detected sale on an Ended or Sold listing confirms into a sell order when the lot has the units free; otherwise 409 names who holds them.
-- [ ] Mark sold refuses without an eBay order #, and refuses an order # already recorded or waiting on that listing.
-- [ ] Confirming a Detected sale that looks like one already recorded by hand asks first; "Same sale" merges the two.
-- [ ] A Dismissed sale can be restored to Sales to confirm.
-- [ ] With an unreadable stored sign-in, publish/end/reprice/Sync now answer 409 "reconnect", and the card shows Reconnect needed.
-- [ ] A publish eBay accepted but the ERP did not save can't be cancelled or split without asking eBay first; an order for it marks it Live.
-- [ ] A sold-out published listing whose sale is undone is ended by the next sync when eBay no longer sells it.
-- [ ] Dismissing a missing sale is 404; two concurrent links of one item # are 200 + 409.
-- [ ] One unrecordable order line is skipped and reported; the other sales of the run are recorded.
+- [x] A Detected sale on an Ended or Sold listing confirms into a sell order when the lot has the units free; otherwise 409 names who holds them.
+- [x] Mark sold refuses without an eBay order #, and refuses an order # already recorded or waiting on that listing.
+- [x] Confirming a Detected sale that looks like one already recorded by hand asks first; "Same sale" merges the two.
+- [x] A Dismissed sale can be restored to Sales to confirm.
+- [x] With an unreadable stored sign-in, publish/end/reprice/Sync now answer 409 "reconnect", and the card shows Reconnect needed.
+- [x] A publish eBay accepted but the ERP did not save can't be cancelled or split without asking eBay first; an order for it marks it Live.
+- [x] A sold-out published listing whose sale is undone is ended by the next sync when eBay no longer sells it.
+- [x] Dismissing a missing sale is 404; two concurrent links of one item # are 200 + 409.
+- [x] One unrecordable order line is skipped and reported; the other sales of the run are recorded.
 
 ## Out of scope
 

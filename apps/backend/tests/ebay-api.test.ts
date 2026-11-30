@@ -285,6 +285,39 @@ describe('eBay connection: OAuth', () => {
     expect(r.headers.get('location')).toBe('/#/settings?section=ebay&ebay=error&reason=not_configured');
   });
 
+  it('a reconnect keeps the order history only for an account eBay names as the same one', async () => {
+    const { token } = await loginAs(ALEX);
+    accountAnswers();
+    let identity: () => Response = () => ebayError(500, 1, 'identity is down');
+    onEbay((c) => (c.path === '/commerce/identity/v1/user/' ? identity() : undefined));
+    const reconnect = async () => {
+      expect(outcome(await callback(token, { code: 'c', state: await start(token) }))).toContain('ebay=connected');
+    };
+    const db = getTestDb();
+    const cursor = async () => (await db<{ sync_cursor: Date | null }[]>`SELECT sync_cursor FROM ebay_connection`)[0].sync_cursor;
+    const setCursor = () => db`UPDATE ebay_connection SET sync_cursor = NOW() - INTERVAL '1 hour'`;
+
+    // eBay named nobody, twice: that is not "the same account".
+    await reconnect();
+    await setCursor();
+    await reconnect();
+    expect(await cursor()).toBeNull();
+
+    // Unknown then named: still not known to be the same.
+    await setCursor();
+    identity = () => json({ userId: 'u-77', username: 'rs-seller' });
+    await reconnect();
+    expect(await cursor()).toBeNull();
+
+    await setCursor();
+    await reconnect();
+    expect(await cursor()).not.toBeNull();
+
+    identity = () => json({ userId: 'u-88', username: 'other-seller' });
+    await reconnect();
+    expect(await cursor()).toBeNull();
+  });
+
   it('an unreadable stored sign-in asks for a reconnect instead of failing', async () => {
     const { token } = await loginAs(ALEX);
     // Sealed under a key this server doesn't have, as after an EBAY_KEY change.
@@ -529,6 +562,100 @@ describe('eBay publish and the listing hooks', () => {
     await expect(second).rejects.toMatchObject({ status: 409 });
     expect(called('POST', /\/publish$/)).toHaveLength(0);
     expect((await listing(id)).status).toBe('Queued');
+  });
+
+  /** eBay as an account that has no offer for the listing: its own was made by another account. */
+  function noSuchOffer() {
+    onEbay((c) => {
+      if (c.method === 'POST' && /\/offer\/[^/]+\/withdraw$/.test(c.path)) return ebayError(404, 25713, 'This Offer is not available.');
+      if (c.method === 'GET' && c.path === '/sell/inventory/v1/offer') return ebayError(404, 25713, 'This Offer is not available.');
+      return undefined;
+    });
+  }
+  const endWith = (token: string, id: string, body: Record<string, unknown>) =>
+    api<{ error: string }>('POST', `/api/ebay/listings/${id}/end`, { token, env: EBAY_ENV, body });
+
+  it('an offer the connected account doesn’t have is not “already ended”', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await listedListing(token);
+    noSuchOffer();
+    const r = await endWith(token, a.id, { reason: 'no_buyer' });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toContain('no offer for this listing');
+    expect((await listing(a.id)).status).toBe('Listed');
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 3);
+  });
+
+  it('a manager ends it in the ERP only, with a note', async () => {
+    const { token } = await loginAs(ALEX);
+    const { token: op } = await loginAs(EBAY);
+    const a = await listedListing(token);
+    noSuchOffer();
+    expect((await endWith(op, a.id, { reason: 'other', forceLocal: true, note: 'gone' })).status).toBe(403);
+    expect((await endWith(token, a.id, { reason: 'other', forceLocal: true })).status).toBe(400);
+    expect((await listing(a.id)).status).toBe('Listed');
+
+    const ok = await endWith(token, a.id, { reason: 'other', forceLocal: true, note: 'ended in Seller Hub on the old account' });
+    expect(ok.status).toBe(200);
+    expect((await listing(a.id)).status).toBe('Ended');
+    expect((await events(a.id, 'ended'))[0].detail).toMatchObject({ forcedLocal: true, ebayWithdrawn: false, returnedQty: 3 });
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty);
+  });
+
+  it('after Disconnect a published listing can still be ended by a manager', async () => {
+    const { token } = await loginAs(ALEX);
+    const { token: op } = await loginAs(EBAY);
+    const a = await listedListing(token);
+    expect((await api('DELETE', '/api/ebay/connection', { token, env: EBAY_ENV })).status).toBe(200);
+    calls = [];
+
+    for (const t of [token, op]) {
+      const plain = await endWith(t, a.id, { reason: 'no_buyer' });
+      expect(plain.status).toBe(409);
+      expect(plain.body.error).toContain('in the ERP only');
+    }
+    expect((await listing(a.id)).status).toBe('Listed');
+    expect((await endWith(token, a.id, { reason: 'no_buyer', forceLocal: true, note: 'ended by hand on eBay' })).status).toBe(200);
+    expect((await listing(a.id)).status).toBe('Ended');
+    expect((await events(a.id, 'ended'))[0].detail).toMatchObject({ forcedLocal: true, ebayWithdrawn: false });
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('forceLocal never skips eBay while eBay can be asked', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await listedListing(token);
+    const b = await listedListing(token, 3, 8);
+    let withdraw = () => json({ listingId: '110555000999' });
+    onEbay((c) => {
+      if (c.method === 'POST' && /\/offer\/[^/]+\/withdraw$/.test(c.path)) return withdraw();
+      if (c.method === 'GET' && c.path === '/sell/inventory/v1/offer') {
+        return json({ offers: [{ offerId: 'off-8', status: 'PUBLISHED', listing: { listingId: '110555000998', listingStatus: 'ACTIVE' } }] });
+      }
+      return undefined;
+    });
+    const ok = await endWith(token, a.id, { reason: 'other', forceLocal: true, note: 'x' });
+    expect(ok.status).toBe(200);
+    expect(called('POST', '/sell/inventory/v1/offer/off-9/withdraw')).toHaveLength(1);
+    const [ev] = await events(a.id, 'ended');
+    expect(ev.detail).toMatchObject({ ebayWithdrawn: true });
+    expect(ev.detail).not.toHaveProperty('forcedLocal');
+
+    // Live, and eBay refuses to take it down: forceLocal doesn't end it either.
+    withdraw = () => ebayError(400, 25002, 'The listing cannot be ended.');
+    expect((await endWith(token, b.id, { reason: 'other', forceLocal: true, note: 'x' })).status).toBe(422);
+    expect((await listing(b.id)).status).toBe('Listed');
+    expect(await pickerQty(token, b.lineId)).toBe(b.lotQty - 3);
+  });
+
+  it('the connection says how many published listings it carries', async () => {
+    const { token } = await loginAs(ALEX);
+    await listedListing(token);
+    await listedListing(token, 3, 8);
+    const hand = await listedListing(token, 3, 7);
+    await getTestDb()`UPDATE ebay_listings SET ebay_offer_id = NULL WHERE id = ${hand.id}`;
+    const card = await api<{ publishedListings: number }>('GET', '/api/ebay/connection', { token, env: EBAY_ENV });
+    expect(card.body.publishedListings).toBe(2);
   });
 
   it('ending a listing whose offer is out of stock succeeds', async () => {

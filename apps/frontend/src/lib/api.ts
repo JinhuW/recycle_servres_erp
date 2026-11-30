@@ -469,8 +469,8 @@ export const patchEbayListing = (id: string, body: {
 export const publishEbayListing = (id: string) =>
   api.post<{ ok: true; status: 'Listed'; offerId: string; itemId: string; url: string; reusedOffer: boolean }>(
     ebayPath(id) + '/publish', {});
-export const endEbayListing = (id: string, reason: EbayEndReason, note?: string) =>
-  api.post<{ ok: true; status: 'Ended'; returnedQty: number }>(ebayPath(id) + '/end', { reason, note });
+export const endEbayListing = (id: string, reason: EbayEndReason, note?: string, forceLocal = false) =>
+  api.post<{ ok: true; status: 'Ended'; returnedQty: number }>(ebayPath(id) + '/end', { reason, note, forceLocal });
 export const recordEbaySale = (id: string, body: { qty: number; unitPrice: number; ebayOrderId: string }) =>
   api.post<EbaySaleOutcome>(ebayPath(id) + '/sales', body);
 export const confirmEbaySale = (saleId: string, notDuplicate = false) =>
