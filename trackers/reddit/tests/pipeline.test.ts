@@ -12,7 +12,9 @@ import {createLogger} from '../src/logger.ts';
 import {
   evaluateOnce,
   NO_KEY_WARN_INTERVAL_MS,
+  PROVIDER_BLOCK_MS,
   resetNoKeyWarnings,
+  resetProviderBlocks,
   type EvaluateDeps,
 } from '../src/loops/evaluate.ts';
 import {notifyOnce, type NotifyDeps} from '../src/loops/notify.ts';
@@ -32,9 +34,11 @@ afterAll(async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 beforeEach(async () => {
+  resetProviderBlocks();
   await db.sql`DELETE FROM posts`;
   // Calls read keys only from llm_keys, where the ERP puts them.
   await db.sql`DELETE FROM llm_keys`;
@@ -281,7 +285,7 @@ describe('evaluateOnce', () => {
     await db.sql`DELETE FROM llm_keys`;
     await db.sql`DELETE FROM llm_keys_env_imported`;
     const quiet = createLogger('worker-1', 'error');
-    await importEnvKeys(db.sql, {openrouter: 'sk-or-from-env'}, quiet);
+    await importEnvKeys(db.sql, {openrouter: 'sk-or-from-env'}, quiet, {role: 'api', probe: async () => 'ok'});
     await insertNewPosts(db.sql, [post()]);
     const spy = stubVerdict({is_target: false, summary: 's', price: null, reasoning: 'r'});
 
@@ -291,7 +295,7 @@ describe('evaluateOnce', () => {
 
     // Removed from the ERP, then a restart with the variable still set.
     await db.sql`DELETE FROM llm_keys`;
-    await importEnvKeys(db.sql, {openrouter: 'sk-or-from-env'}, quiet);
+    await importEnvKeys(db.sql, {openrouter: 'sk-or-from-env'}, quiet, {role: 'api', probe: async () => 'ok'});
     resetNoKeyWarnings();
     await insertNewPosts(db.sql, [post({redditId: 't3_b'})]);
     expect(await evaluateOnce({...evaluateDeps(), logger: quiet})).toBe(false);
@@ -336,6 +340,135 @@ describe('evaluateOnce', () => {
     await evaluateOnce({...evaluateDeps(), logger});
 
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('a provider that refuses the account', () => {
+  const VERDICT = {is_target: false, summary: 's', price: null, reasoning: 'r'};
+  const fourPosts = () => insertNewPosts(db.sql, [
+    post({redditId: 't3_1'}), post({redditId: 't3_2'}), post({redditId: 't3_3'}), post({redditId: 't3_4'}),
+  ]);
+  const refuse = (status: number, message: string) => {
+    const spy = vi.fn().mockImplementation(async () => new Response(
+      JSON.stringify({error: {message, code: status}}), {status}));
+    vi.stubGlobal('fetch', spy);
+    return spy;
+  };
+  const rows = () => db.sql<Array<{
+    reddit_id: string; status: string; attempts: number; claimed_by: string | null; deferred: boolean;
+  }>>`
+    SELECT reddit_id, status, attempts, claimed_by, next_retry_at > NOW() AS deferred
+      FROM posts ORDER BY reddit_id`;
+
+  it('defers posts without an attempt while the provider refuses the key, and judges them once it is replaced', async () => {
+    await fourPosts();
+    const spy = refuse(401, 'User not found.');
+    const logger = createLogger('worker-1', 'error');
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const deps = {...evaluateDeps(), logger};
+
+    // Far more batches than the five attempts that used to park them 'failed'.
+    for (let i = 0; i < 8; i++) expect(await evaluateOnce(deps)).toBe(false);
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    const after = await rows();
+    expect(after.map((r) => [r.status, r.attempts, r.claimed_by]))
+      .toEqual(Array.from({length: 4}, () => ['new', 0, null]));
+    // The claimed batch waits a minute; the fourth post was never claimed.
+    expect(after.filter((r) => r.deferred)).toHaveLength(3);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]![0]).toBe('provider key refused');
+    expect(error.mock.calls[0]![1]).toMatchObject({setting: 'llm_model', provider: 'openrouter'});
+    expect(warn).not.toHaveBeenCalled();
+
+    // A different key voids the block at once.
+    await db.sql`UPDATE llm_keys SET api_key = 'new-key' WHERE provider = 'openrouter'`;
+    await db.sql`UPDATE posts SET next_retry_at = NOW()`;
+    stubVerdict(VERDICT);
+    expect(await evaluateOnce(deps)).toBe(true);
+    expect(await evaluateOnce(deps)).toBe(true);
+    expect((await rows()).map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected', 'rejected']);
+  });
+
+  it('tries the same key again only after the block lapses', async () => {
+    await fourPosts();
+    const spy = refuse(401, 'User not found.');
+    const logger = createLogger('worker-1', 'error');
+    vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const deps = {...evaluateDeps(), logger};
+
+    await evaluateOnce(deps);
+    await db.sql`UPDATE posts SET next_retry_at = NOW()`;
+    await evaluateOnce(deps);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    vi.useFakeTimers({toFake: ['Date'], now: Date.now() + PROVIDER_BLOCK_MS + 1000});
+    await evaluateOnce(deps);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect((await rows()).every((r) => r.status === 'new' && r.attempts === 0)).toBe(true);
+  });
+
+  it('treats an out-of-credit answer the same way', async () => {
+    await fourPosts();
+    refuse(402, 'Insufficient credits');
+    const logger = createLogger('worker-1', 'error');
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
+
+    expect(await evaluateOnce({...evaluateDeps(), logger})).toBe(false);
+
+    expect(error.mock.calls[0]![0]).toBe('provider account out of credit');
+    expect((await rows()).every((r) => r.status === 'new' && r.attempts === 0)).toBe(true);
+  });
+
+  it('judges the posts before the refusal and defers only the rest', async () => {
+    await fourPosts();
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => ++calls === 1
+      ? new Response(JSON.stringify({choices: [{message: {content: JSON.stringify(VERDICT)}}]}), {status: 200})
+      : new Response('{"error":{"message":"Insufficient credits"}}', {status: 402})));
+    const logger = createLogger('worker-1', 'error');
+    vi.spyOn(logger, 'error').mockImplementation(() => {});
+
+    await evaluateOnce({...evaluateDeps(), logger});
+
+    const after = await rows();
+    expect(after.filter((r) => r.status === 'rejected')).toHaveLength(1);
+    expect(after.filter((r) => r.status === 'new' && r.attempts === 0 && r.claimed_by === null)).toHaveLength(3);
+  });
+
+  it('stands a candidate down when its provider refuses the key, keeping the live verdict', async () => {
+    await db.sql`INSERT INTO llm_keys (provider, api_key) VALUES ('openai', 'oa-dead')`;
+    await setSetting('candidate_eval_prompt', CANDIDATE);
+    await setSetting('candidate_llm_model', 'openai:gpt-6-luna');
+    await insertNewPosts(db.sql, [post({redditId: 't3_1'}), post({redditId: 't3_2'})]);
+    const spy = vi.fn().mockImplementation(async (url: string | URL) => String(url).includes('api.openai.com')
+      ? new Response(
+        JSON.stringify({error: {message: 'Incorrect API key provided', type: 'invalid_request_error', code: 'invalid_api_key'}}),
+        {status: 401, headers: {'Content-Type': 'application/json'}})
+      : new Response(JSON.stringify({choices: [{message: {content: JSON.stringify(VERDICT)}}]}), {status: 200}));
+    vi.stubGlobal('fetch', spy);
+    const logger = createLogger('worker-1', 'error');
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
+
+    expect(await evaluateOnce({...evaluateDeps(), logger})).toBe(true);
+
+    expect((await rows()).map((r) => r.status)).toEqual(['rejected', 'rejected']);
+    // Asked once: the second post in the batch runs without the trial.
+    expect(spy.mock.calls.filter(([url]) => String(url).includes('api.openai.com'))).toHaveLength(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]![1]).toMatchObject({setting: 'candidate_llm_model', provider: 'openai'});
+  });
+
+  it('sends the configured llm_max_tokens', async () => {
+    await setSetting('llm_max_tokens', 1024);
+    await insertNewPosts(db.sql, [post()]);
+    const spy = stubVerdict(VERDICT);
+
+    await evaluateOnce(evaluateDeps());
+
+    expect(JSON.parse((spy.mock.calls[0]![1] as RequestInit).body as string).max_tokens).toBe(1024);
+    await setSetting('llm_max_tokens', 4096);
   });
 });
 
