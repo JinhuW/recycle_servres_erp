@@ -4764,7 +4764,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   Both endpoints allow 5 submissions a minute per IP. Each form carries a
   hidden trap field (`rs_hp`; `website` from older site bundles) that bots fill
   and a browser's autofill sometimes does. A submission with it filled was
-  dropped silently until v@@VER@@; now it is stored as **Spam** with what the
+  dropped silently until v1.491.1; now it is stored as **Spam** with what the
   field held, shown on its triage panel, and answered with its reference like
   any other. It keeps no photos, raises no notification or Telegram alert, and
   stays out of the daily ceiling; at most 50 are kept per UTC day, and one that
