@@ -10,7 +10,9 @@ import { log } from './log';
 // exits on its own terms.
 export type ShutdownDeps = {
   server: Pick<Server, 'close' | 'closeAllConnections'>;
-  loops: ReadonlyArray<{ stop(): void }>;
+  // A loop that holds something to hand back (the Telegram session and its
+  // lock) answers a promise; the pool stays open until it settles.
+  loops: ReadonlyArray<{ stop(): void | Promise<void> }>;
   closeDb: () => Promise<void>;
   // In-flight requests get this long; then open sockets are cut. An MCP
   // session or an SSE stream never ends on its own, so `close()` alone
@@ -34,11 +36,14 @@ export function onShutdown(deps: ShutdownDeps): (signal: string) => Promise<void
     }, deps.hardMs);
     hard.unref?.();
 
-    for (const loop of deps.loops) loop.stop();
+    // Each stop() is called now; what it returns is awaited after the drain,
+    // so a slow one never delays closing the listener.
+    const stopping = Promise.allSettled(deps.loops.map(async (loop) => loop.stop()));
     const grace = setTimeout(() => deps.server.closeAllConnections(), deps.graceMs);
     grace.unref?.();
     await new Promise<void>((resolve) => deps.server.close(() => resolve()));
     clearTimeout(grace);
+    await stopping;
     await deps.closeDb().catch((e) => log.error('closing the database pool failed', e));
     clearTimeout(hard);
     exit(0);

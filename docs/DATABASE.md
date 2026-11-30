@@ -3049,16 +3049,20 @@ Chat bridge extensions that enrolled themselves (0240). A row is made by the ope
 - **Indexes:** `fb_chat_devices_decided_by_idx` (decided_by); `fb_chat_devices_ip_key_idx` (ip_key, created_at); `fb_chat_devices_pending_idx` (created_at) where pending
 #### `fb_chat_telegram_state`
 
-One row: the reply cursors. A bot reads updates; an account reads the group's history. Each keeps its own, so switching modes starts clean.
+One row: the reply cursors and the connection's last state. A bot reads updates; an account reads the group's history. Each keeps its own, so switching modes starts clean.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
 | `id` | `boolean` | ✓ | `true` | Always true. |
 | `offset` | `bigint` | ✓ | `0` | Bot mode: the next `update_id` to ask Telegram for. |
 | `user_last_message_id` | `bigint` | ✓ | `0` | Account mode: one past the last group message read (0237). |
+| `session_state` | `text` | ✓ | `'off'` | What the connection last was, written by the instance that holds it: `off`, `connected` or `dead` (0261). `dead`: Telegram ended the session or revoked the bot token, and the hub does not try it again. |
+| `session_error` | `text` |  |  | Why it is `dead`, in words for the Settings page. |
+| `session_changed_at` | `timestamptz` | ✓ | `now()` | When `session_state` last changed. |
+| `session_fingerprint` | `text` |  |  | The first 16 hex characters of the sha256 of the session (or bot token) the state is about. A different session has a different one, and connects. |
 
 - **Primary key:** `id`
-- **Checks:** `id`
+- **Checks:** `id`; `session_state IN ('off', 'connected', 'dead')`
 ### Reddit leads
 
 Sellers from the swap subreddits' trade-bot records (u/LabB0T on

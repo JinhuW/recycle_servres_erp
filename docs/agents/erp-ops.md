@@ -136,6 +136,54 @@ advisory-locked, so instances and *Sync now* never overlap). The nightly
 prod→dev copy empties `ebay_connection`, so dev connects its own sandbox
 account. Rotating `EBAY_KEY` makes the stored token unreadable: reconnect.
 
+## Facebook chat hub on Telegram
+
+The Facebook chat hub (`services/fbChatTelegram.ts`) posts to one Telegram
+forum group as one account or one bot. **One ERP runs it: production.**
+
+- **The guard.** `services/fbChatTelegramGuard.ts` keeps the hub off when
+  `RAILWAY_ENVIRONMENT_NAME` is anything but `production`, and when the
+  database carries `env_marker` (a copy made by the prod→dev sync). Dev logs
+  `fb chat telegram: not started on this ERP` once and its Settings page says
+  "Off" with the reason. That is the intended state.
+  `FB_CHAT_TELEGRAM_ALLOW_NONPROD=1` lifts the guard. Set it only on a test
+  ERP whose Telegram account **and** group are its own; never copy prod's
+  `FB_CHAT_TELEGRAM_SESSION` to another environment. Two sign-ins with one
+  session get it revoked for both
+  ([debug note](../debug-notes/2026-11-29-telegram-session-shared-by-prod-and-dev.md)).
+- **States** (Leads ▸ Facebook ▸ Settings ▸ Telegram, `GET /api/fb-chat/telegram`,
+  `telegramState` in `/push/status`, `providers.fbChatTelegram` in
+  `/api/health`): `connected`; `connecting` (signing in, or backing off after
+  a failure that may pass; the page shows the last error); `standby` (another
+  instance holds the session lock, as during a deploy); `off` (not set up, or
+  refused by the guard); `dead`.
+- **`dead`** means Telegram ended the session (`AUTH_KEY_DUPLICATED`,
+  `AUTH_KEY_UNREGISTERED`, `SESSION_REVOKED`, any 401…) or refused the bot
+  token. The loop stops and makes no further connection with that session,
+  after a restart too: `fb_chat_telegram_state` keeps `session_state = 'dead'`
+  and the session's fingerprint. Managers get one in-app notification. The
+  health answer stays 200 and adds `fbChatTelegramDeadForSec`, which
+  `deploy/railway-uptime/check.sh` reads: it posts to ERP · Uptime in the
+  first five minutes and once in each day after.
+- **Recovering from `dead`.** Run `node scripts/telegram-session.ts` in
+  `apps/backend` (a phone login as the hub's account), set the printed string
+  as `FB_CHAT_TELEGRAM_SESSION` on the prod backend only, and end the old
+  session under Telegram ▸ Settings ▸ Devices. A different session has a
+  different fingerprint and connects. If the death was misread and the same
+  session is known to be good: `UPDATE fb_chat_telegram_state SET
+  session_state = 'off', session_fingerprint = NULL`, then restart the
+  backend.
+- **Before reconnecting after a long outage,** decide what happens to replies
+  typed in topics meanwhile. They are still after the cursor
+  (`fb_chat_telegram_state.user_last_message_id`), and every one from an
+  account other than the hub's own is sent to its buyer on reconnect, however
+  late. `UPDATE fb_chat_telegram_state SET user_last_message_id = 0` discards
+  them: the first read then only places the cursor. Unmirrored buyer messages
+  and queued lead alerts go out oldest first, as a burst.
+- The uptime monitor is its own Railway service. A change to `check.sh` ships
+  only when that service rebuilds; check its latest deployment after a
+  release.
+
 ## Cloudflare Worker deploys
 
 - Deploy the frontend Workers with `deploy/cloudflare/deploy.sh <prod|dev>` —

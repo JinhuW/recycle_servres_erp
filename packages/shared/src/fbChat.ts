@@ -507,9 +507,22 @@ export type FbChatSummary = {
   pending_devices: number;
 };
 
+export const FB_CHAT_TELEGRAM_STATES = ['off', 'connecting', 'connected', 'standby', 'dead'] as const;
+/**
+ * `off`: not set up, or not allowed to run on this ERP. `standby`: another
+ * instance holds the session. `dead`: Telegram ended the session, and it
+ * stays down until a new one is set.
+ */
+export type FbChatTelegramState = (typeof FB_CHAT_TELEGRAM_STATES)[number];
+
 /** `GET /telegram`. */
 export type FbChatTelegramStatus = {
   configured: boolean;
+  state: FbChatTelegramState;
+  /** Why it is `dead`, `off` or still `connecting`, in words for the page. */
+  error: string | null;
+  /** When it entered `state`, ISO-8601. */
+  since: string;
   /** Chats that have a topic. */
   topics: number;
 };
