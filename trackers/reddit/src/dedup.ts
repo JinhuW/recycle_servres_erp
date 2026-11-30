@@ -80,8 +80,14 @@ export function isSameListing(a: ListingText, b: ListingText): boolean {
     if (numbersA.size === 0 || numbersB.size === 0) return true;
     if (jaccard(numbersA, numbersB) >= TITLE_NUMBERS_MATCH) return true;
   }
-  return a.subreddit !== b.subreddit
-    && a.selftext.length >= MIN_BODY_CHARS && b.selftext.length >= MIN_BODY_CHARS
+  if (a.subreddit === b.subreddit) return false;
+  // From here only the body speaks, and a seller's boilerplate (shipping,
+  // PayPal, "comment before PM") can be most of it. So the titles must not
+  // say otherwise: a RAM lot and an SSD lot, or two titles whose sizes and
+  // model numbers share nothing, are two listings whatever the body says.
+  if (categoriesConflict(titleA, titleB)) return false;
+  if (conflicts(withDigits(titleA), withDigits(titleB), () => true)) return false;
+  return a.selftext.length >= MIN_BODY_CHARS && b.selftext.length >= MIN_BODY_CHARS
     && jaccard(words(a.selftext), words(b.selftext)) >= BODY_MATCH;
 }
 
@@ -106,6 +112,34 @@ function generationsConflict(a: Set<string>, b: Set<string>): boolean {
   const ofA = of(a);
   const ofB = of(b);
   return ofA.size > 0 && ofB.size > 0 && ![...ofA].some((g) => ofB.has(g));
+}
+
+// What kind of goods a title names. A server listing names several, which is
+// why only titles with no kind in common are held apart.
+const CATEGORY_WORDS: ReadonlyArray<readonly [string, ReadonlySet<string>]> = [
+  ['memory', new Set([
+    'ram', 'memory', 'dimm', 'dimms', 'rdimm', 'rdimms', 'lrdimm', 'lrdimms',
+    'udimm', 'udimms', 'sodimm', 'sodimms',
+  ])],
+  ['storage', new Set(['ssd', 'ssds', 'hdd', 'hdds', 'nvme', 'drive', 'drives', 'disk', 'disks'])],
+  ['cpu', new Set(['cpu', 'cpus', 'processor', 'processors', 'xeon', 'epyc', 'ryzen', 'threadripper'])],
+  ['gpu', new Set(['gpu', 'gpus', 'rtx', 'gtx', 'quadro', 'radeon', 'tesla'])],
+];
+
+function categoriesOf(title: Set<string>): Set<string> {
+  const out = new Set<string>();
+  for (const word of title) {
+    if (generationOf(word) !== null) out.add('memory');
+    for (const [name, wordsOf] of CATEGORY_WORDS) if (wordsOf.has(word)) out.add(name);
+  }
+  return out;
+}
+
+/** Both titles name kinds of goods, and none of them in common. */
+function categoriesConflict(a: Set<string>, b: Set<string>): boolean {
+  const ofA = categoriesOf(a);
+  const ofB = categoriesOf(b);
+  return ofA.size > 0 && ofB.size > 0 && ![...ofA].some((c) => ofB.has(c));
 }
 
 function isQuantity(word: string): boolean {
