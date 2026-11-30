@@ -99,6 +99,13 @@ from env.
 - **Without `FB_POOL_KEY` in production** the import logs
   `AI keys in env were not imported` and writes no marker, so it runs on the
   first boot after the key is set. Boot never fails over it.
+- **`AI_MODEL` in env is ignored after the import.** A malformed value is
+  logged (`AI_MODEL in env is not a model ref`), never fatal. The boot waits
+  for the import's database half, so no loop reads an empty key table; the
+  tracker push runs behind the listener.
+- **A key change never moves a feature to another provider.** With more than
+  one provider keyed, saving a key first writes the model in use into
+  *Default model* if none was chosen (`pinDefaultModel`, `src/ai/keys.ts`).
 - **No key saved** means production refuses AI reads (`/api/health` reports
   `ocr: none`) and dev and CI use the stub.
 
