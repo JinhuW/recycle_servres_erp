@@ -62,6 +62,18 @@ interface ErrorRow {
   fields: Record<string, unknown>;
 }
 
+/** What to say when a fleet-wide alert clears, by the part of its key before the colon. */
+const FLEET_RESOLUTIONS: Record<string, Pick<RelayAlert, 'title' | 'lines'>> = {
+  webhook: {
+    title: 'Reddit webhook back',
+    lines: ['Deliveries resumed, or poll_source is no longer webhook.'],
+  },
+  eval: {
+    title: 'Reddit evaluation resumed',
+    lines: ['Posts are being judged again, none is waiting, or the stall alert is off.'],
+  },
+};
+
 /** One pass. True when error lines are still queued, so the loop comes straight back. */
 export async function watchOnce(deps: WatchDeps): Promise<boolean> {
   await checkFleet(deps);
@@ -128,22 +140,9 @@ async function checkFleet(deps: WatchDeps): Promise<void> {
   for (const r of raised) {
     if (wanted.has(r.key)) continue;
     const kind = r.key.slice(0, r.key.indexOf(':'));
-    if (kind === 'webhook') {
-      const resolution = {
-        title: 'Reddit webhook back',
-        lines: ['Deliveries resumed, or poll_source is no longer webhook.'],
-      };
-      if (await post(deps, {topic: 'reddit_workers', status: 'resolved', ...resolution})) {
-        await sql`DELETE FROM watch_alerts WHERE key = ${r.key}`;
-      }
-      continue;
-    }
-    if (kind === 'eval') {
-      const resolution = {
-        title: 'Reddit evaluation resumed',
-        lines: ['Posts are being judged again, none is waiting, or the stall alert is off.'],
-      };
-      if (await post(deps, {topic: 'reddit_workers', status: 'resolved', ...resolution})) {
+    const fleet = FLEET_RESOLUTIONS[kind];
+    if (fleet) {
+      if (await post(deps, {topic: 'reddit_workers', status: 'resolved', ...fleet})) {
         await sql`DELETE FROM watch_alerts WHERE key = ${r.key}`;
       }
       continue;
