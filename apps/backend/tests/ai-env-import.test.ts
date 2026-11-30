@@ -127,6 +127,36 @@ describe('importing the old AI env vars at boot', () => {
     expect(await aiModels()).toBeUndefined();
   });
 
+  it('has the keys readable when it returns, with the tracker push still out', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      await held;
+      return new Response('{}', { status: 200 });
+    }));
+    const done = await importEnvAiSettings(env({ OPENROUTER_API_KEY: KEY }), { awaitPush: false });
+    expect(done).toMatchObject({ providers: ['openrouter'] });
+    expect((await aiKeys(testEnv)).openrouter).toBe(KEY);
+    expect(await db()`SELECT tracker_synced FROM ai_provider_keys`).toEqual([{ tracker_synced: false }]);
+    release();
+    await vi.waitFor(async () => {
+      expect(await db()`SELECT tracker_synced FROM ai_provider_keys`).toEqual([{ tracker_synced: true }]);
+    });
+  });
+
+  it('logs and skips a malformed AI_MODEL', async () => {
+    stubTracker();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const done = await importEnvAiSettings(env({ OPENROUTER_API_KEY: KEY, AI_MODEL: 'not a model' }));
+      expect(done).toMatchObject({ providers: ['openrouter'], model: false });
+      expect(await aiModels()).toBeUndefined();
+      expect(spy.mock.calls.some(([l]) => String(l).includes('not a model ref'))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('imports nothing, and leaves no marker, when keys cannot be sealed', async () => {
     const pushes = stubTracker();
     const prod = env({ NODE_ENV: 'production', FB_POOL_KEY: undefined, OPENROUTER_API_KEY: KEY });

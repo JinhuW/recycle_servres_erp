@@ -48,8 +48,8 @@ describe('buildEnv', () => {
     expect(env.OPENROUTER_OCR_MODEL).toBeUndefined();
   });
 
-  it('still refuses a malformed AI_MODEL', () => {
-    expect(() => buildEnv({ ...PROD, AI_MODEL: 'not a model' })).toThrow(/AI_MODEL/);
+  it('boots with a malformed AI_MODEL: nothing reads it after the import', () => {
+    expect(() => buildEnv({ ...PROD, AI_MODEL: 'not a model' })).not.toThrow();
   });
 
   it('does not throw outside production when OPENROUTER_API_KEY is missing', () => {

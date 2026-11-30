@@ -1874,6 +1874,8 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     aiKeyTrackerUnsynced: 'The Reddit tracker didn’t get this key.',
     aiKeyTrackerRemovalUnsynced: 'The Reddit tracker still has the removed key.',
     aiKeyRetrySync: 'Retry sync',
+    aiKeyNoModelList: "Saved. This key can't list models, so the pickers won't show OpenAI's; the default model still works.",
+    aiKeyDefaultPinned: "Default model set to {model}, so this key doesn't change which model reads labels.",
     aiKeyRetrying: 'Retrying…',
     aiKeyUnreadable: 'This saved key can’t be read on this server (FB_POOL_KEY changed). Paste it again or remove it.',
     aiKeyCantStore: 'Keys can’t be stored until FB_POOL_KEY is set on the server.',

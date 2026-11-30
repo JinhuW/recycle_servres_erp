@@ -4,7 +4,7 @@ import { SAFE_UPLOAD_MIME, UPLOAD_HARD_CAP_BYTES } from '../lib/settings';
 import type { Env, User } from '../types';
 import { isPoAiReviewSetting } from '../services/poAiReview';
 import { AI_PROVIDER_LABELS, isAiModelsSetting, parseModelRef } from '@recycle-erp/shared';
-import { aiKeys } from '../ai/keys';
+import { lockAiConfig, readKeysFresh } from '../ai/keys';
 import { invalidateAiModelsSetting } from '../ai/llm';
 
 const workspace = new Hono<{ Bindings: Env; Variables: { user: User } }>();
@@ -67,18 +67,18 @@ workspace.patch('/', async (c) => {
     ...Object.values((body.ai_models ?? {}) as Record<string, unknown>),
     (body.po_ai_review as { model?: unknown } | undefined)?.model,
   ].filter((r): r is string => typeof r === 'string' && r !== '');
-  if (refs.length > 0) {
-    const keys = await aiKeys(c.env);
-    for (const ref of refs) {
-      const p = parseModelRef(ref).provider;
-      if (!keys[p]) return c.json({ error: `No ${AI_PROVIDER_LABELS[p]} API key is set, so ${ref} can't be used` }, 400);
-    }
-  }
 
   const sql = getDb(c.env);
   // All-or-nothing: a multi-key PATCH must not leave settings half-applied
-  // if one upsert fails midway.
-  await sql.begin(async (tx) => {
+  // if one upsert fails midway. The key check reads the table, not the
+  // cache, under the lock a key change takes, so the two can't cross.
+  const keyless = await sql.begin(async (tx) => {
+    if (refs.length > 0) {
+      await lockAiConfig(tx);
+      const keys = await readKeysFresh(tx, c.env);
+      const bad = refs.find((ref) => !keys[parseModelRef(ref).provider]);
+      if (bad) return bad;
+    }
     for (const [k, v] of Object.entries(body)) {
       await tx`
         INSERT INTO workspace_settings (key, value, updated_at)
@@ -86,7 +86,12 @@ workspace.patch('/', async (c) => {
         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
       `;
     }
+    return null;
   });
+  if (keyless) {
+    const p = parseModelRef(keyless).provider;
+    return c.json({ error: `No ${AI_PROVIDER_LABELS[p]} API key is set, so ${keyless} can't be used` }, 400);
+  }
   if ('ai_models' in body) invalidateAiModelsSetting();
   return c.json({ ok: true });
 });

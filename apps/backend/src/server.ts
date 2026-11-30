@@ -38,9 +38,10 @@ const port = Number(process.env.PORT ?? 8787);
 const frozen = await freezeLegacySellNumbers(getDb(env));
 if (frozen) log.info('sell-order numbers frozen', { orders: frozen });
 
-// The old AI env vars, moved into the database once; it never throws, and
-// the tracker push it makes must not hold up the listener.
-void importEnvAiSettings(env);
+// The old AI env vars, moved into the database once. Awaited, so no loop or
+// request reads an empty key table and caches it; the tracker push it makes
+// runs behind the listener. It never throws.
+await importEnvAiSettings(env, { awaitPush: false });
 
 const loops = [
   startFxRefreshLoop(getDb(env)),

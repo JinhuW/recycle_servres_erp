@@ -33,6 +33,8 @@ export function ProviderKeyRow({ p, canStore, onChanged }: {
   const [busy, setBusy] = useState<'save' | 'remove' | 'sync' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [trackerError, setTrackerError] = useState<string | null>(null);
+  // What the last save here did besides store the key.
+  const [saved, setSaved] = useState<{ noModelList: boolean; pinned: string | null } | null>(null);
 
   async function run(kind: 'save' | 'remove' | 'sync') {
     setBusy(kind);
@@ -43,6 +45,9 @@ export function ProviderKeyRow({ p, canStore, onChanged }: {
         : await resyncAiKey(p.id);
       if (kind !== 'sync') setKey('');
       setTrackerError(r.trackerSynced ? null : (r.trackerError ?? ''));
+      setSaved(kind === 'save'
+        ? { noModelList: !!r.modelListUnavailable, pinned: r.defaultModel ?? null }
+        : kind === 'remove' ? null : saved);
       onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -87,6 +92,8 @@ export function ProviderKeyRow({ p, canStore, onChanged }: {
       </div>
       {error && <div className="help rt-help-invalid" role="alert">{error}</div>}
       {p.unreadable && <div className="help rt-help-invalid">{t('aiKeyUnreadable')}</div>}
+      {saved?.noModelList && <div className="help">{t('aiKeyNoModelList')}</div>}
+      {saved?.pinned && <div className="help">{t('aiKeyDefaultPinned', { model: saved.pinned })}</div>}
       {unsynced && (
         <div className="help rt-help-invalid" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span>{p.source === 'ui' ? t('aiKeyTrackerUnsynced') : t('aiKeyTrackerRemovalUnsynced')}</span>

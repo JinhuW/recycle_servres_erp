@@ -11,8 +11,10 @@ import { unseal } from '../lib/sealed';
 import { getWorkspaceSetting } from '../lib/settings';
 import { poAiReviewSetting } from '../services/poAiReview';
 import { catalogue, dropCatalogue } from '../ai/catalogue';
-import { fallbackModel } from '../ai/llm';
-import { aiKeys, aiKeysKey, invalidateAiKeys, pushKeyToTracker, recordSync, sealKey } from '../ai/keys';
+import { fallbackModel, invalidateAiModelsSetting } from '../ai/llm';
+import {
+  aiKeys, aiKeysKey, invalidateAiKeys, lockAiConfig, pinDefaultModel, pushKeyToTracker, recordSync, sealKey,
+} from '../ai/keys';
 import { PROVIDERS } from '../ai/providers';
 import type { Env, User } from '../types';
 
@@ -109,13 +111,20 @@ aiModels.put('/keys/:provider', async (c) => {
   if (!key || key.length > MAX_KEY_LENGTH || /\s/.test(key)) return c.json({ error: 'key required' }, 400);
 
   // Tested before it is stored: listing models spends nothing and fails on a
-  // bad key, so a typo is caught here instead of at the next scan.
+  // bad key, so a typo is caught here instead of at the next scan. A wrong
+  // key is a 401; an OpenAI project key limited to model calls is a 403 on
+  // the list alone, and serves every call the ERP makes.
+  let modelListUnavailable = false;
   try {
     await PROVIDERS[provider].listModels(key);
   } catch (e) {
-    rlog.info('AI key test failed', { provider });
-    const why = e instanceof Error ? e.message.slice(0, 200) : 'the provider refused it';
-    return c.json({ error: `${AI_PROVIDER_LABELS[provider]} rejected this key: ${why}` }, 400);
+    if (provider === 'openai' && (e as { status?: unknown } | null)?.status === 403) {
+      modelListUnavailable = true;
+    } else {
+      rlog.info('AI key test failed', { provider });
+      const why = e instanceof Error ? e.message.slice(0, 200) : 'the provider refused it';
+      return c.json({ error: `${AI_PROVIDER_LABELS[provider]} rejected this key: ${why}` }, 400);
+    }
   }
 
   // Stored before the push, so a tracker that is down can't lose the save,
@@ -123,7 +132,11 @@ aiModels.put('/keys/:provider', async (c) => {
   const last4 = key.slice(-4);
   const sealed = sealKey(c.env, key);
   const sql = getDb(c.env);
-  await sql.begin(async (tx) => {
+  const pinned = await sql.begin(async (tx) => {
+    await lockAiConfig(tx);
+    // Before the insert: what runs today stays what runs after it. The very
+    // first key pins nothing; the fallback already names its provider's model.
+    const written = await pinDefaultModel(tx, c.env, provider);
     await tx`
       INSERT INTO ai_provider_keys (provider, sealed, last4, updated_by, tracker_synced)
       VALUES (${provider}, ${sealed}, ${last4}, ${c.var.user.id}, FALSE)
@@ -132,13 +145,19 @@ aiModels.put('/keys/:provider', async (c) => {
         tracker_synced = FALSE, updated_at = NOW()`;
     // The push below replaces whatever the tracker holds, removal or not.
     await tx`DELETE FROM ai_provider_key_removals WHERE provider = ${provider}`;
+    return written;
   });
   invalidateAiKeys();
+  if (pinned) invalidateAiModelsSetting();
   dropCatalogue(provider);
   const sync = await pushKeyToTracker(c.env, provider, key);
   await recordSync(sql, provider, sealed, sync.trackerSynced);
   rlog.info('AI key saved', { provider, trackerSynced: sync.trackerSynced });
-  return c.json({ ok: true, last4, ...sync });
+  return c.json({
+    ok: true, last4, ...sync,
+    ...(pinned ? { defaultModel: pinned } : {}),
+    ...(modelListUnavailable ? { modelListUnavailable: true } : {}),
+  });
 });
 
 aiModels.delete('/keys/:provider', async (c) => {

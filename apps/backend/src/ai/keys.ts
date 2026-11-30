@@ -12,7 +12,7 @@ import { getDb, type SqlLike } from '../db';
 import { seal, unseal } from '../lib/sealed';
 import { getWorkspaceSetting } from '../lib/settings';
 import { log } from '../lib/log';
-import { invalidateAiModelsSetting } from './llm';
+import { fallbackModel, invalidateAiModelsSetting } from './llm';
 
 export type AiKeys = Partial<Record<AiProviderId, string>>;
 
@@ -77,6 +77,49 @@ async function storedKeys(env: Env, { quiet = false } = {}): Promise<AiKeys> {
 /** Every provider's saved key. */
 export async function aiKeys(env: Env): Promise<AiKeys> {
   return storedKeys(env);
+}
+
+/** Serializes every change to keys and to the models that need them. */
+export async function lockAiConfig(tx: SqlLike): Promise<void> {
+  await tx`SELECT pg_advisory_xact_lock(hashtext('ai_config'))`;
+}
+
+/** The saved keys as the database holds them now: never the cache. For checks that guard a write. */
+export async function readKeysFresh(sql: SqlLike, env: Env): Promise<AiKeys> {
+  const key = aiKeysKey(env);
+  if (!key) return {};
+  const rows = await sql<{ provider: AiProviderId; sealed: string }[]>`
+    SELECT provider, sealed FROM ai_provider_keys`;
+  const out: AiKeys = {};
+  for (const r of rows) {
+    try {
+      out[r.provider] = unseal(r.sealed, key);
+    } catch {
+      // Unreadable serves no call, so it guards no setting.
+    }
+  }
+  return out;
+}
+
+/**
+ * Writes the model unpinned features use right now into ai_models.default,
+ * so a change to `changing`'s key can't move them to another provider.
+ * Returns the model it wrote. Null, and nothing written, when a default is
+ * already chosen or when no other provider has a key: with one provider
+ * there is nowhere for the features to move, and a written default would
+ * only stand in the way of removing the last key.
+ */
+export async function pinDefaultModel(tx: SqlLike, env: Env, changing: AiProviderId): Promise<string | null> {
+  const models = await getWorkspaceSetting<AiModelsSetting>(tx, 'ai_models', { default: null });
+  if (models.default) return null;
+  const keys = await readKeysFresh(tx, env);
+  if (!AI_PROVIDERS.some((p) => p !== changing && keys[p])) return null;
+  const pinned = fallbackModel(keys);
+  await tx`
+    INSERT INTO workspace_settings (key, value, updated_at)
+    VALUES ('ai_models', ${tx.json({ ...models, default: pinned } as never)}, NOW())
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
+  return pinned;
 }
 
 /**
@@ -148,16 +191,20 @@ export type AiEnvImported = { providers: AiProviderId[]; model: boolean; at: str
  * writes stops every later boot, so a key removed on the page doesn't come
  * back from a variable nobody deleted. Never throws: boot goes on without it.
  */
-export async function importEnvAiSettings(env: Env): Promise<AiEnvImported | null> {
+export async function importEnvAiSettings(
+  env: Env,
+  // The boot passes false: the listener must not wait on the tracker.
+  { awaitPush = true }: { awaitPush?: boolean } = {},
+): Promise<AiEnvImported | null> {
   try {
-    return await runEnvImport(env);
+    return await runEnvImport(env, awaitPush);
   } catch (e) {
     klog.error('importing AI settings from env failed; will retry on the next boot', e);
     return null;
   }
 }
 
-async function runEnvImport(env: Env): Promise<AiEnvImported | null> {
+async function runEnvImport(env: Env, awaitPush: boolean): Promise<AiEnvImported | null> {
   if (!env.DATABASE_URL) return null;
   const envKeys: AiKeys = {};
   for (const p of AI_PROVIDERS) {
@@ -165,6 +212,12 @@ async function runEnvImport(env: Env): Promise<AiEnvImported | null> {
     if (v) envKeys[p] = v;
   }
   const envModel = env.AI_MODEL?.trim() || env.OPENROUTER_OCR_MODEL?.trim() || null;
+  const envModelShown = envModel?.slice(0, 60);
+  if (envModel && !isModelRef(envModel)) {
+    klog.error('AI_MODEL in env is not a model ref and was not imported; pick the model on Settings ▸ AI models', {
+      value: envModelShown,
+    });
+  }
   const sealKeyBuf = aiKeysKey(env);
   if (!sealKeyBuf && Object.keys(envKeys).length > 0) {
     // No marker either, so the import runs once FB_POOL_KEY is set.
@@ -221,10 +274,14 @@ async function runEnvImport(env: Env): Promise<AiEnvImported | null> {
 
   invalidateAiKeys();
   if (done.model) invalidateAiModelsSetting();
-  for (const { provider, plain, sealed } of imported) {
-    const sync = await pushKeyToTracker(env, provider, plain);
-    await recordSync(sql, provider, sealed, sync.trackerSynced);
-  }
+  const push = async () => {
+    for (const { provider, plain, sealed } of imported) {
+      const sync = await pushKeyToTracker(env, provider, plain);
+      await recordSync(sql, provider, sealed, sync.trackerSynced);
+    }
+  };
+  if (awaitPush) await push();
+  else void push().catch((e: unknown) => klog.warn('pushing imported AI keys to the tracker failed', e));
   klog.info('AI settings imported from env; the env vars are no longer read', {
     providers: done.providers, model: done.model,
   });

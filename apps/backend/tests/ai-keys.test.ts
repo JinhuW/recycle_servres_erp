@@ -3,9 +3,9 @@ import { resetDb } from './helpers/db';
 import { api, testEnv } from './helpers/app';
 import { loginAs, ALEX, MARCUS } from './helpers/auth';
 import { getDb } from '../src/db';
-import { invalidateAiKeys } from '../src/ai/keys';
+import { aiKeys, invalidateAiKeys } from '../src/ai/keys';
 import { _resetForTests } from '../src/ai/catalogue';
-import { aiImageJson } from '../src/ai/llm';
+import { aiImageJson, invalidateAiModelsSetting, resolveModel } from '../src/ai/llm';
 import { describeOcr, featureProvider, NO_KEY_ERROR } from '../src/ai/index';
 import type { Env } from '../src/types';
 import { seedAiKey } from './helpers/aiKeys';
@@ -315,5 +315,111 @@ describe('production with no AI key anywhere', () => {
   });
   it('still uses the stub in dev and CI', async () => {
     expect(await featureProvider({} as Env, 'scan')).toBe('stub');
+  });
+});
+
+describe('a key change never moves a feature to another provider', () => {
+  let token: string;
+  beforeEach(async () => {
+    await resetDb();
+    invalidateAiKeys();
+    invalidateAiModelsSetting();
+    _resetForTests();
+    ({ token } = await loginAs(ALEX));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    invalidateAiKeys();
+    invalidateAiModelsSetting();
+  });
+
+  const db = () => getDb(testEnv);
+  type Saved = { ok?: boolean; defaultModel?: string; modelListUnavailable?: boolean; error?: string };
+  const put = (provider: string, key = KEY) =>
+    api<Saved>('PUT', `/api/ai/keys/${provider}`, { token, env: TRACKER, body: { key } });
+  const savedDefault = async () =>
+    (await db()<{ value: { default?: string | null } }[]>`
+      SELECT value FROM workspace_settings WHERE key = 'ai_models'`)[0]?.value.default;
+
+  /** stubUpstreams, plus OpenRouter's key check and catalogue, and OpenAI's model list. */
+  function stubAll({ openai = 200 } = {}) {
+    stubUpstreams();
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const json = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      if (url.startsWith('https://openrouter.ai/')) return json(200, { data: [] });
+      if (url.startsWith('https://api.openai.com/')) {
+        if (openai !== 200) {
+          return json(openai, { error: { message: 'You have insufficient permissions for this operation.', type: 'invalid_request_error' } });
+        }
+        return json(200, { object: 'list', data: [{ id: 'gpt-6-luna', object: 'model', created: 0, owned_by: 'openai' }] });
+      }
+      return inner(input, init);
+    }));
+  }
+
+  it('adding a second key leaves every unpinned feature on the model it used', async () => {
+    stubAll();
+    await seedAiKey(db(), testEnv, 'anthropic', 'a');
+    const r = await put('openrouter', 'sk-or-second');
+    expect(r.status).toBe(200);
+    expect(r.body.defaultModel).toBe('anthropic:claude-sonnet-5-5');
+    expect(await resolveModel(testEnv, { feature: 'scan' })).toBe('anthropic:claude-sonnet-5-5');
+    expect(await savedDefault()).toBe('anthropic:claude-sonnet-5-5');
+  });
+
+  it('the first key writes no default', async () => {
+    stubAll();
+    const r = await put('anthropic');
+    expect(r.status).toBe(200);
+    expect('defaultModel' in r.body).toBe(false);
+    expect(await db()`SELECT 1 FROM workspace_settings WHERE key = 'ai_models'`).toHaveLength(0);
+    expect(await resolveModel(testEnv, { feature: 'scan' })).toBe('anthropic:claude-sonnet-5-5');
+    // Saved again with no other provider keyed: still nothing to pin.
+    expect('defaultModel' in (await put('anthropic')).body).toBe(false);
+  });
+
+  it('a chosen default is never overwritten by a key save', async () => {
+    stubAll();
+    await seedAiKey(db(), testEnv, 'anthropic', 'a');
+    await db()`INSERT INTO workspace_settings (key, value) VALUES ('ai_models', ${db().json({ default: 'anthropic:claude-haiku-5-5' })})`;
+    const r = await put('openrouter', 'sk-or-second');
+    expect('defaultModel' in r.body).toBe(false);
+    expect(await savedDefault()).toBe('anthropic:claude-haiku-5-5');
+  });
+
+  it('saves an OpenAI key that may not list models, and says so', async () => {
+    stubAll({ openai: 403 });
+    const r = await put('openai', 'sk-proj-restricted');
+    expect(r.status).toBe(200);
+    expect(r.body.modelListUnavailable).toBe(true);
+    expect(await db()`SELECT 1 FROM ai_provider_keys WHERE provider = 'openai'`).toHaveLength(1);
+  });
+
+  it('still refuses an OpenAI key the provider does not know', async () => {
+    stubAll({ openai: 401 });
+    const r = await put('openai', 'sk-wrong');
+    expect(r.status).toBe(400);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(0);
+  });
+
+  it('refuses an Anthropic key on a 403', async () => {
+    stubUpstreams({ anthropic: 403 });
+    expect((await put('anthropic')).status).toBe(400);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(0);
+  });
+
+  it('PATCH reads the key table, not a 30 s old cache', async () => {
+    await seedAiKey(db(), testEnv, 'anthropic', 'a');
+    expect((await aiKeys(testEnv)).anthropic).toBe('a');
+    // Removed behind the cache's back, as another instance's DELETE would.
+    await db()`DELETE FROM ai_provider_keys`;
+    const r = await api<{ error: string }>('PATCH', '/api/workspace', {
+      token, body: { ai_models: { default: null, scan: 'anthropic:claude-sonnet-5-5' } },
+    });
+    expect(r.status).toBe(400);
+    expect(await db()`SELECT 1 FROM workspace_settings WHERE key = 'ai_models'`).toHaveLength(0);
   });
 });
