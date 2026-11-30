@@ -1,5 +1,6 @@
 import type postgres from 'postgres';
 import type { SqlLike } from '../db';
+import { clipText } from './clipText';
 import type { QuotePayload, SellLotPayload } from '../routes/publicForms';
 
 // Tells the team on Telegram about a new website submission. The alert rides
@@ -25,7 +26,7 @@ export async function queueWebLeadAlert(tx: SqlLike, lead: WebLead): Promise<voi
     VALUES ('web_lead', ${tx.json(detail)}, ${formatWebLead(lead)})`;
 }
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const clip = (s: string, n: number) => (s.length > n ? `${clipText(s, n - 1)}…` : s);
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Plain text: the hub sends no parse_mode, so a sender's own text can't break formatting. */

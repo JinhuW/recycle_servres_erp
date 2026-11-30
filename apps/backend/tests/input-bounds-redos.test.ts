@@ -3,6 +3,7 @@ import { canonicalPartNumber, partPrefixPattern, partPrefixPatternLinear } from 
 import { resetDb, getTestDb } from './helpers/db';
 import { api } from './helpers/app';
 import { loginAs, ALEX } from './helpers/auth';
+import { clipText } from '../src/lib/clipText';
 import { isEmail } from '../src/lib/email';
 
 // Input an anonymous or ordinary caller controls used to reach a backtracking
@@ -105,11 +106,52 @@ describe('public forms refuse text Postgres cannot store', () => {
     expect((await quote({ notes: 'thanks \u{1F600}' }, '203.0.113.75')).status).toBe(201);
   });
 
+  it('stores text cut through an emoji, without the half it cannot keep', async () => {
+    const sql = getTestDb();
+    const stored = (ip: string) => sql<{ name: string; notes: string | null; p: string | null }[]>`
+      SELECT name, notes, payload->>'notes' AS p FROM web_submissions WHERE ip = ${ip}`;
+    const cut = 'a'.repeat(1999);
+    expect((await quote({ notes: `${cut}\u{1F600}tail` }, '203.0.113.77')).status).toBe(201);
+    expect((await stored('203.0.113.77'))[0]).toMatchObject({ notes: cut, p: cut });
+
+    expect((await quote({ name: `${'n'.repeat(119)}\u{1F600}` }, '203.0.113.78')).status).toBe(201);
+    expect((await stored('203.0.113.78'))[0]!.name).toBe('n'.repeat(119));
+
+    const intake = await api('POST', '/api/public/intake', {
+      headers: { 'X-Forwarded-For': '203.0.113.79', 'X-Requested-By': '' },
+      body: {
+        email: 'pat@example.com', notes: `${cut}\u{1F600}`,
+        lines: [{ category: 'RAM', qty: 1, fields: { part_number: `${'P'.repeat(119)}\u{1F600}` } }],
+      },
+    });
+    expect(intake.status).toBe(201);
+    const [lot] = await sql<{ notes: string; pn: string }[]>`
+      SELECT notes, payload->'lines'->0->'fields'->>'part_number' AS pn FROM web_submissions WHERE ip = '203.0.113.79'`;
+    expect(lot).toEqual({ notes: cut, pn: 'P'.repeat(119) });
+  });
+
+  it('keeps an emoji that fits whole', async () => {
+    const whole = `${'a'.repeat(1998)}\u{1F600}`;
+    expect((await quote({ notes: whole }, '203.0.113.80')).status).toBe(201);
+    const [{ notes }] = await getTestDb()<{ notes: string }[]>`SELECT notes FROM web_submissions`;
+    expect(notes).toBe(whole);
+  });
+
   it('refuses the dot-run email quickly', async () => {
     const t0 = performance.now();
     const r = await quote({ email: 'a@' + '.'.repeat(60_000) + '@' }, '203.0.113.76');
     expect(r.status).toBe(400);
     expect(performance.now() - t0).toBeLessThan(2000);
+  });
+});
+
+describe('clipText', () => {
+  it('cuts on a whole character', () => {
+    expect(clipText('ab', 5)).toBe('ab');
+    expect(clipText('abc', 2)).toBe('ab');
+    expect(clipText('a\u{1F600}', 2)).toBe('a');
+    expect(clipText('\u{1F600}b', 2)).toBe('\u{1F600}');
+    expect(clipText('a\u{1F600}', 3)).toBe('a\u{1F600}');
   });
 });
 

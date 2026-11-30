@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-642](./RS-642-public-forms-a-long-note-with-an-emoji-is-lost-and-l.md) | in-review | bug | P2 | Public forms: a long note with an emoji is lost, and lead alerts can block the Telegram queue | 1.489.8 |
 | [RS-627](./RS-627-label-printer-across-tabs-a-label-is-skipped-while-a.md) | done | bug | P1 | Label printer across tabs: a label is skipped while another tab prints, and a dead owner tab stalls the rest | 1.489.2 |
 | [RS-626](./RS-626-railway-logs-no-errors-on-a-good-night-and-a-runbook.md) | in-progress | chore | P3 | Railway logs: no errors on a good night, and a runbook for database credentials | — |
 | [RS-625](./RS-625-wechat-report-days-run-midnight-to-midnight.md) | done | feature | P2 | WeChat report days run midnight to midnight | 1.489.0 |
