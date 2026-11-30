@@ -2,12 +2,12 @@
 id: RS-657
 title: Facebook chat: approving a connection request can hand an account to whoever claimed its Facebook id
 type: bug
-status: in-review
+status: done
 priority: P2
 created: 2026-11-29
 reporter: jinhu
 branch: fix/fb-chat-device-takeover
-pr:
+pr: 1294
 version: 1.491.3
 related: []
 ---

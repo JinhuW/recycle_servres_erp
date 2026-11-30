@@ -9,12 +9,12 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-662](./RS-662-reddit-marketing-remove-the-atom-rss-reader.md) | in-review | bug | P2 | reddit_marketing: remove the Atom/RSS reader | — |
 | [RS-661](./RS-661-ebay-follow-ups-account-switch-reopen-disconnect.md) | done | bug | P3 | eBay follow-ups: account switch, reopen, disconnect | 1.491.4 |
 | [RS-660](./RS-660-telegram-hub-settings-are-set-in-the-erp-sealed-not.md) | done | story | P2 | Telegram hub settings are set in the ERP, sealed, not in env vars | 1.492.0 |
-| [RS-657](./RS-657-facebook-chat-approving-a-connection-request-can-han.md) | in-review | bug | P2 | Facebook chat: approving a connection request can hand an account to whoever claimed its Facebook id | 1.491.3 |
+| [RS-657](./RS-657-facebook-chat-approving-a-connection-request-can-han.md) | done | bug | P2 | Facebook chat: approving a connection request can hand an account to whoever claimed its Facebook id | 1.491.3 |
 | [RS-655](./RS-655-po-cost-payment-search-shows-while-the-ledger-loads.md) | done | bug | P2 | PO cost payment: search shows while the ledger loads, hides after a reversed link, and two tabs can both link | 1.489.15 |
 | [RS-654](./RS-654-follow-ups-per-ip-limit-on-unpark-no-action-cards-fo.md) | done | bug | P3 | Follow-ups: per-IP limit on unpark, no action cards for the eBay desk, action board rollback and filter | 1.492.3 |
 | [RS-643](./RS-643-ai-providers-direct-openai-effort-key-and-model-race.md) | done | bug | P2 | AI providers: direct OpenAI effort, key and model races, unfinished web searches, missing prices | 1.493.2 |
-| [RS-642](./RS-642-public-forms-a-long-note-with-an-emoji-is-lost-and-l.md) | in-review | bug | P2 | Public forms: a long note with an emoji is lost, and lead alerts can block the Telegram queue | 1.489.8 |
-| [RS-641](./RS-641-wechat-run-now-a-late-partial-push-can-replace-the-f.md) | in-review | bug | P2 | WeChat Run now: a late partial push can replace the full day, and the page decides the day itself | 1.489.13 |
+| [RS-642](./RS-642-public-forms-a-long-note-with-an-emoji-is-lost-and-l.md) | done | bug | P2 | Public forms: a long note with an emoji is lost, and lead alerts can block the Telegram queue | 1.494.1 |
+| [RS-641](./RS-641-wechat-run-now-a-late-partial-push-can-replace-the-f.md) | done | bug | P2 | WeChat Run now: a late partial push can replace the full day, and the page decides the day itself | 1.489.13 |
 | [RS-640](./RS-640-ebay-sales-correctness.md) | done | bug | P1 | eBay sales correctness | 1.490.0 |
 | [RS-632](./RS-632-reddit-tracker-cleanup-telegram-flood-waits-docs-inde.md) | done | chore | P3 | Reddit tracker cleanup: Telegram flood waits, docs, indexes, old failed posts | — |
 | [RS-631](./RS-631-reddit-tracker-correctness-dedup-stall-alert-vendor-s.md) | in-progress | bug | P2 | Reddit tracker correctness: dedup, stall alert, vendor subscription, DM cap, opt-out | — |
