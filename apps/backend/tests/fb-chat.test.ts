@@ -15,7 +15,11 @@ import { generateSigningKey, signAccessToken } from '../src/oauth/tokens';
 import { alignWindow } from '../src/services/fbChat';
 import { compareVersions } from '../src/services/fbChatConfig';
 import { fbChatMediaFetchesSettled, setFbChatMediaFetchForTests } from '../src/services/fbChatMediaFetch';
-import { fbChatTelegramConfig, fbChatTelegramConfigured, fbChatUserSession, runFbChatTelegramTick, setFbChatTelegramForTests } from '../src/services/fbChatTelegram';
+import { RPCError } from 'telegram/errors/index.js';
+import {
+  fbChatTelegramConfig, fbChatTelegramConfigured, fbChatUserSession, fbChatUserSessionLoopForTests,
+  resetFbChatTelegramStateForTests, runFbChatTelegramTick, setFbChatTelegramForTests, setFbChatUserConnectForTests,
+} from '../src/services/fbChatTelegram';
 import { api, testEnv } from './helpers/app';
 import { ALEX, MARCUS, SOFIA, loginAs } from './helpers/auth';
 import { getTestDb, resetDb } from './helpers/db';
@@ -134,6 +138,8 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
 
   afterEach(async () => {
     setFbChatTelegramForTests(null);
+    setFbChatUserConnectForTests(null);
+    resetFbChatTelegramStateForTests();
     await fbChatMediaFetchesSettled();
     setFbChatMediaFetchForTests(null);
   });
@@ -393,10 +399,31 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
     expect(sent('sendMessage').every((c) => c.params.message_thread_id === 2)).toBe(true);
   });
 
+  it('says the session is dead on the status routes and the health probe, which stays 200', async () => {
+    const session = { apiId: 123, apiHash: 'abc', session: 's', chatId: CHAT };
+    setFbChatUserConnectForTests((async () => { throw new RPCError('AUTH_KEY_DUPLICATED', undefined as never, 406); }) as never);
+    const loop = fbChatUserSessionLoopForTests(env, session);
+    try {
+      await loop.tick();
+      const token = (await loginAs(ALEX)).token;
+      const page = await api<FbChatTelegramStatus>('GET', '/api/fb-chat/telegram', { token, env });
+      expect(page.body).toMatchObject({ configured: true, state: 'dead' });
+      expect(page.body.error).toContain('AUTH_KEY_DUPLICATED');
+      const status = await api('GET', '/api/fb-chat/push/status', { headers: { authorization: `Bearer ${bearer}` } });
+      expect(status.body).toEqual({ ok: true, telegram: false, telegramState: 'dead' });
+      const health = await api<{ providers: Record<string, unknown> }>('GET', '/api/health');
+      expect(health.status).toBe(200);
+      expect(health.body.providers.fbChatTelegram).toBe('dead');
+      expect(typeof health.body.providers.fbChatTelegramDeadForSec).toBe('number');
+    } finally {
+      await loop.stop();
+    }
+  });
+
   it('stores everything and calls nothing when Telegram is not configured', async () => {
     expect(fbChatTelegramConfig(testEnv)).toBeNull();
     const status = await api<{ telegram: boolean }>('GET', '/api/fb-chat/push/status', { headers: { authorization: `Bearer ${bearer}` } });
-    expect(status.body).toEqual({ ok: true, telegram: false });
+    expect(status.body).toEqual({ ok: true, telegram: false, telegramState: 'off' });
     expect((await push<FbChatSyncAnswer>('sync', sync([row('in', 'hi')], { full: true }))).body.added).toBe(1);
     expect(calls).toHaveLength(0);
   });
@@ -449,6 +476,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       async renameTopic() {},
       async react() {},
       onActivity() {},
+      async ping() {},
     };
     const cfg = { call: userAccountCaller(client, CHAT), chatId: CHAT, userIds: new Set<string>(), mode: 'user' as const };
     await push('sync', sync([row('in', 'Is this still available?')], { full: true, complete: true }));
@@ -1178,7 +1206,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
     it('numbers accounts in the order they appear and counts what the tabs show', async () => {
       expect(await accounts()).toEqual({ accounts: [], next_no: 1, latest_ext_version: null });
       expect(await summary()).toEqual({ unread: 0, pending_devices: 0 });
-      expect((await get<FbChatTelegramStatus>('telegram')).body).toEqual({ configured: true, topics: 0 });
+      expect((await get<FbChatTelegramStatus>('telegram')).body).toMatchObject({ configured: true, state: 'off', error: null, topics: 0 });
 
       await seeded();
       // Every push touches the account; none of them may use up a number or an id.
@@ -1296,7 +1324,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       expect(cfg.body.values).toEqual({});
       expect((await push('outbox/claim', { account: mine, wait: 0 }, deviceBearer(e))).status).toBe(204);
       const status = await api('GET', '/api/fb-chat/push/status', { headers: { authorization: `Bearer ${deviceBearer(e)}` } });
-      expect(status.body).toEqual({ ok: true, telegram: false });
+      expect(status.body).toEqual({ ok: true, telegram: false, telegramState: 'off' });
       expect((await accounts()).accounts.map((a) => [a.no, a.label, a.device?.label ?? null])).toEqual([
         [1, 'E2E profile', null], [2, 'Buyer 1', 'Buyer 1'],
       ]);

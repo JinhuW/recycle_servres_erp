@@ -36,7 +36,7 @@ import {
   topicCount, type ThreadQuery,
 } from '../services/fbChatPage';
 import { queueFbChatMediaFetch } from '../services/fbChatMediaFetch';
-import { fbChatTelegramConfigured, kickFbChatTelegram } from '../services/fbChatTelegram';
+import { fbChatTelegramConfigured, fbChatTelegramStatus, kickFbChatTelegram } from '../services/fbChatTelegram';
 import type { Env, OAuthCtx, User } from '../types';
 
 // ─── Facebook chat hub ────────────────────────────────────────────────────────
@@ -277,8 +277,13 @@ fbChat.post('/push/config', async (c) => {
 });
 
 // The extension's settings page calls this to prove its credentials and to say
-// whether replies can arrive at all.
-fbChat.get('/push/status', (c) => c.json({ ok: true, telegram: fbChatTelegramConfigured(c.env) }));
+// whether replies can arrive at all. `telegram` stays a boolean for the
+// extensions already installed; `telegramState` says why it is false.
+fbChat.get('/push/status', async (c) => {
+  const { state } = await fbChatTelegramStatus(getDb(c.env));
+  const up = state === 'connected' || state === 'connecting' || state === 'standby';
+  return c.json({ ok: true, telegram: fbChatTelegramConfigured(c.env) && up, telegramState: state });
+});
 
 // ── The page (manager) ────────────────────────────────────────────────────────
 
@@ -427,9 +432,9 @@ for (const mark of ['read', 'unread'] as const) {
 }
 
 fbChat.get('/telegram', async (c) => {
-  const answer: FbChatTelegramStatus = {
-    configured: fbChatTelegramConfigured(c.env), topics: await topicCount(getDb(c.env)),
-  };
+  const sql = getDb(c.env);
+  const [status, topics] = await Promise.all([fbChatTelegramStatus(sql), topicCount(sql)]);
+  const answer: FbChatTelegramStatus = { configured: fbChatTelegramConfigured(c.env), ...status, topics };
   return c.json(answer);
 });
 

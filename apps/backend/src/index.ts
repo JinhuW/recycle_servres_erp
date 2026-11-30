@@ -41,6 +41,7 @@ import redditLeadsRoutes from './routes/redditLeads';
 import fleetRoutes from './routes/fleet';
 import wechatMarketRoutes from './routes/wechatMarket';
 import fbChatRoutes from './routes/fbChat';
+import { fbChatTelegramHealth } from './services/fbChatTelegram';
 import bankTxRoutes from './routes/bankTx';
 import internalTxRoutes from './routes/internalTx';
 import suppliersRoutes from './routes/suppliers';
@@ -254,6 +255,9 @@ app.get('/api/health', async (c) => {
   const providers = {
     ...ship, ocr: await describeOcr(c.env as Env), ...describeMail(c.env as Env),
     attachments: r2Configured(c.env as Env) ? 'r2' : 'none',
+    // Never fails the probe: a dead Telegram session is not a reason to
+    // restart the backend. The uptime cron reads it and alerts.
+    ...fbChatTelegramHealth(),
   };
   try {
     await getDb(c.env)`SELECT 1`;

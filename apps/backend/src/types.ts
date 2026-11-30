@@ -31,6 +31,9 @@ export type Env = {
   FB_CHAT_TELEGRAM_API_ID?: string;
   FB_CHAT_TELEGRAM_API_HASH?: string;
   FB_CHAT_TELEGRAM_SESSION?: string;
+  // '1' lets the hub run outside production (services/fbChatTelegramGuard.ts).
+  // Only for a test ERP whose Telegram account and group are its own.
+  FB_CHAT_TELEGRAM_ALLOW_NONPROD?: string;
   // Comma-separated Telegram user ids allowed to reply. Unset: any member.
   FB_CHAT_TELEGRAM_USER_IDS?: string;
   // Where the hub posts website lead alerts (lib/webLeadAlert.ts), as the same

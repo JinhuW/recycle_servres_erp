@@ -1584,6 +1584,14 @@ The sidebar row shows the number of unread chats.
   nobody types in, since its own messages are taken for the hub's posts, and
   only one backend instance signs it in at a time. Without any of them the
   chats are stored and Telegram is not called.
+- **One ERP, and a state that is true.** From v1.489.16 (RS-628) the hub refuses
+  to start outside the production environment, or on a copy of prod's
+  database, unless `FB_CHAT_TELEGRAM_ALLOW_NONPROD=1`: two ERPs signed in with
+  one session get it revoked for both. When Telegram ends the session the hub
+  stops instead of retrying, tells managers once in the app, and the uptime
+  monitor posts to ERP · Uptime once a day. Settings ▸ Telegram shows
+  Connected, Connecting, Standby, Signed out (with the reason and what to do)
+  or Off; `/api/health` carries the same state as `providers.fbChatTelegram`.
 
 **Leads ▸ Reddit** (`#/leads/reddit`, v1.392.0, RS-477) is a pool of sellers to
 buy from. They are found in the swap subreddits' public trade records: u/LabB0T

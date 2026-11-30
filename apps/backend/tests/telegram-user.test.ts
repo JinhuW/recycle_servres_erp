@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { Api } from 'telegram';
+import { RPCError } from 'telegram/errors/index.js';
+import { describe, expect, it, vi } from 'vitest';
 import { TelegramError, TelegramUpload } from '../src/lib/telegramBot';
-import { userAccountCaller, type TelegramUserClient, type UserMessage } from '../src/lib/telegramUser';
+import {
+  TelegramNotSignedInError, connectUserClient, terminalTelegramAuthError, userAccountCaller,
+  type TelegramUserClient, type UserMessage,
+} from '../src/lib/telegramUser';
 
 // The account mode answers the hub's Bot API calls from a user session. These
 // pin the translation; the hub's own behaviour is covered by fb-chat.test.ts.
@@ -24,6 +29,7 @@ function fake(history: UserMessage[]) {
     async react(messageId, emoji) { calls.push(['react', [messageId, emoji]]); },
     async download(messageId) { calls.push(['download', [messageId]]); return Buffer.from(`bytes of ${messageId}`); },
     onActivity(listener) { activity = listener; },
+    async ping() {},
   };
   return { client, calls, ping: () => activity() };
 }
@@ -165,5 +171,87 @@ describe('userAccountCaller', () => {
     const call = userAccountCaller(fake([]).client, '-1001234');
     await expect(call('deleteWebhook', {})).rejects.toThrow(/no user-account equivalent/);
     expect(TelegramError).toBeDefined();
+  });
+});
+
+// GramJS's client, as far as a connect touches it.
+function fakeTg(over: Partial<Record<'connect' | 'checkAuthorization' | 'getDialogs' | 'getInputEntity', () => Promise<unknown>>> = {}) {
+  return {
+    setLogLevel: vi.fn(),
+    connect: vi.fn(async () => true),
+    checkAuthorization: vi.fn(async () => true),
+    getDialogs: vi.fn(async () => []),
+    getInputEntity: vi.fn(async () => ({})),
+    destroy: vi.fn(async () => {}),
+    disconnect: vi.fn(async () => {}),
+    invoke: vi.fn(async () => ({})),
+    addEventHandler: vi.fn(),
+    ...over,
+  };
+}
+const CFG = { apiId: 1, apiHash: 'h', session: 's', chatId: '-1001234567' };
+const rpc = (code: number, name: string) => new RPCError(name, undefined as never, code);
+
+describe('connectUserClient', () => {
+  const connect = (tg: ReturnType<typeof fakeTg>) => connectUserClient(CFG, () => tg as never);
+
+  it('destroys a client whose connect is refused', async () => {
+    const refused = rpc(406, 'AUTH_KEY_DUPLICATED');
+    const tg = fakeTg({ connect: async () => { throw refused; } });
+    await expect(connect(tg)).rejects.toBe(refused);
+    expect(tg.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('destroys a client that is not signed in', async () => {
+    const tg = fakeTg({ checkAuthorization: async () => false });
+    await expect(connect(tg)).rejects.toBeInstanceOf(TelegramNotSignedInError);
+    expect(tg.destroy).toHaveBeenCalledTimes(1);
+    expect(tg.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('destroys a client whose dialog read fails', async () => {
+    const tg = fakeTg({ getDialogs: async () => { throw new Error('ETIMEDOUT'); } });
+    await expect(connect(tg)).rejects.toThrow('ETIMEDOUT');
+    expect(tg.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('destroys a client that cannot find the group', async () => {
+    const tg = fakeTg({ getInputEntity: async () => { throw rpc(400, 'CHANNEL_PRIVATE'); } });
+    await expect(connect(tg)).rejects.toThrow(/CHANNEL_PRIVATE/);
+    expect(tg.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a client that connected, and destroys it on disconnect', async () => {
+    const tg = fakeTg();
+    const { disconnect } = await connect(tg);
+    expect(tg.destroy).not.toHaveBeenCalled();
+    await disconnect();
+    expect(tg.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('pings with one cheap call', async () => {
+    const tg = fakeTg();
+    const { client } = await connect(tg);
+    await client.ping();
+    expect(tg.invoke).toHaveBeenCalledTimes(1);
+    expect((tg.invoke.mock.calls[0] as unknown[])[0]).toBeInstanceOf(Api.updates.GetState);
+  });
+});
+
+describe('terminalTelegramAuthError', () => {
+  it('names the errors no retry can fix', () => {
+    expect(terminalTelegramAuthError(rpc(406, 'AUTH_KEY_DUPLICATED'))).toBe('AUTH_KEY_DUPLICATED');
+    expect(terminalTelegramAuthError(new TelegramError('AUTH_KEY_UNREGISTERED', 401, null))).toBe('AUTH_KEY_UNREGISTERED');
+    expect(terminalTelegramAuthError(new TelegramError('Unauthorized', 401, null))).toBe('Unauthorized');
+    expect(terminalTelegramAuthError(new TelegramNotSignedInError())).toBe('NOT_SIGNED_IN');
+    expect(terminalTelegramAuthError(rpc(401, 'SESSION_REVOKED'))).toBe('SESSION_REVOKED');
+    expect(terminalTelegramAuthError(rpc(401, 'USER_DEACTIVATED_BAN'))).toBe('USER_DEACTIVATED_BAN');
+  });
+
+  it('leaves the rest to a retry', () => {
+    expect(terminalTelegramAuthError(new TelegramError('FLOOD_WAIT_30', 420, 30))).toBeNull();
+    expect(terminalTelegramAuthError(rpc(400, 'CHANNEL_PRIVATE'))).toBeNull();
+    expect(terminalTelegramAuthError(new Error('ETIMEDOUT'))).toBeNull();
+    expect(terminalTelegramAuthError('x')).toBeNull();
   });
 });

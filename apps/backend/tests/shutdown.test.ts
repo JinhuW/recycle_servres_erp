@@ -51,6 +51,22 @@ describe('onShutdown', () => {
     expect(f.exit).toHaveBeenCalledWith(1);
   });
 
+  it('waits for a loop that needs time before closing the pool', async () => {
+    vi.useFakeTimers();
+    const f = fakes(10);
+    const slow = {
+      stop: vi.fn(async () => {
+        f.order.push('loop');
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        f.order.push('loop done');
+      }),
+    };
+    const done = onShutdown({ ...f, loops: [f.loops[0]!, slow], graceMs: 1_000, hardMs: 2_000 })('SIGTERM');
+    await vi.advanceTimersByTimeAsync(30);
+    await done;
+    expect(f.order).toEqual(['loop', 'loop', 'close', 'loop done', 'db', 'exit 0']);
+  });
+
   it('ignores a second signal', async () => {
     vi.useFakeTimers();
     const f = fakes(10);

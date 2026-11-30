@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   fbChatConfigValue,
-  type FbChatConfigEntry, type FbChatConfigPage, type FbChatKnownConfigField, type FbChatTelegramStatus,
+  type FbChatConfigEntry, type FbChatConfigPage, type FbChatKnownConfigField, type FbChatTelegramState,
+  type FbChatTelegramStatus,
 } from '@recycle-erp/shared';
 import { handleFetchError } from '../../../../lib/errorToast';
 import { FB_CHAT_POLL_MS, fbChatAccountName, fbChatApi, usePolled } from '../../../../lib/fbChat';
@@ -36,6 +37,21 @@ const sectionDomId = (id: SectionId) => `fbcs-${id}`;
 const NAV_OFFSET_PX = 120;
 // Topics are made as chats arrive; the count is a glance, not a live figure.
 const TELEGRAM_POLL_MS = 60_000;
+
+const TELEGRAM_STATE: Record<FbChatTelegramState, { tone: string; key: string }> = {
+  connected: { tone: 'fbc-h-running', key: 'fbcs_tgConnected' },
+  connecting: { tone: 'fbc-h-paused', key: 'fbcs_tgConnecting' },
+  standby: { tone: 'fbc-h-paused', key: 'fbcs_tgStandby' },
+  dead: { tone: 'fbc-h-blocked', key: 'fbcs_tgDead' },
+  off: { tone: 'fbc-h-stale', key: 'fbcs_tgOff' },
+};
+
+function telegramLook(s: FbChatTelegramStatus): { tone: string; key: string } {
+  if (!s.configured) return { tone: 'fbc-h-stale', key: 'fbcs_tgNotSetUp' };
+  // The page can load a minute before the backend of the same release does.
+  const state = (s.state as FbChatTelegramState | undefined) ?? 'connected';
+  return TELEGRAM_STATE[state];
+}
 
 export function SettingsTab({ showToast }: FbChatTabProps) {
   const { t } = useT();
@@ -205,11 +221,13 @@ export function SettingsForm({ page, accounts, telegram, scope, onScope, onSave,
             <div>
               <small>{t('fbcs_tgBot')}</small>
               {telegram === null ? <b>–</b> : (
-                <b className={`fbc-health ${telegram.configured ? 'fbc-h-running' : 'fbc-h-stale'}`}>
-                  <i />{t(telegram.configured ? 'fbcs_tgConnected' : 'fbcs_tgNotSetUp')}
+                <b className={`fbc-health ${telegramLook(telegram).tone}`}>
+                  <i />{t(telegramLook(telegram).key)}
                 </b>
               )}
-              <p>{t('fbcs_tgBotSub')}</p>
+              {telegram?.configured && telegram.error
+                ? <p role="alert">{telegram.error}</p>
+                : <p>{t('fbcs_tgBotSub')}</p>}
             </div>
             <div>
               <small>{t('fbcs_tgTopics')}</small>

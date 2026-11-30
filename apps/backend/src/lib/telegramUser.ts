@@ -61,6 +61,8 @@ export interface TelegramUserClient {
   download(messageId: number): Promise<Buffer>;
   /** Called on any update for the group; tells the caller history moved. */
   onActivity(listener: () => void): void;
+  /** A cheap authenticated call: throws when Telegram no longer accepts the session. */
+  ping(): Promise<void>;
 }
 
 // A missed update costs at most this much delay before a reply is read.
@@ -214,19 +216,53 @@ function mediaOf(m: Api.Message): UserMessage['media'] {
 
 export type UserSessionConfig = { apiId: number; apiHash: string; session: string; chatId: string };
 
-/** A connected GramJS session, scoped to one forum group. */
-export async function connectUserClient(cfg: UserSessionConfig): Promise<{ client: TelegramUserClient; disconnect: () => Promise<void> }> {
-  const tg = new TelegramClient(new StringSession(cfg.session), cfg.apiId, cfg.apiHash, {
-    connectionRetries: 5,
-    autoReconnect: true,
-  });
+export class TelegramNotSignedInError extends Error {
+  constructor() {
+    super('the Telegram session is not signed in');
+  }
+}
+
+const TERMINAL_AUTH = /\b(AUTH_KEY_DUPLICATED|AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|AUTH_KEY_PERM_EMPTY|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED_BAN|USER_DEACTIVATED)\b/;
+
+/**
+ * Telegram's name for an error no retry can fix (the session or bot token is
+ * gone for good), or null. Reads GramJS's RPCError from a connect and the
+ * TelegramError a pass sees, which carry the name in different fields.
+ */
+export function terminalTelegramAuthError(e: unknown): string | null {
+  if (e instanceof TelegramNotSignedInError) return 'NOT_SIGNED_IN';
+  if (!(e instanceof Error)) return null;
+  const name = (e instanceof RPCError && e.errorMessage) || e.message;
+  const known = TERMINAL_AUTH.exec(name)?.[1];
+  if (known) return known;
+  const code = (e as { code?: unknown }).code;
+  // Every 401 is an authorization failure, in MTProto and in the Bot API.
+  return (e instanceof RPCError || e instanceof TelegramError) && code === 401 ? name.slice(0, 80) : null;
+}
+
+type Connected = { client: TelegramUserClient; disconnect: () => Promise<void> };
+type MakeClient = (cfg: UserSessionConfig) => TelegramClient;
+const makeClient: MakeClient = (cfg) =>
+  new TelegramClient(new StringSession(cfg.session), cfg.apiId, cfg.apiHash, { connectionRetries: 5, autoReconnect: true });
+
+/** A connected GramJS session, scoped to one forum group. `make` is the tests' seam. */
+export async function connectUserClient(cfg: UserSessionConfig, make: MakeClient = makeClient): Promise<Connected> {
+  const tg = make(cfg);
   // GramJS logs to stdout on its own; the hub logs through lib/log.
   tg.setLogLevel('none' as never);
-  await tg.connect();
-  if (!(await tg.checkAuthorization())) {
-    await tg.disconnect();
-    throw new Error('the Telegram session is not signed in; create a new FB_CHAT_TELEGRAM_SESSION');
+  try {
+    return await connected(tg, cfg);
+  } catch (e) {
+    // connect() opens a reconnecting socket before the request that fails, so
+    // a client left alone here keeps the session connected from this process.
+    await tg.destroy().catch(() => {});
+    throw e;
   }
+}
+
+async function connected(tg: TelegramClient, cfg: UserSessionConfig): Promise<Connected> {
+  await tg.connect();
+  if (!(await tg.checkAuthorization())) throw new TelegramNotSignedInError();
   // Resolving a group needs its access hash, which the dialog list caches.
   await tg.getDialogs({ limit: 200 });
   const peer = await tg.getInputEntity(cfg.chatId);
@@ -361,6 +397,9 @@ export async function connectUserClient(cfg: UserSessionConfig): Promise<{ clien
         const channel = message?.peerId?.channelId?.toString();
         if (!channel || channel === channelId) listener();
       });
+    },
+    async ping() {
+      await tg.invoke(new Api.updates.GetState());
     },
   };
   return { client, disconnect: async () => { await tg.destroy(); } };

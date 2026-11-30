@@ -1,6 +1,6 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { FbChatConfigEntry, FbChatConfigPage, FbChatKnownConfigField } from '@recycle-erp/shared';
+import type { FbChatConfigEntry, FbChatConfigPage, FbChatKnownConfigField, FbChatTelegramStatus } from '@recycle-erp/shared';
 
 // The Settings form renders to markup without a DOM; with no language
 // provider `t` returns its key. The fetchers are swapped out so the module
@@ -39,7 +39,7 @@ const ACCOUNTS = [
 ];
 const noop = async () => undefined;
 const form = (over: Partial<Parameters<typeof SettingsForm>[0]> = {}) => renderToString(
-  <SettingsForm page={PAGE} accounts={ACCOUNTS} telegram={{ configured: true, topics: 1412 }} scope={null} onScope={noop} onSave={noop} onReset={noop} {...over} />,
+  <SettingsForm page={PAGE} accounts={ACCOUNTS} telegram={{ configured: true, state: 'connected', error: null, since: '2026-11-29T00:00:00Z', topics: 1412 }} scope={null} onScope={noop} onSave={noop} onReset={noop} {...over} />,
 );
 
 describe('Settings tab', () => {
@@ -90,10 +90,21 @@ describe('Settings tab', () => {
     expect(html).not.toContain('oldKnob');
   });
 
-  it('shows the Telegram status the server gives, and nothing before it answers', () => {
+  it('shows the Telegram state the server gives, with its reason, and nothing before it answers', () => {
+    const tg = (over: Partial<FbChatTelegramStatus>) =>
+      form({ telegram: { configured: true, state: 'connected', error: null, since: '2026-11-29T00:00:00Z', topics: 0, ...over } });
     expect(form()).toContain('fbcs_tgConnected');
     expect(form()).toContain('1,412');
-    expect(form({ telegram: { configured: false, topics: 0 } })).toContain('fbcs_tgNotSetUp');
+    const dead = tg({ state: 'dead', error: 'Telegram ended this session (AUTH_KEY_DUPLICATED).' });
+    expect(dead).toContain('fbcs_tgDead');
+    expect(dead).toContain('AUTH_KEY_DUPLICATED');
+    expect(dead).not.toContain('fbcs_tgConnected');
+    expect(tg({ state: 'standby' })).toContain('fbcs_tgStandby');
+    expect(tg({ state: 'connecting' })).toContain('fbcs_tgConnecting');
+    expect(tg({ state: 'off', error: 'Off on this ERP: it is not the production environment.' })).toContain('fbcs_tgOff');
+    expect(tg({ configured: false, state: 'off' })).toContain('fbcs_tgNotSetUp');
+    // An older backend, mid-deploy, sends no state.
+    expect(form({ telegram: { configured: true, topics: 3 } as never })).toContain('fbcs_tgConnected');
     expect(form({ telegram: null })).not.toContain('fbcs_tgConnected');
   });
 
