@@ -39,6 +39,8 @@ export type WebSubmission = {
   payload: SellPayload | QuotePayload;
   orderId: string | null;
   staffNote: string | null;
+  // What the form's hidden trap field held; set only on a row filed as spam for it.
+  honeypot: string | null;
   handledBy: { id: string; name: string | null } | null;
   photoCount: number;
   createdAt: string;
@@ -444,6 +446,11 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
 
         <div className="card" style={{ padding: 16, flexShrink: 0 }}>
           <div className="card-title" style={{ fontWeight: 600, marginBottom: 8 }}>{t('webSubTriage')}</div>
+          {s.honeypot && (
+            <p style={{ fontSize: 13, color: 'var(--fg-subtle)', marginBottom: 12 }}>
+              {t('webSubTrapped', { value: s.honeypot })}
+            </p>
+          )}
           <label style={{ display: 'block', fontSize: 13, color: 'var(--fg-subtle)', marginBottom: 4 }}>
             {t('webSubColStatus')}
           </label>

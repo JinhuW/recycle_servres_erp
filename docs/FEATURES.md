@@ -4761,8 +4761,14 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   manager (lines at cost 0, photos copied, seller filed as a house-account
   supplier with source `web`; a pickup per the seller's choice, paid by PayPal —
   a pickup converted as cash until v1.403.0).
-  Both endpoints allow 5 submissions a minute per IP and drop a filled honeypot
-  silently. The sidebar item carries a badge with the number still `new`
+  Both endpoints allow 5 submissions a minute per IP. Each form carries a
+  hidden trap field (`rs_hp`; `website` from older site bundles) that bots fill
+  and a browser's autofill sometimes does. A submission with it filled was
+  dropped silently until v@@VER@@; now it is stored as **Spam** with what the
+  field held, shown on its triage panel, and answered with its reference like
+  any other. It keeps no photos, raises no notification or Telegram alert, and
+  stays out of the daily ceiling; at most 50 are kept per UTC day, and one that
+  fails validation or comes past that cap is still dropped. The sidebar item carries a badge with the number still `new`
   (v1.405.0). It polls each minute while the tab is visible, re-reads when the
   tab returns, and follows a triage, conversion or reply at once.
 - **The public forms have a daily ceiling and their own CORS** (v1.195.0).

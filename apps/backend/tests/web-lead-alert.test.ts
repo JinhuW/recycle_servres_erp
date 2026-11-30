@@ -108,9 +108,9 @@ describe('website lead alerts on Telegram', () => {
     expect(calls.at(-1)!.params.chat_id).toBe(LEADS);
   });
 
-  it('queues nothing for a refused or honeypot submission', async () => {
+  it('queues nothing for a refused or trapped submission', async () => {
     expect((await post('quote', { ...quote, email: 'nope' })).status).toBe(400);
-    expect((await post('intake', { email: 'bot@example.com', website: 'x', lines: [ramLine] })).status).toBe(200);
+    expect((await post('intake', { email: 'bot@example.com', website: 'x', lines: [ramLine] })).status).toBe(201);
     expect(await getTestDb()`SELECT 1 FROM fb_chat_events WHERE kind = 'web_lead'`).toHaveLength(0);
   });
 
