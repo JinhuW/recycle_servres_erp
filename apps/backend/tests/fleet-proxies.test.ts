@@ -243,6 +243,39 @@ describe('add to fleet', () => {
     expect((await addSlot({ account_no: d, proxy_id: proxyId })).body.error).toBe('proxy_full');
   });
 
+  it('refuses to unpark onto a full proxy', async () => {
+    const [a, b, c] = [await account(1), await account(2), await account(3)];
+    const unpark = (no: number) => api<{ slot: SlotView } & Err>('POST', `/api/fleet/slots/${no}/unpark`, { token });
+    const lease = async (no: number) =>
+      (await getTestDb()<{ lease: string | null }[]>`SELECT lease_expires_at::text AS lease FROM fleet_slots WHERE account_no = ${no}`)[0].lease;
+    expect((await addSlot({ account_no: a, proxy_id: proxyId })).status).toBe(201);
+    expect((await addSlot({ account_no: b, proxy_id: proxyId })).status).toBe(201);
+    expect((await api('POST', `/api/fleet/slots/${a}/park`, { token })).status).toBe(200);
+    expect((await addSlot({ account_no: c, proxy_id: proxyId })).status).toBe(201);
+    // The seat a parked slot gave up is taken: it stays parked.
+    const full = await unpark(a);
+    expect(full.status).toBe(409);
+    expect(full.body).toMatchObject({ error: 'proxy_full' });
+    expect(full.body.detail).toContain('2 of 2');
+    expect(await lease(a)).toBe('infinity');
+    expect((await listProxies())[0].slots.find((s) => s.account_no === a)).toMatchObject({ parked: true });
+    // A seat opens, and the same unpark goes through.
+    expect((await api('POST', `/api/fleet/slots/${c}/park`, { token })).status).toBe(200);
+    const back = await unpark(a);
+    expect(back.status).toBe(200);
+    expect(back.body.slot).toMatchObject({ account_no: a, parked: false, lease_expires_at: null });
+    expect(await lease(a)).toBeNull();
+    // Unparking what is not parked changes nothing and is not judged.
+    expect((await unpark(a)).status).toBe(200);
+    expect((await unpark(b)).status).toBe(200);
+    const none = await unpark(999999);
+    expect(none.status).toBe(404);
+    expect(none.body.error).toBe('not_found');
+    // A refused or repeated unpark hands the slot to no worker.
+    const held = await getTestDb()<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM fleet_slots WHERE worker_id IS NOT NULL`;
+    expect(held[0].n).toBe(0);
+  });
+
   it('refuses a proxy whose last checks failed, and takes one that only blipped', async () => {
     const db = getTestDb();
     const check = (ago: number, ok: boolean) => db`

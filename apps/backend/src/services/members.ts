@@ -211,10 +211,12 @@ export async function isActiveManager(sql: SqlLike, userId: string): Promise<boo
   return rows.length > 0;
 }
 
-// Who may be handed work: any active employee, whatever the role.
-export async function isActiveUser(sql: SqlLike, userId: string): Promise<boolean> {
+// Who a card can be handed to: an active employee who can open the board.
+// The eBay operator is kept to the eBay desk, so a card given to one would
+// sit where nobody sees it.
+export async function canHoldAction(sql: SqlLike, userId: string): Promise<boolean> {
   if (typeof userId !== 'string' || !UUID_RE.test(userId)) return false;
-  const rows = await sql`SELECT 1 FROM users WHERE id = ${userId} AND active = TRUE LIMIT 1`;
+  const rows = await sql`SELECT 1 FROM users WHERE id = ${userId} AND active = TRUE AND role <> 'ebay' LIMIT 1`;
   return rows.length > 0;
 }
 

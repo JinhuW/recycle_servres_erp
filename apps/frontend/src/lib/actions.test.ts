@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ActionItem, ActionStatus } from '@recycle-erp/shared';
-import { applyOrder, linkPath, moveCard, pollIsFresh, slotFromRects, toColumns } from './actions';
+import { applyOrder, linkPath, matchesAssignee, moveCard, pollIsFresh, slotFromRects, toColumns, undoMove, upsertCard } from './actions';
 import { matchActionCard, pathToDesktopView } from './route';
 
 const card = (id: string, status: ActionStatus, position: number, extra: Partial<ActionItem> = {}): ActionItem => ({
@@ -64,6 +64,69 @@ describe('applyOrder', () => {
   it('keeps the same object for a card that did not move', () => {
     const next = applyOrder(board, { done: ['d'] });
     expect(next[3]).toBe(board[3]);
+  });
+});
+
+describe('undoMove', () => {
+  it('puts back only the card whose move failed', () => {
+    const start = [card('a', 'todo', 0), card('b', 'todo', 1)];
+    const b = start[1];
+    const afterFirst = applyOrder(moveCard(start, 'a', 'done', null), { todo: ['b'], done: ['a'] });
+    const optimistic = moveCard(afterFirst, 'b', 'done', null);
+    expect(ids(optimistic, 'done')).toEqual(['a', 'b']);
+    const undone = undoMove(optimistic, b);
+    expect(ids(undone, 'done')).toEqual(['a']);
+    expect(ids(undone, 'todo')).toEqual(['b']);
+    const back = undone.find(i => i.id === 'b')!;
+    expect(back.position).toBe(1);
+    expect(back.completedAt).toBeNull();
+  });
+
+  it('keeps what else changed on the card, and ignores a card that has left', () => {
+    const b = card('b', 'todo', 1);
+    const renamed = [{ ...card('b', 'blocked', 0), title: 'renamed' }];
+    expect(undoMove(renamed, b)[0]).toMatchObject({ title: 'renamed', status: 'todo', position: 1 });
+    const others = [card('a', 'todo', 0)];
+    expect(undoMove(others, b)).toEqual(others);
+  });
+});
+
+describe('upsertCard', () => {
+  const u1 = { id: 'u1', name: 'One' };
+  const u2 = { id: 'u2', name: 'Two' };
+  const mine = [card('a', 'todo', 0, { assignee: u1 }), card('b', 'todo', 1, { assignee: u1 })];
+
+  it("leaves out a new card that is not the filter's", () => {
+    expect(upsertCard(mine, card('n', 'todo', 0, { assignee: u2 }), 'me', 'u1')).toEqual(mine);
+  });
+
+  it('drops a card reassigned away from the filter', () => {
+    const next = upsertCard(mine, { ...mine[0], assignee: u2 }, 'me', 'u1');
+    expect(next.map(i => i.id)).toEqual(['b']);
+    expect(upsertCard(mine, { ...mine[0], assignee: null }, 'u1', 'u9').map(i => i.id)).toEqual(['b']);
+  });
+
+  it('puts a matching new card on top and replaces one in place', () => {
+    const added = upsertCard(mine, card('n', 'todo', 0, { assignee: u1 }), 'me', 'u1');
+    expect(added.map(i => i.id)).toEqual(['n', 'a', 'b']);
+    const edited = upsertCard(mine, { ...mine[1], title: 'renamed' }, 'u1', null);
+    expect(edited.map(i => i.title)).toEqual(['a', 'renamed']);
+    expect(upsertCard(mine, card('n', 'todo', 0, { assignee: u2 }), 'all', 'u1')).toHaveLength(3);
+  });
+
+  it('matches a card to each kind of filter', () => {
+    const theirs = { assignee: u2 };
+    const nobodys = { assignee: null };
+    expect(matchesAssignee(theirs, 'all', null)).toBe(true);
+    expect(matchesAssignee(nobodys, 'all', null)).toBe(true);
+    expect(matchesAssignee(nobodys, 'none', 'u1')).toBe(true);
+    expect(matchesAssignee(theirs, 'none', 'u1')).toBe(false);
+    expect(matchesAssignee(theirs, 'u2', 'u1')).toBe(true);
+    expect(matchesAssignee(theirs, 'u1', 'u1')).toBe(false);
+    expect(matchesAssignee(theirs, 'me', 'u2')).toBe(true);
+    expect(matchesAssignee(theirs, 'me', 'u1')).toBe(false);
+    expect(matchesAssignee(theirs, 'me', null)).toBe(false);
+    expect(matchesAssignee(nobodys, 'me', null)).toBe(false);
   });
 });
 

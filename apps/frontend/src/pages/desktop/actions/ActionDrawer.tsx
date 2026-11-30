@@ -5,7 +5,7 @@ import { actionsApi, actionsChanged, STATUS_KEY } from '../../../lib/actions';
 import { handleFetchError } from '../../../lib/errorToast';
 import { relTime } from '../../../lib/format';
 import { useT } from '../../../lib/i18n';
-import { useMemberNames, useMembers } from '../../../lib/useManagers';
+import { useMemberNames, useBoardMembers } from '../../../lib/useManagers';
 import { useEscapeKey } from '../../../lib/useEscapeKey';
 import { useFocusTrap } from '../../../lib/useFocusTrap';
 import { ConfirmDialog } from '../settings/dialogs';
@@ -30,7 +30,7 @@ export function ActionDrawer({ id, initial, onClose, onChanged, onRemoved, onEdi
   const [confirming, setConfirming] = useState(false);
   // Escape belongs to the confirm while it is open; it sits above in the stack.
   useEscapeKey(onClose);
-  const members = useMembers();
+  const members = useBoardMembers();
   const names = useMemberNames();
   const [item, setItem] = useState<ActionItem | null>(initial ?? null);
   const [events, setEvents] = useState<ActionEvent[] | null>(null);
