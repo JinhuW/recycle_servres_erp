@@ -2988,10 +2988,14 @@ Append-only record of what is worth counting later and is not a message. `kind` 
 | `alert` | `text` |  |  | Text to post in the group's General topic. |
 | `alerted_at` | `timestamptz` |  |  | When that was posted. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
+| `alert_attempts` | `integer` | ✓ | `0` | Times Telegram refused the alert for what it says. A chat that refuses the hub, a rate limit or an outage is not counted. |
+| `alert_error` | `text` |  |  | Telegram's answer to the last refused try. |
+| `alert_next_at` | `timestamptz` |  |  | Not tried again before this (1, 5, 30 and 120 minutes after tries 1 to 4). |
+| `alert_failed_at` | `timestamptz` |  |  | Set at the fifth refusal: the alert leaves the queue and managers get a notification. |
 
 - **Primary key:** `id`
 - **References:** `account_id` → `fb_chat_accounts.id` (on delete cascade); `thread_id` → `fb_chat_threads.id` (on delete cascade)
-- **Indexes:** `fb_chat_events_account_idx` (account_id, created_at); `fb_chat_events_thread_idx` (thread_id); `fb_chat_events_alert_idx` (id) where an alert is waiting
+- **Indexes:** `fb_chat_events_account_idx` (account_id, created_at); `fb_chat_events_thread_idx` (thread_id); `fb_chat_events_alert_idx` (id) where an alert is waiting and not given up on
 #### `fb_chat_config`
 
 Settings the extensions load from the ERP, set on Leads ▸ Facebook ▸ Settings (0238). Pausing an account on the Accounts tab, or approving it to start paused, writes its `paused` row here. Keys are not a fixed list; see `fb_chat_config_fields`.

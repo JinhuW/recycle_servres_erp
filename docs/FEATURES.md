@@ -1616,6 +1616,15 @@ The sidebar row shows the number of unread chats.
   monitor posts to ERP · Uptime once a day. Settings ▸ Telegram shows
   Connected, Connecting, Standby, Signed out (with the reason and what to do)
   or Off; `/api/health` carries the same state as `providers.fbChatTelegram`.
+- **Alerts.** Account alerts (an account needs login, was limited, a Chrome
+  was replaced) go to the group's General topic, and website lead alerts to
+  the lead chat when one is set. Since v1.494.1 the two are queued separately
+  and sent without link previews. An alert Telegram refuses for what it says
+  (too long, say) is tried again after 1, 5, 30 and 120 minutes, then set
+  aside with an in-app notification to managers, so it holds up neither the
+  chat mirror nor the alerts behind it. A chat that refuses the hub, a rate
+  limit or an outage is not counted against an alert: the queue waits, as
+  before.
 
 **Leads ▸ Reddit** (`#/leads/reddit`, v1.392.0, RS-477) is a pool of sellers to
 buy from. They are found in the swap subreddits' public trade records: u/LabB0T
