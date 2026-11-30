@@ -50,6 +50,12 @@ describe('a provider key row', () => {
     expect(row({ source: 'ui', last4: 'ab12', unreadable: true, trackerSynced: true })).toContain('aiKeyUnreadable');
   });
 
+  it('shows no save note before a save', () => {
+    const html = row({ configured: true, source: 'ui', last4: 'ab12', trackerSynced: true });
+    expect(html).not.toContain('aiKeyNoModelList');
+    expect(html).not.toContain('aiKeyDefaultPinned');
+  });
+
   it('locks the field when the server cannot store keys', () => {
     expect(row({}, false)).toMatch(/id="ai-key-anthropic"[^>]*disabled=""/);
   });

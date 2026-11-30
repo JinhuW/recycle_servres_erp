@@ -104,7 +104,13 @@ export function loadAiProviders(): Promise<AiProvidersInfo> {
   return providers;
 }
 
-export type KeySaveResult = { ok: true; last4?: string; trackerSynced: boolean; trackerError?: string };
+export type KeySaveResult = {
+  ok: true; last4?: string; trackerSynced: boolean; trackerError?: string;
+  /** The key was saved, but may not list its provider's models. */
+  modelListUnavailable?: boolean;
+  /** The model the save wrote into Default model, so the new key moves no feature. */
+  defaultModel?: string;
+};
 
 /** Tests and saves a provider key; the model list and key status reload after. */
 export async function saveAiKey(provider: AiProviderId, key: string): Promise<KeySaveResult> {

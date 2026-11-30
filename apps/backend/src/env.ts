@@ -2,7 +2,6 @@
 // bindings now that the backend runs as a plain Node process.
 
 import type { Env } from './types';
-import { isModelRef } from '@recycle-erp/shared';
 
 // Values that ship in the repo (Dockerfile ENV / .env.example). Sessions are
 // HS256-signed with JWT_SECRET, so booting prod on a published value means
@@ -54,9 +53,6 @@ export function buildEnv(src: NodeJS.ProcessEnv = process.env): Env {
   // A blank variable (a Railway field emptied rather than deleted) means unset.
   const aiModel = src.AI_MODEL?.trim() || undefined;
   const ocrModel = src.OPENROUTER_OCR_MODEL?.trim() || undefined;
-  if (aiModel !== undefined && !isModelRef(aiModel)) {
-    throw new Error('AI_MODEL must be a model ref, e.g. anthropic:claude-sonnet-5-5 or openai/gpt-6-luna');
-  }
   if (src.NODE_ENV === 'production' && !src.OAUTH_SIGNING_KEY_CURRENT) {
     throw new Error('OAUTH_SIGNING_KEY_CURRENT must be set in production');
   }

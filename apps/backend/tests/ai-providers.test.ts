@@ -3,8 +3,8 @@ import sharp from 'sharp';
 import { isModelRef, parseModelRef } from '@recycle-erp/shared';
 import { aiImageJson, aiJson, aiScan } from '../src/ai/llm';
 import { describeOcr, pickProvider } from '../src/ai/index';
-import { _resetCapsForTests } from '../src/ai/providers/anthropic';
-import { minimalReasoning } from '../src/ai/providers/openai';
+import { _resetCapsForTests, anthropicProvider } from '../src/ai/providers/anthropic';
+import { _resetEffortForTests, minimalReasoning } from '../src/ai/providers/openai';
 import { fallbackModel, invalidateAiModelsSetting, resolveModel } from '../src/ai/llm';
 import type { Env } from '../src/types';
 import { getTestDb, resetDb } from './helpers/db';
@@ -188,6 +188,69 @@ describe('the Anthropic provider', () => {
     expect(bodies()[1].container).toBe('container_1');
   });
 
+  it('gives up on a search still paused after six legs, without a second ask', async () => {
+    const paused = () => message(
+      [{ type: 'server_tool_use', id: 's1', name: 'web_search', input: { query: 'x' } }], 'pause_turn',
+      { input_tokens: 100, output_tokens: 10, server_tool_use: { web_search_requests: 1 } },
+      { id: 'container_1', expires_at: '2026-12-01T00:00:00Z' },
+    );
+    const { bodies } = capture(Array.from({ length: 6 }, paused));
+    const usage: Array<{ costUsd: number }> = [];
+    await expect(aiJson(env, 'look it up', [], { webSearch: true, onUsage: (u) => usage.push(u) }))
+      .rejects.toThrow(/did not finish/);
+    expect(bodies()).toHaveLength(6);
+    expect(usage).toHaveLength(1);
+    expect(usage[0]!.costUsd).toBeGreaterThanOrEqual(0.06);
+  });
+
+  it('re-asks for JSON without the search tool', async () => {
+    const { bodies } = capture([
+      message([{ type: 'text', text: 'It is DDR4 16GB.' }]),
+      message([{ type: 'text', text: '{"specs":{"capacity":"16GB"}}' }]),
+    ]);
+    expect(await aiJson(env, 'look it up', [], { webSearch: true })).toEqual({ specs: { capacity: '16GB' } });
+    expect(bodies()[0].tools).toBeDefined();
+    expect('tools' in bodies()[1]).toBe(false);
+    expect(bodies()[1].messages).toHaveLength(3);
+  });
+
+  it('reads a model whose capabilities lack a key as taking neither feature', async () => {
+    const { bodies } = capture(
+      { 'claude-x': { ...modelInfo('claude-x'), capabilities: {} } },
+      message([{ type: 'text', text: '{"a":1}' }]),
+    );
+    expect(await aiJson(env, 'look it up', [], { model: 'anthropic:claude-x', webSearch: true })).toEqual({ a: 1 });
+    const [body] = bodies();
+    expect('output_config' in body).toBe(false);
+    expect(body.tools[0].type).toBe('web_search_20250305');
+  });
+
+  it('charges Haiku 5.5 the long-prompt rate past 100k tokens', async () => {
+    capture([message([{ type: 'text', text: '{"a":1}' }], 'end_turn', { input_tokens: 120_000, output_tokens: 1000 })]);
+    const usage: Array<{ costUsd: number }> = [];
+    await aiJson(env, 'p', [], { model: 'anthropic:claude-haiku-5-5', onUsage: (u) => usage.push(u) });
+    expect(usage[0]!.costUsd).toBeCloseTo(0.0625);
+  });
+
+  it('lists a model with no price here, and says so in the log', async () => {
+    const ids = ['claude-sonnet-5-5', 'claude-opus-4-5-20251101', 'claude-future-9'];
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ data: ids.map((id) => modelInfo(id)), has_more: false, first_id: ids[0], last_id: ids[2] }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const models = await anthropicProvider.listModels('a');
+      expect(models.filter((m) => m.promptPerM === null).map((m) => m.id)).toEqual(['anthropic:claude-future-9']);
+      const warns = spy.mock.calls.map(([l]) => JSON.parse(String(l)) as { message: string; models?: string[] })
+        .filter((l) => l.message.includes('no price'));
+      expect(warns).toHaveLength(1);
+      expect(warns[0]!.models).toEqual(['claude-future-9']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('turns a refusal into an error, and still reports what it cost', async () => {
     capture([message([], 'refusal')]);
     const usage: Array<{ costUsd: number }> = [];
@@ -229,6 +292,7 @@ describe('the Anthropic provider', () => {
 
 describe('the OpenAI provider', () => {
   beforeEach(async () => {
+    _resetEffortForTests();
     await resetDb();
     await seed('openai');
   });
@@ -261,15 +325,93 @@ describe('the OpenAI provider', () => {
     expect(body.input[0].content[1].image_url).toMatch(/^data:image\/jpeg;base64,/);
   });
 
-  it('asks for minimal reasoning, as the OpenRouter path does', async () => {
+  const bodyOf = (fn: ReturnType<typeof vi.fn>, i: number) =>
+    JSON.parse((fn.mock.calls[i] as unknown as [string, RequestInit])[1].body as string);
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const usageBlock = {
+    input_tokens: 10, output_tokens: 5, total_tokens: 15,
+    input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 },
+  };
+
+  it('asks for low reasoning on gpt-6-luna, and minimal only on the first GPT-5 family', async () => {
     const fn = vi.fn(async () => response('{"serial":"ABC123"}'));
     vi.stubGlobal('fetch', fn);
     await aiImageJson(env, 'read the serial', jpg);
-    const body = JSON.parse((fn.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
-    expect(body.reasoning).toEqual({ effort: 'minimal' });
-    expect(minimalReasoning('o4-mini')).toBe('low');
-    expect(minimalReasoning('gpt-4o')).toBeNull();
-    expect(minimalReasoning('gpt-5-chat-latest')).toBeNull();
+    expect(bodyOf(fn, 0).reasoning).toEqual({ effort: 'low' });
+    for (const m of ['gpt-5', 'gpt-5-mini', 'gpt-5-nano-2025-08-07']) expect(minimalReasoning(m), m).toBe('minimal');
+    for (const m of ['gpt-5.1', 'gpt-5.6', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6.2-astra', 'o4-mini']) {
+      expect(minimalReasoning(m), m).toBe('low');
+    }
+    for (const m of ['gpt-4o', 'gpt-5-chat-latest', 'gpt-5-pro', 'gpt-6-pro-2026-10-01']) {
+      expect(minimalReasoning(m), m).toBeNull();
+    }
+  });
+
+  it('sends again without effort when the model refuses it, and remembers', async () => {
+    const refusal = () => json({
+      error: {
+        message: "Unsupported value: 'low' is not supported with this model. Supported values are: 'high'.",
+        type: 'invalid_request_error', param: 'reasoning.effort', code: 'unsupported_value',
+      },
+    }, 400);
+    const fn = vi.fn()
+      .mockImplementationOnce(async () => refusal())
+      .mockImplementation(async () => response('{"a":1}'));
+    vi.stubGlobal('fetch', fn);
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await aiImageJson(env, 'p', jpg)).toEqual({ a: 1 });
+      expect(fn).toHaveBeenCalledTimes(2);
+      expect(bodyOf(fn, 0).reasoning).toEqual({ effort: 'low' });
+      expect('reasoning' in bodyOf(fn, 1)).toBe(false);
+      expect(await aiImageJson(env, 'p', jpg)).toEqual({ a: 1 });
+      expect(fn).toHaveBeenCalledTimes(3);
+      expect('reasoning' in bodyOf(fn, 2)).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not retry a 400 that is about something else', async () => {
+    const fn = vi.fn(async () => json({ error: { message: 'Invalid image', type: 'invalid_request_error' } }, 400));
+    vi.stubGlobal('fetch', fn);
+    await expect(aiImageJson(env, 'p', jpg)).rejects.toThrow(/OpenAI 400/);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('turns a refusal into an error without asking twice', async () => {
+    const fn = vi.fn(async () => json({
+      id: 'resp_1', object: 'response', created_at: 0, status: 'completed', model: 'gpt-6-luna',
+      output: [{
+        type: 'message', id: 'm', role: 'assistant', status: 'completed',
+        content: [{ type: 'refusal', refusal: 'no' }],
+      }],
+      usage: usageBlock,
+    }));
+    vi.stubGlobal('fetch', fn);
+    const usage: unknown[] = [];
+    await expect(aiImageJson(env, 'p', jpg, { onUsage: (u) => usage.push(u) })).rejects.toThrow(/declined/);
+    expect(fn.mock.calls.filter((c) => String(c[0]).endsWith('/v1/responses'))).toHaveLength(1);
+    expect(usage).toHaveLength(1);
+  });
+
+  it('reports an answer cut short by the token cap, once', async () => {
+    const fn = vi.fn(async () => json({
+      id: 'resp_1', object: 'response', created_at: 0, status: 'incomplete',
+      incomplete_details: { reason: 'max_output_tokens' }, model: 'gpt-6-luna',
+      output: [{
+        type: 'message', id: 'm', role: 'assistant', status: 'incomplete',
+        content: [{ type: 'output_text', text: '{"serial":"AB', annotations: [] }],
+      }],
+      usage: usageBlock,
+    }));
+    vi.stubGlobal('fetch', fn);
+    const usage: unknown[] = [];
+    await expect(aiImageJson(env, 'p', jpg, { onUsage: (u) => usage.push(u) }))
+      .rejects.toThrow(/cut short \(max_output_tokens\)/);
+    expect(fn.mock.calls.filter((c) => String(c[0]).endsWith('/v1/responses'))).toHaveLength(1);
+    expect(usage).toHaveLength(1);
   });
 
   it('reports what an empty answer cost', async () => {

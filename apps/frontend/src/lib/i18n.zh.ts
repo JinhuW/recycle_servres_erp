@@ -1047,6 +1047,8 @@ const zh: Record<string, string> = {
   aiKeyTrackerUnsynced: 'Reddit 监控未收到此密钥。',
   aiKeyTrackerRemovalUnsynced: 'Reddit 监控仍保留已移除的密钥。',
   aiKeyRetrySync: '重试同步',
+  aiKeyNoModelList: '已保存。此密钥无法列出模型，选择器中不会显示 OpenAI 的模型；默认模型仍可使用。',
+  aiKeyDefaultPinned: '默认模型已设为 {model}，此密钥不会改变识别标签所用的模型。',
   aiKeyRetrying: '重试中…',
   aiKeyUnreadable: '此服务器无法读取已保存的密钥（FB_POOL_KEY 已更改），请重新粘贴或移除。',
   aiKeyCantStore: '服务器未设置 FB_POOL_KEY，暂时无法保存密钥。',
