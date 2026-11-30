@@ -205,6 +205,12 @@ together with its other side (root AGENTS.md → *Contracts*).
 - `docs/DATABASE.md` describes every table and column. A migration that adds,
   drops or changes a table updates that table's section, and the *As of* line,
   in the same PR.
+- **Drop a table or column one release after the code stops using it.** Railway
+  runs the new instance's migrations while the old instance is still draining
+  (up to 30 s), so a `DROP` in the same release as the code removal fails the
+  old instance's last writes. 1.482.0 dropped `perf_rollups` this way and both
+  environments logged one failed flush. First release: remove the readers and
+  writers. Next release: the `DROP`.
 
 ## Tests
 

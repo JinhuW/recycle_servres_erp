@@ -118,6 +118,36 @@ describe('POST /api/scan/label', () => {
     // Two attempts, not four: the retry does not compound with the JSON re-ask.
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  describe('the level of the "scan failed" line', () => {
+    const levels = (lines: unknown[][]) => lines
+      .map(([l]) => JSON.parse(String(l)) as { message: string; level: string })
+      .filter((l) => l.message === 'scan failed')
+      .map((l) => l.level);
+
+    async function failWith(res: Response): Promise<string[]> {
+      await seedOpenRouterKey();
+      vi.stubGlobal('fetch', vi.fn(async () => res));
+      const { token } = await loginAs(MARCUS);
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const r = await multipart('/api/scan/label', { file: jpeg(), category: 'RAM' }, { token });
+        expect(r.status).toBe(502);
+        return levels(spy.mock.calls);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    it('logs a picture the provider turns away as a warning', async () => {
+      const body = JSON.stringify({ error: { message: 'image data is not a valid image' } });
+      expect(await failWith(new Response(body, { status: 400 }))).toEqual(['warn']);
+    });
+
+    it('logs a provider outage as an error', async () => {
+      expect(await failWith(new Response('boom', { status: 500 }))).toEqual(['error']);
+    });
+  });
 });
 
 describe('POST /api/scan/label — per-user rate limit', () => {

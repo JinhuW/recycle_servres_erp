@@ -82,6 +82,11 @@ gzip -n -f "$DUMP_RAW"
 SIZE="$(du -sh "$DUMP_FILE" | cut -f1)"
 echo "[$(date -u +%FT%TZ)] Dump OK (${SIZE}). Uploading to R2:${R2_DST}/ ..."
 
+# No config file exists or is wanted: the remote comes from the variables
+# below. Pointing rclone at /dev/null keeps its config in memory and stops
+# the nightly "Config file not found" NOTICE, which Railway files as an error.
+export RCLONE_CONFIG=/dev/null
+
 # Configure the rclone S3 remote entirely from env — no rclone.conf on disk.
 export RCLONE_CONFIG_R2_TYPE=s3
 export RCLONE_CONFIG_R2_PROVIDER=Cloudflare
