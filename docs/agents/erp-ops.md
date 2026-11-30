@@ -104,7 +104,7 @@ from env.
   for the import's database half, so no loop reads an empty key table; the
   tracker push runs behind the listener.
 - **A key change never moves a feature to another provider.** With more than
-  one provider keyed, saving a key first writes the model in use into
+  one provider keyed, saving or removing a key first writes the model in use into
   *Default model* if none was chosen (`pinDefaultModel`, `src/ai/keys.ts`).
 - **No key saved** means production refuses AI reads (`/api/health` reports
   `ocr: none`) and dev and CI use the stub.

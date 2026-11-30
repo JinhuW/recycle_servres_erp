@@ -4950,8 +4950,8 @@ inventory search, sell-order draft creation, and the WeChat market report.
     the provider before it is saved, stored encrypted, and shown again only
     as its last four characters; Remove deletes it. Each save is
     pushed to the Reddit tracker, whose workers use it within a minute.
-    Since v1.475.1 the key is stored before the push, and Remove pushes the
-    removal before deleting; when the tracker can't be reached the row says
+    Since v1.475.1 the key is stored before the push; since v1.493.2 Remove
+    deletes the key and records the removal before pushing it; when the tracker can't be reached the row says
     so, the removal is remembered, and **Retry sync** pushes it again
     (`POST /api/ai/keys/:provider/sync`). Remove is refused while a model
     picked on this page or for the PO AI review still needs that provider,
@@ -4966,9 +4966,11 @@ inventory search, sell-order draft creation, and the WeChat market report.
     the row can use (one that reads images, or the evaluator's strict JSON),
     else leaves the model empty; OpenRouter's `~…-latest` aliases are not
     listed. The nightly prod→dev copy empties the pasted keys.
-    Saving a key never changes which model runs (v1.490.5): when another
-    provider already has a key and no default model is chosen, the model in
-    use is written into *Default model* before the save, and the row says so.
+    Saving or removing a key never changes which model runs (saving
+    v1.490.5, removing v1.493.2): when another provider also has a key and no
+    default model is chosen, the model in use is written into *Default model*
+    first, and on a save the row says so. The removal's check and its delete
+    are one step, so a model can't be saved onto a key that is being removed.
     An OpenAI key that may not list models (a restricted project key) is
     saved with a note; the pickers then offer no OpenAI model, and the
     default still works.

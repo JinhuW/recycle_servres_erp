@@ -1,14 +1,14 @@
 ---
 id: RS-626
-title: Railway logs: no errors on a good night, and a runbook for database credentials
+title: "Railway logs: no errors on a good night, and a runbook for database credentials"
 type: chore
-status: in-progress
+status: done
 priority: P3
 created: 2026-11-29
 reporter: jinhu
 branch: chore/log-noise-ops-hygiene
-pr:
-version:
+pr: 1282
+version: 1.489.1
 related: []
 ---
 
