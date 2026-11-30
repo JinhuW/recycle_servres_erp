@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-11-29:** ERP migration `0276`, Reddit tracker migration `0013`,
+**As of 2026-11-29:** ERP migration `0276`, Reddit tracker migration `0014`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -40,7 +40,7 @@ refresh a section.
 | Database | Owner | Engine | Where it runs | Connection | Schema source | Tables |
 | --- | --- | --- | --- | --- | --- | --- |
 | **ERP** | `apps/backend` | Postgres 18 | Railway project `recycle-erp-experiment`, with one Postgres per environment (production, dev) | `DATABASE_URL` | `apps/backend/migrations/*.sql`, applied by `scripts/migrate.mjs` | 82 |
-| **Reddit tracker** | `trackers/reddit` (`api`, `worker` and the OCI worker VMs) | Postgres | Railway project `reddits-tracker`, with public networking on so the OCI VMs can reach it | `DATABASE_URL` | `trackers/reddit/migrations/*.sql`, applied by `scripts/migrate.ts` | 19 + 1 view |
+| **Reddit tracker** | `trackers/reddit` (`api`, `worker` and the OCI worker VMs) | Postgres | Railway project `reddits-tracker`, with public networking on so the OCI VMs can reach it | `DATABASE_URL` | `trackers/reddit/migrations/*.sql`, applied by `scripts/migrate.ts` | 21 + 1 view |
 | **Facebook coordinator** | `trackers/facebook/rs_coordinator` | Postgres 16 in prod; SQLite locally and in tests | Railway project `facebook-tracker` (Terraform in `trackers/facebook/infra/`), reached by the coordinator on the homelab VM through Railway's TCP proxy | `RS_DATABASE_URL`, else `DATABASE_URL`; with neither set, SQLite at `RS_COORDINATOR_DB` | `SCHEMA` plus the `*_EXTRA_COLUMNS` lists in `rs_coordinator/db.py`, applied at boot | 32 |
 
 **The three share no database and no rows.** The ERP reaches each tracker only
@@ -3357,7 +3357,7 @@ The Reddit tracker's own Postgres. It is the only thing the worker fleet shares.
 
 What the fleet watches and how it judges. `settings` and `rules` change only through the api (the ERP proxies a subset) and reach every worker within a minute through a 60-second cache; `subreddits` is both the watch list and the poll scheduler workers claim from.
 
-Tables: [`settings`](#reddit-settings), [`llm_keys`](#reddit-llm-keys), [`llm_keys_env_imported`](#reddit-llm-keys-env-imported), [`rules`](#reddit-rules), [`subreddits`](#reddit-subreddits)
+Tables: [`settings`](#reddit-settings), [`llm_keys`](#reddit-llm-keys), [`llm_keys_env_imported`](#reddit-llm-keys-env-imported), [`service_secrets`](#reddit-service-secrets), [`rules`](#reddit-rules), [`subreddits`](#reddit-subreddits), [`vendor_sync_state`](#reddit-vendor-sync-state)
 
 <a id="reddit-settings"></a>
 
@@ -3404,6 +3404,20 @@ Providers whose env key the boot import (`importEnvKeys`, `src/llm/keys.ts`) has
 
 - **Primary key:** `provider`
 
+<a id="reddit-service-secrets"></a>
+
+#### `service_secrets`
+
+Secrets the ERP pushes for the tracker's own calls to other services (migration 0014), through `PUT|DELETE /api/secrets/:name`. The first is `redditapis_key`, the redditapis.com management key the api's vendor sync uses. Plain text, the trust level of `llm_keys`, and kept out of `settings` for the same reason; `GET /api/secrets` shows only `configured` and the last 4 characters.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `name` | `text` | ✓ |  | `redditapis_key`. The api accepts only names in `SECRET_NAMES` (`src/secrets.ts`). |
+| `value` | `text` | ✓ |  | The secret. |
+| `updated_at` | `timestamptz` | ✓ | `now()` | The vendor-drift alert waits until the key is 45 minutes old, so a key just pasted does not page before its first sync. |
+
+- **Primary key:** `name`
+
 <a id="reddit-rules"></a>
 
 #### `rules`
@@ -3441,12 +3455,33 @@ One watched subreddit, doubling as the poll scheduler: workers claim up to 20 du
 | `last_status` | `text` |  |  | 'ok', or the last failure: http_429, http_<status>, or the error text (up to 200 chars). |
 | `consecutive_errors` | `integer` | ✓ | `0` | Failed polls in a row; the next poll waits interval × 2^(errors+1), capped at 30 min. Reset to 0 on success. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
+| `vendor_status` | `text` |  |  | Where the subreddit stands on the redditapis.com monitor (migration 0014): `synced`, `pending` (changed here, not yet sent), `refused` (the vendor's cap on never-watched subreddits turned it away; retried every pass), or NULL (not checked yet, or disabled). Written by the api's vendor sync and the subreddit routes. |
+| `vendor_error` | `text` |  |  | The vendor's message for a `refused` subreddit. |
+| `vendor_checked_at` | `timestamptz` |  |  | When `vendor_status` last changed, not when it was last read. The watch pages for an enabled subreddit that has not been `synced` for 45 minutes. |
 
 - **Primary key:** `name`
-- **Checks:** `poll_interval_seconds >= 30`
+- **Checks:** `poll_interval_seconds >= 30`; `vendor_status IN ('synced', 'pending', 'refused')`
 - **Indexes:** `CREATE INDEX idx_subreddits_due ON public.subreddits USING btree (next_poll_at) WHERE enabled`
 
 Claims are advisory metadata, not held locks: a claim older than 300 s may be taken by any worker, so a dead worker needs no reaper.
+
+<a id="reddit-vendor-sync-state"></a>
+
+#### `vendor_sync_state`
+
+One row: the state of the api's vendor sync (`src/loops/vendorSync.ts`, migration 0014), which keeps the redditapis.com monitor's subreddit list matching the enabled rows of `subreddits` while `poll_source` is `webhook` and a `redditapis_key` is stored. A pass is due when `requested_at` is later than `last_run_at`, 15 minutes after the last pass, or 5 minutes after a failed one. The `vendor-sync` row of `loop_leases` keeps two api copies from updating the monitor at once.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `boolean` | ✓ | `true` | Always true; the check keeps the table to one row. |
+| `monitor_id` | `text` |  |  | The vendor monitor the last successful pass matched. |
+| `requested_at` | `timestamptz` |  |  | When a sync was last asked for: a subreddit added, switched or deleted, the key stored, or "Sync now". |
+| `last_run_at` | `timestamptz` |  |  | When the last pass began, so a change made during it still counts as waiting. |
+| `last_ok_at` | `timestamptz` |  |  | When a pass last finished without an error. |
+| `last_error` | `text` |  |  | Why the last pass failed; NULL after a good one. The watch pages when it has stood for 45 minutes. |
+
+- **Primary key:** `id`
+- **Checks:** `id`
 
 ### Ingest
 
@@ -3806,7 +3841,7 @@ Alerts the watch has raised and not yet resolved, so a restarted api neither pag
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `key` | `text` | ✓ |  | `down:<worker_id>`, `failing:<worker_id>:<loop>`, `webhook:quiet` (worker_id `fleet`) when `poll_source` is `webhook` and no delivery has arrived for 90 minutes, `eval:stalled` (worker_id `fleet`) when posts have waited unjudged past `eval_stall_alert_min`, `llmkey:openrouter` when OpenRouter refuses the stored key, or `llmcredit:openrouter` when the key's remaining credit limit is under `llm_credit_alert_usd` (both worker_id `fleet`). |
+| `key` | `text` | ✓ |  | `down:<worker_id>`, `failing:<worker_id>:<loop>`, `webhook:quiet` (worker_id `fleet`) when `poll_source` is `webhook` and no delivery has arrived for 90 minutes, `eval:stalled` (worker_id `fleet`) when posts have waited unjudged past `eval_stall_alert_min`, `vendor:drift` when the redditapis.com monitor has not matched the enabled subreddits for 45 minutes, `llmkey:openrouter` when OpenRouter refuses the stored key, or `llmcredit:openrouter` when the key's remaining credit limit is under `llm_credit_alert_usd` (both worker_id `fleet`). |
 | `worker_id` | `text` | ✓ |  | The worker it is about. |
 | `raised_at` | `timestamptz` | ✓ | `now()` |  |
 
@@ -3816,7 +3851,7 @@ Alerts the watch has raised and not yet resolved, so a restarted api neither pag
 
 #### `loop_leases`
 
-Jobs exactly one process in the fleet runs at a time (migration 0006). Today the only one is `comment_tracer`, the PM tracer. Its holder renews the row every minute or so; once `expires_at` passes, any worker started without `COMMENT_TRACER=off` may take it over. A worker Reddit blocks gives it up at once, and a clean shutdown deletes it.
+Jobs exactly one process in the fleet runs at a time (migration 0006): `comment_tracer`, the PM tracer, and `vendor-sync`, which the api holds only for the length of one sync pass. Its holder renews the row every minute or so; once `expires_at` passes, any worker started without `COMMENT_TRACER=off` may take it over. A worker Reddit blocks gives it up at once, and a clean shutdown deletes it.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
