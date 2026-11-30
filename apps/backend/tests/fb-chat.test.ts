@@ -1155,7 +1155,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       expect((await accounts()).accounts[0]!.label).toBe('Office 2');
     });
 
-    it('marks a request from a known Facebook user as a reconnect, and moves the account to that Chrome', async () => {
+    it('marks a request from a known Facebook user as a reconnect, and moves the account once the manager confirms with its code', async () => {
       const old = await enroll({ label: 'Old laptop', extVersion: '0.2.0' });
       await post(`devices/${old.deviceId}/approve`);
       const body = sync([row('in', 'Is this still available?')], { full: true, complete: true });
@@ -1169,13 +1169,18 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       const unknown = await enroll({ label: 'No user yet' });
       const listed = (await get<{ devices: FbChatDeviceRow[] }>('devices')).body.devices;
       const matchOf = (id: string) => listed.find((d) => d.id === id)!.matches_account;
-      expect(matchOf(fresh.deviceId)).toEqual({ id: before.id, no: 1, label: 'Denver profile' });
+      expect(matchOf(fresh.deviceId)).toEqual({
+        id: before.id, no: 1, label: 'Denver profile', relayed_by: expect.objectContaining({ id: old.deviceId }),
+      });
       expect(matchOf(stranger.deviceId)).toBeNull();
       expect(matchOf(unknown.deviceId)).toBeNull();
       expect(await summary()).toMatchObject({ pending_devices: 3 });
 
       // A reconnect ignores the name and pause: the account keeps its own.
-      expect((await post(`devices/${fresh.deviceId}/approve`, { label: 'Renamed', startPaused: true })).status).toBe(200);
+      expect((await post(`devices/${fresh.deviceId}/approve`, {
+        label: 'Renamed', startPaused: true,
+        takeOver: { accountId: before.id, fromDeviceId: old.deviceId, fbUid: ACCOUNT.fbUid, code: fresh.code },
+      })).status).toBe(200);
       const after = (await accounts()).accounts;
       expect(after).toHaveLength(1);
       expect(after[0]).toMatchObject({

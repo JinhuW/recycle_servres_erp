@@ -1476,8 +1476,18 @@ The sidebar row shows the number of unread chats.
   pairing code, Chrome profile, Facebook user, browser, address and version.
   Approve takes a name and an optional "start with sending paused"; Deny
   refuses it. When the request's Facebook user is already an account the card
-  offers Reconnect, which moves the account to the new Chrome, revokes the
-  old one and keeps the chats. Below is one row per Facebook account with a
+  offers Reconnect, which moves the account to the new Chrome and keeps the
+  chats. When another approved Chrome is relaying that account, approving
+  would disconnect it, and anyone can send a request that names a Facebook
+  user. So since v1.491.3 such a card hides the pairing code, names the Chrome
+  it would replace, and its button reads **Replace**: the manager ticks the
+  box and types the code shown on the options page of the Chrome being
+  connected. The server refuses the approval without it
+  (`409 takeover_required`), with a wrong code (`400 wrong_code`), or when
+  the request no longer says what the manager saw (`409 device_changed`).
+  Each replacement is recorded as a `device_takeover` event and announced in
+  the hub's Telegram group. An account nobody approved is relaying still
+  reconnects with one click. Below is one row per Facebook account with a
   number, its status (running, paused, needs login, checkpoint, limited by
   Facebook (v1.465.0), or not
   checking in after three missed settings checks and at least five minutes),

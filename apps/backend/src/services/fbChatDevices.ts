@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import {
   FB_CHAT_DEVICE_BEARER_PREFIX,
+  type FbChatApproveRefusal,
   type FbChatDeviceApproval,
   type FbChatDeviceRow,
   type FbChatDeviceStatus,
@@ -118,15 +119,26 @@ export async function touchDevice(sql: SqlLike, id: string): Promise<void> {
 }
 
 export async function listDevices(sql: SqlLike): Promise<FbChatDeviceRow[]> {
-  // matches_account: the Facebook user is an account the hub already has, so
-  // approving this Chrome reconnects that account rather than adding one.
+  // matches_account: the Facebook user the device reports is an account the
+  // hub already has. relayed_by: another approved Chrome relays it now, so
+  // approving this one would disconnect that one. The device reports the
+  // user itself and anyone may enroll, so such a request's pairing code is
+  // withheld: the approver has to read it off the Chrome they are connecting.
   return sql<FbChatDeviceRow[]>`
-    SELECT d.id, d.code, d.status, d.label, d.fb_uid, d.ext_version, d.created_ip, d.user_agent,
+    SELECT d.id,
+           CASE WHEN d.status <> 'approved' AND h.id IS NOT NULL THEN NULL ELSE d.code END AS code,
+           d.status, d.label, d.fb_uid, d.ext_version, d.created_ip, d.user_agent,
            d.created_at, d.last_seen_at, u.name AS decided_by, d.decided_at,
            CASE WHEN a.id IS NULL THEN NULL
-                ELSE jsonb_build_object('id', a.id::int, 'no', a.no, 'label', a.label) END AS matches_account
+                ELSE jsonb_build_object(
+                  'id', a.id::int, 'no', a.no, 'label', a.label,
+                  'relayed_by', CASE WHEN h.id IS NULL THEN NULL
+                    ELSE jsonb_build_object('id', h.id, 'label', h.label, 'last_seen_at', h.last_seen_at) END)
+           END AS matches_account
       FROM fb_chat_devices d LEFT JOIN users u ON u.id = d.decided_by
       LEFT JOIN fb_chat_accounts a ON a.fb_uid = d.fb_uid
+      LEFT JOIN fb_chat_devices h
+        ON 'device:' || h.id = a.client_id AND h.status = 'approved' AND h.id <> d.id
      ORDER BY (d.status = 'pending') DESC, d.created_at DESC`;
 }
 
@@ -148,28 +160,59 @@ export async function decideDevice(sql: SqlLike, id: string, decision: DeviceDec
   return rows.length > 0;
 }
 
+export type ApproveOutcome = 'ok' | FbChatApproveRefusal;
+
+const codeKey = (code: string) => code.toUpperCase().replace(/[^0-9A-Z]/g, '');
+
 /**
  * Approves a device. When its Facebook user is an account the hub already
- * has, this Chrome takes that account over: the one relaying it until now is
- * revoked, and the name and pause asked for are dropped, since the account
- * keeps its own. Otherwise they wait on the device for the account's first
- * push (services/fbChat.ts → touchAccount). False when it cannot be approved.
+ * has and nobody approved relays it, this Chrome takes the account, and the
+ * name and pause asked for are dropped, since the account keeps its own.
+ *
+ * When another approved Chrome relays it, approving would disconnect that
+ * one on the word of a device that says who it is. That needs `takeOver`:
+ * what the manager saw, so a request changed since is refused, and the
+ * pairing code, which only the Chrome being connected shows.
+ *
+ * Otherwise the name and pause wait on the device for the account's first
+ * push (services/fbChat.ts → touchAccount).
  */
 export async function approveDevice(
   tx: postgres.TransactionSql, id: string, approval: FbChatDeviceApproval, userId: string,
-): Promise<boolean> {
-  const [device] = await tx<{ fb_uid: string | null }[]>`
-    SELECT fb_uid FROM fb_chat_devices
+): Promise<ApproveOutcome> {
+  const [device] = await tx<{ fb_uid: string | null; code: string; label: string }[]>`
+    SELECT fb_uid, code, label FROM fb_chat_devices
      WHERE id = ${id} AND status = ANY(${DECISIONS.approve.from}) FOR UPDATE`;
-  if (!device) return false;
-  const [account] = device.fb_uid === null ? [] : await tx<{ id: number; client_id: string | null }[]>`
-    SELECT id::int AS id, client_id FROM fb_chat_accounts WHERE fb_uid = ${device.fb_uid} FOR UPDATE`;
-  const clientId = `device:${id}`;
-  if (account) {
+  if (!device) return 'conflict';
+  const [account] = device.fb_uid === null ? [] : await tx<{
+    id: number; no: number; label: string; holder_id: string | null; holder_label: string | null;
+  }[]>`
+    SELECT a.id::int AS id, a.no, a.label, h.id AS holder_id, h.label AS holder_label
+      FROM fb_chat_accounts a
+      LEFT JOIN fb_chat_devices h
+        ON 'device:' || h.id = a.client_id AND h.status = 'approved' AND h.id <> ${id}
+     WHERE a.fb_uid = ${device.fb_uid} FOR UPDATE OF a`;
+  const take = approval.takeOver;
+  // What the manager decided on is not what the row says now.
+  if (take && (take.fbUid !== device.fb_uid || take.accountId !== account?.id
+      || take.fromDeviceId !== account?.holder_id)) return 'device_changed';
+  if (account?.holder_id) {
+    if (!take) return 'takeover_required';
+    if (codeKey(take.code) !== codeKey(device.code)) return 'wrong_code';
     await tx`
       UPDATE fb_chat_devices SET status = 'revoked', decided_by = ${userId}, decided_at = NOW()
-       WHERE 'device:' || id = ${account.client_id} AND id <> ${id} AND status = 'approved'`;
-    await tx`UPDATE fb_chat_accounts SET client_id = ${clientId} WHERE id = ${account.id}`;
+       WHERE id = ${account.holder_id} AND status = 'approved'`;
+    const [by] = await tx<{ name: string | null }[]>`SELECT name FROM users WHERE id = ${userId}`;
+    const detail = { from_device: account.holder_id, to_device: id, by: userId } as postgres.JSONValue;
+    // The alert goes to the hub's Telegram group, where a replacement nobody
+    // on the team made gets noticed.
+    await tx`
+      INSERT INTO fb_chat_events (account_id, kind, detail, alert)
+      VALUES (${account.id}, 'device_takeover', ${tx.json(detail)},
+              ${`🔁 #${account.no} ${account.label}: now relayed by "${device.label || id}", approved by ${by?.name ?? 'a manager'}. "${account.holder_label || account.holder_id}" was disconnected.`})`;
+  }
+  if (account) {
+    await tx`UPDATE fb_chat_accounts SET client_id = ${`device:${id}`} WHERE id = ${account.id}`;
   }
   await tx`
     UPDATE fb_chat_devices SET
@@ -177,7 +220,7 @@ export async function approveDevice(
       account_label = ${account ? null : approval.label ?? null},
       start_paused = ${account ? false : approval.startPaused ?? false}
      WHERE id = ${id}`;
-  return true;
+  return 'ok';
 }
 
 /** Forgets a device. Its extension, if still running, enrolls again. */

@@ -131,7 +131,7 @@ export function AccountsTable({ accounts, waiting, latestVersion, busy, onRename
                     <tr key={d.id} className="fbca-waiting">
                       <td colSpan={COLUMNS}>
                         <div className="fbca-wait-line">
-                          <span>{t('fbca_waitingFirst', { chrome, code: d.code })}</span>
+                          <span>{t('fbca_waitingFirst', { chrome, code: d.code ?? '' })}</span>
                           <button className="btn sm fbca-danger" onClick={() => onDisconnect({ deviceId: d.id, chrome, account: null })}>
                             {t('fbca_disconnect')}
                           </button>

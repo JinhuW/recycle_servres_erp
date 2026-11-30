@@ -5,7 +5,7 @@ import {
   FB_CHAT_ACCOUNT_LABEL_MAX, FB_CHAT_CONFIG_KEY, FB_CHAT_MEDIA_MAX_UPLOAD_BYTES, FB_CHAT_MEDIA_MIMES, FB_CHAT_REPLY_MAX_CHARS,
   FB_CHAT_REPLY_MEDIA_MAX,
   FB_CHAT_THREAD_FILTERS, fbChatConfigProblem,
-  type FbChatDeviceAnswer, type FbChatDeviceApproval, type FbChatMediaAnswer, type FbChatMessagesAnswer, type FbChatReplyAnswer,
+  type FbChatApproveRefusal, type FbChatDeviceAnswer, type FbChatDeviceApproval, type FbChatMediaAnswer, type FbChatMessagesAnswer, type FbChatReplyAnswer,
   type FbChatTelegramStatus, type FbChatThreadFilter, type FbChatThreadsAnswer,
 } from '@recycle-erp/shared';
 import {
@@ -452,23 +452,52 @@ function parseApproval(v: unknown): FbChatDeviceApproval | string {
   if (v.startPaused !== undefined && typeof v.startPaused !== 'boolean') return 'startPaused must be true or false';
   const label = v.label?.trim() || undefined;
   if (label && label.length > FB_CHAT_ACCOUNT_LABEL_MAX) return `label must be at most ${FB_CHAT_ACCOUNT_LABEL_MAX} characters`;
-  return { label, startPaused: v.startPaused };
+  let takeOver: FbChatDeviceApproval['takeOver'];
+  if (v.takeOver !== undefined) {
+    const t = v.takeOver;
+    if (!isObj(t) || typeof t.accountId !== 'number' || !Number.isInteger(t.accountId)
+        || typeof t.fromDeviceId !== 'string' || typeof t.fbUid !== 'string'
+        || typeof t.code !== 'string' || t.code.length > 20) {
+      return 'takeOver must be { accountId, fromDeviceId, fbUid, code }';
+    }
+    takeOver = { accountId: t.accountId, fromDeviceId: t.fromDeviceId, fbUid: t.fbUid, code: t.code };
+  }
+  return { label, startPaused: v.startPaused, takeOver };
 }
+
+const APPROVE_REFUSALS: Record<FbChatApproveRefusal, { status: 400 | 409; detail: string }> = {
+  conflict: { status: 409, detail: 'cannot approve this extension now' },
+  takeover_required: {
+    status: 409,
+    detail: 'another approved extension relays this Facebook account; choose to replace it, or deny the request',
+  },
+  device_changed: { status: 409, detail: 'this request changed since the page loaded; look at it again' },
+  wrong_code: { status: 400, detail: 'that is not the pairing code this extension shows' },
+};
 
 fbChat.post('/devices/:id/:decision', async (c) => {
   const decision = c.req.param('decision') as DeviceDecision;
   if (!DECISIONS.has(decision)) return c.json({ error: 'not_found' }, 404);
   const id = c.req.param('id');
   const sql = getDb(c.env);
-  let done: boolean;
   if (decision === 'approve') {
     const approval = parseApproval(await c.req.json().catch(() => null));
     if (typeof approval === 'string') return c.json(invalid(approval), 400);
-    done = await sql.begin((tx) => approveDevice(tx, id, approval, c.var.user.id));
-  } else {
-    done = await decideDevice(sql, id, decision, c.var.user.id);
+    const outcome = await sql.begin((tx) => approveDevice(tx, id, approval, c.var.user.id));
+    if (outcome !== 'ok') {
+      const refusal = APPROVE_REFUSALS[outcome];
+      log.warn('fb chat device approval refused', { module: 'fbChat', deviceId: id, outcome });
+      return c.json({ error: outcome, detail: refusal.detail }, refusal.status);
+    }
+    if (approval.takeOver) {
+      log.warn('fb chat device took over an account', {
+        module: 'fbChat', deviceId: id, accountId: approval.takeOver.accountId, fromDeviceId: approval.takeOver.fromDeviceId,
+      });
+      kickFbChatTelegram();
+    }
+  } else if (!(await decideDevice(sql, id, decision, c.var.user.id))) {
+    return c.json({ error: 'conflict', detail: `cannot ${decision} this extension now` }, 409);
   }
-  if (!done) return c.json({ error: 'conflict', detail: `cannot ${decision} this extension now` }, 409);
   log.info('fb chat device decided', { module: 'fbChat', deviceId: id, decision });
   return c.json({ ok: true });
 });

@@ -485,18 +485,43 @@ export function fbChatAccountStatus(
   return a.paused ? 'paused' : 'running';
 }
 
-/** Body of `POST /devices/:id/approve`. Both ignored when the device reconnects a known account. */
+/** Body of `POST /devices/:id/approve`. `label` and `startPaused` are ignored when the device reconnects a known account. */
 export type FbChatDeviceApproval = {
   /** The account's name. Without one the Chrome profile's own name is used. */
   label?: string;
   /** The account reads its inbox but types nothing until sending is turned on. */
   startPaused?: boolean;
+  /**
+   * Required when approving would disconnect an approved extension. It echoes
+   * what the manager saw, so a request that changed since is refused, and
+   * carries the pairing code read off the new Chrome.
+   */
+  takeOver?: FbChatDeviceTakeOver;
 };
 
+export type FbChatDeviceTakeOver = {
+  accountId: number;
+  /** The extension being replaced. */
+  fromDeviceId: string;
+  /** The Facebook user the request reported when the manager looked. */
+  fbUid: string;
+  /** `XXXX-XXXX` from the new Chrome's options page; dash and case are ignored. */
+  code: string;
+};
+
+/** Why `POST /devices/:id/approve` answered 409 or 400. */
+export type FbChatApproveRefusal = 'conflict' | 'takeover_required' | 'device_changed' | 'wrong_code';
+
 /** One row of `GET /devices`. */
-export type FbChatDeviceRow = FbChatDevice & {
+export type FbChatDeviceRow = Omit<FbChatDevice, 'code'> & {
+  /** Null when approving needs it typed: it is then read off the Chrome, not off this list. */
+  code: string | null;
   /** The account this device's Facebook user already is. Approving it reconnects that account. */
-  matches_account: { id: number; no: number; label: string } | null;
+  matches_account: {
+    id: number; no: number; label: string;
+    /** The approved extension relaying it now, which approving would disconnect. */
+    relayed_by: { id: string; label: string; last_seen_at: string } | null;
+  } | null;
 };
 
 /** `GET /summary`: the counts on the sidebar and the page's tabs. */
