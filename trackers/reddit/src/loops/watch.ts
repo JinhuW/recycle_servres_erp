@@ -74,6 +74,10 @@ const FLEET_RESOLUTIONS: Record<string, Pick<RelayAlert, 'title' | 'lines'>> = {
     title: 'Reddit evaluation resumed',
     lines: ['Posts are being judged again, none is waiting, or the stall alert is off.'],
   },
+  vendor: {
+    title: 'Reddit vendor monitor in sync again',
+    lines: ['Every enabled subreddit is on the redditapis.com monitor, or poll_source is no longer webhook.'],
+  },
   llmkey: {
     title: 'Reddit: OpenRouter key accepted again',
     lines: ['The stored key answers, was replaced, or no model uses OpenRouter any more.'],
@@ -115,6 +119,8 @@ async function checkFleet(deps: WatchDeps): Promise<void> {
   if (quiet) wanted.set(WEBHOOK_QUIET_KEY, {workerId: FLEET_ID, ...quiet});
   const stalled = await evalStalled(sql);
   if (stalled) wanted.set(EVAL_STALLED_KEY, {workerId: FLEET_ID, ...stalled});
+  const drift = await vendorDrift(sql);
+  if (drift) wanted.set(VENDOR_DRIFT_KEY, {workerId: FLEET_ID, ...drift});
   for (const [key, alert] of await llmAlerts(sql, raisedKeys)) {
     wanted.set(key, {workerId: FLEET_ID, ...alert});
   }
@@ -201,36 +207,48 @@ async function webhookQuiet(sql: Sql): Promise<{title: string; lines: string[]} 
         ? 'The redditapis webhook has never delivered a new post, and poll_source is webhook.'
         : `No new post has arrived through the redditapis webhook for ${minutes(quietS)}.`,
       'The poll loop is idle, so no new posts are coming in.',
-      'Run `pnpm redditapis status` for the vendor monitor\'s health, and the api log for "webhook" lines.',
+      'Check the subscription status on the ERP\'s Reddit page, then `pnpm redditapis status` for the vendor monitor\'s health and the api log for "webhook" lines.',
       'Setting poll_source back to reddit helps only with REDDIT_CLIENT_ID set: anonymous Reddit feeds are gone.',
     ],
   };
 }
 
 /**
- * The stall alert: a post discovered after the newest judged one has waited
+ * The stall alert: posts discovered after the newest judged one have waited
  * longer than eval_stall_alert_min. The failing-loop alert misses a dead
  * provider key, because an iteration with nothing to claim is clean and the
  * streak restarts between posts; this one watches outcomes. Posts have no
  * evaluated-at, so discovery order stands in for it, which also lets the next
  * judged post outrun one post that always errors.
+ *
+ * A `new` post always counts. `failed` posts count only when two or more are
+ * waiting: one post can fail on its own text (a refusal, a verdict that will
+ * not parse) and stay parked through a quiet night with nothing wrong, while
+ * two in a row with nothing judged between them is the pipeline. A
+ * `duplicate` was judged: it is where a cross-post's verdict ends.
  */
 async function evalStalled(sql: Sql): Promise<{title: string; lines: string[]} | null> {
   const [setting] = await sql<Array<{value: unknown}>>`
     SELECT value FROM settings WHERE key = 'eval_stall_alert_min'`;
   const limitMin = parseEvalStallMin(setting?.value);
   if (limitMin === 0) return null;
-  const [row] = await sql<Array<{waiting: number; stalled_s: number | null}>>`
-    SELECT COUNT(*)::int AS waiting,
-           EXTRACT(EPOCH FROM NOW() - MIN(discovered_at))::float8 AS stalled_s
+  // Migration 0015's partial indexes repeat these two status lists.
+  const [row] = await sql<Array<{
+    waiting: number; failed: number; new_s: number | null; failed_s: number | null;
+  }>>`
+    SELECT COUNT(*) FILTER (WHERE status = 'new')::int AS waiting,
+           COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
+           EXTRACT(EPOCH FROM NOW() - MIN(discovered_at) FILTER (WHERE status = 'new'))::float8 AS new_s,
+           EXTRACT(EPOCH FROM NOW() - MIN(discovered_at) FILTER (WHERE status = 'failed'))::float8 AS failed_s
       FROM posts
      WHERE status IN ('new', 'failed')
        AND discovered_at > COALESCE(
              (SELECT MAX(discovered_at) FROM posts
-               WHERE status IN ('rejected', 'target', 'notified')),
+               WHERE status IN ('rejected', 'target', 'notified', 'duplicate')),
              '-infinity')`;
-  const stalledS = row?.stalled_s ?? null;
-  if (stalledS === null || stalledS < limitMin * 60) return null;
+  const failedS = (row?.failed ?? 0) >= 2 ? row!.failed_s : null;
+  const stalledS = Math.max(row?.new_s ?? -1, failedS ?? -1);
+  if (stalledS < limitMin * 60) return null;
   const [last] = await sql<Array<{error: string | null}>>`
     SELECT loop_failures->'evaluate'->>'lastError' AS error
       FROM workers
@@ -240,10 +258,52 @@ async function evalStalled(sql: Sql): Promise<{title: string; lines: string[]} |
   return {
     title: 'Reddit evaluation stalled',
     lines: [
-      `No post has been judged for ${minutes(stalledS)}; ${row!.waiting} waiting or failed since.`,
+      `No post has been judged for ${minutes(stalledS)}; ${row!.waiting} waiting and ${row!.failed} failed since.`,
       `Last evaluate error: ${last?.error ?? 'none recorded'}`,
       'The usual cause is a provider key that is refused or out of credit: check ERP Settings ▸ AI models.',
       `Threshold ${limitMin} min, set on the ERP's Reddit page (Workflow ▸ Evaluate).`,
+    ],
+  };
+}
+
+const VENDOR_DRIFT_KEY = 'vendor:drift';
+/** Three reconcile passes: a blip at the vendor is over by then. */
+export const VENDOR_DRIFT_AFTER_MIN = 45;
+
+/**
+ * The subscription alert: with poll_source 'webhook' and a vendor key stored,
+ * the monitor has not matched the enabled subreddits for
+ * VENDOR_DRIFT_AFTER_MIN. Those subreddits deliver nothing, and the quiet
+ * alert cannot see it while any other subreddit still does. Silent without a
+ * key: the ERP page says that the sync is off. A key stored a moment ago has
+ * not had its first pass, so nothing is behind until the key is that old too.
+ */
+async function vendorDrift(sql: Sql): Promise<{title: string; lines: string[]} | null> {
+  const [row] = await sql<Array<{
+    source: unknown; key_old: boolean | null; last_error: string | null;
+    stale_s: number | null; behind: string[] | null;
+  }>>`
+    SELECT (SELECT value FROM settings WHERE key = 'poll_source') AS source,
+           (SELECT updated_at < NOW() - make_interval(mins => ${VENDOR_DRIFT_AFTER_MIN})
+              FROM service_secrets WHERE name = 'redditapis_key') AS key_old,
+           s.last_error,
+           EXTRACT(EPOCH FROM NOW() - COALESCE(s.last_ok_at, s.requested_at, s.last_run_at))::float8 AS stale_s,
+           (SELECT array_agg(name ORDER BY name) FROM subreddits
+             WHERE enabled AND vendor_status IS DISTINCT FROM 'synced'
+               AND COALESCE(vendor_checked_at, created_at)
+                   < NOW() - make_interval(mins => ${VENDOR_DRIFT_AFTER_MIN})) AS behind
+      FROM vendor_sync_state s`;
+  // key_old is null without a key.
+  if (!row || parsePollSource(row.source) !== 'webhook' || row.key_old === null) return null;
+  const failing = row.last_error !== null && (row.stale_s ?? 0) >= VENDOR_DRIFT_AFTER_MIN * 60;
+  const behind = row.key_old ? row.behind ?? [] : [];
+  if (!failing && behind.length === 0) return null;
+  return {
+    title: 'Reddit vendor monitor out of sync',
+    lines: [
+      ...(behind.length > 0 ? [`Not on the redditapis.com monitor: ${behind.join(', ')}. No post arrives from them.`] : []),
+      ...(failing ? [`Last sync error: ${row.last_error}`] : []),
+      'See the subreddit list on the ERP\'s Reddit page; `pnpm redditapis status` shows the vendor side.',
     ],
   };
 }

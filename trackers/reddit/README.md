@@ -290,16 +290,30 @@ deliveries (`type: "test"`) are acknowledged and not stored.
 The PM tracer runs only with `REDDIT_CLIENT_ID` set: comments, like posts,
 can no longer be read logged out.
 
+The api keeps the monitor's subreddit list in step by itself
+(`src/loops/vendorSync.ts`). Once the ERP has pushed the redditapis.com
+management key (`PUT /api/secrets/redditapis_key`, from Monitors ▸ Reddit),
+every subreddit added, switched or deleted reaches the monitor within about a
+minute, and a full comparison runs every 15 minutes. It adds subreddits one
+call at a time; one the vendor's capacity cap turns away is marked `refused`
+and tried again on every pass. It removes what is disabled here, but never
+more than half of the monitor's list in one pass and never down to nothing:
+those need the script's `sync --yes`. Without a stored key, or with
+`poll_source = reddit`, the sync idles. `GET /api/subreddits` shows each
+subreddit's `vendor_status` and the sync's last result, and
+`POST /api/subreddits/vendor-sync` asks for a pass now.
+
 `pnpm redditapis <command>` (`scripts/redditapis-monitor.ts`, needs
-`REDDITAPIS_KEY`) manages the vendor side. It is an ops script against the
-vendor's API, not an admin surface for the tracker:
+`REDDITAPIS_KEY`) is for setup, status, test and redrive, and for a sync by
+hand. It is an ops script against the vendor's API, not an admin surface for
+the tracker:
 
 - `setup --url https://<api host>/webhooks/redditapis --subreddits a,b,c`
   (or `--from-db`) creates the webhook and one monitor, and prints the
   secret once. If the vendor refuses the monitor, it deletes the webhook again.
-- `sync --subreddits a,b,c` (or `--from-db`) matches the monitor to the list,
-  after you add or disable a subreddit. Adding or enabling one through the API
-  or the ERP does **not** reach the vendor by itself: run `sync`. Use
+- `sync --subreddits a,b,c` (or `--from-db`) matches the monitor to the list
+  by hand. The api does this itself once it holds the key; run it for a
+  removal the api refused as too large, or before the key is stored. Use
   `--dry-run` to see the diff first. Removals need `--yes`. `--from-db`
   prints which database it read, so a local one is caught before it overwrites
   production.
@@ -313,7 +327,8 @@ vendor's API, not an admin surface for the tracker:
 
 A delivery whose body the vendor could not verify arrives without text, and
 the post is judged on its title. Subreddits with no new posts keep their old
-`last_status` in `/api/stats` until their next post arrives.
+`last_status` in `/api/stats` until their next post arrives; in webhook mode
+`vendor_status` is the field that says whether a subreddit is watched.
 
 ## HTTP API
 
@@ -323,7 +338,8 @@ Everything except `/health` and `/webhooks/redditapis` needs `Authorization: Bea
 | --- | --- | --- |
 | `GET` | `/health` | Liveness, post counts. No auth — for uptime checks. |
 | `GET` | `/api/matches?limit&since` | **The deliverable**: summary, price and link for every target. |
-| `GET` | `/api/subreddits` | Watched subreddits with polling health. |
+| `GET` | `/api/subreddits` | Watched subreddits with polling health and, per subreddit, `vendor_status` (`synced`, `pending`, `refused` or null), `vendor_error` and `vendor_checked_at`. Also `vendor`: `pollSource`, `keyConfigured`, `monitorId`, `lastOkAt`, `lastError` of the vendor sync. |
+| `POST` | `/api/subreddits/vendor-sync` | Ask the vendor sync for a pass now. `202 {"requested": true}`; the api's loop runs it within a minute. |
 | `POST` | `/api/subreddits` | Add or re-enable one. `{"name": "homelabsales", "pollIntervalSeconds": 90}` |
 | `PATCH` | `/api/subreddits/:name` | Enable/disable, change interval. |
 | `DELETE` | `/api/subreddits/:name` | Stop watching. |
@@ -339,6 +355,9 @@ Everything except `/health` and `/webhooks/redditapis` needs `Authorization: Bea
 | `GET` | `/api/llm-keys` | Per provider (`openrouter`, `anthropic`, `openai`): `configured` and `last4` of the stored key, plus `available` (a key is stored, so models of that provider are accepted) and `source` (`"stored"` or `null`; older trackers also sent `"env"`). Never the key itself. |
 | `PUT` | `/api/llm-keys/:provider` | Store or replace a provider key. `{"key": "…"}` (trimmed, 1–500 chars, no inner whitespace or control characters). Returns `{"ok": true, "last4": "…"}`. |
 | `DELETE` | `/api/llm-keys/:provider` | Remove the stored key. An env var does not bring it back. `{"ok": true}` even when none was stored. 409 with `usedBy` (`llm_model`, `candidate_llm_model`) while the live model, or the candidate on trial, runs on that provider. |
+| `GET` | `/api/secrets` | Per secret (`redditapis_key`): `configured` and `last4`. Never the value. |
+| `PUT` | `/api/secrets/:name` | Store or replace a secret. `{"value": "…"}`, with the shape rules of a provider key. Returns `{"ok": true, "last4": "…"}` and asks for a vendor sync. |
+| `DELETE` | `/api/secrets/:name` | Remove it. The vendor sync idles without its key. |
 | `GET` | `/api/stats?since` | Counts by status (only posts discovered since `since`, when given), per-subreddit health, the oldest pending post, failed posts. |
 | `POST` | `/api/posts/:id/requeue` | Retry a post that gave up. |
 | `POST` | `/api/telegram/test` | Send a test message to the configured chats. |
@@ -409,6 +428,14 @@ fleet to the "Homelab Alerts" Telegram group through the ops alert relay
     set on the ERP's Reddit page, Workflow ▸ Evaluate), then "resumed". A
     failing loop misses a dead key while posts trickle in: an iteration
     with nothing to claim is clean, so the streak restarts between posts.
+    A `new` post always counts; `failed` posts count only when two or more
+    are waiting, so one post parked on its own text does not page through a
+    quiet night. A `duplicate` counts as judged.
+  - "vendor monitor out of sync" when, in webhook mode with a vendor key
+    stored, an enabled subreddit has not been on the redditapis.com monitor
+    for 45 minutes or the sync has failed for that long, then "in sync
+    again". The webhook-quiet alert cannot see one missing subreddit while
+    the others still deliver.
   - "OpenRouter refuses the stored key" when `GET /api/v1/key` answers 401,
     and "OpenRouter credit low" when the key's `limit_remaining` is under
     `llm_credit_alert_usd`; each resolves by itself. The watch asks once an
@@ -531,7 +558,9 @@ src/
   api.ts           admin/UI HTTP surface
   settings.ts      database-backed runtime config
   logger.ts        leveled logger tagged with the worker id
-  loops/           poll, evaluate, notify, trace, reactions (api only) + the shared ticker
+  redditapis.ts    redditapis.com management client and filter helpers
+  secrets.ts       secrets the ERP pushes (the redditapis.com key)
+  loops/           poll, evaluate, notify, trace, reactions, watch and vendor sync (api only) + the shared ticker
 tests/             vitest against real Postgres, one database per file
 infra/             OCI worker fleet (terraform) — see infra/README.md
 docs/debug-notes/  traps worth not re-hitting

@@ -17,6 +17,7 @@ has the repo map and workflow.
   an allowlist (`GET /api/workers`, `DELETE /api/workers/:id`,
   `GET|POST /api/rules`, `PATCH|DELETE /api/rules/:id`,
   `GET|POST /api/subreddits`, `PATCH|DELETE /api/subreddits/:name`,
+  `POST /api/subreddits/vendor-sync`,
   `GET /api/matches`, `GET /api/stats`, `GET /api/prompt-stats`, `GET /api/analytics`,
   `GET /api/seen`,
   `PUT|DELETE /api/prompt-candidate`, `POST /api/prompt-candidate/promote`,
@@ -95,6 +96,17 @@ has the repo map and workflow.
   `DELETE /api/llm-keys/:provider` answers 409 while the live or candidate
   model runs on that provider.
 
+- **`service_secrets` (`src/secrets.ts`)** holds secrets the ERP pushes for
+  the tracker's own calls to other services; the first is `redditapis_key`.
+  The rules of `llm_keys` apply: plain text, never in `settings`, and no
+  route or log line may return a value (`GET /api/secrets` shows `last4`).
+  A new secret is a new name in `SECRET_NAMES`, not a new table or env var.
+- **The vendor sync (`src/loops/vendorSync.ts`)** changes a paid
+  subscription. It never empties the monitor and never removes more than
+  half its list in one pass, and its failures log at `info`: the watch pages
+  "vendor monitor out of sync" from `vendor_sync_state` once one has lasted
+  45 minutes.
+
 ## Design invariants
 
 Breaking any of these breaks the fleet. The tests that cover them are
@@ -149,7 +161,11 @@ Breaking any of these breaks the fleet. The tests that cover them are
   fakes do not reproduce.
 - There is **no CLI** by design. The HTTP API is the only admin surface, so a UI
   can do everything an operator can. `scripts/redditapis-monitor.ts` is not an
-  exception: it configures the vendor's monitor, not the tracker.
+  exception: it configures the vendor's monitor, not the tracker. The api
+  syncs the monitor's subreddit list itself (`src/loops/vendorSync.ts`); the
+  script stays for setup, status, test and redrive. Both use the client and
+  helpers in `src/redditapis.ts`, and the script re-exports them for its
+  tests.
 - `ALERT_TRANSPORT=console` prints alerts to stdout instead of Telegram, which
   is useful locally and makes the bot token optional.
 

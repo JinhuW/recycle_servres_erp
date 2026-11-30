@@ -30,6 +30,11 @@ beforeEach(async () => {
   await db.sql`DELETE FROM webhook_deliveries`;
   await db.sql`DELETE FROM posts`;
   await db.sql`DELETE FROM llm_keys`;
+  await db.sql`DELETE FROM service_secrets`;
+  await db.sql`DELETE FROM subreddits`;
+  await db.sql`UPDATE vendor_sync_state
+                  SET monitor_id = NULL, requested_at = NULL, last_run_at = NULL,
+                      last_ok_at = NULL, last_error = NULL`;
   resetLlmHealth();
   await db.sql`UPDATE settings SET value = to_jsonb(60) WHERE key = 'eval_stall_alert_min'`;
   await db.sql`UPDATE settings SET value = to_jsonb('reddit'::text) WHERE key = 'poll_source'`;
@@ -247,7 +252,7 @@ describe('webhook quiet', () => {
       lines: [
         'No new post has arrived through the redditapis webhook for 100 min.',
         'The poll loop is idle, so no new posts are coming in.',
-        'Run `pnpm redditapis status` for the vendor monitor\'s health, and the api log for "webhook" lines.',
+        'Check the subscription status on the ERP\'s Reddit page, then `pnpm redditapis status` for the vendor monitor\'s health and the api log for "webhook" lines.',
         'Setting poll_source back to reddit helps only with REDDIT_CLIENT_ID set: anonymous Reddit feeds are gone.',
       ],
     }]);
@@ -315,6 +320,7 @@ describe('evaluation stalled', () => {
   it('raises when posts behind the newest judged one wait past the threshold, then resolves', async () => {
     await addPost('t3_ok', 'rejected', 200);
     await addPost('t3_a', 'failed', 90);
+    await addPost('t3_a2', 'failed', 80);
     await addPost('t3_b', 'new', 30);
     await worker('w-1', {failures: failing(0, 'evaluation failed: OpenRouter HTTP 401: User not found.')});
 
@@ -326,7 +332,7 @@ describe('evaluation stalled', () => {
       status: 'firing',
       title: 'Reddit evaluation stalled',
       lines: [
-        'No post has been judged for 90 min; 2 waiting or failed since.',
+        'No post has been judged for 90 min; 1 waiting and 2 failed since.',
         'Last evaluate error: evaluation failed: OpenRouter HTTP 401: User not found.',
         'The usual cause is a provider key that is refused or out of credit: check ERP Settings ▸ AI models.',
         "Threshold 60 min, set on the ERP's Reddit page (Workflow ▸ Evaluate).",
@@ -359,8 +365,39 @@ describe('evaluation stalled', () => {
     expect(stallAlerts()[0]!.lines[1]).toBe('Last evaluate error: none recorded');
   });
 
-  it('is off at 0, and resolves a raised alert when turned off', async () => {
+  it('stays quiet for one failed post on a quiet night', async () => {
+    await addPost('t3_ok', 'rejected', 200);
     await addPost('t3_a', 'failed', 90);
+
+    await watch();
+
+    expect(stallAlerts()).toEqual([]);
+  });
+
+  it('counts a duplicate as judged', async () => {
+    await addPost('t3_old', 'new', 300);
+    await addPost('t3_dup', 'duplicate', 100);
+    await addPost('t3_fresh', 'new', 20);
+
+    await watch();
+
+    expect(stallAlerts()).toEqual([]);
+  });
+
+  it('still raises for a dead key: several new posts and none judged', async () => {
+    await addPost('t3_ok', 'rejected', 300);
+    await addPost('t3_a', 'new', 120);
+    await addPost('t3_b', 'new', 90);
+    await addPost('t3_c', 'new', 5);
+
+    await watch();
+
+    expect(stallAlerts()).toHaveLength(1);
+    expect(stallAlerts()[0]!.lines[0]).toBe('No post has been judged for 2 h; 3 waiting and 0 failed since.');
+  });
+
+  it('is off at 0, and resolves a raised alert when turned off', async () => {
+    await addPost('t3_a', 'new', 90);
     await watch();
     expect(stallAlerts()).toHaveLength(1);
 
@@ -495,5 +532,96 @@ describe('openrouter key and credit', () => {
 
     expect(asked).toBe(0);
     expect(llmAlerts()).toEqual([]);
+  });
+});
+
+describe('vendor monitor', () => {
+  const vendorAlerts = () => posted.filter((a) => a.title.startsWith('Reddit vendor monitor'));
+  /** A subreddit whose vendor status last changed `changedMin` minutes ago. */
+  async function sub(name: string, status: string | null, changedMin: number, enabled = true) {
+    await db.sql`
+      INSERT INTO subreddits (name, enabled, vendor_status, vendor_checked_at)
+      VALUES (${name}, ${enabled}, ${status}, NOW() - make_interval(mins => ${changedMin}))`;
+  }
+  /** A vendor key stored `ageMin` minutes ago. */
+  async function key(ageMin: number) {
+    await db.sql`
+      INSERT INTO service_secrets (name, value, updated_at)
+      VALUES ('redditapis_key', 'rk-test', NOW() - make_interval(mins => ${ageMin}))`;
+  }
+
+  beforeEach(async () => {
+    await db.sql`UPDATE settings SET value = to_jsonb('webhook'::text) WHERE key = 'poll_source'`;
+    // Keeps the webhook-quiet alert out of these tests.
+    await db.sql`
+      INSERT INTO webhook_deliveries (delivery_id, monitor_id, items, inserted, received_at)
+      VALUES ('d-fresh', 'm-1', 1, 1, NOW())`;
+    await db.sql`UPDATE vendor_sync_state SET last_ok_at = NOW(), last_run_at = NOW()`;
+  });
+
+  it('fires for a subreddit not synced for 45 minutes, and resolves once it is', async () => {
+    await key(600);
+    await sub('homelabsales', 'synced', 600);
+    await sub('minerswap', 'refused', 50);
+    await sub('pcmasterrace', 'pending', 46);
+    await sub('fresh', 'pending', 10);
+
+    await watch();
+    await watch();
+
+    expect(vendorAlerts()).toEqual([{
+      topic: 'reddit_workers',
+      status: 'firing',
+      title: 'Reddit vendor monitor out of sync',
+      lines: [
+        'Not on the redditapis.com monitor: minerswap, pcmasterrace. No post arrives from them.',
+        "See the subreddit list on the ERP's Reddit page; `pnpm redditapis status` shows the vendor side.",
+      ],
+    }]);
+
+    await db.sql`UPDATE subreddits SET vendor_status = 'synced'`;
+    await watch();
+
+    expect(vendorAlerts()[1]).toMatchObject({status: 'resolved', title: 'Reddit vendor monitor in sync again'});
+  });
+
+  it('fires for a sync that has failed for 45 minutes', async () => {
+    await key(600);
+    await sub('homelabsales', 'synced', 600);
+    await db.sql`UPDATE vendor_sync_state
+                    SET last_ok_at = NOW() - INTERVAL '50 minutes', last_error = 'GET list → HTTP 401'`;
+
+    await watch();
+
+    expect(vendorAlerts()).toHaveLength(1);
+    expect(vendorAlerts()[0]!.lines[0]).toBe('Last sync error: GET list → HTTP 401');
+  });
+
+  it('stays quiet through a short failure and for a disabled subreddit', async () => {
+    await key(600);
+    await sub('homelabsales', 'synced', 600);
+    await sub('parked', null, 600, false);
+    await db.sql`UPDATE vendor_sync_state
+                    SET last_ok_at = NOW() - INTERVAL '20 minutes', last_error = 'HTTP 503'`;
+
+    await watch();
+
+    expect(vendorAlerts()).toEqual([]);
+  });
+
+  it('is silent with no key, in reddit mode, and right after the key is first stored', async () => {
+    await sub('homelabsales', null, 600);
+    await watch();
+    expect(vendorAlerts()).toEqual([]);
+
+    // The first pass has not run yet: every status is still empty.
+    await key(1);
+    await watch();
+    expect(vendorAlerts()).toEqual([]);
+
+    await db.sql`UPDATE service_secrets SET updated_at = NOW() - INTERVAL '2 hours'`;
+    await db.sql`UPDATE settings SET value = to_jsonb('reddit'::text) WHERE key = 'poll_source'`;
+    await watch();
+    expect(vendorAlerts()).toEqual([]);
   });
 });

@@ -10,8 +10,10 @@ import type {Sql} from './db.ts';
 import {DEAD_AFTER_S, STALE_AFTER_S, type LoopName, type LoopStatus} from './heartbeat.ts';
 import {invalidKeyReason, isProvider, PROVIDERS, type KeyStore} from './llm/keys.ts';
 import {isModelRef, parseModelRef} from './llm/ref.ts';
+import {requestVendorSync} from './loops/vendorSync.ts';
 import {candidateConfig, liveConfig, promptHash, promptStats} from './prompts.ts';
 import {createRule, deleteRule, listRules, updateRule} from './rules.ts';
+import {isSecretName, removeSecret, SECRET_NAMES, secretSummary, writeSecret} from './secrets.ts';
 import {seen} from './seen.ts';
 import {createLogger, type Logger} from './logger.ts';
 import {
@@ -157,11 +159,35 @@ export function createApi(deps: ApiDeps): Hono {
   });
 
   app.get('/api/subreddits', async (c) => {
-    const rows = await deps.sql`
-      SELECT name, enabled, poll_interval_seconds, next_poll_at, last_polled_at,
-             last_status, consecutive_errors, claimed_by
-        FROM subreddits ORDER BY name`;
-    return c.json({subreddits: rows});
+    const [rows, [state], secrets, settings] = await Promise.all([
+      deps.sql`
+        SELECT name, enabled, poll_interval_seconds, next_poll_at, last_polled_at,
+               last_status, consecutive_errors, claimed_by,
+               vendor_status, vendor_error, vendor_checked_at
+          FROM subreddits ORDER BY name`,
+      deps.sql<Array<{monitor_id: string | null; last_ok_at: Date | null; last_error: string | null}>>`
+        SELECT monitor_id, last_ok_at, last_error FROM vendor_sync_state`,
+      secretSummary(deps.sql),
+      deps.settings.get(),
+    ]);
+    return c.json({
+      subreddits: rows,
+      // Additive: an ERP from before the vendor sync ignores it.
+      vendor: {
+        pollSource: settings.pollSource,
+        keyConfigured: secrets.some((s) => s.name === 'redditapis_key' && s.configured),
+        monitorId: state?.monitor_id ?? null,
+        lastOkAt: state?.last_ok_at ?? null,
+        lastError: state?.last_error ?? null,
+      },
+    });
+  });
+
+  // "Sync now" on the ERP page. The loop does the work on its next pass.
+  // Not a subreddit name: those have no hyphen.
+  app.post('/api/subreddits/vendor-sync', async (c) => {
+    await requestVendorSync(deps.sql);
+    return c.json({requested: true}, 202);
   });
 
   app.post('/api/subreddits', async (c) => {
@@ -179,12 +205,18 @@ export function createApi(deps: ApiDeps): Hono {
       return c.json({error: 'pollIntervalSeconds must be at least 30'}, 400);
     }
 
+    // 'pending' until the vendor sync has put it on the monitor; one already
+    // enabled keeps the status it has.
     const [row] = await deps.sql`
-      INSERT INTO subreddits (name, poll_interval_seconds)
-      VALUES (${name.toLowerCase()}, ${Math.floor(interval)})
+      INSERT INTO subreddits (name, poll_interval_seconds, vendor_status, vendor_checked_at)
+      VALUES (${name.toLowerCase()}, ${Math.floor(interval)}, 'pending', NOW())
       ON CONFLICT (name) DO UPDATE
-        SET enabled = TRUE, poll_interval_seconds = EXCLUDED.poll_interval_seconds
+        SET enabled = TRUE, poll_interval_seconds = EXCLUDED.poll_interval_seconds,
+            vendor_status = CASE WHEN subreddits.enabled THEN subreddits.vendor_status ELSE 'pending' END,
+            vendor_error = CASE WHEN subreddits.enabled THEN subreddits.vendor_error END,
+            vendor_checked_at = CASE WHEN subreddits.enabled THEN subreddits.vendor_checked_at ELSE NOW() END
       RETURNING *`;
+    await requestVendorSync(deps.sql);
     return c.json({subreddit: row}, 201);
   });
 
@@ -207,13 +239,21 @@ export function createApi(deps: ApiDeps): Hono {
       return c.json({error: 'nothing to update'}, 400);
     }
 
+    // Every right-hand side reads the row as it was, so `enabled` below is the
+    // old value: the vendor status moves only when the switch does.
     const [row] = await deps.sql`
       UPDATE subreddits
          SET enabled = COALESCE(${enabled}, enabled),
-             poll_interval_seconds = COALESCE(${interval}, poll_interval_seconds)
+             poll_interval_seconds = COALESCE(${interval}, poll_interval_seconds),
+             vendor_status = CASE WHEN ${enabled}::boolean IS NULL OR ${enabled}::boolean = enabled THEN vendor_status
+                                  WHEN ${enabled}::boolean THEN 'pending' END,
+             vendor_error = CASE WHEN ${enabled}::boolean IS NULL OR ${enabled}::boolean = enabled THEN vendor_error END,
+             vendor_checked_at = CASE WHEN ${enabled}::boolean IS NULL OR ${enabled}::boolean = enabled
+                                      THEN vendor_checked_at ELSE NOW() END
        WHERE name = ${name}
       RETURNING *`;
     if (!row) return c.json({error: 'not found'}, 404);
+    if (enabled !== null) await requestVendorSync(deps.sql);
     return c.json({subreddit: row});
   });
 
@@ -222,6 +262,7 @@ export function createApi(deps: ApiDeps): Hono {
       DELETE FROM subreddits WHERE name = ${c.req.param('name').toLowerCase()}
       RETURNING name`;
     if (rows.length === 0) return c.json({error: 'not found'}, 404);
+    await requestVendorSync(deps.sql);
     return c.json({deleted: rows[0]!['name']});
   });
 
@@ -414,6 +455,33 @@ export function createApi(deps: ApiDeps): Hono {
       }, 409);
     }
     await deps.keys.remove(provider);
+    return c.json({ok: true});
+  });
+
+  // The same rule as llm keys: written by the ERP, never read back out.
+  app.get('/api/secrets', async (c) => c.json({secrets: await secretSummary(deps.sql)}));
+
+  app.put('/api/secrets/:name', async (c) => {
+    const name = c.req.param('name');
+    if (!isSecretName(name)) {
+      return c.json({error: `unknown secret; expected one of ${SECRET_NAMES.join(', ')}`}, 400);
+    }
+    const body = await c.req.json().catch(() => null) as {value?: unknown} | null;
+    const value = typeof body?.value === 'string' ? body.value.trim() : '';
+    // The same shape rule as a provider key: no spaces or control characters.
+    const invalid = invalidKeyReason(value);
+    if (invalid) return c.json({error: invalid.replace(/^key/, 'value')}, 400);
+    await writeSecret(deps.sql, name, value);
+    await requestVendorSync(deps.sql);
+    return c.json({ok: true, last4: value.slice(-4)});
+  });
+
+  app.delete('/api/secrets/:name', async (c) => {
+    const name = c.req.param('name');
+    if (!isSecretName(name)) {
+      return c.json({error: `unknown secret; expected one of ${SECRET_NAMES.join(', ')}`}, 400);
+    }
+    await removeSecret(deps.sql, name);
     return c.json({ok: true});
   });
 
