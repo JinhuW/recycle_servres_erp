@@ -48,6 +48,22 @@ export type TrackerSubreddit = {
 const SUBREDDIT_NAME_RE = /^[A-Za-z0-9_]{2,30}$/;
 export const MIN_POLL_INTERVAL_S = 30;
 export const MAX_STALL_ALERT_MIN = 1440;
+export const MIN_LLM_MAX_TOKENS = 256;
+export const MAX_LLM_MAX_TOKENS = 32_000;
+export const MAX_CREDIT_ALERT_USD = 10_000;
+
+/**
+ * What a number-setting field holds, or null when the tracker would refuse
+ * it. `whole` fields take digits only, so "1e3" and "12.5" are refused.
+ */
+export function parseNumberSetting(
+  raw: string, { min, max, whole }: { min: number; max: number; whole: boolean },
+): number | null {
+  const text = raw.trim();
+  if (!(whole ? /^\d+$/ : /^\d+(\.\d+)?$/).test(text)) return null;
+  const n = Number(text);
+  return n >= min && n <= max ? n : null;
+}
 
 /** Trims, strips a leading r/ or /r/, lowercases; null when invalid. */
 export function normalizeSubredditName(input: string): string | null {
@@ -384,8 +400,8 @@ export const trackerApi = {
     api.post<{ evalPrompt: string; llmModel: string; disabledRules: number[]; promptVersionId: number | null }>(
       '/api/tracker/prompt-candidate/promote', {},
     ),
-  // The tracker settings the proxy opens (this and the stall alert); the
-  // rest stay behind it.
+  // The tracker settings the proxy opens (this and the three numbers below);
+  // the rest stay behind it.
   llmKeys: () => api.get<unknown>('/api/tracker/llm-keys').then(parseTrackerKeys),
   setModel: (model: string) =>
     api.put<{ key: string; value: string }>('/api/tracker/settings/llm_model', { value: model }).then(r => r.value),
@@ -394,6 +410,18 @@ export const trackerApi = {
     api.get<{ key: string; value: number }>('/api/tracker/settings/eval_stall_alert_min').then(r => r.value),
   setStallAlertMinutes: (minutes: number) =>
     api.put<{ key: string; value: number }>('/api/tracker/settings/eval_stall_alert_min', { value: minutes })
+      .then(r => r.value),
+  // The cap on one verdict's output tokens.
+  maxTokens: () =>
+    api.get<{ key: string; value: number }>('/api/tracker/settings/llm_max_tokens').then(r => r.value),
+  setMaxTokens: (tokens: number) =>
+    api.put<{ key: string; value: number }>('/api/tracker/settings/llm_max_tokens', { value: tokens })
+      .then(r => r.value),
+  // Dollars of OpenRouter credit under which ops are paged; 0 is off.
+  creditAlertUsd: () =>
+    api.get<{ key: string; value: number }>('/api/tracker/settings/llm_credit_alert_usd').then(r => r.value),
+  setCreditAlertUsd: (usd: number) =>
+    api.put<{ key: string; value: number }>('/api/tracker/settings/llm_credit_alert_usd', { value: usd })
       .then(r => r.value),
 
   listSubreddits: () =>

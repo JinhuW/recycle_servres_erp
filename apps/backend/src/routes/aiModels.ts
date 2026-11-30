@@ -16,6 +16,7 @@ import {
   aiKeys, aiKeysKey, invalidateAiKeys, lockAiConfig, pinDefaultModel, pushKeyToTracker, recordSync, sealKey,
 } from '../ai/keys';
 import { PROVIDERS } from '../ai/providers';
+import { trackerSettingsUsing } from '../ai/trackerUsage';
 import type { Env, User } from '../types';
 
 export { _resetForTests } from '../ai/catalogue';
@@ -170,6 +171,18 @@ aiModels.delete('/keys/:provider', async (c) => {
   // PO review runs without AI), so they are moved first.
   if (row) {
     const users = await settingsUsing(sql, provider);
+    // The Reddit tracker holds a copy of this key and judges posts with it.
+    const tracker = await trackerSettingsUsing(c.env, provider);
+    if (tracker.state === 'unknown') {
+      return c.json({
+        error: `Can’t confirm the Reddit tracker isn’t using this key: ${tracker.why}. Try again in a minute.`,
+        code: 'trackerUnknown',
+      }, 409);
+    }
+    if (tracker.state === 'ok' && tracker.settings.length > 0) {
+      users.push(`Monitors ▸ Reddit (${tracker.settings
+        .map((s) => (s === 'llm_model' ? 'live model' : 'candidate model')).join(', ')})`);
+    }
     if (users.length > 0) {
       return c.json({
         error: `${AI_PROVIDER_LABELS[provider]} is still picked on ${users.join(' and ')}. `

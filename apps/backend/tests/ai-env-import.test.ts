@@ -14,6 +14,10 @@ type Push = { url: string; method: string; body: string | null };
 function stubTracker(status = 200): Push[] {
   const pushes: Push[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    // Not a push: a key's removal first asks which models the tracker runs.
+    if (String(input instanceof Request ? input.url : input) === 'http://tracker.test/api/settings') {
+      return new Response(JSON.stringify({ settings: { llm_model: 'anthropic:claude-sonnet-5-5' } }), { status });
+    }
     pushes.push({
       url: String(input instanceof Request ? input.url : input),
       method: init?.method ?? 'GET',

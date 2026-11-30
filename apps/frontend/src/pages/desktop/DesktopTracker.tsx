@@ -15,9 +15,13 @@ import {
   EVALUATOR_MODEL,
   evaluatorModelProblem,
   funnelCounts,
+  MAX_CREDIT_ALERT_USD,
+  MAX_LLM_MAX_TOKENS,
   MAX_STALL_ALERT_MIN,
+  MIN_LLM_MAX_TOKENS,
   MIN_POLL_INTERVAL_S,
   normalizeSubredditName,
+  parseNumberSetting,
   trackerApi,
   workerHaystack,
   WORKERS_PAGE_SIZE,
@@ -82,9 +86,12 @@ export function DesktopTracker({ showToast }: Props) {
   const [live, setLive] = useState<ConfiguredPrompt | null>(null);
 
   const [modelDialog, setModelDialog] = useState(false);
-  // Null until read, and while a tracker too old to know the setting answers 400.
+  // Each is null until read, and stays null while a tracker too old to know
+  // the setting answers 400.
   const [stallMin, setStallMin] = useState<number | null>(null);
-  const [stallDialog, setStallDialog] = useState(false);
+  const [maxTokens, setMaxTokens] = useState<number | null>(null);
+  const [creditUsd, setCreditUsd] = useState<number | null>(null);
+  const [numberDialog, setNumberDialog] = useState<NumberSettingName | null>(null);
   const [deletingSub, setDeletingSub] = useState<TrackerSubreddit | null>(null);
 
   const fail = useCallback((err: unknown) => {
@@ -107,6 +114,8 @@ export function DesktopTracker({ showToast }: Props) {
     trackerApi.listSubreddits().then(s => { if (alive) setSubs(s); }).catch(err => { if (alive) fail(err); });
     loadLivePrompt().catch(err => { if (alive) fail(err); });
     trackerApi.stallAlertMinutes().then(m => { if (alive) setStallMin(m); }).catch(() => {});
+    trackerApi.maxTokens().then(n => { if (alive && typeof n === 'number') setMaxTokens(n); }).catch(() => {});
+    trackerApi.creditAlertUsd().then(n => { if (alive && typeof n === 'number') setCreditUsd(n); }).catch(() => {});
     return () => { alive = false; };
   }, [fail, loadLivePrompt]);
 
@@ -196,7 +205,7 @@ export function DesktopTracker({ showToast }: Props) {
           <FlowCard stats={stats} subs={subs} rules={rules} live={live} locale={locale}
             onSubsChanged={setSubs} onDeleteSub={setDeletingSub}
             onEditModel={() => setModelDialog(true)}
-            stallMin={stallMin} onEditStall={() => setStallDialog(true)}
+            stallMin={stallMin} maxTokens={maxTokens} creditUsd={creditUsd} onEditNumber={setNumberDialog}
             onError={fail} showToast={showToast} />
         ) : <>
           <WorkerLegend counts={counts} filter={filter} onFilter={setFilter} />
@@ -223,14 +232,49 @@ export function DesktopTracker({ showToast }: Props) {
         />
       )}
 
-      {stallDialog && stallMin !== null && (
-        <StallAlertModal
-          minutes={stallMin}
-          onClose={() => setStallDialog(false)}
+      {numberDialog === 'stall' && stallMin !== null && (
+        <NumberSettingModal
+          title={t('trkEditStall')} label={t('trkStallLabel')} help={t('trkStallHelp')}
+          invalidText={t('trkStallInvalid')}
+          value={stallMin} min={0} max={MAX_STALL_ALERT_MIN} step={1}
+          onSave={trackerApi.setStallAlertMinutes}
+          onClose={() => setNumberDialog(null)}
           onSaved={saved => {
             setStallMin(saved);
-            setStallDialog(false);
+            setNumberDialog(null);
             showToast?.(t('trkStallSaved'));
+          }}
+          onError={fail}
+        />
+      )}
+
+      {numberDialog === 'tokens' && maxTokens !== null && (
+        <NumberSettingModal
+          title={t('trkEditMaxTokens')} label={t('trkMaxTokensLabel')} help={t('trkMaxTokensHelp')}
+          invalidText={t('trkMaxTokensInvalid')}
+          value={maxTokens} min={MIN_LLM_MAX_TOKENS} max={MAX_LLM_MAX_TOKENS} step={1}
+          onSave={trackerApi.setMaxTokens}
+          onClose={() => setNumberDialog(null)}
+          onSaved={saved => {
+            setMaxTokens(saved);
+            setNumberDialog(null);
+            showToast?.(t('trkMaxTokensSaved'));
+          }}
+          onError={fail}
+        />
+      )}
+
+      {numberDialog === 'credit' && creditUsd !== null && (
+        <NumberSettingModal
+          title={t('trkEditCredit')} label={t('trkCreditLabel')} help={t('trkCreditHelp')}
+          invalidText={t('trkCreditInvalid')}
+          value={creditUsd} min={0} max={MAX_CREDIT_ALERT_USD} step={0.5}
+          onSave={trackerApi.setCreditAlertUsd}
+          onClose={() => setNumberDialog(null)}
+          onSaved={saved => {
+            setCreditUsd(saved);
+            setNumberDialog(null);
+            showToast?.(t('trkCreditSaved'));
           }}
           onError={fail}
         />
@@ -587,7 +631,10 @@ function MatchesAside({ matches, locale }: { matches: TrackerMatch[] | Unavailab
 
 type Setting = { label: string; value: string; fixed?: boolean; onEdit?: () => void; editLabel?: string };
 
-function FlowCard({ stats, subs, rules, live, locale, onSubsChanged, onDeleteSub, onEditModel, stallMin, onEditStall, onError, showToast }: {
+// The Evaluate settings that are one number each, edited in one dialog.
+type NumberSettingName = 'stall' | 'tokens' | 'credit';
+
+function FlowCard({ stats, subs, rules, live, locale, onSubsChanged, onDeleteSub, onEditModel, stallMin, maxTokens, creditUsd, onEditNumber, onError, showToast }: {
   stats: TrackerStats | Unavailable | null;
   subs: TrackerSubreddit[] | null;
   rules: TrackerRule[] | null;
@@ -597,7 +644,9 @@ function FlowCard({ stats, subs, rules, live, locale, onSubsChanged, onDeleteSub
   onDeleteSub: (sub: TrackerSubreddit) => void;
   onEditModel: () => void;
   stallMin: number | null;
-  onEditStall: () => void;
+  maxTokens: number | null;
+  creditUsd: number | null;
+  onEditNumber: (which: NumberSettingName) => void;
   onError: (err: unknown) => void;
   showToast?: (msg: string, kind?: 'success' | 'error') => void;
 }) {
@@ -628,7 +677,12 @@ function FlowCard({ stats, subs, rules, live, locale, onSubsChanged, onDeleteSub
             onEdit: live === null ? undefined : onEditModel, editLabel: t('trkEditModel') },
           { label: t('trkSetStall'),
             value: stallMin === null ? '—' : stallMin === 0 ? t('trkStallOff') : t('trkStallValue', { n: stallMin }),
-            onEdit: stallMin === null ? undefined : onEditStall, editLabel: t('trkEditStall') },
+            onEdit: stallMin === null ? undefined : () => onEditNumber('stall'), editLabel: t('trkEditStall') },
+          { label: t('trkSetMaxTokens'), value: maxTokens === null ? '—' : fmt.format(maxTokens),
+            onEdit: maxTokens === null ? undefined : () => onEditNumber('tokens'), editLabel: t('trkEditMaxTokens') },
+          { label: t('trkSetCredit'),
+            value: creditUsd === null ? '—' : creditUsd === 0 ? t('trkCreditOff') : t('trkCreditValue', { n: fmt.format(creditUsd) }),
+            onEdit: creditUsd === null ? undefined : () => onEditNumber('credit'), editLabel: t('trkEditCredit') },
           { label: t('trkSetRules'), value: rules ? `${rules.filter(r => r.enabled).length} / ${rules.length}` : '—' },
           { label: t('trkSetPending'), value: v(n('new')) },
           { label: t('trkSetRejected'), value: v(n('rejected')) },
@@ -952,38 +1006,47 @@ function ModelModal({ model, onClose, onSaved, onError }: {
   );
 }
 
-function StallAlertModal({ minutes, onClose, onSaved, onError }: {
-  minutes: number;
+// One number, checked as the tracker checks it. A whole `step` takes digits only.
+function NumberSettingModal({ title, label, help, invalidText, value, min, max, step, onSave, onClose, onSaved, onError }: {
+  title: string;
+  label: string;
+  help: string;
+  invalidText: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onSave: (n: number) => Promise<number>;
   onClose: () => void;
-  onSaved: (minutes: number) => void;
+  onSaved: (n: number) => void;
   onError: (err: unknown) => void;
 }) {
   const { t } = useT();
-  const [value, setValue] = useState(String(minutes));
+  const [text, setText] = useState(String(value));
   const [saving, setSaving] = useState(false);
-  const next = /^\d+$/.test(value.trim()) ? Number(value.trim()) : null;
-  const invalid = next === null || next > MAX_STALL_ALERT_MIN;
-  const canSave = !invalid && next !== minutes;
+  const next = parseNumberSetting(text, { min, max, whole: Number.isInteger(step) });
+  const invalid = next === null;
+  const canSave = !invalid && next !== value;
 
   function save() {
     if (!canSave || saving || next === null) return;
     setSaving(true);
-    trackerApi.setStallAlertMinutes(next).then(onSaved).catch(onError).finally(() => setSaving(false));
+    onSave(next).then(onSaved).catch(onError).finally(() => setSaving(false));
   }
 
   return (
-    <Modal onClose={onClose} ariaLabel={t('trkEditStall')} shellStyle={{ width: 480 }}>
+    <Modal onClose={onClose} ariaLabel={title} shellStyle={{ width: 480 }}>
       <div className="modal-head">
-        <div className="modal-title">{t('trkEditStall')}</div>
+        <div className="modal-title">{title}</div>
       </div>
       <div className="modal-body">
         <div className="field">
-          <label className="label" htmlFor="trk-stall">{t('trkStallLabel')}</label>
-          <input id="trk-stall" className="input" type="number" min={0} max={MAX_STALL_ALERT_MIN} step={1}
-            value={value} onChange={e => setValue(e.target.value)} aria-invalid={invalid || undefined}
+          <label className="label" htmlFor="trk-number-setting">{label}</label>
+          <input id="trk-number-setting" className="input" type="number" min={min} max={max} step={step}
+            value={text} onChange={e => setText(e.target.value)} aria-invalid={invalid || undefined}
             onKeyDown={e => { if (e.key === 'Enter') save(); }} autoFocus />
           <span className={`help${invalid ? ' rt-help-invalid' : ''}`}>
-            {invalid ? t('trkStallInvalid') : t('trkStallHelp')}
+            {invalid ? invalidText : help}
           </span>
         </div>
       </div>
