@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-11-29:** ERP migration `0276`, Reddit tracker migration `0016`,
+**As of 2026-11-29:** ERP migration `0284`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -3265,7 +3265,7 @@ A card's timeline, written in the same transaction as the change. Comments are `
 
 Workspace-wide configuration and plumbing: key/value settings (workspace_settings), the counters behind human-readable ids such as PO-1289 (id_counters), and the migration runner's ledger (schema_migrations).
 
-Tables: [`workspace_settings`](#erp-workspace-settings), [`ai_provider_keys`](#erp-ai-provider-keys), [`ai_provider_key_removals`](#erp-ai-provider-key-removals), [`id_counters`](#erp-id-counters), [`schema_migrations`](#erp-schema-migrations)
+Tables: [`workspace_settings`](#erp-workspace-settings), [`ai_provider_keys`](#erp-ai-provider-keys), [`ai_provider_key_removals`](#erp-ai-provider-key-removals), [`tracker_secrets`](#erp-tracker-secrets), [`id_counters`](#erp-id-counters), [`schema_migrations`](#erp-schema-migrations)
 
 <a id="erp-workspace-settings"></a>
 
@@ -3317,6 +3317,26 @@ A key removed on Settings ▸ AI models whose removal the Reddit tracker hasn't 
 - **Primary key:** `provider`
 
 Written by `DELETE /api/ai/keys/:provider` when the push fails, cleared by a successful `POST /api/ai/keys/:provider/sync` or a new save for that provider.
+
+<a id="erp-tracker-secrets"></a>
+
+#### `tracker_secrets`
+
+Secrets the ERP holds for the Reddit tracker and pushes to it, pasted on Monitors ▸ Reddit (migration 0284). One name so far: `redditapis_key`, the redditapis.com key the tracker uses to keep its vendor monitor on the enabled subreddits. The tracker keeps its copy in its own `service_secrets`.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `name` | `text` | ✓ |  | Which secret; CHECK allows only `redditapis_key`. |
+| `value_enc` | `text` | ✓ |  | The secret, AES-256-GCM sealed by lib/sealed.ts under a key derived from FB_POOL_KEY (label `tracker-secrets`). |
+| `last4` | `text` | ✓ |  | Its last four characters: all the page ever shows of it. |
+| `updated_at` | `timestamptz` | ✓ | `now()` |  |
+| `updated_by` | `uuid` |  |  | → `users.id`, ON DELETE SET NULL. |
+| `tracker_synced` | `boolean` | ✓ | `false` | Whether the last save reached the tracker; the page offers a retry when not. |
+
+- **Primary key:** `name`
+- **Indexes:** `tracker_secrets_updated_by_idx` (`updated_by`)
+
+Written only by `PUT`/`DELETE /api/tracker/secrets/redditapis_key` and `POST …/sync` (`routes/tracker.ts`, `lib/trackerSecrets.ts`). A save tests the key against redditapis.com, writes the row, then pushes it to the tracker and records whether that landed. A removal is pushed first and the row deleted only once the tracker took it. No route returns `value_enc`. The nightly prod→dev copy empties the table (`deploy/railway-sync/scrub.sql`): the `*_enc` sweep alone would leave a row that reads as a saved key.
 
 <a id="erp-id-counters"></a>
 

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
-  EVALUATOR_MODEL, evaluatorModelProblem, funnelCounts, parseNumberSetting, parseTrackerKeys, summarizeTrial,
-  trackerProviderStatus,
-  TRIAL_MIN_LABELLED, workerHaystack, type TrackerWorker, type VsLive,
+  EVALUATOR_MODEL, evaluatorModelProblem, funnelCounts, parseNumberSetting, parseTrackerKeys, parseVendor,
+  subredditsErroring, summarizeTrial, trackerProviderStatus,
+  TRIAL_MIN_LABELLED, vendorFed, workerHaystack, type TrackerSubreddit, type TrackerWorker, type VsLive,
 } from './tracker';
 import type { AiProviderStatus } from './aiModels';
 
@@ -160,5 +160,39 @@ describe('parseNumberSetting', () => {
     expect(parseNumberSetting('-1', dollars)).toBeNull();
     expect(parseNumberSetting('10000.01', dollars)).toBeNull();
     expect(parseNumberSetting('.5', dollars)).toBeNull();
+  });
+});
+
+describe('the vendor subscription', () => {
+  const sub = (over: Partial<TrackerSubreddit>): TrackerSubreddit => ({
+    name: 'homelabsales', enabled: true, poll_interval_seconds: 90, next_poll_at: null, last_polled_at: null,
+    last_status: 'ok', consecutive_errors: 0, claimed_by: null, ...over,
+  });
+
+  it('reads no vendor from a tracker older than the sync', () => {
+    expect(parseVendor(undefined)).toBeNull();
+    expect(parseVendor('webhook')).toBeNull();
+  });
+
+  it('reads anything but webhook as polling, and blanks as null', () => {
+    expect(parseVendor({ pollSource: 'webhook', keyConfigured: true, monitorId: 'm1', lastOkAt: '2026-11-29T10:00:00Z', lastError: '' }))
+      .toEqual({ pollSource: 'webhook', keyConfigured: true, monitorId: 'm1', lastOkAt: '2026-11-29T10:00:00Z', lastError: null });
+    expect(parseVendor({ pollSource: 'rss' })).toEqual({
+      pollSource: 'reddit', keyConfigured: false, monitorId: null, lastOkAt: null, lastError: null,
+    });
+  });
+
+  it('counts refused subscriptions by webhook and failing polls otherwise, enabled only', () => {
+    const subs = [
+      sub({ name: 'a', vendor_status: 'refused' }),
+      sub({ name: 'b', vendor_status: 'synced', consecutive_errors: 4 }),
+      sub({ name: 'c', enabled: false, vendor_status: 'refused', consecutive_errors: 2 }),
+    ];
+    const webhook = parseVendor({ pollSource: 'webhook' });
+    expect(vendorFed(webhook)).toBe(true);
+    expect(subredditsErroring(subs, webhook)).toBe(1);
+    expect(subredditsErroring(subs, parseVendor({ pollSource: 'reddit' }))).toBe(1);
+    expect(subredditsErroring(subs, null)).toBe(1);
+    expect(subredditsErroring([subs[0]!], null)).toBe(0);
   });
 });

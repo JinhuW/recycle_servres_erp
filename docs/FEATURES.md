@@ -1667,7 +1667,9 @@ saying what the tab is for.
     mark at most 15 first messages sent per day, counted from the ledger. The
     writer shows "7 of 15 first messages sent today", and the 16th answers
     429 `rlDailyCap`. Follow-ups are not counted. A burst of identical cold
-    DMs is what gets a Reddit account flagged;
+    DMs is what gets a Reddit account flagged. Since v1.495.0 (RS-631) the
+    cap holds when two tabs send at once: one purchaser's sends are taken
+    one at a time;
   - logging the seller's reply, which clears the follow-up;
   - setting the next follow-up (Tomorrow, In 3 days, Next week or a date);
   - closing the lead (Deal made; No stock now, which comes back in 30 days;
@@ -1675,7 +1677,9 @@ saying what the tab is for.
     the seller. **Asked not to be contacted** (v1.473.0, RS-602) sticks to
     the seller through release and re-import. Nobody can claim, message or
     re-stage them, and only a manager can claim one and lift it, which the
-    history records;
+    history records. Since v1.495.0 (RS-631) a manager's claim leaves the
+    seller closed as *Asked not to be contacted* and off the sidebar badge
+    until the manager reopens them; before, the claim alone read as open;
   - the lead's history, read from an append-only ledger.
 - **Buyer network** lists the top 50 buyers. Picking one, say u/Frank202312,
   shows a tree of every seller they bought from, biggest sellers first. Each
@@ -3531,6 +3535,24 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   **Low-credit alert**, the OpenRouter balance in dollars under which ops are
   paged before evaluation stops (default 5, 0 is off). Against a tracker too
   old to know them, both read "—" and can't be edited.
+
+  Since v1.495.0 (RS-631), while posts arrive by the redditapis.com webhook,
+  the tracker keeps that vendor's monitor on the enabled subreddits itself:
+  adding, enabling, disabling or deleting a subreddit under Poll reaches the
+  monitor within a minute, where an operator ran `pnpm redditapis sync`
+  before. The subreddit table then shows each one's subscription
+  (*Subscribed*, *Subscription pending*, or *Subscription refused* with the
+  vendor's reason on hover) in place of the poll status, its second column
+  reads **Last post**, and the Poll stage's *erroring* count is the refused
+  ones. A bar above the table says whether the monitor is in step and when
+  it was last checked, or the tracker's last error, with **Sync now**
+  (`POST /api/tracker/subreddits/vendor-sync`) and **Set key**. The
+  redditapis.com key is pasted there (`/api/tracker/secrets/redditapis_key`):
+  it is tested against the vendor, stored encrypted in `tracker_secrets`,
+  pushed to the tracker, and shown again only as its last four characters,
+  with Remove and Retry sync as on Settings ▸ AI models. Without a key the
+  tracker's sync idles and the bar says so. A tracker older than the sync
+  shows the page as before. The nightly prod→dev copy empties the key.
   Fleet shows the worker legend, workers table and recent matches.
   The workers toolbar matches
   the Facebook one. A search box on the left finds a worker by id or role,
