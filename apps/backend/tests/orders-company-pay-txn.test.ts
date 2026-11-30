@@ -100,15 +100,76 @@ describe('company-pay POs need a transaction ID to leave Draft', () => {
     const linked = await api('POST', `/api/bank-transactions/${row.id}/link`, { token: mTok, body: { orderId: id, kind: 'cost' } });
     expect(linked.status).toBe(200);
 
-    const got = await api<{ order: { txnRequired: boolean; paypalTxnId: string | null; blockers: { kind: string }[] } }>(
+    const got = await api<{ order: { txnRequired: boolean; paypalTxnId: string | null; blockers: string[] } }>(
       'GET', `/api/orders/${id}`, { token });
     expect(got.body.order.paypalTxnId).toBeNull();
     expect(got.body.order.txnRequired).toBe(false);
-    expect(got.body.order.blockers.map(b => b.kind)).not.toContain('missingTxnId');
+    expect(got.body.order.blockers).not.toContain('missingTxnId');
 
     const r = await api('POST', `/api/orders/${id}/advance`, { token });
     expect(r.status).toBe(200);
     expect(await lifecycleOf(token, id)).toBe('in_transit');
+  });
+
+  it('a reversed or failed linked payment no longer stands in for the transaction id', async () => {
+    const { token } = await loginAs(MARCUS);
+    const id = await createOrder(token, 'company');
+    await syncBankTransactions(testEnv, [fakeProvider('mercury', [{ externalId: 'merc-wire-2', amount: -120 }])]);
+    const sql = getTestDb();
+    const [row] = await sql<{ id: string }[]>`SELECT id FROM bank_transactions WHERE external_id = 'merc-wire-2'`;
+    const { token: mTok } = await loginAs(ALEX);
+    const linked = await api('POST', `/api/bank-transactions/${row.id}/link`, { token: mTok, body: { orderId: id, kind: 'cost' } });
+    expect(linked.status).toBe(200);
+
+    const blockersWhen = async (status: string): Promise<{ txnRequired: boolean; kinds: string[] }> => {
+      await sql`UPDATE bank_transactions SET settle_status = ${status} WHERE id = ${row.id}`;
+      const got = await api<{ order: { txnRequired: boolean; blockers: string[] } }>(
+        'GET', `/api/orders/${id}`, { token });
+      return { txnRequired: got.body.order.txnRequired, kinds: got.body.order.blockers };
+    };
+
+    for (const dead of ['reversed', 'failed']) {
+      const got = await blockersWhen(dead);
+      expect(got.txnRequired, dead).toBe(true);
+      expect(got.kinds, dead).toContain('missingTxnId');
+      const r = await api<{ error: string }>('POST', `/api/orders/${id}/advance`, { token });
+      expect(r.status, dead).toBe(409);
+      expect(r.body.error).toMatch(/transaction ID/i);
+      expect(await lifecycleOf(token, id)).toBe('draft');
+    }
+
+    // Pending is money on its way: it answers the rule as a settled one does.
+    const pending = await blockersWhen('pending');
+    expect(pending.txnRequired).toBe(false);
+    expect(pending.kinds).not.toContain('missingTxnId');
+    const r = await api('POST', `/api/orders/${id}/advance`, { token });
+    expect(r.status).toBe(200);
+    expect(await lifecycleOf(token, id)).toBe('in_transit');
+  });
+
+  // A pair carries the PO on both legs. PayPal reverses in place, and the
+  // Mercury leg that funded the payment stays settled: it is not a payment.
+  it('reads a paired payment by its PayPal leg', async () => {
+    const { token } = await loginAs(MARCUS);
+    const id = await createOrder(token, 'company');
+    const txn = '5RV98765TX432109P';
+    await syncBankTransactions(testEnv, [
+      fakeProvider('paypal', [{ externalId: txn, amount: -120 }]),
+      fakeProvider('mercury', [{ externalId: 'merc-settle-3', amount: -120, paypalTxnId: txn }]),
+    ]);
+    const sql = getTestDb();
+    const legs = await sql<{ id: string; source: string; pair_id: string | null }[]>`
+      SELECT id, source, pair_id FROM bank_transactions WHERE external_id IN (${txn}, 'merc-settle-3')`;
+    expect(legs.every(l => l.pair_id !== null)).toBe(true);
+    const { token: mTok } = await loginAs(ALEX);
+    const linked = await api('POST', `/api/bank-transactions/${legs[0].id}/link`, { token: mTok, body: { orderId: id, kind: 'cost' } });
+    expect(linked.status).toBe(200);
+
+    const required = async (): Promise<boolean> => (await api<{ order: { txnRequired: boolean } }>(
+      'GET', `/api/orders/${id}`, { token })).body.order.txnRequired;
+    expect(await required()).toBe(false);
+    await sql`UPDATE bank_transactions SET settle_status = 'reversed' WHERE external_id = ${txn}`;
+    expect(await required()).toBe(true);
   });
 
   it('lifts the rule for a PO saved as cash before cash was retired', async () => {

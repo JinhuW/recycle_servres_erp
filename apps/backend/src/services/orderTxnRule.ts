@@ -81,15 +81,22 @@ export async function txnRequiredFor(
 ): Promise<boolean> {
   if (order.payment !== 'company' || order.payment_method === 'cash') return false;
   if (!await afterCutoff(tx, TXN_CUTOFF_KEY, order.created_at, cutoffs)) return false;
-  return !await costPaymentLinked(tx, order.id);
+  return !await hasLiveCostPayment(tx, order.id);
 }
 
-// A manager's link names the payment as surely as a typed id does, and a
-// Mercury payment has no id to type.
-async function costPaymentLinked(tx: SqlLike, orderId: string): Promise<boolean> {
+/** Whether a bank payment that still stands is linked to this PO's cost. A
+ *  manager's link names the payment as surely as a typed id does, and a
+ *  Mercury payment has no id to type. One that failed or was reversed names a
+ *  payment that did not happen; one still pending counts, as the money is on
+ *  its way. A pair is read by its PayPal leg, as the PO's ledger reads it:
+ *  PayPal reverses in place, and the Mercury leg that funded the payment stays
+ *  settled beside it. */
+export async function hasLiveCostPayment(tx: SqlLike, orderId: string): Promise<boolean> {
   const rows = await tx`
     SELECT 1 FROM bank_transactions
-    WHERE order_id = ${orderId} AND link_kind = 'payment' LIMIT 1`;
+    WHERE order_id = ${orderId} AND link_kind = 'payment'
+      AND (pair_id IS NULL OR source = 'paypal')
+      AND settle_status <> 'failed' AND settle_status <> 'reversed' LIMIT 1`;
   return rows.length > 0;
 }
 
@@ -104,7 +111,7 @@ async function companyPayTxnMissing(
   if (order.payment !== 'company' || order.payment_method === 'cash') return false;
   if ((order.paypal_txn_id ?? '').trim() !== '') return false;
   if (!await afterCutoff(tx, TXN_CUTOFF_KEY, order.created_at, cutoffs)) return false;
-  return !await costPaymentLinked(tx, order.id);
+  return !await hasLiveCostPayment(tx, order.id);
 }
 
 /** Whether this order is governed by the rule, names an id, and that id is

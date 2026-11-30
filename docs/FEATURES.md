@@ -987,11 +987,19 @@ A purchaser can drag only their own Draft.
     corrected or cleared, and screenshots on file show read-only. The phone
     page has no search and keeps the full panel. Once a payment is linked the search hides
     and only *Bank payments* shows. A second link goes through the Payments
-    page.
+    page. Since v1.489.15 the search waits for the bank ledger to answer before
+    it shows, and shows when the ledger could not be read. A linked payment
+    that failed or was reversed stays listed but no longer hides the search;
+    a pending one does. The page's link carries `sole: true`, and the link
+    route then refuses with a 409 when the PO already has a live payment,
+    under the PO's row lock, so two tabs cannot each link one. The Payments
+    page sends no flag and still links more than one.
   - **A link counts as the transaction.** A linked cost payment answers the
     transaction-ID rule, so a Mercury-paid PO leaves Draft with no id typed,
     and `txnRequired` reads false. A linked PayPal row also fills the PO's id
-    when it is empty, as before.
+    when it is empty, as before. Since v1.489.15 only a live payment counts: a
+    link that failed or was reversed no longer answers the rule, and a
+    PayPal+Mercury pair is read by its PayPal leg, as the ledger reads it.
 - **`payment` is `company` or `self`, at every door** (v1.191.0): create, draft,
   PATCH and hand-off refuse anything else with a 400, and a CHECK constraint
   backs it. Every proof rule above keys on one of the two values, so a third
