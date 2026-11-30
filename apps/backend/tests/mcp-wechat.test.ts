@@ -124,6 +124,20 @@ describe('MCP WeChat tools', () => {
     expect((await call('wechat_get_market_day', { date: 'yesterday' })).isError).toMatch(/invalid_date/);
   });
 
+  it('flags a partial day and says what not to compare', async () => {
+    // Pushed as 2026-11-29, so stored as the day 2026-11-28.
+    const res = await api('PUT', '/api/wechat-market/push/days/2026-11-29', {
+      headers: { authorization: `Bearer ${pushBearer}`, 'X-Requested-By': '' },
+      body: { ...day('2026-11-29T02:00:00Z', [line('三星 64G 5600 DM0')]), partial: true },
+    });
+    expect(res.status).toBe(200);
+    for (const tool of ['wechat_get_market_day', 'wechat_market_movers']) {
+      const part = await call(tool, { date: '2026-11-28' });
+      expect(part).toMatchObject({ partial: true, note: expect.stringMatching(/do not compare/) });
+      expect(await call(tool, { date: '2026-11-27' })).not.toHaveProperty('note');
+    }
+  });
+
   it('names the movers within one bucket', async () => {
     const r = await call('wechat_market_movers', { minTraders: 2 });
     expect(r.risers).toEqual([expect.objectContaining({ line: '三星 64G 5600 DM0', side: 'bid', changePct: 10, prevMedian: 14500 })]);

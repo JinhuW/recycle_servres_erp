@@ -3958,6 +3958,8 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     wxFlowNew: "New today: {b} buyers · {s} sellers",
     wxFlowNewHint: "Not seen on that side in the 30 report days before",
     wxFlowVsPrev: "Against {date}",
+    wxFlowSoFar: "The day so far. Not compared with {date}, which is a full day.",
+    wxSummarySoFar: "The day so far. Counts are not compared with a full day.",
     wxFlowNone: "This day was pushed before memtrade counted quantities and the trader split. Re-run the day to fill them in.",
     wxSentTitle: "Market mood",
     wxSentSub: "Read by Claude from each post's tone, one vote per trader",

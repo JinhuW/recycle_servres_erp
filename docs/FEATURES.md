@@ -3645,6 +3645,16 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     progress. memtrade reads to the cut-off once it adopts the claim's
     `untilNow` (`docs/handoffs/memtrade-run-until-now.md`). Until then, a day
     whose window ends after its push still reads as partial.
+    Since v1.489.13 the button posts no date: `POST /api/wechat-market/run-now`
+    runs the day the server says is in progress, and the page goes to it
+    (`GET /days` also answers `today`). A partial push never replaces a day
+    stored in full: it is refused with `409 day_complete` and its Run now is
+    closed as done. A Run now memtrade claims after its day ended is handed
+    over as a plain re-run of the whole day. On a day read so far, the
+    *Buyers & sellers* card and the board summary show no changes in counts
+    against the day before, and the MCP tools add a `note` saying a partial
+    day's counts are not comparable; price changes stay. A warning of any
+    length can be acknowledged.
   - **Activity** (v1.459.0, `?view=activity`) shows the groups' history up to
     the selected day. *Messages per day* covers 14, 30 or 60 report days,
     marks days memtrade flagged, and opens a day on click. Above it, the

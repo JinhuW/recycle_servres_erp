@@ -281,6 +281,12 @@ export type WechatRerun = {
   pollSeenAt: string | null;
 };
 
+/** GET /api/wechat-market/days. `today` is the report day in progress, by the server's clock. */
+export type WechatDaysAnswer = { days: WechatDaySummary[]; today: string };
+
+/** POST /api/wechat-market/run-now. */
+export type WechatRunNowAnswer = { today: string; rerun: WechatRerun };
+
 // memtrade polls every minute; past this it has stopped asking.
 export const WECHAT_POLL_LATE_MS = 5 * 60 * 1000;
 
