@@ -4,6 +4,7 @@ import { TelegramError, TelegramUpload, telegramCaller, telegramForm, type Teleg
 import { createOAuthClient } from '../src/oauth/clients';
 import { generateSigningKey, signAccessToken } from '../src/oauth/tokens';
 import { fbChatTelegramConfig, runFbChatTelegramTick, setFbChatTelegramForTests } from '../src/services/fbChatTelegram';
+import { NO_TELEGRAM_SETTINGS } from '../src/services/fbChatTelegramSettings';
 import { api, testEnv } from './helpers/app';
 import { ALEX } from './helpers/auth';
 import { getTestDb, resetDb } from './helpers/db';
@@ -40,10 +41,11 @@ describe('Facebook chat photos in Telegram', () => {
   let fail: ((c: Call) => Error | null) | null;
   let topicSeq: number;
 
-  const env = { ...testEnv, FB_CHAT_TELEGRAM_CHAT_ID: CHAT } as typeof testEnv;
+  const env = testEnv;
+  const settings = { ...NO_TELEGRAM_SETTINGS, chatId: CHAT };
   const push = (body: unknown) =>
     api('POST', '/api/fb-chat/push/sync', { body, headers: { authorization: `Bearer ${bearer}`, 'X-Requested-By': '' } });
-  const tick = () => runFbChatTelegramTick(getTestDb(), fbChatTelegramConfig(env)!);
+  const tick = () => runFbChatTelegramTick(getTestDb(), fbChatTelegramConfig(settings, env)!);
 
   const telegram: TelegramCall = async <T>(method: string, params: Record<string, unknown>) => {
     const call = { method, params };

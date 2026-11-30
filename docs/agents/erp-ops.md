@@ -154,8 +154,8 @@ forum group as one account or one bot. **One ERP runs it: production.**
   `fb chat telegram: not started on this ERP` once and its Settings page says
   "Off" with the reason. That is the intended state.
   `FB_CHAT_TELEGRAM_ALLOW_NONPROD=1` lifts the guard. Set it only on a test
-  ERP whose Telegram account **and** group are its own; never copy prod's
-  `FB_CHAT_TELEGRAM_SESSION` to another environment. Two sign-ins with one
+  ERP whose Telegram account **and** group are its own; never paste prod's
+  session into another ERP. Two sign-ins with one
   session get it revoked for both
   ([debug note](../debug-notes/2026-11-29-telegram-session-shared-by-prod-and-dev.md)).
 - **States** (Leads ▸ Facebook ▸ Settings ▸ Telegram, `GET /api/fb-chat/telegram`,
@@ -173,13 +173,13 @@ forum group as one account or one bot. **One ERP runs it: production.**
   `deploy/railway-uptime/check.sh` reads: it posts to ERP · Uptime in the
   first five minutes and once in each day after.
 - **Recovering from `dead`.** Run `node scripts/telegram-session.ts` in
-  `apps/backend` (a phone login as the hub's account), set the printed string
-  as `FB_CHAT_TELEGRAM_SESSION` on the prod backend only, and end the old
-  session under Telegram ▸ Settings ▸ Devices. A different session has a
-  different fingerprint and connects. If the death was misread and the same
-  session is known to be good: `UPDATE fb_chat_telegram_state SET
-  session_state = 'off', session_fingerprint = NULL`, then restart the
-  backend.
+  `apps/backend` (a phone login as the hub's account), paste the printed
+  string into *Session* on Leads ▸ Facebook ▸ Settings ▸ Telegram on prod, and
+  end the old session under Telegram ▸ Settings ▸ Devices. A different session
+  has a different fingerprint and connects within 15 seconds; no deploy, no
+  Railway step. If the death was misread and the same session is known to be
+  good: `UPDATE fb_chat_telegram_state SET session_state = 'off',
+  session_fingerprint = NULL`, then restart the backend.
 - **Before reconnecting after a long outage,** decide what happens to replies
   typed in topics meanwhile. They are still after the cursor
   (`fb_chat_telegram_state.user_last_message_id`), and every one from an
@@ -187,6 +187,30 @@ forum group as one account or one bot. **One ERP runs it: production.**
   late. `UPDATE fb_chat_telegram_state SET user_last_message_id = 0` discards
   them: the first read then only places the cursor. Unmirrored buyer messages
   and queued lead alerts go out oldest first, as a burst.
+- **Where the setup lives.** `fb_chat_telegram_settings`, written by the
+  Settings card (`GET`/`PUT /api/fb-chat/telegram/settings`,
+  `POST /api/fb-chat/telegram/test`; `services/fbChatTelegramSettings.ts`).
+  The session, api hash and bot token are sealed under a key derived from
+  `FB_POOL_KEY` (label `fb-chat-telegram`); production cannot store one
+  without it. No route returns a secret and nothing logs one. The hub looks at
+  the row every 15 seconds: a change to the group, api id/hash, session or bot
+  token reconnects; the lead chat and the reply list apply to the running
+  connection. A pasted session is never tested by signing in, only connected
+  once by the hub. `PUT` answers 409 on an ERP the guard refuses.
+- **The old env vars are import-only.** `FB_CHAT_TELEGRAM_CHAT_ID`,
+  `_BOT_TOKEN`, `_API_ID`, `_API_HASH`, `_SESSION`, `_USER_IDS` and
+  `WEB_LEAD_TELEGRAM_CHAT_ID` are read once, at boot, before the hub starts
+  (`importEnvTelegramSettings`), on production only, and never if the page
+  was saved first; `env_imported_at` marks it done. Nothing reads them after
+  that. Once the card on prod shows the right group and the session's last
+  four, and **Send a test message** works, delete them from the prod backend
+  on Railway. Keep the session string in a password manager until then: it
+  cannot be read back out of the database by hand.
+- **Rotating `FB_POOL_KEY`** makes the stored secrets unreadable. The card
+  says so, the hub reads the setup as not set (Off), and pasting them again
+  fixes it.
+- **The nightly prod→dev copy** blanks the secrets and resets the row
+  (`deploy/railway-sync/scrub.sql`), so dev never holds prod's setup.
 - The uptime monitor is its own Railway service. A change to `check.sh` ships
   only when that service rebuilds; check its latest deployment after a
   release.
