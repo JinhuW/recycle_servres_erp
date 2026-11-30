@@ -1,4 +1,4 @@
-# Railway config-as-code for the `db-sync` service (the daily Postgres -> R2
+# Railway config-as-code for the `pg-r2-backup` service (the daily Postgres -> R2
 # backup cron). Build/deploy settings are driven from this file; change the
 # schedule or restart policy here and push, rather than editing the dashboard.
 #

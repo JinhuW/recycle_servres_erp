@@ -255,6 +255,32 @@ them and recreate only `rs-coordinator`.
   whatever monitor and volume fields arrive, and logs each payload to the
   Worker's observability logs.
 
+## Reading Railway logs
+
+- **`railway logs --since 14d` returns the current deployment only.** For a
+  real window, list deployments (`railway deployment list --limit 100 --json`)
+  and pull each non-SKIPPED one.
+- **Railway files all stderr as `error`.** That is a property of the stream,
+  not of the message:
+  - **Postgres:** every pgBackRest INFO line and every `LOG: checkpoint` line
+    is tagged `error`. Don't alert on, or count, Postgres `@level:error`.
+    Filter to what Postgres itself calls a problem:
+    `railway logs -s Postgres --filter '"ERROR:" OR "FATAL:" OR "PANIC:"'`.
+    The hourly `pgbackrest-watcher: stanza-create: exited rc=50 … unable to
+    acquire lock` is the image's watcher losing a race to `archive-push`;
+    backups are fine while `backup command end: completed successfully`
+    appears daily.
+  - **Our crons** (`pg-r2-backup`, dev `db-sync`) print nothing on stderr on a
+    good run. A line at `error` there is a failed run.
+- **Expected warns on the backend:** `fleet proxies failed their check`
+  (1–4 of 30 is ordinary proxy churn; the history is in `fleet_proxy_checks`),
+  `inbox poll failed` (once per IMAP outage), `tracking refresh failed`.
+  `scan failed` at warn is a bad picture or a dropped upload; at error it is
+  ours.
+- **A failed database login** reads
+  `FATAL: password authentication failed for user "postgres"`. One is a stale
+  password somewhere; see `docs/railway-postgres-credentials-runbook.md`.
+
 ## Performance evidence
 
 Request and page-load timing lives in Prometheus, not in the ERP (v1.482.0).
