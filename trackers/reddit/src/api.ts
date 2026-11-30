@@ -14,7 +14,18 @@ import {candidateConfig, liveConfig, promptHash, promptStats} from './prompts.ts
 import {createRule, deleteRule, listRules, updateRule} from './rules.ts';
 import {seen} from './seen.ts';
 import {createLogger, type Logger} from './logger.ts';
-import {EVAL_STALL_MAX_MIN, isEvalStallMin, isSettingKey, SETTING_KEYS, type SettingsStore} from './settings.ts';
+import {
+  EVAL_STALL_MAX_MIN,
+  isEvalStallMin,
+  isLlmCreditAlertUsd,
+  isLlmMaxTokens,
+  isSettingKey,
+  LLM_CREDIT_ALERT_MAX_USD,
+  LLM_MAX_TOKENS_MAX,
+  LLM_MAX_TOKENS_MIN,
+  SETTING_KEYS,
+  type SettingsStore,
+} from './settings.ts';
 import {sendMessage} from './telegram.ts';
 import {WEBHOOK_BODY_LIMIT_BYTES, webhookHandler} from './webhook.ts';
 
@@ -384,6 +395,24 @@ export function createApi(deps: ApiDeps): Hono {
     if (!isProvider(provider)) {
       return c.json({error: `unknown provider; expected one of ${PROVIDERS.join(', ')}`}, 400);
     }
+    // Straight from the database, as promote does: a cached read could miss
+    // a model set a moment ago. Without its key the evaluate loop only waits.
+    deps.settings.invalidate();
+    const settings = await deps.settings.get();
+    const models: Array<[string, string]> = [
+      ['llm_model', settings.llmModel],
+      ['candidate_llm_model', candidateConfig(settings)?.model ?? ''],
+    ];
+    const usedBy = models
+      .filter(([, model]) => model !== '' && parseModelRef(model).provider === provider)
+      .map(([key]) => key);
+    if (usedBy.length > 0) {
+      return c.json({
+        error: `${usedBy.join(' and ')} still run${usedBy.length === 1 ? 's' : ''} on ${provider}: `
+          + 'pick a model from another provider on the ERP\'s Reddit page before removing this key',
+        usedBy,
+      }, 409);
+    }
     await deps.keys.remove(provider);
     return c.json({ok: true});
   });
@@ -596,6 +625,14 @@ function validateSetting(key: string, value: unknown): string | null {
       return isEvalStallMin(value)
         ? null
         : `eval_stall_alert_min must be a whole number of minutes from 0 (off) to ${EVAL_STALL_MAX_MIN}`;
+    case 'llm_max_tokens':
+      return isLlmMaxTokens(value)
+        ? null
+        : `llm_max_tokens must be a whole number from ${LLM_MAX_TOKENS_MIN} to ${LLM_MAX_TOKENS_MAX}`;
+    case 'llm_credit_alert_usd':
+      return isLlmCreditAlertUsd(value)
+        ? null
+        : `llm_credit_alert_usd must be a number of dollars from 0 (off) to ${LLM_CREDIT_ALERT_MAX_USD}`;
     default:
       return 'unknown setting';
   }

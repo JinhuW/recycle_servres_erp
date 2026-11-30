@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-11-29:** ERP migration `0260`, Reddit tracker migration `0012`,
+**As of 2026-11-29:** ERP migration `0260`, Reddit tracker migration `0013`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -3365,7 +3365,7 @@ Runtime business config as key → JSON value, one row per key, seeded by migrat
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `key` | `text` | ✓ |  | eval_prompt (live system prompt), llm_model (model ref: a bare OpenRouter id, `anthropic:<id>` or `openai:<id>`), telegram_chat_ids (buyer chats), max_post_age_hours (older posts are rejected unjudged; 1–720), telegram_dev_chat_ids (review chats), candidate_eval_prompt ('' = no trial), candidate_llm_model ('' = use llm_model), poll_source (`reddit` = workers poll Reddit, `webhook` = the poll loop idles and posts arrive from the redditapis.com monitor; migration 0009), eval_stall_alert_min (minutes a post may wait unjudged behind the newest judged one before the watch pages; 0 = off, 0–1440, seeded 60; migration 0012). |
+| `key` | `text` | ✓ |  | eval_prompt (live system prompt), llm_model (model ref: a bare OpenRouter id, `anthropic:<id>` or `openai:<id>`), telegram_chat_ids (buyer chats), max_post_age_hours (older posts are rejected unjudged; 1–720), telegram_dev_chat_ids (review chats), candidate_eval_prompt ('' = no trial), candidate_llm_model ('' = use llm_model), poll_source (`reddit` = workers poll Reddit, `webhook` = the poll loop idles and posts arrive from the redditapis.com monitor; migration 0009), eval_stall_alert_min (minutes a post may wait unjudged behind the newest judged one before the watch pages; 0 = off, 0–1440, seeded 60; migration 0012), llm_max_tokens (output-token cap sent with every verdict call; 256–32000, seeded 4096; migration 0013), llm_credit_alert_usd (dollars left of the OpenRouter key's credit limit under which the watch pages; 0 = off, 0–10000, seeded 5; migration 0013). |
 | `value` | `jsonb` | ✓ |  | JSON string, number or array of chat ids, depending on the key. |
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
 
@@ -3377,7 +3377,7 @@ Secrets never go here: `GET /api/settings` returns every row. Provider API keys 
 
 #### `llm_keys`
 
-LLM provider API keys the ERP pushes from Settings ▸ AI models (migration 0010). The only place calls read keys from; workers read the table through a 60-second `KeyStore` cache. The old `*_API_KEY` env vars are copied in once at boot (see `llm_keys_env_imported`).
+LLM provider API keys the ERP pushes from Settings ▸ AI models (migration 0010). The only place calls read keys from; workers read the table through a 60-second `KeyStore` cache. The old `*_API_KEY` env vars are copied in once, at the api's boot and only after the provider accepts the key (see `llm_keys_env_imported`).
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -3393,7 +3393,7 @@ Written by `PUT`/`DELETE /api/llm-keys/:provider` (Bearer `API_TOKEN`, called se
 
 #### `llm_keys_env_imported`
 
-Providers whose env key the boot import (`importEnvKeys`, `src/llm/keys.ts`) has handled (migration 0011). A row stops every later import for that provider, so a key the ERP removes from `llm_keys` never comes back from a leftover env var. Written even when a stored key was already there and the env key was left unused.
+Providers whose env key the boot import (`importEnvKeys`, `src/llm/keys.ts`) has handled (migration 0011). A row stops every later import for that provider, so a key the ERP removes from `llm_keys` never comes back from a leftover env var. Only the api imports, and a key its provider refuses or could not be asked about gets no row, so a later boot tries again. Written even when a stored key was already there and the env key was left unused.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -3804,7 +3804,7 @@ Alerts the watch has raised and not yet resolved, so a restarted api neither pag
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `key` | `text` | ✓ |  | `down:<worker_id>`, `failing:<worker_id>:<loop>`, `webhook:quiet` (worker_id `fleet`) when `poll_source` is `webhook` and no delivery has arrived for 90 minutes, or `eval:stalled` (worker_id `fleet`) when posts have waited unjudged past `eval_stall_alert_min`. |
+| `key` | `text` | ✓ |  | `down:<worker_id>`, `failing:<worker_id>:<loop>`, `webhook:quiet` (worker_id `fleet`) when `poll_source` is `webhook` and no delivery has arrived for 90 minutes, `eval:stalled` (worker_id `fleet`) when posts have waited unjudged past `eval_stall_alert_min`, `llmkey:openrouter` when OpenRouter refuses the stored key, or `llmcredit:openrouter` when the key's remaining credit limit is under `llm_credit_alert_usd` (both worker_id `fleet`). |
 | `worker_id` | `text` | ✓ |  | The worker it is about. |
 | `raised_at` | `timestamptz` | ✓ | `now()` |  |
 

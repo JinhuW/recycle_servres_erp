@@ -221,7 +221,7 @@ through the API — no redeploy, and changes reach every worker within 60 s.
 | --- | --- | --- |
 | `DATABASE_URL` | yes | — |
 | `TELEGRAM_BOT_TOKEN` | unless `ALERT_TRANSPORT=console` | — |
-| `OPENROUTER_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | no; import only, deprecated | — (keys come from the ERP's Settings ▸ AI models, which pushes them to `PUT /api/llm-keys/:provider`. At boot each set variable is copied into `llm_keys` once per provider, unless a key is already stored, and is never read again: delete it once a key shows on that page. `PUT /api/settings/llm_model` and the prompt-candidate routes answer 409 to a model whose provider has no stored key; if a key is removed later, the evaluate loop claims nothing and warns every 15 minutes until one lands) |
+| `OPENROUTER_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | no; import only, deprecated | — (keys come from the ERP's Settings ▸ AI models, which pushes them to `PUT /api/llm-keys/:provider`. When the api boots, each set variable is copied into `llm_keys` once per provider, unless a key is already stored or the provider refuses it, and is never read again; workers do not import. Delete it once a key shows on that page. `PUT /api/settings/llm_model` and the prompt-candidate routes answer 409 to a model whose provider has no stored key; if a key is removed later, the evaluate loop claims nothing and warns every 15 minutes until one lands) |
 | `ALERT_TRANSPORT` | no | `telegram` (`console` prints alerts to stdout instead) |
 | `ROLE` | no | `worker` (`api` runs the HTTP server instead of the loops) |
 | `API_PORT` / `API_TOKEN` | api role | `8080` / — |
@@ -237,18 +237,35 @@ through the API — no redeploy, and changes reach every worker within 60 s.
 
 Database-backed settings: `eval_prompt`, `llm_model`, `telegram_chat_ids`,
 `max_post_age_hours`, `telegram_dev_chat_ids`, `candidate_eval_prompt`,
-`candidate_llm_model` and `poll_source`. The two candidate keys and the dev
+`candidate_llm_model`, `poll_source`, `eval_stall_alert_min`, `llm_max_tokens`
+and `llm_credit_alert_usd`. The two candidate keys and the dev
 chats default to empty, which means off. `poll_source` is `reddit` (workers
 poll Reddit) or `webhook` (the poll loop idles; see *Post source* below).
+`llm_max_tokens` (256–32000, default 4096) caps the output of every verdict
+call, reasoning tokens included; a verdict cut off by it fails with a message
+that says so. `llm_credit_alert_usd` (default 5, 0 is off) is the threshold of
+the low-credit alert under *Ops alerts*. Both are set on the ERP's Reddit page
+(Workflow ▸ Evaluate).
 Watched subreddits live in the `subreddits` table. Named buying rules live in
 `rules`; the enabled ones are appended to `eval_prompt` at evaluation time, so
 each post is still one LLM call (two while a candidate is on trial).
 
 Provider API keys live in `llm_keys`, written by the ERP through
 `/api/llm-keys` and read by workers through a 60 s cache, so a rotated key
-needs no restart. Env keys are imported into it once at boot and then ignored
-(`llm_keys_env_imported` records which, so a key removed from the ERP stays
-removed).
+needs no restart. Env keys are imported into it once, by the api at boot, and
+then ignored (`llm_keys_env_imported` records which, so a key removed from the
+ERP stays removed). The api first asks the provider about the key: a refused
+one is reported and not imported, and an unanswered check is tried again on
+the next boot.
+
+A refused key or an account out of credit fails every post the same way, so
+the evaluate loop does not count it against the posts: it puts the batch back
+for a minute with no attempt counted, claims nothing from that provider for 5
+minutes, and logs one error (`provider key refused` or `provider account out
+of credit`) per 15 minutes. A different stored key ends the wait at once. The
+classes are OpenRouter 401 and 402, Anthropic 401, 403 and a low credit
+balance, and OpenAI 401, 403 and `insufficient_quota`. An OpenRouter 403 is
+moderation of one post's text and stays that post's own failure.
 
 `llm_model` and `candidate_llm_model` are model refs, `<provider>:<model>`:
 `anthropic:claude-sonnet-5-5` calls Anthropic's Messages API,
@@ -321,7 +338,7 @@ Everything except `/health` and `/webhooks/redditapis` needs `Authorization: Bea
 | `PUT` | `/api/settings/:key` | Change one. `{"value": …}` |
 | `GET` | `/api/llm-keys` | Per provider (`openrouter`, `anthropic`, `openai`): `configured` and `last4` of the stored key, plus `available` (a key is stored, so models of that provider are accepted) and `source` (`"stored"` or `null`; older trackers also sent `"env"`). Never the key itself. |
 | `PUT` | `/api/llm-keys/:provider` | Store or replace a provider key. `{"key": "…"}` (trimmed, 1–500 chars, no inner whitespace or control characters). Returns `{"ok": true, "last4": "…"}`. |
-| `DELETE` | `/api/llm-keys/:provider` | Remove the stored key. An env var does not bring it back. `{"ok": true}` even when none was stored. |
+| `DELETE` | `/api/llm-keys/:provider` | Remove the stored key. An env var does not bring it back. `{"ok": true}` even when none was stored. 409 with `usedBy` (`llm_model`, `candidate_llm_model`) while the live model, or the candidate on trial, runs on that provider. |
 | `GET` | `/api/stats?since` | Counts by status (only posts discovered since `since`, when given), per-subreddit health, the oldest pending post, failed posts. |
 | `POST` | `/api/posts/:id/requeue` | Retry a post that gave up. |
 | `POST` | `/api/telegram/test` | Send a test message to the configured chats. |
@@ -392,6 +409,13 @@ fleet to the "Homelab Alerts" Telegram group through the ops alert relay
     set on the ERP's Reddit page, Workflow ▸ Evaluate), then "resumed". A
     failing loop misses a dead key while posts trickle in: an iteration
     with nothing to claim is clean, so the streak restarts between posts.
+  - "OpenRouter refuses the stored key" when `GET /api/v1/key` answers 401,
+    and "OpenRouter credit low" when the key's `limit_remaining` is under
+    `llm_credit_alert_usd`; each resolves by itself. The watch asks once an
+    hour, and only while the live or candidate model runs on OpenRouter. A
+    key with no credit limit reports no balance (the account's balance is
+    readable only with a management key), so set a limit on the key at
+    openrouter.ai for the low-credit alert to work.
 - **Reddit · Errors**: every warn/error line from every process, as one
   digest per minute grouped by message, with a count and the workers it came
   from.

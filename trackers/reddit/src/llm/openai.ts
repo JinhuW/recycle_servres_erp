@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import type {CompletionRequest, CompletionResult} from './index.ts';
+import type {CompletionRequest, CompletionResult, FatalKind} from './index.ts';
 
 // Reasoning models (o-series, gpt-5 and later) answer 400 to `temperature`;
 // only the older chat models below take it. An unknown id gets the model's
@@ -21,11 +21,22 @@ export async function completeOpenAI(req: CompletionRequest): Promise<Completion
       ...(acceptsTemperature(req.model) ? {temperature: 0} : {}),
       instructions: req.systemPrompt,
       input: req.userMessage,
+      max_output_tokens: req.maxTokens,
       text: {format: {type: 'json_schema', name: req.schemaName, strict: true, schema: req.schema}},
     }, {signal: req.signal});
   } catch (e) {
     if (e instanceof OpenAI.APIError && e.status !== undefined) {
-      return {kind: 'error', message: `OpenAI HTTP ${e.status}: ${e.message.slice(0, 300)}`};
+      // A plain 429 is a rate limit and passes; insufficient_quota does not.
+      const fatal: FatalKind | undefined =
+        e.status === 401 || e.status === 403 ? 'auth'
+        : e.status === 429
+          && (e.code === 'insufficient_quota' || /exceeded your current quota/i.test(e.message)) ? 'billing'
+        : undefined;
+      return {
+        kind: 'error',
+        message: `OpenAI HTTP ${e.status}: ${e.message.slice(0, 300)}`,
+        ...(fatal ? {fatal} : {}),
+      };
     }
     return {kind: 'error', message: e instanceof Error ? e.message : String(e)};
   }

@@ -8,6 +8,8 @@ import {SettingsStore} from '../src/settings.ts';
 import {createTestDb, type TestDb} from './helpers/db.ts';
 
 const TOKEN = 'test-token';
+/** importEnvKeys as the api runs it, with a provider that accepts every key. */
+const API = {role: 'api' as const, probe: async () => 'ok' as const};
 let db: TestDb;
 let app: Hono;
 let keys: KeyStore;
@@ -57,6 +59,11 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
       ...(init.headers ?? {}),
     },
   });
+}
+
+/** Writes a setting past the routes, which refuse a model whose key is missing. */
+async function setting(key: string, value: string): Promise<void> {
+  await db.sql`UPDATE settings SET value = ${db.sql.json(value)} WHERE key = ${key}`;
 }
 
 async function seedTarget(id: string, summary: string): Promise<void> {
@@ -409,7 +416,8 @@ describe('settings', () => {
 
     expect(Object.keys(body.settings).sort()).toEqual([
       'candidate_eval_prompt', 'candidate_llm_model', 'eval_prompt', 'eval_stall_alert_min',
-      'llm_model', 'max_post_age_hours', 'poll_source', 'telegram_chat_ids', 'telegram_dev_chat_ids',
+      'llm_credit_alert_usd', 'llm_max_tokens', 'llm_model', 'max_post_age_hours', 'poll_source',
+      'telegram_chat_ids', 'telegram_dev_chat_ids',
     ]);
   });
 
@@ -426,6 +434,29 @@ describe('settings', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({key: 'eval_stall_alert_min', value: 90});
     expect((await request('/api/settings/nonsense')).status).toBe(400);
+  });
+
+  it('takes an output-token cap from 256 to 32000 and a credit threshold from 0 to 10000', async () => {
+    const put = (key: string, value: unknown) => request(`/api/settings/${key}`, {
+      method: 'PUT',
+      body: JSON.stringify({value}),
+    });
+    expect(await (await request('/api/settings/llm_max_tokens')).json())
+      .toEqual({key: 'llm_max_tokens', value: 4096});
+    expect(await (await request('/api/settings/llm_credit_alert_usd')).json())
+      .toEqual({key: 'llm_credit_alert_usd', value: 5});
+
+    const tokens = [];
+    for (const value of [256, 32000, 255, 32001, 1.5, 'x', 4096]) {
+      tokens.push((await put('llm_max_tokens', value)).status);
+    }
+    expect(tokens).toEqual([200, 200, 400, 400, 400, 400, 200]);
+
+    const credit = [];
+    for (const value of [0, 2.5, -1, 10001, '5', 5]) {
+      credit.push((await put('llm_credit_alert_usd', value)).status);
+    }
+    expect(credit).toEqual([200, 200, 400, 400, 400, 200]);
   });
 });
 
@@ -1031,6 +1062,12 @@ describe('llm keys', () => {
     keys.invalidate();
   });
 
+  afterEach(async () => {
+    await setting('llm_model', 'openai/gpt-4o-mini');
+    await setting('candidate_eval_prompt', '');
+    await setting('candidate_llm_model', '');
+  });
+
   async function putKey(provider: string, body: unknown): Promise<Response> {
     return request(`/api/llm-keys/${provider}`, {method: 'PUT', body: JSON.stringify(body)});
   }
@@ -1050,6 +1087,8 @@ describe('llm keys', () => {
     ]});
     expect(await (await request('/api/settings')).text()).not.toContain(SECRET);
 
+    // Removal is refused while the live model runs on the provider.
+    await setting('llm_model', 'anthropic:claude-sonnet-5-5');
     const del = await request('/api/llm-keys/openrouter', {method: 'DELETE'});
     expect(await del.json()).toEqual({ok: true});
     const after = await (await request('/api/llm-keys')).json() as {
@@ -1059,7 +1098,7 @@ describe('llm keys', () => {
   });
 
   it('reports a key imported from env like any stored key, and never shows it', async () => {
-    await importEnvKeys(db.sql, {openrouter: 'env-or-key-wxyz'}, createLogger('t', 'error'));
+    await importEnvKeys(db.sql, {openrouter: 'env-or-key-wxyz'}, createLogger('t', 'error'), API);
     const res = await request('/api/llm-keys');
     const text = await res.text();
 
@@ -1089,6 +1128,33 @@ describe('llm keys', () => {
     expect((await keys.get()).anthropic).toBe('sk-ant-new2');
     await request('/api/llm-keys/anthropic', {method: 'DELETE'});
     expect((await keys.get()).anthropic).toBeUndefined();
+  });
+
+  it('refuses to remove a key the live model runs on', async () => {
+    await putKey('openrouter', {key: SECRET});
+
+    const res = await request('/api/llm-keys/openrouter', {method: 'DELETE'});
+
+    expect(res.status).toBe(409);
+    const body = await res.json() as {error: string; usedBy: string[]};
+    expect(body.usedBy).toEqual(['llm_model']);
+    expect(body.error).toContain('llm_model still runs on openrouter');
+    expect(await db.sql`SELECT 1 FROM llm_keys WHERE provider = 'openrouter'`).toHaveLength(1);
+  });
+
+  it('refuses while a candidate on trial uses it, and not once the trial is over', async () => {
+    await putKey('anthropic', {key: 'ant-key-1234'});
+    await setting('candidate_eval_prompt', 'Flag only DDR5.');
+    await setting('candidate_llm_model', 'anthropic:claude-sonnet-5-5');
+
+    const res = await request('/api/llm-keys/anthropic', {method: 'DELETE'});
+    expect(res.status).toBe(409);
+    expect((await res.json() as {usedBy: string[]}).usedBy).toEqual(['candidate_llm_model']);
+
+    // The model setting alone, with no prompt on trial, runs nothing.
+    await setting('candidate_eval_prompt', '');
+    expect((await request('/api/llm-keys/anthropic', {method: 'DELETE'})).status).toBe(200);
+    expect(await db.sql`SELECT 1 FROM llm_keys WHERE provider = 'anthropic'`).toHaveLength(0);
   });
 
   it('answers ok when deleting a key that was never set', async () => {
@@ -1160,7 +1226,7 @@ describe('importEnvKeys', () => {
   });
 
   it('copies each env key in once, trimmed, and the store serves it', async () => {
-    expect(await importEnvKeys(db.sql, {openrouter: ' env-or ', anthropic: '', openai: 'env-oa'}, quiet()))
+    expect(await importEnvKeys(db.sql, {openrouter: ' env-or ', anthropic: '', openai: 'env-oa'}, quiet(), API))
       .toEqual(['openrouter', 'openai']);
     expect(await stored()).toEqual([['openai', 'env-oa'], ['openrouter', 'env-or']]);
     expect(await new KeyStore(db.sql, 0).get()).toEqual({openrouter: 'env-or', openai: 'env-oa'});
@@ -1168,32 +1234,85 @@ describe('importEnvKeys', () => {
 
   it('leaves a key the ERP already pushed, and still marks the provider', async () => {
     await db.sql`INSERT INTO llm_keys (provider, api_key) VALUES ('openrouter', 'erp-or')`;
-    expect(await importEnvKeys(db.sql, {openrouter: 'env-or'}, quiet())).toEqual([]);
+    expect(await importEnvKeys(db.sql, {openrouter: 'env-or'}, quiet(), API)).toEqual([]);
     expect(await stored()).toEqual([['openrouter', 'erp-or']]);
     expect(await db.sql`SELECT provider FROM llm_keys_env_imported`).toEqual([{provider: 'openrouter'}]);
   });
 
   it('never brings back a key the ERP removed', async () => {
-    await importEnvKeys(db.sql, {openrouter: 'env-or'}, quiet());
+    await importEnvKeys(db.sql, {openrouter: 'env-or'}, quiet(), API);
+    await setting('llm_model', 'anthropic:claude-sonnet-5-5');
     const del = await request('/api/llm-keys/openrouter', {method: 'DELETE'});
     expect(del.status).toBe(200);
 
-    expect(await importEnvKeys(db.sql, {openrouter: 'env-or'}, quiet())).toEqual([]);
+    expect(await importEnvKeys(db.sql, {openrouter: 'env-or'}, quiet(), API)).toEqual([]);
     expect(await stored()).toEqual([]);
     const listed = await (await request('/api/llm-keys')).json() as {keys: Array<{available: boolean}>};
     expect(listed.keys[0]).toMatchObject({available: false, source: null});
+    await setting('llm_model', 'openai/gpt-4o-mini');
   });
 
-  it('still imports a provider a process without its key skipped', async () => {
-    // The api booted with no key, a worker with one: the worker's lands.
-    expect(await importEnvKeys(db.sql, {}, quiet())).toEqual([]);
-    expect(await importEnvKeys(db.sql, {anthropic: 'env-ant'}, quiet())).toEqual(['anthropic']);
+  it('imports nothing in the worker role', async () => {
+    const probe = vi.fn(async () => 'ok' as const);
+    expect(await importEnvKeys(db.sql, {anthropic: 'env-ant'}, quiet(), {role: 'worker', probe})).toEqual([]);
+    expect(await stored()).toEqual([]);
+    expect(await db.sql`SELECT 1 FROM llm_keys_env_imported`).toHaveLength(0);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('does not import a key its provider refuses, and a later boot with a good key still imports', async () => {
+    const logger = quiet();
+    const error = vi.spyOn(logger, 'error');
+    expect(await importEnvKeys(db.sql, {openrouter: 'env-dead'}, logger, {role: 'api', probe: async () => 'refused'}))
+      .toEqual([]);
+    expect(await stored()).toEqual([]);
+    expect(await db.sql`SELECT 1 FROM llm_keys_env_imported`).toHaveLength(0);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(error.mock.calls)).not.toContain('env-dead');
+
+    expect(await importEnvKeys(db.sql, {openrouter: 'env-good'}, quiet(), API)).toEqual(['openrouter']);
+    expect(await stored()).toEqual([['openrouter', 'env-good']]);
+  });
+
+  it('leaves an unchecked key for the next boot', async () => {
+    const logger = quiet();
+    const error = vi.spyOn(logger, 'error');
+    expect(await importEnvKeys(db.sql, {openai: 'env-oa'}, logger, {role: 'api', probe: async () => 'unknown'}))
+      .toEqual([]);
+    expect(await stored()).toEqual([]);
+    expect(await db.sql`SELECT 1 FROM llm_keys_env_imported`).toHaveLength(0);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('does not probe when the ERP already stored a key, or the provider was imported before', async () => {
+    await db.sql`INSERT INTO llm_keys (provider, api_key) VALUES ('openrouter', 'erp-or')`;
+    const probe = vi.fn(async () => 'refused' as const);
+    await importEnvKeys(db.sql, {openrouter: 'env-or'}, quiet(), {role: 'api', probe});
+    await importEnvKeys(db.sql, {openrouter: 'env-or'}, quiet(), {role: 'api', probe});
+    expect(probe).not.toHaveBeenCalled();
+    expect(await db.sql`SELECT provider FROM llm_keys_env_imported`).toEqual([{provider: 'openrouter'}]);
+    expect(await stored()).toEqual([['openrouter', 'erp-or']]);
+  });
+
+  it('asks each provider one free question, and reads 401 as refused', async () => {
+    const spy = vi.fn().mockImplementation(async (url: string) =>
+      new Response('{}', {status: String(url).includes('openrouter') ? 401 : 200}));
+    vi.stubGlobal('fetch', spy);
+    const logger = quiet();
+    vi.spyOn(logger, 'error').mockImplementation(() => {});
+
+    expect(await importEnvKeys(db.sql, {openrouter: 'env-or', anthropic: 'env-ant'}, logger, {role: 'api'}))
+      .toEqual(['anthropic']);
+    expect(spy.mock.calls.map(([url]) => String(url))).toEqual([
+      'https://openrouter.ai/api/v1/key',
+      'https://api.anthropic.com/v1/models?limit=1',
+    ]);
   });
 
   it('skips a malformed key without saying what it was', async () => {
     const logger = quiet();
     const error = vi.spyOn(logger, 'error');
-    expect(await importEnvKeys(db.sql, {openai: 'sk bad key'}, logger)).toEqual([]);
+    expect(await importEnvKeys(db.sql, {openai: 'sk bad key'}, logger, API)).toEqual([]);
     expect(JSON.stringify(error.mock.calls)).not.toContain('sk bad key');
     expect(await db.sql`SELECT 1 FROM llm_keys_env_imported`).toHaveLength(0);
   });
@@ -1202,7 +1321,7 @@ describe('importEnvKeys', () => {
     const logger = quiet();
     const error = vi.spyOn(logger, 'error');
     const broken = {begin: async () => { throw new Error('connection refused'); }} as unknown as typeof db.sql;
-    expect(await importEnvKeys(broken, {openrouter: 'env-or'}, logger)).toEqual([]);
+    expect(await importEnvKeys(broken, {openrouter: 'env-or'}, logger, API)).toEqual([]);
     expect(error).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,16 @@
-import type {CompletionRequest, CompletionResult} from './index.ts';
+import type {CompletionRequest, CompletionResult, FatalKind} from './index.ts';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+
+/**
+ * 401 is a key OpenRouter does not know and 402 an empty balance. 403 is left
+ * out on purpose: it is moderation of this one post's text.
+ */
+function fatalFor(status: number): FatalKind | undefined {
+  if (status === 401) return 'auth';
+  if (status === 402) return 'billing';
+  return undefined;
+}
 
 export async function completeOpenRouter(req: CompletionRequest): Promise<CompletionResult> {
   let response: Response;
@@ -17,6 +27,7 @@ export async function completeOpenRouter(req: CompletionRequest): Promise<Comple
       body: JSON.stringify({
         model: req.model,
         temperature: 0,
+        max_tokens: req.maxTokens,
         messages: [
           {role: 'system', content: req.systemPrompt},
           {role: 'user', content: req.userMessage},
@@ -34,10 +45,18 @@ export async function completeOpenRouter(req: CompletionRequest): Promise<Comple
 
   if (!response.ok) {
     const detail = (await response.text().catch(() => '')).slice(0, 300);
-    return {kind: 'error', message: `OpenRouter HTTP ${response.status}: ${detail}`};
+    const fatal = fatalFor(response.status);
+    return {
+      kind: 'error',
+      message: `OpenRouter HTTP ${response.status}: ${detail}`,
+      ...(fatal ? {fatal} : {}),
+    };
   }
 
-  let payload: {choices?: Array<{message?: {content?: string}}>; error?: {message?: string}};
+  let payload: {
+    choices?: Array<{message?: {content?: string}; finish_reason?: string}>;
+    error?: {message?: string};
+  };
   try {
     payload = await response.json() as typeof payload;
   } catch (e) {
@@ -48,6 +67,14 @@ export async function completeOpenRouter(req: CompletionRequest): Promise<Comple
   // provider fails mid-stream.
   if (payload.error) {
     return {kind: 'error', message: `OpenRouter error: ${payload.error.message ?? 'unknown'}`};
+  }
+
+  if (payload.choices?.[0]?.finish_reason === 'length') {
+    return {
+      kind: 'error',
+      message: `OpenRouter hit max_tokens (${req.maxTokens}) before finishing the verdict; `
+        + 'raise it on the ERP\'s Reddit page (Workflow ▸ Evaluate)',
+    };
   }
 
   const content = payload.choices?.[0]?.message?.content;
