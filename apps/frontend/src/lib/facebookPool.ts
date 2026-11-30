@@ -38,6 +38,10 @@ export type PoolAccount = {
   emailPassword: string;
   recovery: string;
   cookie: string;
+  /** What the stored session holds. `cookie` is its cookies only: a worker's
+   *  site storage never reaches the page. Absent from a backend that still
+   *  sends the session whole. */
+  session?: { cookies: number; origins: number } | null;
   token: string;
   note: string;
   status: PoolStatus;
@@ -369,6 +373,27 @@ export const poolAccountSummary = (a: PoolAccount): PoolAccountSummary => ({
   batch: a.batch || null, hasCookie: !!a.cookie, cookieUid: a.cookie ? cookieUid(a.cookie) : null,
 });
 
+/** What an edit sends. The session and the token are the worker's to keep
+ *  fresh, so each is replaced only when the manager changed it; `cookieAt`
+ *  lets the API refuse a replace from a page older than the worker's last save. */
+type PoolEdit = Omit<PoolDraft, 'token'> & { token?: string };
+export type PoolUpdate = ({ draft: PoolEdit } | { edit: PoolEdit }) & { cookieKept?: true; cookieAt?: number | null };
+export function poolUpdateBody(account: PoolAccount, draft: PoolDraft): PoolUpdate {
+  const { token, ...rest } = draft;
+  const sent: PoolEdit = token.trim() === account.token.trim() ? rest : { ...rest, token };
+  const cookieKept = draft.cookie.trim() === account.cookie.trim();
+  return {
+    // A page shown a session's view (`session` came with the account) holds
+    // the cookies, not the session. A backend from before the view would
+    // store them as the whole session, so the edit goes under a name only a
+    // backend that knows the view reads; the older one refuses it unsaved.
+    ...(account.session !== undefined ? { edit: sent } : { draft: sent }),
+    // The cookie still travels when kept: a backend that predates the flag
+    // clears one it is not sent, and reads the one it sent itself as unchanged.
+    ...(cookieKept ? { cookieKept: true as const } : { cookieAt: account.cookieAt }),
+  };
+}
+
 // Every write answers with the whole pool, so the page replaces its snapshot.
 const BASE = '/api/facebook-pool';
 export const poolApi = {
@@ -389,7 +414,7 @@ export const poolApi = {
   event: (no: number, kind: 'copied' | 'revealed', field: FbPoolSecretField) =>
     api.post<{ ok: true }>(`${BASE}/${no}/events`, { kind, field }),
   create: (draft: PoolDraft, batch: string) => api.post<PoolSnapshot>(BASE, { draft, batch }),
-  update: (no: number, draft: PoolDraft) => api.put<PoolSnapshot>(`${BASE}/${no}`, { draft }),
+  update: (no: number, body: PoolUpdate) => api.put<PoolSnapshot>(`${BASE}/${no}`, body),
   // The login goes to the worker server-side; nothing secret comes back.
   // `account` is the worker's existing vault account, when it has one;
   // `previous` is where the account the worker holds now goes, if it holds one.

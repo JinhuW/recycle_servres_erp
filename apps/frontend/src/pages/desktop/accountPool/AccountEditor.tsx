@@ -6,6 +6,7 @@ import {
   assignWorker,
   emptyPoolDraft,
   POOL_STATUSES,
+  sessionContents,
   totpKey,
   validatePoolDraft,
   type PoolAccount,
@@ -104,6 +105,9 @@ export function AccountEditor({
       {help && <small>{t(help)}</small>}
     </label>
   );
+  // The textarea opens on the session as the page was given it. Leaving it
+  // alone keeps the stored one, whatever a worker saves meanwhile.
+  const cookieKept = !!account && draft.cookie.trim() === account.cookie.trim();
   return (
     <Modal
       onClose={onClose}
@@ -175,20 +179,25 @@ export function AccountEditor({
                   <>
                     <CookieLabel
                       account={
-                        draft.cookie === account?.cookie
-                          ? { ...draft, cookieAt: account.cookieAt, cookieBy: account.cookieBy }
+                        cookieKept
+                          ? { ...draft, cookieAt: account!.cookieAt, cookieBy: account!.cookieBy }
                           : { ...draft, cookieAt: Date.now(), cookieBy: null }
                       }
                     />
                     <SessionSummary
-                      cookie={draft.cookie}
-                      cookieBy={draft.cookie === account?.cookie ? account.cookieBy : null}
+                      held={(cookieKept && account!.session) || sessionContents(draft.cookie)}
+                      cookieBy={cookieKept ? account!.cookieBy : null}
                     />
                   </>
                 ) : (
                   t('fpCookieHelp')
                 )}
               </small>
+              {account?.session?.origins && !cookieKept ? (
+                <small className="fp-errors" role="alert">
+                  {t('fpSessionReplaceWarn', { who: account.cookieBy ?? '—' })}
+                </small>
+              ) : null}
             </label>
             {field('token', 'fpToken', { secret: true, full: true, help: 'fpTokenHelp' })}
             {field('note', 'fpNotes', { full: true })}

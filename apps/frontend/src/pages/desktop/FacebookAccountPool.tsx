@@ -11,6 +11,7 @@ import {
   POOL_LIMIT,
   POOL_STATUSES,
   poolApi,
+  poolUpdateBody,
   poolTotp,
   REPORT_REASON_KEYS,
   type PoolAccount,
@@ -49,7 +50,7 @@ type Props = {
 // Refusals the API names with one of the page's own keys read as a warning,
 // not as the blocking error dialog: the pool moved under the user, that's all.
 const KNOWN_REFUSALS = new Set([
-  'fpAtLimit', 'fpDuplicate', 'fpTakenElsewhere', 'fpNotTaken', 'fpWorkerTaken', 'fpNoPassword', 'fpAssignRetired', 'fpAssignHeld',
+  'fpAtLimit', 'fpDuplicate', 'fpTakenElsewhere', 'fpNotTaken', 'fpWorkerTaken', 'fpNoPassword', 'fpAssignRetired', 'fpAssignHeld', 'fpCookieStale',
 ]);
 const isSecretField = (field: string): field is FbPoolSecretField =>
   (FB_POOL_SECRET_FIELDS as readonly string[]).includes(field);
@@ -172,7 +173,7 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
     if (!manager || busy) return;
     const original = editor === 'new' ? null : editor;
     const saved = await (original
-      ? run(poolApi.update(original.no, draft), t('fpSaved', { n: original.no }))
+      ? run(poolApi.update(original.no, poolUpdateBody(original, draft)), t('fpSaved', { n: original.no }))
       : run(poolApi.create(draft, t('fpManualBatch')), (s) =>
           t('fpSaved', { n: s.accounts.find((a) => a.uid === draft.uid)?.no ?? '' }),
         ));

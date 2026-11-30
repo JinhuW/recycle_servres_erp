@@ -4723,7 +4723,14 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   ago the session was saved ("Saved 12 min. ago"), with the exact time and
   who saved it (the fleet worker that uploaded it, or the manager who pasted
   it) on hover. The editor adds what the stored session holds: cookies and
-  the site storages a worker's upload carries. The import maps a pasted
+  the site storages a worker's upload carries. Since v1.495.1 the page is
+  sent a stored session as its cookies and those counts, never the site
+  storage a worker saved, so the pool loads and saves whatever size the
+  sessions reach. An edit leaves the saved session untouched unless a new
+  cookie is pasted, and the access token unless it changed. Pasting over a
+  session a worker saved shows a warning first, and a replace from a page
+  older than the session's last save is refused (`fpCookieStale`) with
+  nothing saved (RS-656). The import maps a pasted
   header row by column name. Since v1.310.1 a second Password column after the e-mail is the
   mailbox's, and any other repeated column refuses the rows that fill it.
   Every row splits on the header's delimiter. Without a header, columns are

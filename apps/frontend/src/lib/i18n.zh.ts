@@ -113,6 +113,8 @@ const zh: Record<string, string> = {
     fpInvalidKey: "设置密钥只能包含 base32 字母 A–Z 和数字 2–7。",
     fpHolderRequired: "请为使用中或集群账号填写持有人。",
     fpTooLong: "某个字段超出了账号池允许的长度。",
+    fpCookieStale: "页面加载后，已保存的会话发生了变化，本次未保存。请关闭编辑器并重新打开该账号。",
+    fpSessionReplaceWarn: "保存后将替换 {who} 保存的会话（包括站点存储）。该账号下次启动时将改用此 Cookie 登录。",
     fpTakenElsewhere: "刚刚有人领走了这个账号，请选择另一个。",
     fpNotTaken: "该账号已不在使用中。",
     fpRepeated: "粘贴内容中 UID 重复。",

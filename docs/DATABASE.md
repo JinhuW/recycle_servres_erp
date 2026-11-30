@@ -2324,7 +2324,8 @@ One row per Facebook Marketplace login in the shared pool. Managers add, import,
 | `email` | `text` | ✓ | `''` | Login e-mail, clear text; empty string when none. |
 | `email_password_enc` | `text` |  |  | Sealed password of the mailbox; NULL = none. |
 | `recovery_email` | `text` | ✓ | `''` | Recovery e-mail, clear text, but sent only to a manager or the holder. |
-| `cookie_enc` | `text` |  |  | Sealed session cookie; NULL = none. |
+| `cookie_enc` | `text` |  |  | Sealed session: a pasted cookie, or the browser's whole storage state once a fleet worker has saved it (megabytes). NULL = none. No page is sent it. |
+| `cookie_view_enc` | `text` |  |  | Sealed JSON `{v, cookies, origins}`: what the pool page shows of `cookie_enc` (a worker's storage state as its cookies only) and what it holds. NULL beside a cookie = not worked out yet; filled on the next pool read. Blanked by trigger `fb_pool_cookie_view_reset` when `cookie_enc` changes without it. |
 | `cookie_uid` | `text` |  |  | The cookie's c_user, parsed at write time; the one part of a cookie every role sees, for the UID check. |
 | `note` | `text` | ✓ | `''` | Free-text note; a purchaser's report can replace it. |
 | `status` | `text` | ✓ | `'available'` | available (a spare), taken (a purchaser holds it), fleet (assigned to a monitor worker), problem (Needs attention: reported or failed the weekly check) or retired. |
