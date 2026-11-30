@@ -1,8 +1,9 @@
 #!/usr/bin/env tsx
 // Configures the redditapis.com "monitoring" side of the tracker: one webhook
 // target pointing at the api's POST /webhooks/redditapis, and one monitor that
-// watches every new post in the enabled subreddits. Ops-only; the tracker
-// itself never calls the vendor's management API.
+// watches every new post in the enabled subreddits. The api keeps the
+// monitor's subreddit list in step by itself (src/loops/vendorSync.ts); this
+// script stays for setup, status, test and redrive, and for a sync by hand.
 //
 //   REDDITAPIS_KEY=… pnpm redditapis setup --url https://…/webhooks/redditapis --from-db
 //   REDDITAPIS_KEY=… pnpm redditapis sync --from-db --dry-run
@@ -17,11 +18,39 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {parseArgs as utilParseArgs} from 'node:util';
 import postgres from 'postgres';
+import {
+  asRecord,
+  buildFilterSpec,
+  diffSubreddits,
+  isNewSubredditCapacityError,
+  MAX_SUBREDDITS_PER_MONITOR,
+  monitorSubreddits,
+  newSubredditCapacityMessage,
+  normalizeSubreddits,
+  recordList,
+  RedditApisClient,
+  UsageError,
+  VendorError,
+  withSubreddits,
+} from '../src/redditapis.ts';
 
-const API_BASE = 'https://api.redditapis.com/api/reddit/monitor';
-
-/** The vendor caps one monitor at 50 subreddits (filter_spec.subreddit). */
-export const MAX_SUBREDDITS_PER_MONITOR = 50;
+// The vendor helpers moved to src/redditapis.ts when the api began syncing the
+// monitor itself; they stay exported from here for this script's callers.
+export {
+  asRecord,
+  buildFilterSpec,
+  diffSubreddits,
+  isNewSubredditCapacityError,
+  MAX_SUBREDDITS_PER_MONITOR,
+  monitorSubreddits,
+  newSubredditCapacityMessage,
+  normalizeSubreddits,
+  recordList,
+  UsageError,
+  VendorError,
+  withSubreddits,
+  type FilterSpec,
+} from '../src/redditapis.ts';
 
 /** webhook/redrive `limit` maximum (openapi: 1..1000, default 100). */
 export const REDRIVE_MAX_LIMIT = 1000;
@@ -250,82 +279,9 @@ export function redriveStep(body: unknown, limit: number, seen: Set<string>): Re
   return {selected, done: false, reason: ''};
 }
 
-/**
- * Normalises subreddit names the way the vendor does (drops a leading `r/` or
- * `/r/`, trims) and removes case-insensitive duplicates, keeping the first
- * spelling. Empty entries are dropped.
- */
-export function normalizeSubreddits(names: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of names) {
-    const name = raw.trim().replace(/^\/?r\//i, '').replace(/\/+$/, '');
-    if (!name) continue;
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(name);
-  }
-  return out;
-}
-
 /** Splits a `--subreddits a,b,c` value into normalised names. */
 export function parseSubredditList(value: string): string[] {
   return normalizeSubreddits(value.split(','));
-}
-
-/** The vendor's monitor filter: every new post in the given subreddits. */
-export interface FilterSpec {
-  subreddit: string[];
-  kind: 'post';
-  [key: string]: unknown;
-}
-
-/**
- * Builds the filter_spec for "every new post in these subreddits": anchored by
- * `subreddit`, `kind: "post"`, and no keyword fields, so nothing is filtered
- * out on the vendor side (the tracker's own LLM does the judging).
- */
-export function buildFilterSpec(subreddits: readonly string[]): FilterSpec {
-  const names = normalizeSubreddits(subreddits);
-  if (names.length === 0) {
-    throw new UsageError('No subreddits to monitor: the list is empty.');
-  }
-  if (names.length > MAX_SUBREDDITS_PER_MONITOR) {
-    throw new UsageError(
-      `${names.length} subreddits, but one monitor holds at most ` +
-        `${MAX_SUBREDDITS_PER_MONITOR}. Disable some, or split them across monitors by hand.`,
-    );
-  }
-  return {subreddit: names, kind: 'post'};
-}
-
-/**
- * Applies a new subreddit list to an existing filter_spec, keeping every other
- * field the monitor already has. `stream_since` is vendor-owned ("anything you
- * send is replaced"), so it is left out of the update.
- */
-export function withSubreddits(
-  existing: Record<string, unknown> | undefined,
-  subreddits: readonly string[],
-): Record<string, unknown> {
-  const base = buildFilterSpec(subreddits);
-  const rest: Record<string, unknown> = {...(existing ?? {})};
-  delete rest['stream_since'];
-  return {...rest, subreddit: base.subreddit};
-}
-
-/** Case-insensitive difference between the current and the wanted lists. */
-export function diffSubreddits(
-  current: readonly string[],
-  wanted: readonly string[],
-): {added: string[]; removed: string[]} {
-  const cur = new Set(current.map((s) => s.toLowerCase()));
-  const want = new Set(wanted.map((s) => s.toLowerCase()));
-  return {
-    added: wanted.filter((s) => !cur.has(s.toLowerCase())),
-    removed: current.filter((s) => !want.has(s.toLowerCase())),
-  };
 }
 
 /**
@@ -351,73 +307,9 @@ export function extractWebhookCreated(body: unknown): {id?: string; secret?: str
   };
 }
 
-/** Reads `subreddit` from a monitor's filter_spec as a string list. */
-export function monitorSubreddits(monitor: Record<string, unknown>): string[] {
-  const spec = asRecord(monitor['filter_spec']);
-  const subs = spec['subreddit'];
-  return Array.isArray(subs) ? subs.filter((s): s is string => typeof s === 'string') : [];
-}
-
-/** Treats anything that is not a plain object as an empty record. */
-export function asRecord(v: unknown): Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : {};
-}
-
-/** Returns `body[key]` as an array of records (missing or wrong type → []). */
-export function recordList(body: unknown, key: string): Array<Record<string, unknown>> {
-  const v = asRecord(body)[key];
-  return Array.isArray(v) ? v.map(asRecord) : [];
-}
-
 // ---------------------------------------------------------------------------
 // Vendor client
 // ---------------------------------------------------------------------------
-
-/** A bad command line; printed without a stack trace. */
-export class UsageError extends Error {}
-
-/** A non-2xx answer from the vendor, carrying its JSON (or text) body. */
-export class VendorError extends Error {
-  constructor(
-    readonly method: string,
-    readonly path: string,
-    readonly status: number,
-    readonly body: unknown,
-  ) {
-    super(`${method} ${path} → HTTP ${status}`);
-  }
-}
-
-/**
- * For a 503 `capacity_temporarily_unavailable` whose `detail.limit` is
- * `new_subreddits` (the vendor's service-wide cap on subreddits nobody watches
- * yet), returns the vendor's `detail.message`; otherwise undefined.
- */
-export function newSubredditCapacityMessage(
-  status: number,
-  body: unknown,
-): {message: string} | undefined {
-  if (status !== 503) return undefined;
-  const top = asRecord(body);
-  const nested = asRecord(top['error']);
-  // The live vendor sends the code as a top-level `error` string, e.g.
-  // {"error":"capacity_temporarily_unavailable","detail":{"limit":"new_subreddits",...}}
-  // (seen 2026-11-18); `code` and a nested object are kept for other shapes.
-  const code = top['code']
-    ?? (typeof top['error'] === 'string' ? top['error'] : nested['code']);
-  const detail = asRecord(top['detail'] ?? nested['detail']);
-  if (code !== 'capacity_temporarily_unavailable' || detail['limit'] !== 'new_subreddits') {
-    return undefined;
-  }
-  return {message: typeof detail['message'] === 'string' ? detail['message'] : ''};
-}
-
-/** True for the vendor's 503 new-subreddit capacity refusal. */
-export function isNewSubredditCapacityError(e: unknown): e is VendorError {
-  return e instanceof VendorError && newSubredditCapacityMessage(e.status, e.body) !== undefined;
-}
 
 /** The operator hint for a new-subreddit capacity refusal. */
 export function newSubredditCapacityHint(message: string): string[] {
@@ -452,39 +344,6 @@ export function describeVendorError(err: VendorError): string {
     }
   }
   return lines.join('\n');
-}
-
-class RedditApisClient {
-  constructor(private readonly key: string) {}
-
-  get(path: string, query: Record<string, string> = {}): Promise<unknown> {
-    const qs = new URLSearchParams(query).toString();
-    return this.request('GET', qs ? `${path}?${qs}` : path);
-  }
-
-  post(path: string, body: Record<string, unknown>): Promise<unknown> {
-    return this.request('POST', path, body);
-  }
-
-  private async request(method: string, path: string, body?: unknown): Promise<unknown> {
-    const res = await fetch(`${API_BASE}/${path}`, {
-      method,
-      headers: {
-        'Authorization': `Bearer ${this.key}`,
-        ...(body === undefined ? {} : {'Content-Type': 'application/json'}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const text = await res.text();
-    let parsed: unknown = text;
-    try {
-      parsed = text ? JSON.parse(text) : null;
-    } catch {
-      // Non-JSON body (proxy error page); keep the text.
-    }
-    if (!res.ok) throw new VendorError(method, `/api/reddit/monitor/${path}`, res.status, parsed);
-    return parsed;
-  }
 }
 
 // ---------------------------------------------------------------------------
