@@ -7,10 +7,12 @@
 // `watch_alerts`, and nothing is recorded as sent until the relay has taken it,
 // so a relay or Telegram outage delays alerts rather than losing them.
 
+import {createHash} from 'node:crypto';
 import type {Sql} from '../db.ts';
 import {DEAD_AFTER_S, problemText, type LoopFailures, type LoopName} from '../heartbeat.ts';
+import {parseModelRef} from '../llm/ref.ts';
 import type {Logger} from '../logger.ts';
-import {parseEvalStallMin, parsePollSource} from '../settings.ts';
+import {parseEvalStallMin, parseLlmCreditAlertUsd, parsePollSource} from '../settings.ts';
 
 /** A loop is failing after this many bad iterations in a row. */
 export const FAILING_AFTER = 3;
@@ -72,6 +74,14 @@ const FLEET_RESOLUTIONS: Record<string, Pick<RelayAlert, 'title' | 'lines'>> = {
     title: 'Reddit evaluation resumed',
     lines: ['Posts are being judged again, none is waiting, or the stall alert is off.'],
   },
+  llmkey: {
+    title: 'Reddit: OpenRouter key accepted again',
+    lines: ['The stored key answers, was replaced, or no model uses OpenRouter any more.'],
+  },
+  llmcredit: {
+    title: 'Reddit: OpenRouter credit back above the threshold',
+    lines: ['The balance is above the threshold, the check is off, or no model uses OpenRouter any more.'],
+  },
 };
 
 /** One pass. True when error lines are still queued, so the loop comes straight back. */
@@ -95,6 +105,7 @@ async function checkFleet(deps: WatchDeps): Promise<void> {
      WHERE worker_id <> ${deps.selfId}`;
   const raised = await sql<Array<{key: string; worker_id: string}>>`
     SELECT key, worker_id FROM watch_alerts`;
+  const raisedKeys = new Set(raised.map((r) => r.key));
 
   const byId = new Map(workers.map((w) => [w.worker_id, w]));
   const down = new Set(workers.filter((w) => w.silent_s >= DEAD_AFTER_S).map((w) => w.worker_id));
@@ -104,6 +115,9 @@ async function checkFleet(deps: WatchDeps): Promise<void> {
   if (quiet) wanted.set(WEBHOOK_QUIET_KEY, {workerId: FLEET_ID, ...quiet});
   const stalled = await evalStalled(sql);
   if (stalled) wanted.set(EVAL_STALLED_KEY, {workerId: FLEET_ID, ...stalled});
+  for (const [key, alert] of await llmAlerts(sql, raisedKeys)) {
+    wanted.set(key, {workerId: FLEET_ID, ...alert});
+  }
   for (const w of workers) {
     if (down.has(w.worker_id)) {
       wanted.set(`down:${w.worker_id}`, {
@@ -127,7 +141,6 @@ async function checkFleet(deps: WatchDeps): Promise<void> {
     }
   }
 
-  const raisedKeys = new Set(raised.map((r) => r.key));
   for (const [key, alert] of wanted) {
     if (raisedKeys.has(key)) continue;
     if (await post(deps, {topic: 'reddit_workers', status: 'firing', title: alert.title, lines: alert.lines})) {
@@ -233,6 +246,121 @@ async function evalStalled(sql: Sql): Promise<{title: string; lines: string[]} |
       `Threshold ${limitMin} min, set on the ERP's Reddit page (Workflow ▸ Evaluate).`,
     ],
   };
+}
+
+const LLM_KEY_REFUSED_KEY = 'llmkey:openrouter';
+const LLM_CREDIT_LOW_KEY = 'llmcredit:openrouter';
+const LLM_CHECK_EVERY_MS = 60 * 60_000;
+/** An unanswered check is asked again this soon rather than an hour later. */
+const LLM_RECHECK_MS = 5 * 60_000;
+const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key';
+
+interface LlmHealth {
+  /** When to ask OpenRouter again. */
+  nextAt: number;
+  /** Which key this is about. Never the key. */
+  keyId: string;
+  /** Null until OpenRouter has answered for this key. */
+  answer: {refused: boolean; remainingUsd: number | null} | null;
+}
+
+let llmHealth: LlmHealth | null = null;
+
+/** Forgets the last OpenRouter answer, so tests start from a clean slate. */
+export function resetLlmHealth(): void {
+  llmHealth = null;
+}
+
+/**
+ * What OpenRouter says about a key: refused, or how many dollars are left.
+ * Null when it did not answer. Only a key with a credit limit reports what
+ * is left (`limit_remaining`); the account's balance (/credits) is open to
+ * management keys alone, which cannot judge posts.
+ */
+async function readOpenRouter(apiKey: string): Promise<LlmHealth['answer']> {
+  try {
+    const res = await fetch(OPENROUTER_KEY_URL, {
+      headers: {Authorization: `Bearer ${apiKey}`},
+      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
+    });
+    if (res.status === 401) return {refused: true, remainingUsd: null};
+    if (!res.ok) return null;
+    const left = (await res.json() as {data?: {limit_remaining?: unknown}}).data?.limit_remaining;
+    return {refused: false, remainingUsd: typeof left === 'number' ? left : null};
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The OpenRouter alerts: the stored key is refused, or what is left of its
+ * credit limit is under llm_credit_alert_usd. Asked hourly, and only while
+ * the live or candidate model runs on OpenRouter. The last answer stands
+ * between checks, so an alert neither repeats nor resolves on the passes in
+ * between; with no answer yet, whatever is raised stays raised.
+ */
+async function llmAlerts(
+  sql: Sql,
+  raised: ReadonlySet<string>,
+): Promise<Map<string, {title: string; lines: string[]}>> {
+  const out = new Map<string, {title: string; lines: string[]}>();
+  const [row] = await sql<Array<{
+    api_key: string | null; threshold: unknown; live: unknown; trial: unknown; candidate: unknown;
+  }>>`
+    SELECT (SELECT api_key FROM llm_keys WHERE provider = 'openrouter') AS api_key,
+           (SELECT value FROM settings WHERE key = 'llm_credit_alert_usd') AS threshold,
+           (SELECT value FROM settings WHERE key = 'llm_model') AS live,
+           (SELECT value FROM settings WHERE key = 'candidate_eval_prompt') AS trial,
+           (SELECT value FROM settings WHERE key = 'candidate_llm_model') AS candidate`;
+  const onOpenRouter = (m: unknown) =>
+    typeof m === 'string' && m !== '' && parseModelRef(m).provider === 'openrouter';
+  // The candidate model runs only while a prompt is on trial.
+  const trialOn = typeof row?.trial === 'string' && row.trial.trim() !== '';
+  if (!row?.api_key || !(onOpenRouter(row.live) || (trialOn && onOpenRouter(row.candidate)))) {
+    llmHealth = null;
+    return out;
+  }
+
+  const keyId = createHash('sha256').update(row.api_key).digest('hex').slice(0, 12);
+  const now = Date.now();
+  if (!llmHealth || llmHealth.keyId !== keyId || now >= llmHealth.nextAt) {
+    const answer = await readOpenRouter(row.api_key);
+    llmHealth = {
+      nextAt: now + (answer ? LLM_CHECK_EVERY_MS : LLM_RECHECK_MS),
+      keyId,
+      answer: answer ?? (llmHealth?.keyId === keyId ? llmHealth.answer : null),
+    };
+  }
+  const answer = llmHealth.answer;
+  if (!answer) {
+    // Already-raised keys are skipped by the caller, so the text is never sent.
+    for (const key of [LLM_KEY_REFUSED_KEY, LLM_CREDIT_LOW_KEY]) {
+      if (raised.has(key)) out.set(key, {title: '', lines: []});
+    }
+    return out;
+  }
+
+  if (answer.refused) {
+    out.set(LLM_KEY_REFUSED_KEY, {
+      title: 'Reddit: OpenRouter refuses the stored key',
+      lines: [
+        'OpenRouter answered 401 to the tracker\'s key, so no post can be judged.',
+        'Posts wait unjudged and count no attempt. Paste a working key on ERP Settings ▸ AI models.',
+      ],
+    });
+  }
+  const limitUsd = parseLlmCreditAlertUsd(row.threshold);
+  if (limitUsd > 0 && answer.remainingUsd !== null && answer.remainingUsd < limitUsd) {
+    out.set(LLM_CREDIT_LOW_KEY, {
+      title: 'Reddit: OpenRouter credit low',
+      lines: [
+        `$${answer.remainingUsd.toFixed(2)} left of the key's credit limit, under the $${limitUsd} threshold.`,
+        'At zero every evaluation is refused. Raise the limit or add credit at https://openrouter.ai/settings/keys.',
+        'Threshold set on the ERP\'s Reddit page (Workflow ▸ Evaluate); 0 turns this off.',
+      ],
+    });
+  }
+  return out;
 }
 
 /** Every warn/error line since the last digest, grouped by what it says. */

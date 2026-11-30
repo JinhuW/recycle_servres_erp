@@ -1,6 +1,12 @@
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createLogger} from '../src/logger.ts';
-import {FAILING_AFTER, WEBHOOK_QUIET_AFTER_MIN, watchOnce, type RelayAlert} from '../src/loops/watch.ts';
+import {
+  FAILING_AFTER,
+  resetLlmHealth,
+  WEBHOOK_QUIET_AFTER_MIN,
+  watchOnce,
+  type RelayAlert,
+} from '../src/loops/watch.ts';
 import {createTestDb, type TestDb} from './helpers/db.ts';
 
 // The api's watch turns the fleet's heartbeats into ops alerts.
@@ -23,6 +29,8 @@ beforeEach(async () => {
   await db.sql`DELETE FROM watch_alerts`;
   await db.sql`DELETE FROM webhook_deliveries`;
   await db.sql`DELETE FROM posts`;
+  await db.sql`DELETE FROM llm_keys`;
+  resetLlmHealth();
   await db.sql`UPDATE settings SET value = to_jsonb(60) WHERE key = 'eval_stall_alert_min'`;
   await db.sql`UPDATE settings SET value = to_jsonb('reddit'::text) WHERE key = 'poll_source'`;
   posted = [];
@@ -360,5 +368,132 @@ describe('evaluation stalled', () => {
     await watch();
 
     expect(stallAlerts()[1]).toMatchObject({status: 'resolved'});
+  });
+});
+
+describe('openrouter key and credit', () => {
+  /** What OpenRouter answers to GET /key; a function so a test can change it between passes. */
+  let openRouter: () => Response | Promise<Response>;
+  let asked: number;
+  const keyInfo = (limitRemaining: number | null) =>
+    new Response(JSON.stringify({data: {label: 'k', limit: 10, limit_remaining: limitRemaining}}), {status: 200});
+  const llmAlerts = () => posted.filter((a) => a.title.startsWith('Reddit: OpenRouter'));
+
+  beforeEach(async () => {
+    await db.sql`INSERT INTO llm_keys (provider, api_key) VALUES ('openrouter', 'sk-or-stored')`;
+    await db.sql`UPDATE settings SET value = to_jsonb(5) WHERE key = 'llm_credit_alert_usd'`;
+    await db.sql`UPDATE settings SET value = to_jsonb('openai/gpt-4o-mini'::text) WHERE key = 'llm_model'`;
+    await db.sql`UPDATE settings SET value = to_jsonb(''::text)
+                  WHERE key IN ('candidate_eval_prompt', 'candidate_llm_model')`;
+    asked = 0;
+    openRouter = () => keyInfo(50);
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string, init: RequestInit) => {
+      if (String(url).startsWith('https://openrouter.ai/')) {
+        expect(String(url)).toBe('https://openrouter.ai/api/v1/key');
+        expect(new Headers(init.headers).get('Authorization')).toBe('Bearer sk-or-stored');
+        asked++;
+        return openRouter();
+      }
+      posted.push(JSON.parse(String(init.body)));
+      return new Response(null, {status: relayStatus});
+    }));
+  });
+
+  it('pages once when credit is under the threshold, and resolves when it is topped up', async () => {
+    openRouter = () => keyInfo(2);
+
+    await watch();
+    await watch();
+
+    expect(llmAlerts()).toHaveLength(1);
+    expect(llmAlerts()[0]).toMatchObject({topic: 'reddit_workers', status: 'firing', title: 'Reddit: OpenRouter credit low'});
+    expect(llmAlerts()[0]!.lines[0]).toBe("$2.00 left of the key's credit limit, under the $5 threshold.");
+
+    resetLlmHealth();
+    openRouter = () => keyInfo(50);
+    await watch();
+
+    expect(llmAlerts()[1]).toMatchObject({
+      status: 'resolved',
+      title: 'Reddit: OpenRouter credit back above the threshold',
+    });
+    expect(await db.sql`SELECT 1 FROM watch_alerts`).toHaveLength(0);
+  });
+
+  it('says nothing about credit for a key with no limit', async () => {
+    openRouter = () => keyInfo(null);
+
+    await watch();
+
+    expect(asked).toBe(1);
+    expect(llmAlerts()).toEqual([]);
+  });
+
+  it('asks OpenRouter once an hour, not once a pass', async () => {
+    await watch();
+    await watch();
+    await watch();
+
+    expect(asked).toBe(1);
+  });
+
+  it('asks again at once for a different key', async () => {
+    await watch();
+    await db.sql`UPDATE llm_keys SET api_key = 'sk-or-other'`;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => { asked++; return keyInfo(50); }));
+    await watch();
+
+    expect(asked).toBe(2);
+  });
+
+  it('pages when OpenRouter refuses the key, and resolves once a working one is stored', async () => {
+    openRouter = () => new Response('{"error":{"message":"User not found.","code":401}}', {status: 401});
+
+    await watch();
+    await watch();
+
+    expect(llmAlerts()).toHaveLength(1);
+    expect(llmAlerts()[0]).toMatchObject({status: 'firing', title: 'Reddit: OpenRouter refuses the stored key'});
+    expect(JSON.stringify(posted)).not.toContain('sk-or-stored');
+
+    resetLlmHealth();
+    openRouter = () => keyInfo(null);
+    await watch();
+
+    expect(llmAlerts()[1]).toMatchObject({status: 'resolved', title: 'Reddit: OpenRouter key accepted again'});
+  });
+
+  it('keeps a raised alert while OpenRouter does not answer', async () => {
+    await db.sql`INSERT INTO watch_alerts (key, worker_id) VALUES ('llmcredit:openrouter', 'fleet')`;
+    openRouter = () => { throw new Error('ETIMEDOUT'); };
+
+    await watch();
+    openRouter = () => new Response('bad gateway', {status: 502});
+    resetLlmHealth();
+    await watch();
+
+    expect(llmAlerts()).toEqual([]);
+    expect(await db.sql`SELECT 1 FROM watch_alerts`).toHaveLength(1);
+  });
+
+  it('is off at 0, with no key, and when no model runs on OpenRouter', async () => {
+    openRouter = () => keyInfo(1);
+    await db.sql`UPDATE settings SET value = to_jsonb(0) WHERE key = 'llm_credit_alert_usd'`;
+    await watch();
+    expect(llmAlerts()).toEqual([]);
+
+    await db.sql`UPDATE settings SET value = to_jsonb(5) WHERE key = 'llm_credit_alert_usd'`;
+    asked = 0;
+    resetLlmHealth();
+    await db.sql`UPDATE settings SET value = to_jsonb('anthropic:claude-sonnet-5-5'::text) WHERE key = 'llm_model'`;
+    // A candidate model with no prompt on trial runs nothing.
+    await db.sql`UPDATE settings SET value = to_jsonb('openai/gpt-4o-mini'::text) WHERE key = 'candidate_llm_model'`;
+    await watch();
+    await db.sql`UPDATE settings SET value = to_jsonb('openai/gpt-4o-mini'::text) WHERE key = 'llm_model'`;
+    await db.sql`DELETE FROM llm_keys`;
+    await watch();
+
+    expect(asked).toBe(0);
+    expect(llmAlerts()).toEqual([]);
   });
 });
