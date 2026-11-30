@@ -6,7 +6,7 @@ import { effectiveRole } from '../lib/role';
 import {
   clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, UUID_RE,
 } from '../lib/pagination';
-import { isActiveUser } from '../services/members';
+import { canHoldAction } from '../services/members';
 import { readScope as clientReadScope } from './suppliers';
 import type { Env, User } from '../types';
 import {
@@ -172,6 +172,8 @@ function parseDate(v: unknown): string | null | undefined {
   const d = new Date(`${v}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : undefined;
 }
+const BAD_ASSIGNEE = 'assigneeId must be an active employee who can open the board';
+
 function parseAssignee(v: unknown): string | null | undefined {
   if (v === null || v === '') return null;
   return typeof v === 'string' && UUID_RE.test(v) ? v : undefined;
@@ -449,8 +451,8 @@ actions.post('/', async (c) => {
   if (link === undefined) return c.json({ error: 'invalid link' }, 400);
 
   const sql = getDb(c.env);
-  if (assigneeId !== null && !(await isActiveUser(sql, assigneeId))) {
-    return c.json({ error: 'assigneeId must be an active employee' }, 400);
+  if (assigneeId !== null && !(await canHoldAction(sql, assigneeId))) {
+    return c.json({ error: BAD_ASSIGNEE }, 400);
   }
 
   type Outcome = { kind: 'noLink' } | { kind: 'created'; id: string };
@@ -517,11 +519,8 @@ actions.patch('/:id', async (c) => {
   if (Object.keys(patch).length === 0 && body.link === undefined) return c.json({ error: 'nothing to change' }, 400);
 
   const sql = getDb(c.env);
-  if (patch.assignee_id && !(await isActiveUser(sql, patch.assignee_id))) {
-    return c.json({ error: 'assigneeId must be an active employee' }, 400);
-  }
 
-  type Outcome = { kind: 'notFound' } | { kind: 'noLink' } | { kind: 'ok' };
+  type Outcome = { kind: 'notFound' } | { kind: 'noLink' } | { kind: 'badAssignee' } | { kind: 'ok' };
   const outcome = await sql.begin(async (tx): Promise<Outcome> => {
     const cur = (await tx<{
       title: string; description: string | null; priority: ActionPriority; due_date: string | null;
@@ -533,6 +532,11 @@ actions.patch('/:id', async (c) => {
       FROM action_items WHERE id = ${id} AND removed_at IS NULL FOR UPDATE
     `)[0];
     if (!cur) return { kind: 'notFound' };
+    // Only a new assignee is judged: a card keeps one who has since been
+    // deactivated, and stays editable.
+    if (patch.assignee_id && patch.assignee_id !== cur.assignee_id && !(await canHoldAction(tx, patch.assignee_id))) {
+      return { kind: 'badAssignee' };
+    }
 
     const changes: Record<string, { from: unknown; to: unknown }> = {};
     for (const k of Object.keys(patch) as (keyof typeof patch)[]) {
@@ -566,6 +570,7 @@ actions.patch('/:id', async (c) => {
   switch (outcome.kind) {
     case 'notFound': return c.json({ error: 'Not found' }, 404);
     case 'noLink': return c.json({ error: 'linked record not found' }, 404);
+    case 'badAssignee': return c.json({ error: BAD_ASSIGNEE }, 400);
     case 'ok': return c.json({ item: await readItem(sql, id, u) });
   }
 });

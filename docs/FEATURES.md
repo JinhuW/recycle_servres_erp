@@ -1330,7 +1330,9 @@ A purchaser can drag only their own Draft.
 
 **Actions** (`#/actions`, v1.468.0, RS-596) is the team's shared kanban of
 things to do, for both roles. Everyone sees every card and can create one,
-move it, comment on it and assign it to any active employee. Only the card's
+move it, comment on it and assign it to any active employee who can open the
+board: not the eBay operator, who is kept to the eBay desk (v1.492.3, RS-654;
+a card that already names one keeps them and stays editable). Only the card's
 creator or a manager can remove it; removal hides the card and keeps its
 history.
 
@@ -1355,6 +1357,9 @@ history.
 - **Filters:** everyone, mine, unassigned or one person (remembered per user),
   and a search over title, number and linked record. The board re-reads every
   minute and when the tab comes back, without undoing a drag in progress.
+  A move the server refuses puts back only that card and re-reads the board,
+  and a card created for or reassigned to someone outside the filter leaves
+  the view (v1.492.3, RS-654).
 - **On the records themselves** (v1.470.0). A purchase order has an
   **Actions** tab, counting its open cards; a sell order, an after-sales case,
   a website lead, a client and an inventory lot each have an Actions panel.
@@ -4178,7 +4183,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   proxy whose last health checks read down is disabled with "down", the
   random pick prefers one that is up and never takes a down one, and the
   backend refuses a down proxy with `proxy_down`; since v1.414.1, RS-517, both go by the last 24 hours of checks only, and a proxy's new URL starts unchecked; two accounts per proxy by default, the
-  `Accounts per proxy` rule in Cities ▸ Rules, counted per exit IP since v1.457.0, RS-584: the non-parked accounts on every port that last exited from the proxy's IP, plus the homelab workers there, and a proxy with no known exit counts its own; there are no home cities to
+  `Accounts per proxy` rule in Cities ▸ Rules, counted per exit IP since v1.457.0, RS-584: the non-parked accounts on every port that last exited from the proxy's IP, plus the homelab workers there, and a proxy with no known exit counts its own; Unpark is held to the same limit since v1.492.3, RS-654, so a parked account whose seat was taken stays parked with `proxy_full`; there are no home cities to
   pick since v1.374.0, RS-439), and the ERP makes the slot with a desktop browser made
   for the account (Chromium's own user agent, a common screen and scale
   picked from the account number, the proxy's timezone). The account turns

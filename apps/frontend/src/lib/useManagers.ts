@@ -51,6 +51,13 @@ export function useMembers(): MemberName[] {
   return useNames(false);
 }
 
+/** The members a card can be handed to: everyone who can open the board,
+ *  which the eBay operator cannot. The backend refuses anyone else. */
+export function useBoardMembers(): MemberName[] {
+  const members = useMembers();
+  return useMemo(() => members.filter(m => m.role !== 'ebay'), [members]);
+}
+
 // The managers, for the pickers that may only name one: a sell order's
 // receiver, an after-sales assignee. The backend refuses anyone else.
 export function useManagerOptions(): MemberOption[] {

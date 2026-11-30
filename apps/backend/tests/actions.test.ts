@@ -1,7 +1,7 @@
 import { beforeEach, describe, it, expect } from 'vitest';
 import { resetDb, getTestDb } from './helpers/db';
 import { api } from './helpers/app';
-import { loginAs, ALEX, MARCUS, PRIYA } from './helpers/auth';
+import { loginAs, ALEX, EBAY, MARCUS, PRIYA } from './helpers/auth';
 import type { ActionColumnOrder, ActionEvent, ActionItem, ActionLinkTarget } from '@recycle-erp/shared';
 
 type Who = { token: string; id: string };
@@ -78,6 +78,47 @@ describe('actions board', () => {
     expect((await create(alex, { title: 'x', link: { type: 'po', id: '' } })).status).toBe(400);
     await getTestDb()`UPDATE users SET active = FALSE WHERE id = ${priya.id}`;
     expect((await create(alex, { title: 'x', assigneeId: priya.id })).status).toBe(400);
+  });
+
+  it('refuses to hand a card to the eBay desk', async () => {
+    const alex = await who(ALEX);
+    const marcus = await who(MARCUS);
+    const elena = (await loginAs(EBAY)).user.id;
+    const refused = await create(alex, { title: 'Relist the DIMMs', assigneeId: elena });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain('open the board');
+
+    const { body: { item } } = await create(alex, { title: 'Relist the DIMMs', assigneeId: marcus.id });
+    const p = await api<{ error?: string }>('PATCH', `/api/actions/${item.id}`, { token: alex.token, body: { title: 'renamed', assigneeId: elena } });
+    expect(p.status).toBe(400);
+    const d = await api<{ item: ActionItem }>('GET', `/api/actions/${item.id}`, { token: alex.token });
+    expect(d.body.item).toMatchObject({ title: 'Relist the DIMMs', assignee: { id: marcus.id } });
+    expect(await getTestDb()`SELECT 1 FROM notifications WHERE user_id = ${elena} AND kind = 'action_assigned'`).toHaveLength(0);
+  });
+
+  it('keeps a card editable when its assignee can no longer hold one', async () => {
+    const alex = await who(ALEX);
+    const marcus = await who(MARCUS);
+    const priya = await who(PRIYA);
+    const elena = (await loginAs(EBAY)).user.id;
+    const db = getTestDb();
+    const patch = (id: string, body: Record<string, unknown>) =>
+      api<{ item: ActionItem }>('PATCH', `/api/actions/${id}`, { token: alex.token, body });
+
+    // A card from before the rule, still naming the eBay operator.
+    const { body: { item } } = await create(alex, { title: 'Old card' });
+    await db`UPDATE action_items SET assignee_id = ${elena} WHERE id = ${item.id}`;
+    const kept = await patch(item.id, { title: 'renamed', assigneeId: elena });
+    expect(kept.status).toBe(200);
+    expect(kept.body.item).toMatchObject({ title: 'renamed', assignee: { id: elena } });
+    expect((await patch(item.id, { assigneeId: marcus.id })).body.item.assignee).toMatchObject({ id: marcus.id });
+
+    // The same for one who was deactivated after getting the card.
+    const { body: { item: other } } = await create(alex, { title: 'Other card', assigneeId: priya.id });
+    await db`UPDATE users SET active = FALSE WHERE id = ${priya.id}`;
+    const edited = await patch(other.id, { title: 'still mine', assigneeId: priya.id });
+    expect(edited.status).toBe(200);
+    expect(edited.body.item.title).toBe('still mine');
   });
 
   it('edits, reassigns and comments, with a timeline of each', async () => {

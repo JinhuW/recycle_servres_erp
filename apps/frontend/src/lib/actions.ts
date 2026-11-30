@@ -113,6 +113,31 @@ export function applyOrder(items: readonly ActionItem[], order: ActionColumnOrde
   });
 }
 
+/** Whether a card belongs on a board filtered by assignee: `all`, `me`,
+ *  `none` (unassigned) or a member's id. */
+export function matchesAssignee(item: Pick<ActionItem, 'assignee'>, filter: string, meId: string | null): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'none') return item.assignee === null;
+  const want = filter === 'me' ? meId : filter;
+  return want !== null && item.assignee?.id === want;
+}
+
+/** The board after a card was created or edited here: replaced in place or
+ *  put on top, and left out when it no longer matches the board's filter. */
+export function upsertCard(items: readonly ActionItem[], next: ActionItem, filter: string, meId: string | null): ActionItem[] {
+  if (!matchesAssignee(next, filter, meId)) return items.filter(i => i.id !== next.id);
+  return items.some(i => i.id === next.id) ? items.map(i => (i.id === next.id ? next : i)) : [next, ...items];
+}
+
+/** Puts one card back where it was before a move the server refused. Every
+ *  other card keeps what it has now, so a move that landed meanwhile stands;
+ *  the refetch that follows settles the positions. */
+export function undoMove(items: readonly ActionItem[], was: ActionItem): ActionItem[] {
+  return items.map(i => (i.id === was.id
+    ? { ...i, status: was.status, position: was.position, completedAt: was.completedAt }
+    : i));
+}
+
 /** Where a drop lands in a column: above the first card whose middle is below `y`. */
 export function slotFromRects(cards: readonly { id: string; top: number; bottom: number }[], y: number): string | null {
   for (const c of cards) if (y < (c.top + c.bottom) / 2) return c.id;

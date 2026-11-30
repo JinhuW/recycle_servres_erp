@@ -521,18 +521,35 @@ slots.post('/:no/park', async (c) => {
   return c.json({ slot: await loadSlotView(sql, no) });
 });
 
+// Unparking puts the account back on its exit, so the limit is Add to fleet's,
+// under the same lock and in its order: the account, the proxy, then the slot.
+// A refusal leaves the slot parked, and nothing here starts a worker.
 slots.post('/:no/unpark', async (c) => {
   const no = parseNo(c.req.param('no'));
   if (no === null) return c.json({ error: 'not_found' }, 404);
   const sql = getDb(c.env);
-  const rows = await sql<{ account_no: number }[]>`
-    UPDATE fleet_slots SET lease_expires_at = NULL, handoff_epoch = NULL, reserved_until = NULL
-    WHERE account_no = ${no} AND lease_expires_at = 'infinity'::timestamptz
-    RETURNING account_no`;
-  if (!rows.length) {
-    const exists = await sql<{ account_no: number }[]>`SELECT account_no FROM fleet_slots WHERE account_no = ${no}`;
-    if (!exists.length) return c.json({ error: 'not_found' }, 404);
-  }
+  const out = await sql.begin(async (tx): Promise<Refusal | null> => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${ENGINE_LOCK}))`;
+    await tx`SELECT no FROM fb_pool_accounts WHERE no = ${no} FOR NO KEY UPDATE`;
+    // The engine lock holds every proxy change off, so this proxy is the
+    // slot's until the end of the transaction.
+    const [slot] = await tx<{ proxy_id: number | null; parked: boolean }[]>`
+      SELECT proxy_id, lease_expires_at IS NOT DISTINCT FROM 'infinity'::timestamptz AS parked
+      FROM fleet_slots WHERE account_no = ${no}`;
+    if (!slot) return notFound(`slot #${no}`);
+    if (!slot.parked) return null;
+    if (slot.proxy_id !== null) {
+      const [proxy] = await tx<{ host: string; port: number }[]>`
+        SELECT host, port FROM fleet_proxies WHERE id = ${slot.proxy_id} FOR UPDATE`;
+      const full = proxy ? await proxyFullRefusal(tx, slot.proxy_id, `${proxy.host}:${proxy.port}`, no) : null;
+      if (full) return full;
+    }
+    await tx`
+      UPDATE fleet_slots SET lease_expires_at = NULL, handoff_epoch = NULL, reserved_until = NULL
+      WHERE account_no = ${no} AND lease_expires_at = 'infinity'::timestamptz`;
+    return null;
+  });
+  if (isRefusal(out)) return c.json(out.body, out.status);
   wlog.info('fleet slot unparked', { accountNo: no, by: c.var.user.email });
   return c.json({ slot: await loadSlotView(sql, no) });
 });

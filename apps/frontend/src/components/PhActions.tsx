@@ -10,7 +10,7 @@ import { handleFetchError } from '../lib/errorToast';
 import { useT } from '../lib/i18n';
 import { poStageName } from '../lib/orderPresentation';
 import { navigate } from '../lib/route';
-import { useMembers } from '../lib/useManagers';
+import { useBoardMembers } from '../lib/useManagers';
 import { useEffectiveUser } from '../lib/tweaks';
 import '../styles/actions.css';
 
@@ -83,7 +83,7 @@ export function PhActionsSection({ scope, title }: { scope: Scope; title?: strin
 
 export function PhActionSheet({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const { t, locale } = useT();
-  const members = useMembers();
+  const members = useBoardMembers();
   const [item, setItem] = useState<ActionItem | null>(null);
   const [events, setEvents] = useState<ActionEvent[]>([]);
   const [note, setNote] = useState('');
@@ -156,7 +156,7 @@ export function PhActionSheet({ id, onClose, onChanged }: { id: string; onClose:
 
 function PhNewActionSheet({ po, onClose, onSaved }: { po: string | null; onClose: () => void; onSaved: () => void }) {
   const { t } = useT();
-  const members = useMembers();
+  const members = useBoardMembers();
   const me = useEffectiveUser();
   const [title, setTitle] = useState('');
   // Added from My actions, a card is the viewer's own until they hand it on.
