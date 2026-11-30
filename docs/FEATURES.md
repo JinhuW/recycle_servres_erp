@@ -1479,7 +1479,7 @@ The sidebar row shows the number of unread chats.
   offers Reconnect, which moves the account to the new Chrome and keeps the
   chats. When another approved Chrome is relaying that account, approving
   would disconnect it, and anyone can send a request that names a Facebook
-  user. So since v@@VER@@ such a card hides the pairing code, names the Chrome
+  user. So since v1.491.3 such a card hides the pairing code, names the Chrome
   it would replace, and its button reads **Replace**: the manager ticks the
   box and types the code shown on the options page of the Chrome being
   connected. The server refuses the approval without it
