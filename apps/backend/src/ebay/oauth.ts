@@ -151,6 +151,16 @@ export async function refreshAccessToken(
 }
 
 /**
+ * Checks an App ID / Cert ID pair against its environment's host by minting
+ * an application token: free, and refused for a wrong pair or a production
+ * pair sent to the sandbox. The RuName can't be checked this way; a wrong one
+ * shows at Connect.
+ */
+export async function verifyAppCredentials(cfg: EbayConfig, fetchFn: FetchFn = fetch): Promise<void> {
+  await tokenRequest(cfg, { grant_type: 'client_credentials', scope: SCOPE_ROOT }, fetchFn);
+}
+
+/**
  * In-memory access tokens, keyed by a hash of the refresh token they came
  * from: a reconnect stores a new refresh token, and the next call then mints
  * rather than reusing a token from the old grant. Concurrent misses share one

@@ -253,7 +253,7 @@ export type SyncOptions = { fetch?: FetchFn; now?: () => Date };
 
 /** One sync run. Skips (without error) when another run holds the lock or nothing is connected. */
 export async function syncEbayOrders(env: Env, opts: SyncOptions = {}): Promise<EbaySyncResult> {
-  if (!ebayConfigured(env)) return empty('not_configured');
+  if (!(await ebayConfigured(env))) return empty('not_configured');
   const sql = getDb(env);
   const now = (opts.now ?? (() => new Date()))();
   try {
@@ -386,9 +386,11 @@ export async function noteSyncFailure(env: Env, error: string, state: { failedRu
   }).catch(() => undefined);
 }
 
-/** Every 10 minutes while eBay is configured; a run with no connection is a no-op. */
+/**
+ * Every 10 minutes. A run with eBay not set up or not connected is a no-op,
+ * so keys saved on the page take effect at the next run, with no restart.
+ */
 export function startEbaySyncLoop(env: Env): { stop: () => void } {
-  if (!ebayConfigured(env)) return { stop: () => {} };
   let stopped = false;
   const failures = { failedRuns: 0 };
   const tick = async () => {

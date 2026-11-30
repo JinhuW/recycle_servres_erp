@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-670](./RS-670-ebay-app-credentials-set-in-the-erp-ui.md) | in-review | task | P2 | eBay app credentials set in the ERP UI | 1.493.0 |
 | [RS-661](./RS-661-ebay-follow-ups-account-switch-reopen-disconnect.md) | done | bug | P3 | eBay follow-ups: account switch, reopen, disconnect | 1.491.4 |
 | [RS-660](./RS-660-telegram-hub-settings-are-set-in-the-erp-sealed-not.md) | done | story | P2 | Telegram hub settings are set in the ERP, sealed, not in env vars | 1.492.0 |
 | [RS-657](./RS-657-facebook-chat-approving-a-connection-request-can-han.md) | in-review | bug | P2 | Facebook chat: approving a connection request can hand an account to whoever claimed its Facebook id | 1.491.3 |

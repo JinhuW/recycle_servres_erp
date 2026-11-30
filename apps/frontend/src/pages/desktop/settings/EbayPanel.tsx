@@ -4,12 +4,13 @@ import { handleFetchError } from '../../../lib/errorToast';
 import { fmtDate, relTime } from '../../../lib/format';
 import { takeHashParam } from '../../../lib/route';
 import {
-  disconnectEbay, ebayCallbackErrorKey, loadEbayConnection, startEbayConnect, syncEbayNow,
-  type EbayConnection, type EbayDefaultsField,
+  disconnectEbay, ebayCallbackErrorKey, loadEbayApp, loadEbayConnection, saveEbayApp, startEbayConnect, syncEbayNow,
+  type EbayApp, type EbayConnection, type EbayDefaultsField, type EbayEnvironment,
 } from '../../../lib/ebayConnection';
 
 // ─── eBay ─────────────────────────────────────────────────────────────────────
-// The seller account the eBay desk publishes to and the order sync reads.
+// Two cards: the eBay developer app's keys, and the seller account the eBay
+// desk publishes to and the order sync reads, which is connected with them.
 // Connecting is eBay's own consent page; the backend sends the browser back
 // here with `?ebay=connected` or `?ebay=error&reason=…`. The owner chose no
 // policy or location pickers: the account's defaults are used, and only what
@@ -21,6 +22,97 @@ const FIELD_KEY: Record<EbayDefaultsField, string> = {
   paymentPolicyId: 'ebayFieldPayment',
   returnPolicyId: 'ebayFieldReturn',
 };
+
+// The developer app's keyset. The Cert ID is write-only: the server returns
+// its last four characters, and a blank field keeps the saved one. Saving
+// tests the pair with eBay before it is stored. There is no Remove: replacing
+// the keys covers every real case.
+function EbayAppCard({ connected, onSaved }: { connected: boolean; onSaved: () => void }) {
+  const { t } = useT();
+  const [app, setApp] = useState<EbayApp | null>(null);
+  const [environment, setEnvironment] = useState<EbayEnvironment>('sandbox');
+  const [clientId, setClientId] = useState('');
+  const [secret, setSecret] = useState('');
+  const [ruName, setRuName] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const fill = useCallback((a: EbayApp) => {
+    setApp(a);
+    setEnvironment(a.environment ?? 'sandbox');
+    setClientId(a.clientId ?? '');
+    setRuName(a.ruName ?? '');
+    setSecret('');
+  }, []);
+  useEffect(() => { loadEbayApp().then(fill).catch(handleFetchError); }, [fill]);
+
+  if (!app) return null;
+  const dirty = environment !== (app.environment ?? 'sandbox') || clientId.trim() !== (app.clientId ?? '')
+    || ruName.trim() !== (app.ruName ?? '') || secret.trim() !== '';
+  const complete = clientId.trim() !== '' && ruName.trim() !== '' && (secret.trim() !== '' || app.configured);
+  // The stored sign-in belongs to the saved keyset, so these two are fixed while connected.
+  const locked = connected && app.saved;
+
+  async function save() {
+    setBusy(true);
+    try {
+      fill(await saveEbayApp({
+        environment, clientId: clientId.trim(), ruName: ruName.trim(),
+        ...(secret.trim() ? { clientSecret: secret.trim() } : {}),
+      }));
+      onSaved();
+    } catch (e) {
+      handleFetchError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <div className="card-head">
+        <div>
+          <div className="card-title">{t('ebayAppTitle')}</div>
+          <div className="card-sub">{t('ebayAppSub')}</div>
+        </div>
+      </div>
+      <div className="card-body" style={{ display: 'grid', gap: 12 }}>
+        {!app.canStore && <div className="help rt-help-invalid">{t('ebayNoKey')}</div>}
+        {app.saved && !app.configured && app.canStore && <div className="help rt-help-invalid">{t('ebayAppUnreadable')}</div>}
+        <div className="field">
+          <label className="label" htmlFor="ebay-app-env">{t('ebayAppEnv')}</label>
+          <select id="ebay-app-env" className="select" value={environment} disabled={locked || busy}
+            onChange={e => setEnvironment(e.target.value as EbayEnvironment)}>
+            <option value="sandbox">{t('ebayAppEnvSandbox')}</option>
+            <option value="production">{t('ebayAppEnvProduction')}</option>
+          </select>
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="ebay-app-id">{t('ebayAppClientId')}</label>
+          <input id="ebay-app-id" className="input mono" value={clientId} disabled={locked || busy} autoComplete="off"
+            onChange={e => setClientId(e.target.value)} />
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="ebay-app-secret">{t('ebayAppSecret')}</label>
+          <input id="ebay-app-secret" className="input mono" type="password" value={secret} disabled={busy}
+            autoComplete="new-password"
+            placeholder={app.secretLast4 ? t('ebayAppSecretSaved', { last4: app.secretLast4 }) : ''}
+            onChange={e => setSecret(e.target.value)} />
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="ebay-app-ru">{t('ebayAppRuName')}</label>
+          <input id="ebay-app-ru" className="input mono" value={ruName} disabled={busy} autoComplete="off"
+            onChange={e => setRuName(e.target.value)} />
+        </div>
+        {locked && <div className="help">{t('ebayAppLocked')}</div>}
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn primary" disabled={busy || !dirty || !complete || !app.canStore} onClick={save}>
+            {busy ? t('ebayAppTesting') : t('ebayAppSave')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'success' | 'error') => void }) {
   const { t, locale } = useT();
@@ -90,6 +182,8 @@ export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'suc
           {callback.ok ? t('ebayCbConnected') : t(ebayCallbackErrorKey(callback.reason), { reason: callback.reason ?? '' })}
         </div>
       )}
+
+      <EbayAppCard connected={Boolean(conn?.connected)} onSaved={() => void reload()} />
 
       <div className="card">
         <div className="card-head">

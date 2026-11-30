@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetDb, getTestDb } from './helpers/db';
 import { api, testEnv } from './helpers/app';
 import { loginAs, ALEX, SOFIA, MARCUS, EBAY } from './helpers/auth';
+import { EBAY_APP, seedEbayApp } from './helpers/ebay';
 import { freeSellableLine } from './helpers/inventory';
+import { invalidateEbayConfig } from '../src/ebay/config';
 import { ebayTokenCache, requireEbay } from '../src/ebay/connection';
 import { prepareOfferTx, PublishRefusal, publishPreparedTx } from '../src/ebay/publish';
 import { EBAY_SYNC_LOCK, noteSyncFailure, syncEbayOrders } from '../src/ebay/sync';
@@ -10,17 +12,12 @@ import { ebayKey, seal, unseal } from '../src/lib/sealed';
 import type { Env } from '../src/types';
 
 // The ERP side of the eBay API: Settings ▸ eBay's OAuth round trip, publish,
-// the price/end hooks and the order sync. eBay is never reached: global fetch
+// the price/end hooks and the order sync. The app keys are saved as a manager
+// would save them on the page (seedEbayApp). eBay is never reached: global fetch
 // is stubbed with a script that answers by method and path, and records every
 // call so the tests can read what the ERP sent.
 
-const EBAY_ENV = {
-  EBAY_CLIENT_ID: 'RecycleS-erp-SBX-abc',
-  EBAY_CLIENT_SECRET: 'SBX-secret', // pragma: allowlist secret
-  EBAY_RU_NAME: 'Recycle_Servers-RecycleS-erp-SB-xyz',
-  EBAY_ENV: 'sandbox',
-};
-const env = { ...testEnv, ...EBAY_ENV } as Env;
+const env = testEnv as Env;
 
 const REFRESH = 'v^1.1#i^1#REFRESH-SECRET-abc';
 const ACCESS = 'v^1.1#i^1#ACCESS-SECRET-xyz';
@@ -147,19 +144,19 @@ const events = (id: string, kind: string) => getTestDb()<{ detail: Record<string
   SELECT detail, actor_id FROM ebay_listing_events WHERE listing_id = ${id} AND kind = ${kind} ORDER BY created_at, id`;
 
 describe('eBay connection: OAuth', () => {
-  beforeEach(async () => { await resetDb(); });
+  beforeEach(async () => { await resetDb(); await seedEbayApp(); });
 
   async function start(token: string) {
-    const r = await api('GET', '/api/ebay/oauth/start', { token, env: EBAY_ENV });
+    const r = await api('GET', '/api/ebay/oauth/start', { token });
     expect(r.status).toBe(302);
     const to = new URL(r.headers.get('location')!);
     expect(to.origin).toBe('https://auth.sandbox.ebay.com');
-    expect(to.searchParams.get('redirect_uri')).toBe(EBAY_ENV.EBAY_RU_NAME);
+    expect(to.searchParams.get('redirect_uri')).toBe(EBAY_APP.ruName);
     expect(to.searchParams.get('scope')).toContain('sell.inventory');
     return to.searchParams.get('state')!;
   }
   const callback = (token: string | undefined, q: Record<string, string>) =>
-    api('GET', `/api/ebay/oauth/callback?${new URLSearchParams(q)}`, { token, env: EBAY_ENV });
+    api('GET', `/api/ebay/oauth/callback?${new URLSearchParams(q)}`, { token });
   const outcome = (r: { headers: Headers }) => r.headers.get('location');
 
   function accountAnswers() {
@@ -206,7 +203,7 @@ describe('eBay connection: OAuth', () => {
 
     const exchange = called('POST', '/identity/v1/oauth2/token')[0];
     expect(String(exchange.body)).toContain('grant_type=authorization_code');
-    expect(String(exchange.body)).toContain(`redirect_uri=${EBAY_ENV.EBAY_RU_NAME}`);
+    expect(String(exchange.body)).toContain(`redirect_uri=${EBAY_APP.ruName}`);
 
     const [row] = await getTestDb()<{ refresh_token_sealed: string; fulfillment_policy_id: string; payment_policy_id: string;
       return_policy_id: string | null; merchant_location_key: string; ebay_username: string; setup_issues: unknown }[]>`
@@ -219,7 +216,7 @@ describe('eBay connection: OAuth', () => {
     });
     expect(row.setup_issues).toEqual([{ field: 'returnPolicyId', reason: 'ambiguous' }]);
 
-    const status = await api<Record<string, unknown>>('GET', '/api/ebay/connection', { token, env: EBAY_ENV });
+    const status = await api<Record<string, unknown>>('GET', '/api/ebay/connection', { token });
     expect(status.status).toBe(200);
     expect(status.body).toMatchObject({
       configured: true, connected: true, environment: 'sandbox', account: { userId: 'u-77', username: 'rs-seller' },
@@ -266,20 +263,22 @@ describe('eBay connection: OAuth', () => {
     const { token: purchaser } = await loginAs(MARCUS);
     const { token: operator } = await loginAs(EBAY);
     for (const t of [purchaser, operator]) {
-      expect((await api('GET', '/api/ebay/connection', { token: t, env: EBAY_ENV })).status).toBe(403);
-      expect((await api('GET', '/api/ebay/oauth/start', { token: t, env: EBAY_ENV })).status).toBe(403);
-      expect((await api('DELETE', '/api/ebay/connection', { token: t, env: EBAY_ENV })).status).toBe(403);
-      expect((await api('POST', '/api/ebay/sync', { token: t, env: EBAY_ENV })).status).toBe(403);
+      expect((await api('GET', '/api/ebay/connection', { token: t })).status).toBe(403);
+      expect((await api('GET', '/api/ebay/oauth/start', { token: t })).status).toBe(403);
+      expect((await api('DELETE', '/api/ebay/connection', { token: t })).status).toBe(403);
+      expect((await api('POST', '/api/ebay/sync', { token: t })).status).toBe(403);
     }
     const { token } = await loginAs(ALEX);
     await connect();
-    expect((await api('DELETE', '/api/ebay/connection', { token, env: EBAY_ENV })).status).toBe(200);
-    const after = await api<{ connected: boolean }>('GET', '/api/ebay/connection', { token, env: EBAY_ENV });
+    expect((await api('DELETE', '/api/ebay/connection', { token })).status).toBe(200);
+    const after = await api<{ connected: boolean }>('GET', '/api/ebay/connection', { token });
     expect(after.body.connected).toBe(false);
   });
 
-  it('start goes back to Settings when the server has no eBay keys', async () => {
+  it('start goes back to Settings when no eBay app keys are saved', async () => {
     const { token } = await loginAs(ALEX);
+    await getTestDb()`DELETE FROM ebay_app_credentials`;
+    invalidateEbayConfig();
     const r = await api('GET', '/api/ebay/oauth/start', { token });
     expect(r.status).toBe(302);
     expect(r.headers.get('location')).toBe('/#/settings?section=ebay&ebay=error&reason=not_configured');
@@ -325,20 +324,20 @@ describe('eBay connection: OAuth', () => {
     const queued = await queuedListing(token);
     const live = await listedListing(token);
 
-    const publish = await api<{ error: string }>('POST', `/api/ebay/listings/${queued.id}/publish`, { token, env: EBAY_ENV });
+    const publish = await api<{ error: string }>('POST', `/api/ebay/listings/${queued.id}/publish`, { token });
     expect(publish.status).toBe(409);
     expect(publish.body.error).toContain('reconnect');
-    expect((await api('POST', `/api/ebay/listings/${live.id}/end`, { token, env: EBAY_ENV, body: { reason: 'no_buyer' } })).status).toBe(409);
-    expect((await api('PATCH', `/api/ebay/listings/${live.id}`, { token, env: EBAY_ENV, body: { listPrice: 30 } })).status).toBe(409);
+    expect((await api('POST', `/api/ebay/listings/${live.id}/end`, { token, body: { reason: 'no_buyer' } })).status).toBe(409);
+    expect((await api('PATCH', `/api/ebay/listings/${live.id}`, { token, body: { listPrice: 30 } })).status).toBe(409);
     expect((await listing(live.id)).status).toBe('Listed');
 
-    const card = await api<Record<string, unknown>>('GET', '/api/ebay/connection', { token, env: EBAY_ENV });
+    const card = await api<Record<string, unknown>>('GET', '/api/ebay/connection', { token });
     expect(card.body).toMatchObject({ connected: true, tokenReadable: false });
 
     expect(await syncEbayOrders(env)).toMatchObject({ skipped: 'reconnect_needed' });
     const [conn] = await getTestDb()<{ last_error: string }[]>`SELECT last_error FROM ebay_connection`;
     expect(conn.last_error).toContain('reconnect');
-    const now = await api<{ error: string }>('POST', '/api/ebay/sync', { token, env: EBAY_ENV });
+    const now = await api<{ error: string }>('POST', '/api/ebay/sync', { token });
     expect(now.status).toBe(409);
     expect(now.body.error).toBe(conn.last_error);
     expect(calls).toHaveLength(0);
@@ -347,13 +346,13 @@ describe('eBay connection: OAuth', () => {
   it('a readable sign-in says so', async () => {
     const { token } = await loginAs(ALEX);
     await connect();
-    const card = await api<Record<string, unknown>>('GET', '/api/ebay/connection', { token, env: EBAY_ENV });
+    const card = await api<Record<string, unknown>>('GET', '/api/ebay/connection', { token });
     expect(card.body).toMatchObject({ connected: true, tokenReadable: true });
   });
 });
 
 describe('eBay publish and the listing hooks', () => {
-  beforeEach(async () => { await resetDb(); await connect(); });
+  beforeEach(async () => { await resetDb(); await seedEbayApp(); await connect(); });
 
   function publishAnswers(opts: { offers?: unknown[]; publish?: () => Response } = {}) {
     onEbay((c) => {
@@ -374,7 +373,7 @@ describe('eBay publish and the listing hooks', () => {
     const { token } = await loginAs(ALEX);
     const { id } = await queuedListing(token, 2, 45);
     publishAnswers();
-    const r = await api<Record<string, unknown>>('POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV });
+    const r = await api<Record<string, unknown>>('POST', `/api/ebay/listings/${id}/publish`, { token });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({
       status: 'Listed', offerId: 'off-1', itemId: '110555000111', url: 'https://sandbox.ebay.com/itm/110555000111',
@@ -401,7 +400,7 @@ describe('eBay publish and the listing hooks', () => {
       SELECT detail FROM ebay_listing_events WHERE listing_id = ${id} AND kind = 'listed'`;
     expect(ev.detail).toMatchObject({ offerId: 'off-1', itemId: '110555000111', via: 'api' });
 
-    const again = await api('POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV });
+    const again = await api('POST', `/api/ebay/listings/${id}/publish`, { token });
     expect(again.status).toBe(409);
   });
 
@@ -410,7 +409,7 @@ describe('eBay publish and the listing hooks', () => {
     const { id } = await queuedListing(token);
     publishAnswers({ publish: () => ebayError(500, 25001, 'A system error has occurred.') });
     const first = await api<{ error: string; ebay: { errorId: number; message: string }[] }>(
-      'POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV });
+      'POST', `/api/ebay/listings/${id}/publish`, { token });
     expect(first.status).toBe(502);
     expect(first.body.ebay).toEqual([expect.objectContaining({ errorId: 25001, message: 'A system error has occurred.' })]);
     expect(first.body.error).toContain('A system error has occurred.');
@@ -421,7 +420,7 @@ describe('eBay publish and the listing hooks', () => {
     calls = [];
     handlers = handlers.slice(-1);
     publishAnswers({ offers: [{ offerId: 'off-1', sku: `RS-${id}`, status: 'UNPUBLISHED' }] });
-    const retry = await api('POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV });
+    const retry = await api('POST', `/api/ebay/listings/${id}/publish`, { token });
     expect(retry.status).toBe(200);
     expect(called('POST', '/sell/inventory/v1/offer')).toHaveLength(0);
     expect(called('PUT', '/sell/inventory/v1/offer/off-1')).toHaveLength(1);
@@ -435,7 +434,7 @@ describe('eBay publish and the listing hooks', () => {
     publishAnswers({
       offers: [{ offerId: 'off-1', status: 'PUBLISHED', listing: { listingId: '110555000222', listingStatus: 'ACTIVE' } }],
     });
-    const r = await api('POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV });
+    const r = await api('POST', `/api/ebay/listings/${id}/publish`, { token });
     expect(r.status).toBe(200);
     expect(called('POST', /\/publish$/)).toHaveLength(0);
     expect(await listing(id)).toMatchObject({ status: 'Listed', ebay_item_id: '110555000222' });
@@ -445,7 +444,7 @@ describe('eBay publish and the listing hooks', () => {
   async function halfPublished(token: string, qty = 2) {
     const l = await queuedListing(token, qty);
     publishAnswers({ publish: () => ebayError(500, 25001, 'A system error has occurred.') });
-    expect((await api('POST', `/api/ebay/listings/${l.id}/publish`, { token, env: EBAY_ENV })).status).toBe(502);
+    expect((await api('POST', `/api/ebay/listings/${l.id}/publish`, { token })).status).toBe(502);
     expect(await listing(l.id)).toMatchObject({ status: 'Queued', ebay_offer_id: 'off-1' });
     calls = [];
     handlers = handlers.slice(-1);
@@ -466,7 +465,7 @@ describe('eBay publish and the listing hooks', () => {
     const { token } = await loginAs(ALEX);
     const { id } = await halfPublished(token);
     publishAnswers({ offers: [LIVE] });
-    const r = await api('POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV });
+    const r = await api('POST', `/api/ebay/listings/${id}/publish`, { token });
     expect(r.status).toBe(200);
     expect(await listing(id)).toMatchObject({ status: 'Listed', ebay_offer_id: 'off-1', ebay_item_id: '110555000999' });
     // The inventory item carries the quantity: rewriting it would put units
@@ -486,7 +485,7 @@ describe('eBay publish and the listing hooks', () => {
       if (c.method === 'GET' && c.path === '/sell/inventory/v1/offer' && !known) return ebayError(400, 25702, 'SKU could not be found.');
       return undefined;
     });
-    expect((await api('POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV })).status).toBe(200);
+    expect((await api('POST', `/api/ebay/listings/${id}/publish`, { token })).status).toBe(200);
     expect(await listing(id)).toMatchObject({ status: 'Listed', ebay_offer_id: 'off-1' });
   });
 
@@ -494,7 +493,7 @@ describe('eBay publish and the listing hooks', () => {
     const { token } = await loginAs(ALEX);
     const a = await halfPublished(token);
     const end = () => api<{ alreadyEnded: boolean }>('POST', `/api/ebay/listings/${a.id}/end`, {
-      token, env: EBAY_ENV, body: { reason: 'cancelled' } });
+      token, body: { reason: 'cancelled' } });
     let withdraw = () => ebayError(400, 25002, 'The listing cannot be ended.');
     let state: unknown = LIVE;
     offerOnEbay(() => state, () => withdraw());
@@ -518,7 +517,7 @@ describe('eBay publish and the listing hooks', () => {
     state = NOT_LIVE;
     offerOnEbay(() => state);
     const moot = await api<{ alreadyEnded: boolean }>('POST', `/api/ebay/listings/${b.id}/end`, {
-      token, env: EBAY_ENV, body: { reason: 'cancelled' } });
+      token, body: { reason: 'cancelled' } });
     expect(moot.status).toBe(200);
     expect(moot.body.alreadyEnded).toBe(true);
     expect((await listing(b.id)).status).toBe('Ended');
@@ -528,7 +527,7 @@ describe('eBay publish and the listing hooks', () => {
     const { token } = await loginAs(ALEX);
     const a = await halfPublished(token);
     const split = (id: string) => api<{ error: string; newIds: string[] }>('POST', `/api/ebay/listings/${id}/split`, {
-      token, env: EBAY_ENV, body: { parts: [{ qty: 1, listPrice: 40 }, { qty: 1, listPrice: 50 }] } });
+      token, body: { parts: [{ qty: 1, listPrice: 40 }, { qty: 1, listPrice: 50 }] } });
     let state: unknown = LIVE;
     offerOnEbay(() => state);
     const live = await split(a.id);
@@ -555,7 +554,7 @@ describe('eBay publish and the listing hooks', () => {
     const prepared = await db.begin((tx) => prepareOfferTx(tx, ctx, id));
     expect(prepared).toMatchObject({ offerId: 'off-1', qty: 2, price: 45, liveItemId: null });
     // The offer on eBay is for $45; the listing now says $50.
-    expect((await api('PATCH', `/api/ebay/listings/${id}`, { token, env: EBAY_ENV, body: { listPrice: 50 } })).status).toBe(200);
+    expect((await api('PATCH', `/api/ebay/listings/${id}`, { token, body: { listPrice: 50 } })).status).toBe(200);
     const [{ id: actor }] = await db<{ id: string }[]>`SELECT id FROM users WHERE email = ${ALEX}`;
     const second = db.begin((tx) => publishPreparedTx(tx, ctx, id, actor, prepared));
     await expect(second).rejects.toBeInstanceOf(PublishRefusal);
@@ -573,7 +572,7 @@ describe('eBay publish and the listing hooks', () => {
     });
   }
   const endWith = (token: string, id: string, body: Record<string, unknown>) =>
-    api<{ error: string }>('POST', `/api/ebay/listings/${id}/end`, { token, env: EBAY_ENV, body });
+    api<{ error: string }>('POST', `/api/ebay/listings/${id}/end`, { token, body });
 
   it('an offer the connected account doesn’t have is not “already ended”', async () => {
     const { token } = await loginAs(ALEX);
@@ -606,7 +605,7 @@ describe('eBay publish and the listing hooks', () => {
     const { token } = await loginAs(ALEX);
     const { token: op } = await loginAs(EBAY);
     const a = await listedListing(token);
-    expect((await api('DELETE', '/api/ebay/connection', { token, env: EBAY_ENV })).status).toBe(200);
+    expect((await api('DELETE', '/api/ebay/connection', { token })).status).toBe(200);
     calls = [];
 
     for (const t of [token, op]) {
@@ -654,7 +653,7 @@ describe('eBay publish and the listing hooks', () => {
     await listedListing(token, 3, 8);
     const hand = await listedListing(token, 3, 7);
     await getTestDb()`UPDATE ebay_listings SET ebay_offer_id = NULL WHERE id = ${hand.id}`;
-    const card = await api<{ publishedListings: number }>('GET', '/api/ebay/connection', { token, env: EBAY_ENV });
+    const card = await api<{ publishedListings: number }>('GET', '/api/ebay/connection', { token });
     expect(card.body.publishedListings).toBe(2);
   });
 
@@ -668,7 +667,7 @@ describe('eBay publish and the listing hooks', () => {
       }
       return undefined;
     });
-    const r = await api<{ alreadyEnded: boolean }>('POST', `/api/ebay/listings/${a.id}/end`, { token, env: EBAY_ENV, body: { reason: 'no_buyer' } });
+    const r = await api<{ alreadyEnded: boolean }>('POST', `/api/ebay/listings/${a.id}/end`, { token, body: { reason: 'no_buyer' } });
     expect(r.status).toBe(200);
     expect(r.body.alreadyEnded).toBe(true);
     expect((await listing(a.id)).status).toBe('Ended');
@@ -682,14 +681,14 @@ describe('eBay publish and the listing hooks', () => {
     publishAnswers();
     onEbay((c) => (c.method === 'POST' && c.path === '/sell/inventory/v1/offer'
       ? ebayError(400, 25709, 'Invalid value for categoryId.') : undefined));
-    const bad = await api<{ ebay: { errorId: number }[] }>('POST', `/api/ebay/listings/${id}/publish`, { token: operator, env: EBAY_ENV });
+    const bad = await api<{ ebay: { errorId: number }[] }>('POST', `/api/ebay/listings/${id}/publish`, { token: operator });
     expect(bad.status).toBe(422);
     expect(bad.body.ebay[0].errorId).toBe(25709);
 
-    expect((await api('POST', `/api/ebay/listings/${id}/publish`, { token: purchaser, env: EBAY_ENV })).status).toBe(403);
+    expect((await api('POST', `/api/ebay/listings/${id}/publish`, { token: purchaser })).status).toBe(403);
 
     handlers = handlers.slice(1);
-    const ok = await api('POST', `/api/ebay/listings/${id}/publish`, { token: operator, env: EBAY_ENV });
+    const ok = await api('POST', `/api/ebay/listings/${id}/publish`, { token: operator });
     expect(ok.status).toBe(200);
   });
 
@@ -704,12 +703,12 @@ describe('eBay publish and the listing hooks', () => {
       if (c.path === '/sell/account/v1/return_policy') return json({ returnPolicies: [] });
       return undefined;
     });
-    const r = await api<{ error: string }>('POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV });
+    const r = await api<{ error: string }>('POST', `/api/ebay/listings/${id}/publish`, { token });
     expect(r.status).toBe(409);
     expect(r.body.error).toContain('returnPolicyId');
 
     await getTestDb()`DELETE FROM ebay_connection`;
-    const none = await api<{ error: string }>('POST', `/api/ebay/listings/${id}/publish`, { token, env: EBAY_ENV });
+    const none = await api<{ error: string }>('POST', `/api/ebay/listings/${id}/publish`, { token });
     expect(none.status).toBe(409);
     expect(none.body.error).toMatch(/not connected/);
   });
@@ -726,14 +725,14 @@ describe('eBay publish and the listing hooks', () => {
     });
 
     const refused = await api<{ ebay: unknown[] }>('POST', `/api/ebay/listings/${a.id}/end`, {
-      token, env: EBAY_ENV, body: { reason: 'no_buyer' } });
+      token, body: { reason: 'no_buyer' } });
     expect(refused.status).toBe(422);
     expect(refused.body.ebay).toHaveLength(1);
     expect((await listing(a.id)).status).toBe('Listed');
 
     // Already down on eBay: the refusal is moot and the ERP ends it.
     offerState = { status: 'PUBLISHED', listing: { listingId: '110555000999', listingStatus: 'ENDED' } };
-    const moot = await api('POST', `/api/ebay/listings/${a.id}/end`, { token, env: EBAY_ENV, body: { reason: 'no_buyer' } });
+    const moot = await api('POST', `/api/ebay/listings/${a.id}/end`, { token, body: { reason: 'no_buyer' } });
     expect(moot.status).toBe(200);
     expect((await listing(a.id)).status).toBe('Ended');
 
@@ -741,7 +740,7 @@ describe('eBay publish and the listing hooks', () => {
     calls = [];
     withdrawAnswer = () => json({ listingId: '110555000999' });
     await getTestDb()`UPDATE ebay_listings SET status = 'Listed', end_reason = NULL, end_note = NULL, ended_at = NULL WHERE id = ${a.id}`;
-    const ok = await api('POST', `/api/ebay/listings/${a.id}/end`, { token, env: EBAY_ENV, body: { reason: 'no_buyer' } });
+    const ok = await api('POST', `/api/ebay/listings/${a.id}/end`, { token, body: { reason: 'no_buyer' } });
     expect(ok.status).toBe(200);
     expect(called('POST', '/sell/inventory/v1/offer/off-9/withdraw')).toHaveLength(1);
     expect((await listing(a.id)).status).toBe('Ended');
@@ -753,7 +752,7 @@ describe('eBay publish and the listing hooks', () => {
     let answer = () => json({ responses: [{ offerId: 'off-9', sku: `RS-${a.id}`, statusCode: 200 }] });
     onEbay((c) => (c.path === '/sell/inventory/v1/bulk_update_price_quantity' ? answer() : undefined));
 
-    const ok = await api('PATCH', `/api/ebay/listings/${a.id}`, { token, env: EBAY_ENV, body: { listPrice: 39.5 } });
+    const ok = await api('PATCH', `/api/ebay/listings/${a.id}`, { token, body: { listPrice: 39.5 } });
     expect(ok.status).toBe(200);
     const sent = called('POST', '/sell/inventory/v1/bulk_update_price_quantity')[0].body;
     expect(sent).toEqual({ requests: [{ sku: `RS-${a.id}`, offers: [{ offerId: 'off-9', price: { value: '39.50', currency: 'USD' } }] }] });
@@ -761,20 +760,20 @@ describe('eBay publish and the listing hooks', () => {
 
     answer = () => json({ responses: [{ offerId: 'off-9', statusCode: 400, errors: [{ errorId: 25017, message: 'Price too low.' }] }] });
     const no = await api<{ ebay: { message: string }[] }>('PATCH', `/api/ebay/listings/${a.id}`, {
-      token, env: EBAY_ENV, body: { listPrice: 0.5 } });
+      token, body: { listPrice: 0.5 } });
     expect(no.status).toBe(422);
     expect(no.body.ebay[0].message).toBe('Price too low.');
     expect(Number((await listing(a.id)).list_price)).toBe(39.5);
 
     // A note edit never calls eBay.
     calls = [];
-    expect((await api('PATCH', `/api/ebay/listings/${a.id}`, { token, env: EBAY_ENV, body: { notes: 'shelf B' } })).status).toBe(200);
+    expect((await api('PATCH', `/api/ebay/listings/${a.id}`, { token, body: { notes: 'shelf B' } })).status).toBe(200);
     expect(calls).toHaveLength(0);
   });
 });
 
 describe('eBay order sync', () => {
-  beforeEach(async () => { await resetDb(); await connect(); });
+  beforeEach(async () => { await resetDb(); await seedEbayApp(); await connect(); });
 
   function order(listingId: string, over: Record<string, unknown> = {}) {
     return {
@@ -841,7 +840,7 @@ describe('eBay order sync', () => {
     ];
     await syncEbayOrders(env);
     const [saleB] = await sales(b.id);
-    const confirmed = await api('POST', `/api/ebay/sales/${saleB.id}/confirm`, { token, env: EBAY_ENV });
+    const confirmed = await api('POST', `/api/ebay/sales/${saleB.id}/confirm`, { token });
     expect(confirmed.status).toBe(200);
 
     orders = orders.map(o => ({ ...(o as object), cancelStatus: { cancelState: 'CANCELED' } }));
@@ -882,7 +881,7 @@ describe('eBay order sync', () => {
     expect(conn.sync_cursor).toBeNull();
     expect(conn.last_error).toContain('Internal error from eBay.');
 
-    const via = await api<{ ebay: unknown[] }>('POST', '/api/ebay/sync', { token, env: EBAY_ENV });
+    const via = await api<{ ebay: unknown[] }>('POST', '/api/ebay/sync', { token });
     expect(via.status).toBe(502);
     expect(via.body.ebay).toHaveLength(1);
   });
@@ -903,13 +902,13 @@ describe('eBay order sync', () => {
       await new Promise((r) => setTimeout(r, 10));
     }
     expect(await syncEbayOrders(env)).toMatchObject({ skipped: 'busy' });
-    const now = await api<{ error: string }>('POST', '/api/ebay/sync', { token, env: EBAY_ENV });
+    const now = await api<{ error: string }>('POST', '/api/ebay/sync', { token });
     expect(now.status).toBe(409);
     expect(called('GET', '/sell/fulfillment/v1/order')).toHaveLength(0);
     release();
     await holder;
 
-    const ok = await api<{ result: { skipped?: string } }>('POST', '/api/ebay/sync', { token, env: EBAY_ENV });
+    const ok = await api<{ result: { skipped?: string } }>('POST', '/api/ebay/sync', { token });
     expect(ok.status).toBe(200);
     expect(ok.body.result.skipped).toBeUndefined();
   });

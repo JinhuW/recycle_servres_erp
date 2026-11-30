@@ -177,4 +177,23 @@ describe('prod→dev sync scrub', () => {
     await sql`DROP TABLE fb_chat_telegram_settings`;
     await run();
   });
+
+  it('forgets prod’s eBay app keys and import marker, and runs where prod has no such table yet', async () => {
+    const sql = getTestDb();
+    await sql`
+      INSERT INTO ebay_app_credentials (id, environment, client_id, client_secret_enc, client_secret_last4, ru_name)
+      VALUES (1, 'production', 'RS-erp-PRD-abc', 'v1.a.b.c', 'cret', 'RS-ru')`;
+    await sql`INSERT INTO workspace_settings (key, value) VALUES ('ebay_env_imported', '{"imported":true}'::jsonb)`;
+    const run = () => sql.begin(async (tx) => {
+      await tx`SELECT pg_catalog.set_config('search_path', '', true)`;
+      await tx.unsafe(scrub);
+    });
+    await run();
+    expect(await sql`SELECT 1 FROM ebay_app_credentials`).toHaveLength(0);
+    expect(await sql`SELECT 1 FROM workspace_settings WHERE key = 'ebay_env_imported'`).toHaveLength(0);
+
+    await sql`DROP TABLE env_marker`;
+    await sql`DROP TABLE ebay_app_credentials`;
+    await run();
+  });
 });

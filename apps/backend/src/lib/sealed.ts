@@ -35,6 +35,16 @@ export function ebayKey(env: Env): Buffer | null {
   return Buffer.from(hkdfSync('sha256', env.JWT_SECRET, '', 'ebay', 32));
 }
 
+/**
+ * Seals the eBay developer app's Cert ID. Derived from the eBay key under its
+ * own label, so it is not the key the refresh token is sealed with and needs
+ * no variable of its own. Null exactly when ebayKey is.
+ */
+export function ebayAppKey(env: Env): Buffer | null {
+  const base = ebayKey(env);
+  return base ? Buffer.from(hkdfSync('sha256', base, '', 'ebay-app', 32)) : null;
+}
+
 export function seal(plain: string, key: Buffer): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv(ALGO, key, iv);

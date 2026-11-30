@@ -20,6 +20,7 @@ import { attachVncBridge, closeVncBridges } from './vncBridge';
 import { startMailInboxLoop } from './mail/inbox';
 import { freezeLegacySellNumbers } from './services/sellOrderNumbers';
 import { importEnvAiSettings } from './ai/keys';
+import { importEnvEbayApp } from './ebay/appCredentials';
 import { startPoAiReviewLoop } from './services/poAiReview';
 import { startFbPoolAliveCheckLoop } from './services/fbPoolAliveCheck';
 import { startFleetSchedulerLoop } from './fleet/scheduler';
@@ -48,6 +49,10 @@ await importEnvAiSettings(env, { awaitPush: false });
 // loop below reads only the database, and must not start before this has
 // written it. Database only, so it holds the listener up for milliseconds.
 await importEnvTelegramSettings(env);
+
+// The old EBAY_* variables, moved into the database once. Awaited: the sync
+// loop below and the first request must both see eBay as it will stay.
+await importEnvEbayApp(env);
 
 const loops = [
   startFxRefreshLoop(getDb(env)),
