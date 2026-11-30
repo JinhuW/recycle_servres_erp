@@ -83,7 +83,7 @@ re-run fails, and the page shows memtrade's error.
 > finished day so the 08:00 run still pushes it in full, and keep the shared
 > lock. Plain claims behave exactly as before. Add tests and run them.
 
-## 409 day_complete (ERP v@@VER@@)
+## 409 day_complete (ERP v1.489.13)
 
 `PUT /push/days/:date` answers `409 {"error":"day_complete"}` when the push is
 partial (`partial: true`, or a `windowEnd` still to come) and the ERP already

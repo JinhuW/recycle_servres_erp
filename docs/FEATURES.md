@@ -3645,7 +3645,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     progress. memtrade reads to the cut-off once it adopts the claim's
     `untilNow` (`docs/handoffs/memtrade-run-until-now.md`). Until then, a day
     whose window ends after its push still reads as partial.
-    Since v@@VER@@ the button posts no date: `POST /api/wechat-market/run-now`
+    Since v1.489.13 the button posts no date: `POST /api/wechat-market/run-now`
     runs the day the server says is in progress, and the page goes to it
     (`GET /days` also answers `today`). A partial push never replaces a day
     stored in full: it is refused with `409 day_complete` and its Run now is
