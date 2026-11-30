@@ -40,7 +40,7 @@ export interface ApiDeps {
   apiToken: string;
   workerId: string;
   startedAt: number;
-  /** redditapis.com webhook HMAC secret; '' means the webhook route answers 404. */
+  /** redditapis.com webhook HMAC secret; '' means the webhook route answers 503, so the vendor retries. */
   webhookSecret?: string;
   /** The process logger, whose warn/error lines reach the ops group. */
   logger?: Logger;
@@ -60,6 +60,8 @@ export interface MatchRow {
 }
 
 const MAX_LIMIT = 500;
+/** A day. Above it a typo (seconds for milliseconds) parks a subreddit for good. */
+const MAX_POLL_INTERVAL_S = 86_400;
 
 function parseLimit(raw: string | undefined, fallback: number): number {
   const value = Number(raw);
@@ -201,8 +203,8 @@ export function createApi(deps: ApiDeps): Hono {
     const interval = body?.pollIntervalSeconds === undefined
       ? 90
       : Number(body.pollIntervalSeconds);
-    if (!Number.isFinite(interval) || interval < 30) {
-      return c.json({error: 'pollIntervalSeconds must be at least 30'}, 400);
+    if (!Number.isFinite(interval) || interval < 30 || interval > MAX_POLL_INTERVAL_S) {
+      return c.json({error: `pollIntervalSeconds must be from 30 to ${MAX_POLL_INTERVAL_S}`}, 400);
     }
 
     // 'pending' until the vendor sync has put it on the monitor; one already
@@ -230,8 +232,8 @@ export function createApi(deps: ApiDeps): Hono {
     let interval: number | null = null;
     if (body.pollIntervalSeconds !== undefined) {
       const value = Number(body.pollIntervalSeconds);
-      if (!Number.isFinite(value) || value < 30) {
-        return c.json({error: 'pollIntervalSeconds must be at least 30'}, 400);
+      if (!Number.isFinite(value) || value < 30 || value > MAX_POLL_INTERVAL_S) {
+        return c.json({error: `pollIntervalSeconds must be from 30 to ${MAX_POLL_INTERVAL_S}`}, 400);
       }
       interval = Math.floor(value);
     }
@@ -508,11 +510,22 @@ export function createApi(deps: ApiDeps): Hono {
       SELECT reddit_id, title, attempts FROM posts
        WHERE status = 'failed' ORDER BY discovered_at DESC LIMIT 50`;
 
+    // For an outside health probe (scripts/health-probe.sh), which must not
+    // read the database itself: the schema changes, and this answer does not.
+    const [lastError] = await deps.sql<Array<{error: string | null; at: string | null}>>`
+      SELECT loop_failures->'evaluate'->>'lastError' AS error,
+             loop_failures->'evaluate'->>'lastErrorAt' AS at
+        FROM workers
+       WHERE (loop_failures->'evaluate'->>'lastErrorAt')::timestamptz > NOW() - INTERVAL '4 hours'
+       ORDER BY (loop_failures->'evaluate'->>'lastErrorAt')::timestamptz DESC
+       LIMIT 1`;
+
     return c.json({
       posts: Object.fromEntries(byStatus.map((r) => [r.status, Number(r.count)])),
       oldestPending: oldest[0] ?? null,
       subreddits,
       failed,
+      lastEvaluateError: lastError ? {error: lastError.error, at: lastError.at} : null,
     });
   });
 
