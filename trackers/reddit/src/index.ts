@@ -18,6 +18,7 @@ import {pollOnce} from './loops/poll.ts';
 import {reactionsOnce, type OutageState} from './loops/reactions.ts';
 import {readsOnce} from './loops/reads.ts';
 import {Tracer} from './loops/trace.ts';
+import {vendorSyncOnce} from './loops/vendorSync.ts';
 import {watchOnce} from './loops/watch.ts';
 import {startLoop, type LoopHandle} from './loops/runner.ts';
 import {RedditPacer} from './pacing.ts';
@@ -137,6 +138,15 @@ async function runApi(): Promise<void> {
     : null;
   if (!watch) logger.info('ops alerts off: OPS_ALERT_URL is not set');
 
+  // Like the watch, once per fleet. It idles until poll_source is webhook
+  // and the ERP has pushed a redditapis.com key.
+  const vendorSync = startLoop(
+    {name: 'vendor-sync', logger: logger.child('vendor-sync'), idleMs: 60_000},
+    () => vendorSyncOnce({
+      sql, workerId: config.workerId, settings, logger: logger.child('vendor-sync'),
+    }),
+  );
+
   const stopping = new Promise<string>((resolve) => {
     process.once('SIGTERM', () => resolve('SIGTERM'));
     process.once('SIGINT', () => resolve('SIGINT'));
@@ -191,6 +201,7 @@ async function runApi(): Promise<void> {
   heartbeat.stop();
   reactions?.stop();
   watch?.stop();
+  vendorSync.stop();
   for (const loop of userLoops) loop.stop();
   abort.abort();
   await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -198,6 +209,7 @@ async function runApi(): Promise<void> {
   await heartbeat.stopped;
   await reactions?.stopped;
   await watch?.stopped;
+  await vendorSync.stopped;
   await Promise.all(userLoops.map((l) => l.stopped));
   if (user) {
     // Disconnect before releasing: the next api connects the moment the

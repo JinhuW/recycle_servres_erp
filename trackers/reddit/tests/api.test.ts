@@ -44,6 +44,8 @@ beforeEach(async () => {
   await db.sql`DELETE FROM rules`;
   await db.sql`DELETE FROM llm_keys`;
   await db.sql`DELETE FROM llm_keys_env_imported`;
+  await db.sql`DELETE FROM service_secrets`;
+  await db.sql`UPDATE vendor_sync_state SET requested_at = NULL`;
   // A stored OpenRouter key, so OpenRouter model ids pass the key check.
   await db.sql`INSERT INTO llm_keys (provider, api_key) VALUES ('openrouter', 'stored-or-key')`;
   keys.invalidate();
@@ -259,6 +261,131 @@ describe('subreddit management', () => {
     expect(body.subreddits[0]).toMatchObject({
       name: 'homelab', last_status: 'http_429', consecutive_errors: 2,
     });
+  });
+});
+
+describe('vendor subscription', () => {
+  const requested = async () => (await db.sql<Array<{asked: boolean}>>`
+    SELECT requested_at IS NOT NULL AS asked FROM vendor_sync_state`)[0]!.asked;
+  const vendorOf = async (name: string) => (await db.sql<Array<{vendor_status: string | null; stamped: boolean}>>`
+    SELECT vendor_status, vendor_checked_at IS NOT NULL AS stamped FROM subreddits WHERE name = ${name}`)[0];
+
+  it('marks a new subreddit pending and asks for a vendor sync', async () => {
+    await request('/api/subreddits', {method: 'POST', body: JSON.stringify({name: 'serverparts'})});
+
+    expect(await vendorOf('serverparts')).toEqual({vendor_status: 'pending', stamped: true});
+    expect(await requested()).toBe(true);
+  });
+
+  it('marks a re-enabled subreddit pending, and leaves one already enabled as it is', async () => {
+    await db.sql`INSERT INTO subreddits (name, enabled) VALUES ('homelab', FALSE)`;
+    await db.sql`INSERT INTO subreddits (name, vendor_status) VALUES ('homelabsales', 'synced')`;
+
+    await request('/api/subreddits', {method: 'POST', body: JSON.stringify({name: 'homelab'})});
+    await request('/api/subreddits', {method: 'POST', body: JSON.stringify({name: 'homelabsales'})});
+
+    expect((await vendorOf('homelab'))?.vendor_status).toBe('pending');
+    expect((await vendorOf('homelabsales'))?.vendor_status).toBe('synced');
+  });
+
+  it('moves the status when PATCH flips enabled, and only then', async () => {
+    await db.sql`INSERT INTO subreddits (name, vendor_status) VALUES ('homelab', 'synced')`;
+    const patch = (body: unknown) =>
+      request('/api/subreddits/homelab', {method: 'PATCH', body: JSON.stringify(body)});
+
+    await patch({pollIntervalSeconds: 120});
+    expect((await vendorOf('homelab'))?.vendor_status).toBe('synced');
+    expect(await requested()).toBe(false);
+
+    await patch({enabled: true});
+    expect((await vendorOf('homelab'))?.vendor_status).toBe('synced');
+
+    await patch({enabled: false});
+    expect(await vendorOf('homelab')).toEqual({vendor_status: null, stamped: true});
+    expect(await requested()).toBe(true);
+
+    await patch({enabled: true});
+    expect((await vendorOf('homelab'))?.vendor_status).toBe('pending');
+  });
+
+  it('asks for a sync when a subreddit is deleted', async () => {
+    await db.sql`INSERT INTO subreddits (name) VALUES ('homelab')`;
+
+    await request('/api/subreddits/homelab', {method: 'DELETE'});
+
+    expect(await requested()).toBe(true);
+  });
+
+  it('lists each subreddit\'s vendor status and the state of the sync', async () => {
+    await db.sql`INSERT INTO subreddits (name, vendor_status, vendor_error)
+                 VALUES ('minerswap', 'refused', 'capacity')`;
+    await db.sql`UPDATE vendor_sync_state SET monitor_id = 'mon-1', last_error = 'HTTP 503'`;
+
+    const body = await (await request('/api/subreddits')).json() as {
+      subreddits: Array<Record<string, unknown>>; vendor: Record<string, unknown>;
+    };
+
+    expect(body.subreddits[0]).toMatchObject({name: 'minerswap', vendor_status: 'refused', vendor_error: 'capacity'});
+    expect(body.vendor).toEqual({
+      pollSource: 'reddit', keyConfigured: false, monitorId: 'mon-1', lastOkAt: null, lastError: 'HTTP 503',
+    });
+    await db.sql`UPDATE vendor_sync_state SET monitor_id = NULL, last_error = NULL`;
+  });
+
+  it('takes a sync request, which is not read as a subreddit name', async () => {
+    const res = await request('/api/subreddits/vendor-sync', {method: 'POST'});
+
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({requested: true});
+    expect(await requested()).toBe(true);
+    expect(await db.sql`SELECT 1 FROM subreddits`).toHaveLength(0);
+  });
+});
+
+describe('secrets', () => {
+  const SECRET = 'rk_live_0123456789abcdefSECRET-cd34';
+  const put = (name: string, body: unknown) =>
+    request(`/api/secrets/${name}`, {method: 'PUT', body: JSON.stringify(body)});
+
+  it('stores a secret, shows only its last 4, asks for a sync and deletes it', async () => {
+    const res = await put('redditapis_key', {value: `  ${SECRET} `});
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ok: true, last4: 'cd34'});
+    expect(await db.sql`SELECT value FROM service_secrets`).toEqual([{value: SECRET}]);
+    expect((await db.sql<Array<{asked: boolean}>>`
+      SELECT requested_at IS NOT NULL AS asked FROM vendor_sync_state`)[0]!.asked).toBe(true);
+
+    const listed = await (await request('/api/secrets')).text();
+    expect(listed).not.toContain(SECRET);
+    expect(JSON.parse(listed)).toEqual({secrets: [{name: 'redditapis_key', configured: true, last4: 'cd34'}]});
+    expect(await (await request('/api/settings')).text()).not.toContain(SECRET);
+    const subs = await (await request('/api/subreddits')).json() as {vendor: {keyConfigured: boolean}};
+    expect(subs.vendor.keyConfigured).toBe(true);
+
+    expect(await (await request('/api/secrets/redditapis_key', {method: 'DELETE'})).json()).toEqual({ok: true});
+    expect(JSON.parse(await (await request('/api/secrets')).text()))
+      .toEqual({secrets: [{name: 'redditapis_key', configured: false, last4: null}]});
+  });
+
+  it('rejects an unknown name and a malformed value', async () => {
+    expect((await put('telegram_bot_token', {value: 'x'})).status).toBe(400);
+    expect((await request('/api/secrets/nope', {method: 'DELETE'})).status).toBe(400);
+    for (const value of ['', 'has space', 'line\nbreak', 'x'.repeat(501), 42]) {
+      const res = await put('redditapis_key', {value});
+      expect(res.status).toBe(400);
+      expect((await res.json() as {error: string}).error).toMatch(/^value must/);
+    }
+    expect(await db.sql`SELECT 1 FROM service_secrets`).toHaveLength(0);
+  });
+
+  it('requires the API token', async () => {
+    const res = await app.request('/api/secrets/redditapis_key', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({value: SECRET}),
+    });
+    expect(res.status).toBe(401);
+    expect((await app.request('/api/secrets')).status).toBe(401);
   });
 });
 
