@@ -2,12 +2,12 @@
 id: RS-641
 title: WeChat Run now: a late partial push can replace the full day, and the page decides the day itself
 type: bug
-status: in-review
+status: done
 priority: P2
 created: 2026-11-29
 reporter: jinhu
 branch: fix/wechat-run-now-partial-day
-pr:
+pr: 1285
 version: 1.489.13
 related: [RS-623, RS-625]
 ---
