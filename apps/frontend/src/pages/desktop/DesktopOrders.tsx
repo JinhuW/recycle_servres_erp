@@ -1,6 +1,5 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../components/Icon';
-import { SerialNumbers } from '../../components/SerialNumbers';
 import { SortTh, type SortState } from '../../components/SortTh';
 import { useT } from '../../lib/i18n';
 import { useEffectiveUser } from '../../lib/tweaks';
@@ -10,17 +9,16 @@ import { forEachKeysetPage } from '../../lib/keysetPages';
 import { api } from '../../lib/api';
 import { handleFetchError } from '../../lib/errorToast';
 import { shareOrCopy } from '../../lib/shareOrCopy';
-import { accountingForOrderPath, paymentsForOrderPath, takeHashParam } from '../../lib/route';
+import { accountingForOrderPath, navigate, paymentsForOrderPath, takeHashParam } from '../../lib/route';
 import { paymentGap } from '../../lib/paymentGap';
 import { RouteLink } from '../../components/RouteLink';
 import { fmtUSD0, fmtUSD, fmtDateShort, fmt0 } from '../../lib/format';
-import { lineSpecLabel } from '../../lib/lineGroups';
 import { costPayerLabel, inTransitDetail, payerUnbacked, profitTone, trackingNote } from '../../lib/orderPresentation';
 import { statusTone, isCompleted, LIFECYCLE_STATUS, SOLD_LABEL, WORKFLOW_STAGES } from '../../lib/status';
 import { categoryFilterOptions } from '../../lib/lookups';
 import { BUSINESS_ACCOUNT, NO_WAREHOUSE, facetCounts, matchesPayment, matchesWarehouse, payerOptions, paymentPickOrAll, warehouseOptions } from '../../lib/poFacets';
 import type { PaymentPick, WarehousePick } from '../../lib/poFacets';
-import type { OrderSummary, Order } from '../../lib/types';
+import type { OrderSummary } from '../../lib/types';
 import { TableSkeleton } from '../../components/Skeleton';
 import { OrderCategoryChips } from '../../components/OrderCategoryChips';
 import { SoldBadge } from '../../components/SoldBadge';
@@ -48,8 +46,8 @@ const commissionFor = (o: OrderSummary) => +(o.profit * (o.commissionRate ?? 0))
 // a row from an older backend) plus the fees charged on top of them.
 const totalCostFor = (o: OrderSummary) => (o.goodsTotal ?? o.totalCost ?? 0) + o.otherFees;
 
-// Toggleable columns (matches design's TOGGLEABLE_COLS). Order chevron,
-// Submitter, and Actions are always shown — the rest can be hidden. The
+// Toggleable columns (matches design's TOGGLEABLE_COLS). Submitter and
+// Actions are always shown — the rest can be hidden. The
 // `tKey` is looked up against the dictionary in i18n.tsx so the picker
 // menu localises with the rest of the UI.
 const TOGGLEABLE_COLS = [
@@ -98,7 +96,7 @@ type Props = {
 
 // A payment as one chip, payer | amount. For a manager it opens the PO's
 // entries of that kind in Accounting; a bank-paid one keeps a second link to
-// the bank rows on Payments. The row's own click toggles the line drawer,
+// the bank rows on Payments. The row's own click opens the PO,
 // hence the stop.
 function PaymentChip({ order, kind, payer, amount, bankLinked, isManager }: {
   order: OrderSummary; kind: 'purchase' | 'commission'; payer: string; amount: string | null;
@@ -192,8 +190,6 @@ export function DesktopOrders({ onToast }: Props) {
   // True once the last page has landed (or the stream failed) — the loading
   // row, the empty state and the scroll restore all wait on it.
   const [loadedAll, setLoadedAll] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [openLines, setOpenLines] = useState<Order | null>(null);
 
   // Column-visibility — server-backed per-user preference. The hook returns
   // the canonical array; we project it to a Set for cheap membership checks.
@@ -271,15 +267,6 @@ export function DesktopOrders({ onToast }: Props) {
     // isManager depends on the role-preview tweak; refetch so the list
     // re-scopes (to all POs / to the user's own) when preview toggles.
   }, [filter, showArchived, isManager]);
-
-  useEffect(() => {
-    if (!openId) { setOpenLines(null); return; }
-    let alive = true;
-    api.get<{ order: Order }>(`/api/orders/${openId}`)
-      .then(r => { if (alive) setOpenLines(r.order); })
-      .catch(handleFetchError);
-    return () => { alive = false; };
-  }, [openId]);
 
   // Search filter — server already scopes by user (managers see all, others
   // see only their own).
@@ -382,10 +369,10 @@ export function DesktopOrders({ onToast }: Props) {
     return m;
   }, [visible, stages]);
 
-  // colSpan for the expanded row — chevron + every column this role can
-  // toggle + submitter + actions, regardless of which are currently hidden
-  // via display:none.
-  const totalCols = 1 + cols.length + 1 + 1;
+  // colSpan for a full-width row — every column this role can toggle +
+  // submitter + actions, regardless of which are currently hidden via
+  // display:none.
+  const totalCols = cols.length + 1 + 1;
 
   return (
     <>
@@ -654,7 +641,6 @@ export function DesktopOrders({ onToast }: Props) {
           <table className="table facet-swap" key={warehouseFacet + '|' + paymentPick}>
             <thead>
               <tr>
-                <th style={{ width: 28 }}></th>
                 {isVis('id') && <SortTh col="id" sort={sort} onSort={cycleSort} className="col-id">{t('orderId')}</SortTh>}
                 {isVis('date') && <SortTh col="date" sort={sort} onSort={cycleSort}>{t('date')}</SortTh>}
                 <SortTh col="submitter" sort={sort} onSort={cycleSort}>{t('submitter')}</SortTh>
@@ -684,15 +670,14 @@ export function DesktopOrders({ onToast }: Props) {
               {sorted.map(o => {
                 const commission = commissionFor(o);
                 const unpriced = o.unpricedLineCount ?? 0;
-                const isOpen = openId === o.id;
                 // The same gap the PO page's banner warns of, so the off rows
                 // can be picked out of the list without opening each one.
                 const gap = paymentGap(o.linkedPaid, totalCostFor(o), o.payment);
                 return (
-                  <Fragment key={o.id}>
                     <tr
+                      key={o.id}
                       className="row-hover"
-                      onClick={() => setOpenId(isOpen ? null : o.id)}
+                      onClick={() => navigate('/purchase-orders/' + o.id)}
                       style={{
                         cursor: 'pointer',
                         // Archived rows fade to signal they're outside the active queue
@@ -700,13 +685,6 @@ export function DesktopOrders({ onToast }: Props) {
                         opacity: o.archivedAt ? 0.55 : 1,
                       }}
                     >
-                      <td>
-                        <Icon name="chevronDown" size={13} style={{
-                          transition: 'transform 0.15s',
-                          transform: isOpen ? 'rotate(180deg)' : 'none',
-                          color: 'var(--fg-subtle)',
-                        }} />
-                      </td>
                       <td className="mono col-id" style={{ fontWeight: 600, display: isVis('id') ? undefined : 'none' }}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                           {gap && <PaymentGapMark orderId={o.id} gap={gap} />}
@@ -821,7 +799,7 @@ export function DesktopOrders({ onToast }: Props) {
                           if (!d) return <><span className={cls}>{o.status}</span>{sold}</>;
                           const trk = o.tracking;
                           if (!trk?.trackingUrl) return <><span className={cls}>{o.status} | {d.text}</span>{sold}</>;
-                          // The row's own click toggles the line drawer, hence
+                          // The row's own click opens the PO, hence
                           // the stop — same as the payment chip-link beside it.
                           const link = {
                             href: trk.trackingUrl, target: '_blank', rel: 'noopener noreferrer',
@@ -880,77 +858,6 @@ export function DesktopOrders({ onToast }: Props) {
                         </div>
                       </td>
                     </tr>
-                    {isOpen && openLines && openLines.id === o.id && (
-                      <tr>
-                        <td colSpan={totalCols} style={{ background: 'var(--bg-soft)', padding: 16 }}>
-                          <div style={{ fontSize: 11.5, color: 'var(--fg-subtle)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 600, marginBottom: 8 }}>
-                            {t('lineItemsIn')} {o.id}
-                          </div>
-                          <table className="table" style={{ background: 'var(--bg-elev)', border: '1px solid var(--border)', borderRadius: 8 }}>
-                            <thead>
-                              <tr>
-                                <th style={{ width: 28 }}>#</th>
-                                <th>{t('item')}</th>
-                                <th>{t('partNumber')}</th>
-                                <th className="num">{t('qty')}</th>
-                                <th className="num">{t('unitCost')}</th>
-                                <th className="num">{t('sellUnit')}</th>
-                                {isManager && <th className="num">{t('finalSellPrice')}</th>}
-                                <th className="num">{t('revenue')}</th>
-                                <th className="num">{t('profit')}</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {openLines.lines.map((l, i) => {
-                                const name =
-                                  lineSpecLabel(l) ?? (l.description ?? '');
-                                const sub =
-                                  l.category === 'RAM' ? [l.classification, l.rank, l.speed && (l.speed + 'MHz')].filter(Boolean).join(' · ')
-                                  : l.category === 'SSD' ? [l.formFactor, l.health != null && (l.health + '%'), l.condition].filter(Boolean).join(' · ')
-                                  : l.category === 'HDD' ? [l.interface, l.formFactor, l.health != null && (l.health + '%'), l.condition].filter(Boolean).join(' · ')
-                                  : l.condition;
-                                const revenue = l.sellPrice != null ? l.qty * l.sellPrice : null;
-                                const profit = l.sellPrice != null ? l.qty * (l.sellPrice - l.unitCost) : null;
-                                return (
-                                  <tr key={l.id}>
-                                    {/* An older backend sends no #; its lines came in # order. */}
-                                    <td className="muted mono">{l.no ?? i + 1}</td>
-                                    <td>
-                                      <div>{name}</div>
-                                      {sub && <div style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>{sub}</div>}
-                                    </td>
-                                    <td className="mono muted">
-                                      <div>{l.partNumber}</div>
-                                      {l.serialNumber && (
-                                        <div style={{ marginTop: 4 }}>
-                                          <SerialNumbers raw={l.serialNumber} max={4} size={10.5} />
-                                        </div>
-                                      )}
-                                    </td>
-                                    <td className="num">{l.qty}</td>
-                                    <td className="num mono">{fmtUSD0(l.unitCost, locale)}</td>
-                                    <td className="num mono">{l.sellPrice != null ? fmtUSD0(l.sellPrice, locale) : '—'}</td>
-                                    {isManager && (
-                                      <td className="num mono">
-                                        {l.finalSellPrice != null ? fmtUSD0(l.finalSellPrice, locale) : '—'}
-                                        {l.finalSellPrice != null && l.finalSoldQty != null && l.finalSoldQty !== l.qty && (
-                                          <span className="muted" style={{ marginLeft: 4, fontSize: 11 }}>×{l.finalSoldQty}</span>
-                                        )}
-                                      </td>
-                                    )}
-                                    <td className="num mono">{revenue != null ? fmtUSD0(revenue, locale) : '—'}</td>
-                                    <td className={'num mono' + (profit != null ? ' ' + profitTone(profit) : '')}>
-                                      {profit != null ? fmtUSD0(profit, locale) : '—'}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
                 );
               })}
               {!loadedAll && (
@@ -971,7 +878,7 @@ export function DesktopOrders({ onToast }: Props) {
         )}
       </div>
       {/* Outside the table: the dialog doesn't portal, and a backdrop click
-          would otherwise reach the row's own toggle. */}
+          would otherwise reach the row's own click. */}
       {reviewPrompt}
     </>
   );

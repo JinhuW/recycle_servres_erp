@@ -1990,7 +1990,6 @@ const zh: Record<string, string> = {
   hoChange: '修改',
   hoAllSet: '订单信息已齐全——确认即可交接。',
   hoNeedsN: '还有 {n} 项待填——其余已在订单上。',
-  lineItemsIn: '订单产品',
   eoStepperHint: '点击已完成的阶段可查看当时的记录',
   eoLookingBack: '正在回看 {s} —— 只读',
   eoLookbackTip: '查看 {s} 的记录',

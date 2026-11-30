@@ -1407,7 +1407,6 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     searchOrderPart: 'Search by order or part #',
     editOrderSub: 'update products, sell prices & status',
     orderStatus: 'Order status',
-    lineItemsIn: 'Products in',
     sellUnit: 'Sell / Unit',
     finalSellPrice: 'Final sell price',
     unrealizedProfit: 'Unrealized profit',
