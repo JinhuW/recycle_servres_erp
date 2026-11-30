@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { chunks, escposJob, languageFor, pickPort, PRINTER_SERVICES, readStatus, toRaster, tsplJob, zplJob, type Raster } from './labelPrinter';
+import { chunks, escposJob, languageFor, pickPort, PRINTER_SERVICES, printerReady, readStatus, toRaster, tsplJob, zplJob, type Raster } from './labelPrinter';
 
 // A w×h RGBA image, black where `dark(x, y)`.
 const img = (w: number, h: number, dark: (x: number, y: number) => boolean) => {
@@ -372,6 +372,8 @@ class FakeChannel extends EventTarget {
   static open: FakeChannel[] = [];
   constructor(public name: string) { super(); FakeChannel.open.push(this); }
   postMessage(data: unknown) {
+    // A closed tab says nothing more, as a crashed or hung one doesn't.
+    if (!FakeChannel.open.includes(this)) return;
     for (const c of FakeChannel.open) {
       if (c === this || c.name !== this.name) continue;
       const copy = structuredClone(data);
@@ -420,6 +422,13 @@ describe('the label printer across tabs', () => {
       return Promise.resolve();
     };
     vi.stubGlobal('navigator', { locks, bluetooth: { requestDevice: vi.fn(async () => p), getDevices: async () => [p] } });
+    return p;
+  };
+
+  // Chrome as it ships: no getDevices, so a reload forgets the printer.
+  const setupPlain = () => {
+    const p = new FakePrinter('4FD1');
+    vi.stubGlobal('navigator', { locks, bluetooth: { requestDevice: vi.fn(async () => p) } });
     return p;
   };
 
@@ -524,5 +533,159 @@ describe('the label printer across tabs', () => {
     await vi.advanceTimersByTimeAsync(50);
     await out;
     expect(p.writes.at(-1)![0]).toBe(9);
+  });
+
+  it('prints a label the owner asks for while a follower\'s label is printing', async () => {
+    const p = setup();
+    const a = await tab();
+    await a.printer.connect();
+    const b = await tab();
+    const first = b.printer.print(new Uint8Array(128 * 40).fill(1));
+    await vi.advanceTimersByTimeAsync(30);
+    expect(a.printer.status().state).toBe('printing');
+    // What the page asks before it sends: a printer mid-label still takes one.
+    const now = await a.printer.settled();
+    expect(now.state).toBe('printing');
+    expect(printerReady(now)).toBe(true);
+    const second = a.printer.print(new Uint8Array(128).fill(2));
+    await vi.advanceTimersByTimeAsync(1000);
+    await Promise.all([first, second]);
+    expect(p.overlapped).toBe(false);
+    expect(p.writes.filter(w => w[0] === 1)).toHaveLength(40);
+    expect(p.writes).toHaveLength(41);
+    expect(p.writes.at(-1)![0]).toBe(2);
+    expect(a.printer.status().state).toBe('on');
+  });
+
+  it('prints a label a follower asks for while the owner\'s label is printing', async () => {
+    const p = setup();
+    const a = await tab();
+    await a.printer.connect();
+    const b = await tab();
+    const first = a.printer.print(new Uint8Array(128 * 40).fill(1));
+    await vi.advanceTimersByTimeAsync(30);
+    // The follower shows the owner's state.
+    expect(b.printer.status().state).toBe('printing');
+    const now = await b.printer.settled();
+    expect(now.state).toBe('printing');
+    expect(printerReady(now)).toBe(true);
+    const second = b.printer.print(new Uint8Array(128).fill(2));
+    await vi.advanceTimersByTimeAsync(1000);
+    await Promise.all([first, second]);
+    expect(p.overlapped).toBe(false);
+    expect(p.writes.filter(w => w[0] === 1)).toHaveLength(40);
+    expect(p.writes).toHaveLength(41);
+    expect(p.writes.at(-1)![0]).toBe(2);
+    expect(b.printer.status().state).toBe('on');
+  });
+
+  it('reads off, waiting and connecting as not ready', () => {
+    const at = (state: Parameters<typeof printerReady>[0]['state']) =>
+      printerReady({ state, name: null, language: 'tspl', paper: null });
+    expect(at('on')).toBe(true);
+    expect(at('printing')).toBe(true);
+    expect(at('off')).toBe(false);
+    expect(at('waiting')).toBe(false);
+    expect(at('connecting')).toBe(false);
+    expect(at('unsupported')).toBe(false);
+  });
+
+  it('a follower without getDevices learns the owner closed, and can connect', async () => {
+    const p = setupPlain();
+    const a = await tab();
+    await a.printer.connect();
+    // B hears the status and waits on the lock, with no printer of its own to reopen.
+    const b = await tab();
+    expect(b.printer.status().state).toBe('on');
+
+    const lost = b.printer.print(new Uint8Array(10)).catch((e: Error) => e.message);
+    // A crash: no goodbye, and the browser hands the lock on.
+    a.close();
+    p.gatt.disconnect();
+    locks.dropHolder();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await lost).toBe('disconnected');
+    expect(b.printer.status().state).toBe('off');
+
+    await b.printer.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.printer.status()).toMatchObject({ state: 'on', name: 'CT221D-4FD1' });
+    const before = p.writes.length;
+    const out = b.printer.print(new Uint8Array(10).fill(5));
+    await vi.advanceTimersByTimeAsync(50);
+    await out;
+    expect(p.writes).toHaveLength(before + 1);
+    expect(p.writes.at(-1)![0]).toBe(5);
+  });
+
+  it('gives up on an owner that holds the printer but stops answering', async () => {
+    const p = setup();
+    const a = await tab();
+    await a.printer.connect();
+    const b = await tab();
+    // A hangs: it hears and says nothing, and keeps the lock.
+    a.close();
+    let settled = 0;
+    const lost = b.printer.print(new Uint8Array(10)).catch((e: Error) => e.message).finally(() => { settled++; });
+    const check = b.printer.check('tspl').catch((e: Error) => e.message).finally(() => { settled++; });
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(b.printer.status().state).toBe('on');
+    expect(settled).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(await lost).toBe('disconnected');
+    expect(await check).toBe('disconnected');
+    expect(b.printer.status().state).toBe('off');
+    expect(p.writes).toHaveLength(0);
+
+    // Connect takes the lock from the tab that hung.
+    await b.printer.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.printer.status()).toMatchObject({ state: 'on', name: 'CT221D-4FD1' });
+    const out = b.printer.print(new Uint8Array(10).fill(5));
+    await vi.advanceTimersByTimeAsync(50);
+    await out;
+    expect(p.writes.at(-1)![0]).toBe(5);
+  });
+
+  it('keeps a request alive while the owner keeps answering', async () => {
+    const p = setup();
+    const a = await tab();
+    await a.printer.connect();
+    const b = await tab();
+    // 25 s of writes, well past the point a silent owner is given up on.
+    let done = false;
+    const out = b.printer.print(new Uint8Array(128 * 5000).fill(4)).then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(done).toBe(false);
+    expect(b.printer.status().state).toBe('printing');
+    await vi.advanceTimersByTimeAsync(10_000);
+    await out;
+    expect(done).toBe(true);
+    expect(b.printer.status().state).toBe('on');
+    expect(p.writes).toHaveLength(5000);
+  });
+
+  it('an owner refuses a request that reaches it late', async () => {
+    const p = setup();
+    const a = await tab();
+    await a.printer.connect();
+    type Heard = { t: string; from?: string; id?: string; ok?: boolean; error?: string };
+    const spy = new FakeChannel('rs.labelPrinter');
+    const heard: Heard[] = [];
+    spy.addEventListener('message', e => heard.push((e as MessageEvent<Heard>).data));
+    spy.postMessage({ t: 'hello' });
+    await vi.advanceTimersByTimeAsync(10);
+    const from = heard.find(m => m.t === 'status')!.from!;
+
+    spy.postMessage({ t: 'req', id: 'x:1', to: from, at: Date.now() - 11_000, op: 'print', job: new Uint8Array(10).fill(9) });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toContainEqual({ t: 'res', id: 'x:1', ok: false, error: 'disconnected' });
+    expect(p.writes).toHaveLength(0);
+
+    spy.postMessage({ t: 'req', id: 'x:2', to: from, at: Date.now(), op: 'print', job: new Uint8Array(10).fill(9) });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toContainEqual({ t: 'res', id: 'x:2', ok: true, value: null });
+    expect(p.writes.map(w => w[0])).toEqual([9]);
   });
 });
