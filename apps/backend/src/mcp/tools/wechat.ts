@@ -26,7 +26,7 @@ const BACKGROUND =
   'day. A report day is one calendar day in America/New_York, midnight to midnight (2026-11-29 = Nov 29 00:00 → ' +
   'Nov 30 00:00 ET; days before 2026-11-29 ran 08:00 → 08:00 ET), so today\'s date is the day in progress. A day ' +
   'marked partial was read only up to readThrough (a manager\'s Run now) and is replaced by the full day after ' +
-  'memtrade\'s run just past midnight ET. Buy posts (收货) are bids, sell posts (出货) are asks. ' +
+  'memtrade\'s run just past midnight ET. Never compare a partial day\'s counts with another day\'s. Buy posts (收货) are bids, sell posts (出货) are asks. ' +
   'Prices are in buckets: RMB含税 (RMB incl. VAT), RMB未税 (RMB excl. VAT), RMB (basis not given), USD. Never compare ' +
   'or subtract prices across buckets. A median is over each trader\'s latest price, outliers dropped. signal is ' +
   'memtrade\'s supply read from buy vs sell posts: 紧缺 short, 偏紧 tight, 均衡 balanced, 偏松 loose, 过剩 glut. ' +
@@ -120,10 +120,17 @@ async function dayWithRows(sql: Sql, args: any) {
   return read;
 }
 
+const PARTIAL_NOTE =
+  'Partial day: it covers windowStart → readThrough only. Its counts (traders, posts, units, messages, ' +
+  'mostWanted/mostOffered ranks) are lower than a full day for that reason alone; do not compare them with ' +
+  'prevDate or call the difference a change. Median prices and bidChangePct/askChangePct are comparable, ' +
+  'on fewer posts.';
+
 function dayHeader(d: Awaited<ReturnType<typeof dayWithRows>>['day']) {
   return {
     date: d.date, windowStart: d.windowStart, windowEnd: d.windowEnd, readThrough: d.readThrough,
     partial: d.partial, degraded: d.degraded, prevDate: d.prevDate, nextDate: d.nextDate,
+    ...(d.partial ? { note: PARTIAL_NOTE } : {}),
   };
 }
 

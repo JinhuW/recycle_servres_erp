@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-11-29:** ERP migration `0260`, Reddit tracker migration `0013`,
+**As of 2026-11-29:** ERP migration `0276`, Reddit tracker migration `0013`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -141,6 +141,8 @@ isolation boundary (`trackers/facebook/infra/README.md`).
     - `wechat_market_days` is keyed by `report_date`.
   - The rest use composite keys: status meta, sign-offs, packs, suggestion
     dismissals, `mail_sync_state` and the other WeChat tables.
+    `wechat_market_warning_acks` has no primary key: a unique index on
+    `(report_date, md5(warning))` stands in for one.
 - **Foreign keys.** There are 125. Each table's *References* line gives the
   delete rule.
   - **Delete rules.** `0041_fk_on_delete.sql` set most rules on purpose.
@@ -2256,7 +2258,7 @@ A manager's Re-run on Monitors ▸ WeChat (v1.363.0). The ERP can't reach memtra
 
 #### `wechat_market_warning_acks`
 
-A manager's Acknowledge on one of a report day's warnings (v1.458.0). Keyed by the warning's text, with no foreign key to the day, so a re-run that repeats the warning keeps it acknowledged and a new or reworded one shows again.
+A manager's Acknowledge on one of a report day's warnings (v1.458.0). Keyed by the day and the md5 of the warning's text (0276: a warning runs to 4000 characters, more than a btree entry holds), with no foreign key to the day, so a re-run that repeats the warning keeps it acknowledged and a new or reworded one shows again.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -2265,7 +2267,7 @@ A manager's Acknowledge on one of a report day's warnings (v1.458.0). Keyed by t
 | `acked_by` | `uuid` |  |  | The manager who acknowledged it. |
 | `acked_at` | `timestamptz` | ✓ | `now()` |  |
 
-- **Primary key:** `(report_date, warning)`
+- **Primary key:** none. Unique on `(report_date, md5(warning))` (`wechat_market_warning_acks_key`).
 - **References:** `acked_by` → `users.id` (on delete set null)
 - **Indexes:** `(acked_by)`
 

@@ -91,7 +91,9 @@ report to `/api/wechat-market/push/*` (`routes/wechatMarket.ts`) with a
 then reports through `/push/reruns/<id>/finish`. A claim for the day still in
 progress (Run now) adds `untilNow: true` and `until`; memtrade reads that day
 up to `until` and pushes it with `partial: true` (its half is
-`docs/handoffs/memtrade-run-until-now.md`). memtrade names a day by the midnight
+`docs/handoffs/memtrade-run-until-now.md`). A partial push for a day already
+stored in full is refused with `409 day_complete`, and a claim for a Run now
+whose day has ended comes back as a plain re-run. memtrade names a day by the midnight
 ET its window ends; the ERP stores and shows it by the day it starts, and
 converts at the push routes (the `:date` memtrade pushes to and the `date` a
 claim returns are memtrade's). The payload is

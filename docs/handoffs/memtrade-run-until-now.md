@@ -3,7 +3,10 @@
 The ERP side shipped with RS-623. memtrade lives on the office Mac
 (`~/Projects/wehat_ai/memtrade`), outside this repo. This file is the memtrade half.
 
-**Status: done on 2026-11-29.**
+**Status: done on 2026-11-29.** Report days have run midnight to midnight ET
+since RS-625 (that same day), so every "08:00" below now reads "midnight", and
+the scheduled run is at 00:05 ET. The last section, *409 day_complete*, is new
+and optional.
 - `src/erp.ts`: `claimRerun` passes `until` on through when the claim says
   `untilNow`. `buildErpDay` sends `partial: true` for a day whose saved window
   ends before its 08:00.
@@ -79,3 +82,31 @@ re-run fails, and the page shows memtrade's error.
 > with `windowEnd` = that cut-off and `partial: true`, don't record it as the
 > finished day so the 08:00 run still pushes it in full, and keep the shared
 > lock. Plain claims behave exactly as before. Add tests and run them.
+
+## 409 day_complete (ERP v@@VER@@)
+
+`PUT /push/days/:date` answers `409 {"error":"day_complete"}` when the push is
+partial (`partial: true`, or a `windowEnd` still to come) and the ERP already
+holds that day in full. Nothing is replaced, and the ERP has already closed
+the Run now as done. This happens only when a Run now claimed just before
+midnight ET is still waiting for the lock when the 00:05 run pushes the day.
+
+memtrade's half (optional; the ERP is correct without it):
+
+1. In `src/erp.ts`, treat that 409 as "nothing to do": skip the points
+   batches and do not call `/push/reruns/<id>/finish` (it would answer
+   `409 not_running`).
+2. Release the shared lock and leave the archive untouched, as after any
+   Run now.
+3. A claim for a Run now can now arrive **without** `untilNow` when its day
+   ended before the claim. Nothing to change: it is a plain re-run.
+
+To check on the office Mac, since the ERP side was written without memtrade's
+source:
+
+- A non-2xx answer to the day PUT must stop the run before the points
+  batches. Batches sent without a `pushId` after a refused day would be added
+  to the full day's evidence.
+- The 409 must not be retried in a loop, must not leave the shared lock held,
+  and must not mark the day as pushed in the archive.
+- A `409 not_running` from `/finish` must not crash the poller.

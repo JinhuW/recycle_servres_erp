@@ -74,7 +74,24 @@ wechat.put('/push/days/:date', async (c) => {
   }
   const sql = getDb(c.env);
   const t = day.totals;
-  const pushId = await sql.begin(async (tx) => {
+  // One that predates the flag sends the scheduled end, still to come.
+  const incomingPartial = (day.partial ?? false) || Date.parse(day.windowEnd) > Date.now();
+  const pushId = await sql.begin(async (tx): Promise<string | null> => {
+    const [stored] = await tx<{ complete: boolean }[]>`
+      SELECT (NOT partial AND window_end <= pushed_at) AS complete
+        FROM wechat_market_days WHERE report_date = ${date} FOR UPDATE
+    `;
+    // A Run now that lost the race with the scheduled run: the whole day is
+    // already here, and a day cut short must not replace it. Its request is
+    // closed here, since memtrade has nothing left to report on it.
+    if (stored?.complete && incomingPartial) {
+      await tx`
+        UPDATE wechat_market_reruns
+           SET status = 'done', finished_at = NOW(), error = NULL
+         WHERE report_date = ${date} AND until_now AND status = 'running'
+      `;
+      return null;
+    }
     // The cascade takes the old rows, groups and points with it: a redone day
     // can drop a line the first run had.
     await tx`DELETE FROM wechat_market_days WHERE report_date = ${date}`;
@@ -136,6 +153,12 @@ wechat.put('/push/days/:date', async (c) => {
     }
     return push_id;
   });
+  if (pushId === null) {
+    log.info('wechat market partial push refused over a complete day', {
+      module: 'wechatMarket', date, clientId: c.var.oauthCtx.clientId,
+    });
+    return c.json({ error: 'day_complete', detail: 'the full day is already stored; nothing was replaced' }, 409);
+  }
   log.info('wechat market day pushed', {
     module: 'wechatMarket', date, rows: day.rows.length, groups: day.groups.length,
     pointCount: day.pointCount, degraded: day.degraded, partial: day.partial ?? false, clientId: c.var.oauthCtx.clientId,
@@ -300,8 +323,13 @@ wechat.post('/push/reruns/claim', async (c) => {
     RETURNING id, to_char(report_date, 'YYYY-MM-DD') AS date, until_now, claimed_at
   `;
   if (!row) return c.body(null, 204);
+  // A Run now nobody took before its day ended is that whole day now.
+  const stillOpen = row.until_now && row.date === currentReportDate();
+  if (row.until_now && !stillOpen) {
+    await sql`UPDATE wechat_market_reruns SET until_now = FALSE WHERE id = ${row.id}`;
+  }
   // A plain rerun answers as it always has; only a Run now adds its cut-off.
-  const claimed: WechatRerunClaim = row.until_now
+  const claimed: WechatRerunClaim = stillOpen
     ? { id: row.id, date: pushDateOfDay(row.date), untilNow: true, until: row.claimed_at.toISOString() }
     : { id: row.id, date: pushDateOfDay(row.date) };
   log.info('wechat market rerun claimed', { module: 'wechatMarket', ...claimed, clientId: c.var.oauthCtx.clientId });
@@ -336,24 +364,38 @@ wechat.post('/push/reruns/:id/finish', async (c) => {
   return c.json({ id, status: result.ok ? 'done' : 'failed' });
 });
 
+/** Queues a re-run of `date`, or joins the one already open, and answers the day's latest. */
+async function queueRerun(
+  sql: ReturnType<typeof getDb>, date: string, userId: string, untilNow: boolean,
+): Promise<WechatRerun | null> {
+  await expireStale(sql);
+  // A second click while one is open joins it.
+  await sql`
+    INSERT INTO wechat_market_reruns (report_date, requested_by, until_now)
+    VALUES (${date}, ${userId}, ${untilNow})
+    ON CONFLICT (report_date) WHERE status IN ('queued', 'running') DO NOTHING
+  `;
+  return latestRerun(sql, date);
+}
+
+// Run now: the day in progress, read up to the minute memtrade takes the
+// request. The server names the day; a page open across midnight ET, or a
+// browser with a wrong clock, would name another.
+wechat.post('/run-now', async (c) => {
+  const today = currentReportDate();
+  return c.json({ today, rerun: await queueRerun(getDb(c.env), today, c.var.user.id, true) });
+});
+
 wechat.post('/days/:date/rerun', async (c) => {
   const date = c.req.param('date');
   const bad = badDate(date);
   if (bad) return c.json(bad, 400);
   const sql = getDb(c.env);
-  // The day still in progress can be asked for before memtrade has pushed it
-  // (Run now): it is read up to the minute memtrade takes the request.
+  // Pages loaded before /run-now existed ask for the day in progress here.
   const untilNow = date === currentReportDate();
   const [day] = await sql`SELECT 1 FROM wechat_market_days WHERE report_date = ${date}`;
   if (!day && !untilNow) return c.json({ error: 'not_found' }, 404);
-  await expireStale(sql);
-  // A second click while one is open joins it.
-  await sql`
-    INSERT INTO wechat_market_reruns (report_date, requested_by, until_now)
-    VALUES (${date}, ${c.var.user.id}, ${untilNow})
-    ON CONFLICT (report_date) WHERE status IN ('queued', 'running') DO NOTHING
-  `;
-  return c.json({ rerun: await latestRerun(sql, date) });
+  return c.json({ rerun: await queueRerun(sql, date, c.var.user.id, untilNow) });
 });
 
 wechat.get('/days/:date/rerun', async (c) => {
@@ -461,17 +503,20 @@ wechat.put('/days/:date/warning-acks', async (c) => {
     await sql`
       INSERT INTO wechat_market_warning_acks (report_date, warning, acked_by)
       VALUES (${date}, ${body.warning}, ${c.var.user.id})
-      ON CONFLICT (report_date, warning) DO NOTHING
+      ON CONFLICT (report_date, md5(warning)) DO NOTHING
     `;
   } else {
-    await sql`DELETE FROM wechat_market_warning_acks WHERE report_date = ${date} AND warning = ${body.warning}`;
+    await sql`
+      DELETE FROM wechat_market_warning_acks
+       WHERE report_date = ${date} AND md5(warning) = md5(${body.warning}) AND warning = ${body.warning}
+    `;
   }
   return c.json({ warningAcks: await warningAcks(sql, date) });
 });
 
 // ── Read ──────────────────────────────────────────────────────────────────────
 
-wechat.get('/days', async (c) => c.json({ days: await listDays(getDb(c.env)) }));
+wechat.get('/days', async (c) => c.json({ days: await listDays(getDb(c.env)), today: currentReportDate() }));
 
 wechat.get('/days/:date', async (c) => {
   const date = c.req.param('date');

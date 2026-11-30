@@ -3044,6 +3044,8 @@ const zh: Record<string, string> = {
   wxFlowNew: "今日新面孔：买家 {b} · 卖家 {s}",
   wxFlowNewHint: "此前 30 个报告日没在该方向出现过",
   wxFlowVsPrev: "与 {date} 相比",
+  wxFlowSoFar: "这一天还在进行中，不与完整的 {date} 比较。",
+  wxSummarySoFar: "这一天还在进行中，数量不与完整的一天比较。",
   wxFlowNone: "该日由旧版 memtrade 推送，没有数量和人数细分。重跑该日即可补齐。",
   wxSentTitle: "市场情绪",
   wxSentSub: "Claude 读每条帖子的语气，每人一票",

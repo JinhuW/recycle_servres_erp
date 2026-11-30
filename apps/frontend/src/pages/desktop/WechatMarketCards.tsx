@@ -40,7 +40,9 @@ export function FlowCard({ summary, prev, locale }: {
   const { t } = useT();
   const fmt = new Intl.NumberFormat(locale);
   const tot = summary?.totals;
-  const pt = prev?.totals;
+  // A day read so far against a whole day is not a change in the market.
+  const comparable = !!summary && !!prev && !summary.partial && !prev.partial;
+  const pt = comparable ? prev?.totals : undefined;
   const has = tot?.buyOnly !== null && tot?.buyOnly !== undefined;
   const num = (v: number | null | undefined) => (v === null || v === undefined ? '—' : fmt.format(v));
   const pairs = tot && [
@@ -66,7 +68,9 @@ export function FlowCard({ summary, prev, locale }: {
       <div className="card-head">
         <div>
           <h2 className="card-title">{t('wxFlowTitle')}</h2>
-          <span className="card-sub">{t('wxFlowSub')}</span>
+          <span className="card-sub">
+            {summary?.partial && prev ? t('wxFlowSoFar', { date: prev.date }) : t('wxFlowSub')}
+          </span>
         </div>
         <span className="wx-flow-legend">
           <span><i className="wx-dot wx-buy" />{t('wxFlowBuy')}</span>
