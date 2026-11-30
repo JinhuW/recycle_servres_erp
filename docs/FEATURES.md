@@ -1618,7 +1618,7 @@ The sidebar row shows the number of unread chats.
   or Off; `/api/health` carries the same state as `providers.fbChatTelegram`.
 - **Alerts.** Account alerts (an account needs login, was limited, a Chrome
   was replaced) go to the group's General topic, and website lead alerts to
-  the lead chat when one is set. Since v@@VER@@ the two are queued separately
+  the lead chat when one is set. Since v1.494.1 the two are queued separately
   and sent without link previews. An alert Telegram refuses for what it says
   (too long, say) is tried again after 1, 5, 30 and 120 minutes, then set
   aside with an in-app notification to managers, so it holds up neither the
