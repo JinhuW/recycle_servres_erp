@@ -195,7 +195,7 @@ A purchaser can drag only their own Draft.
     may arrive alone, so it is named by what it is ("new product
     (SSDSC2KB960G8): …", v1.236.0).
   - The `#` is the same on the PO page, the phone's Products screen, Review
-    mode, the PO list's drawer, the PO workbook (a leading `#` column on every
+    mode, the PO workbook (a leading `#` column on every
     sheet, v1.234.0), each sell order's "From PO-1432 #3", Inventory and the
     sellable picker. Products that existed before v1.234.0 kept the number
     they showed.
@@ -477,6 +477,8 @@ A purchaser can drag only their own Draft.
   desktop only; called *Box check* until v1.189.2). **Review mode** in the PO
   page header, primary at Reviewing and present at every stage, opens `#/purchase-orders/<id>/check`: a full-width
   page with no sidebar.
+  - A click on a row of the desktop PO list opens that PO. Until v1.495.2
+    (RS-664) it unfolded a drawer of the PO's lines under the row instead.
   - Each row of the desktop PO list has its own Review mode button (package
     icon, left of the download button), for managers only. It's hidden in
     purchaser preview (v1.201.0).
