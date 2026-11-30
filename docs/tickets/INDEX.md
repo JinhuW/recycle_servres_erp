@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-627](./RS-627-label-printer-across-tabs-a-label-is-skipped-while-a.md) | done | bug | P1 | Label printer across tabs: a label is skipped while another tab prints, and a dead owner tab stalls the rest | 1.489.2 |
 | [RS-626](./RS-626-railway-logs-no-errors-on-a-good-night-and-a-runbook.md) | in-progress | chore | P3 | Railway logs: no errors on a good night, and a runbook for database credentials | — |
 | [RS-625](./RS-625-wechat-report-days-run-midnight-to-midnight.md) | done | feature | P2 | WeChat report days run midnight to midnight | 1.489.0 |
 | [RS-624](./RS-624-wechat-report-days-named-by-the-day-their-window-sta.md) | done | feature | P2 | WeChat report days named by the day their window starts | 1.488.0 |

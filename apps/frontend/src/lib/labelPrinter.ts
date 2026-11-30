@@ -219,6 +219,10 @@ function set(next: Partial<PrinterStatus>) {
 const UNSUPPORTED: PrinterStatus = { state: 'unsupported', name: null, language: 'tspl', paper: null };
 const snapshot = () => (!bluetooth() ? UNSUPPORTED : !owner && remote ? remote.status : status);
 
+/** Whether a label can go to the printer now. It can while another prints:
+ *  jobs take turns on the owning tab, whichever tab asked. */
+export const printerReady = (s: PrinterStatus): boolean => s.state === 'on' || s.state === 'printing';
+
 // ── Across tabs ──────────────────────────────────────────────────────────────
 // A label printer takes one connection, and while it has one it stops
 // advertising: another tab finds it neither in the chooser nor by waiting for
@@ -233,15 +237,15 @@ let owner = !navigatorLocks();
 let release: (() => void) | null = null;
 let holds = 0;
 let queued: AbortController | null = null;
-// The owning tab, as it last said.
-let remote: { from: string; status: PrinterStatus } | null = null;
+// The owning tab, as it last said, and when it last said anything.
+let remote: { from: string; status: PrinterStatus; seen: number } | null = null;
 
 type Req = { op: 'print'; job: Uint8Array } | { op: 'check'; lang: PrinterLanguage } | { op: 'disconnect' };
 type Msg =
   | { t: 'hello' }
   | { t: 'status'; from: string; status: PrinterStatus }
   | { t: 'gone'; from: string }
-  | ({ t: 'req'; id: string; to: string } & Req)
+  | ({ t: 'req'; id: string; to: string; at: number } & Req)
   | { t: 'res'; id: string; ok: true; value: unknown }
   | { t: 'res'; id: string; ok: false; error: string };
 
@@ -279,12 +283,47 @@ function failPending(to: string) {
   }
 }
 
+// An owner that crashes or closes gives up the lock, and the tab waiting on it
+// takes over. One that hangs keeps the lock and says nothing. So while a
+// request is out, the owner is asked how it is, and a question it has not
+// answered by the next look means it is gone. It answers from a message
+// handler, which a background tab still runs on time.
+const PROBE_MS = 10_000;
+let probe: ReturnType<typeof setInterval> | null = null;
+let probedAt = 0;
+
+// The owner `from` is gone: what it was asked fails, and this tab shows its own.
+function lost(from: string) {
+  if (remote?.from !== from) return;
+  failPending(from);
+  remote = null;
+  notify();
+}
+
+function watch() {
+  if (probe !== null) return;
+  probedAt = Date.now();
+  post({ t: 'hello' });
+  probe = setInterval(() => {
+    const quiet = remote !== null && remote.seen < probedAt;
+    if (!remote || pending.size === 0 || quiet) {
+      clearInterval(probe!);
+      probe = null;
+      if (remote && quiet) lost(remote.from);
+      return;
+    }
+    probedAt = Date.now();
+    post({ t: 'hello' });
+  }, PROBE_MS);
+}
+
 function ask(req: Req): Promise<unknown> {
   const to = remote!.from;
   const id = `${self}:${++asked}`;
   return new Promise((resolve, reject) => {
     pending.set(id, { to, resolve, reject });
-    post({ t: 'req', id, to, ...req });
+    post({ t: 'req', id, to, at: Date.now(), ...req });
+    watch();
   });
 }
 
@@ -296,21 +335,20 @@ async function hear(m: Msg): Promise<void> {
     case 'status':
       if (owner) return;
       if (remote && remote.from !== m.from) failPending(remote.from);
-      remote = { from: m.from, status: m.status };
+      remote = { from: m.from, status: m.status, seen: Date.now() };
       notify();
       // Waits on the lock, to take over if the owner closes.
       if (m.status.state !== 'off') void labelPrinter.resume();
       return;
     case 'gone':
-      if (remote?.from !== m.from) return;
-      failPending(m.from);
-      remote = null;
-      notify();
+      lost(m.from);
       return;
     case 'req': {
       if (m.to !== self) return;
       try {
-        if (!owner) throw new Error('disconnected');
+        // A request that sat this long reached a tab that was stuck, and its
+        // sender has since told the packer the label failed.
+        if (!owner || Date.now() - m.at > PROBE_MS) throw new Error('disconnected');
         const value = m.op === 'print' ? await printHere(m.job)
           : m.op === 'check' ? await checkHere(m.lang)
           : forget();
@@ -324,6 +362,7 @@ async function hear(m: Msg): Promise<void> {
       const p = pending.get(m.id);
       if (!p) return;
       pending.delete(m.id);
+      if (remote?.from === p.to) remote.seen = Date.now();
       if (m.ok) p.resolve(m.value);
       else p.reject(new Error(m.error));
     }
@@ -341,7 +380,7 @@ function hold(options: LockOptions): Promise<boolean> {
     locks.request(LOCK, options, () => {
       got = true;
       owner = true;
-      if (remote) { failPending(remote.from); remote = null; }
+      if (remote) { failPending(remote.from); remote = null; notify(); }
       resolve(true);
       return new Promise<void>(r => { release = r; });
     }).catch(() => {
@@ -576,8 +615,13 @@ export const labelPrinter = {
   // While another tab owns it, this waits for that tab to let it go.
   async resume(): Promise<void> {
     const bt = bluetooth();
-    if (!bt?.getDevices || queued || link || (owner && status.state !== 'off') || !remembered()) return;
+    if (!bt || queued || link || (owner && status.state !== 'off')) return;
+    const reopens = !!bt.getDevices && !!remembered();
     if (!owner) {
+      // Following a tab is reason enough to wait on the lock, with or without
+      // a printer to reopen: the lock passing on is how this tab learns the
+      // owner closed or crashed.
+      if (!reopens && !following()) return;
       const q = new AbortController();
       queued = q;
       const got = await hold({ signal: q.signal });
@@ -585,9 +629,9 @@ export const labelPrinter = {
       if (!got) return;
       // The owner's Disconnect forgot the printer before letting go.
       if (link || status.state !== 'off') return;
-    }
+    } else if (!reopens) return;
     const id = remembered();
-    const device = id ? (await bt.getDevices()).find(d => d.id === id) : undefined;
+    const device = id && bt.getDevices ? (await bt.getDevices()).find(d => d.id === id) : undefined;
     if (device) void reconnect(device);
     else relinquish();
   },

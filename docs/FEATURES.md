@@ -2417,6 +2417,16 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
       any tab forgets it in all of them, and Connect in a tab takes it over
       from a tab still waiting for it. Until then a second tab sat on
       *Waiting for <name>*, because a connected printer stops advertising.
+      A label asked for in one tab while another tab's label prints waits
+      its turn on the owner instead of being skipped or sent to the dialog,
+      and a following tab drops an owner that is gone (v1.489.2, RS-627):
+      it waits on the lock with or without `getDevices()`, so a closed or
+      crashed owner shows as off at once, and while a request is out it
+      asks the owner how it is every 10 s, giving up on one that holds the
+      lock but has not answered by the next look (10–20 s). Its waiting
+      labels then fail with the *print failed* toast and Connect takes the
+      printer over. The owner refuses a request that reaches it more than
+      10 s late, so a label reported as failed is not printed afterwards.
     - A label asked for while the printer is *Connecting…* waits for the
       connect. It goes over Bluetooth once the printer is on, or through the
       dialog if the connect fails (v1.332.2, RS-389); until then it was
