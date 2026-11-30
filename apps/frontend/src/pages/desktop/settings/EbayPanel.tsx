@@ -127,6 +127,9 @@ export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'suc
                 <div className="help">{t('ebayOtherEnv', { env: conn.otherEnvironment })}</div>
               )}
               {unreadable && <div className="help rt-help-invalid">{t('ebayReconnectNeeded')}</div>}
+              {conn.connected && conn.account?.userId === null && conn.publishedListings > 0 && (
+                <div className="help rt-help-invalid">{t('ebayAccountUnknown', { n: conn.publishedListings })}</div>
+              )}
               {conn.connected && conn.expired && <div className="help rt-help-invalid">{t('ebayExpired')}</div>}
               {conn.connected && !conn.expired && conn.reconnectSoon && conn.refreshTokenExpiresAt && (
                 <div className="help rt-help-invalid">
@@ -182,7 +185,11 @@ export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'suc
               </div>
               {confirming && (
                 <div className="help" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span>{t('ebayDisconnectConfirm')}</span>
+                  <span>
+                    {conn.publishedListings > 0
+                      ? t('ebayDisconnectConfirmPublished', { n: conn.publishedListings })
+                      : t('ebayDisconnectConfirm')}
+                  </span>
                   <button className="btn sm" disabled={busy !== null} onClick={disconnect}>
                     {t('ebayDisconnectYes')}
                   </button>

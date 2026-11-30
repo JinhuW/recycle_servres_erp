@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { resetDb, getTestDb } from './helpers/db';
 import { api } from './helpers/app';
-import { loginAs, ALEX, EBAY } from './helpers/auth';
+import { loginAs, ALEX, EBAY, SOFIA } from './helpers/auth';
 import { freeSellableLine } from './helpers/inventory';
 import { signOffAll } from './helpers/fixtures';
 
@@ -499,5 +499,50 @@ describe('eBay listings', () => {
       SELECT status, ebay_recheck FROM ebay_listings WHERE id = ${id}`;
     expect(row).toEqual({ status: 'Listed', ebay_recheck: false });
     expect(await pickerQty(token, line.id)).toBe(line.qty - 1);
+  });
+
+  it('reopening a closed eBay-sale order says what to do, for anyone', async () => {
+    const { token } = await loginAs(ALEX);
+    const { token: op } = await loginAs(EBAY);
+    const line = await freeSellableLine(token, 3);
+    const { body: { ids: [id] } } = await list(token, line.id, [{ qty: 2, listPrice: 45 }]);
+    await linkItem(op, id, '255012345683');
+    const close = (soId: string) => api('POST', `/api/sell-orders/${soId}/status`, {
+      token, body: { to: 'Closed', closeReasonId: 'customer_cancelled', note: 'buyer cancelled on eBay' },
+    });
+    const reopen = (soId: string) => api<{ error: string }>('POST', `/api/sell-orders/${soId}/status`, {
+      token, body: { to: 'Draft', note: 'x' },
+    });
+
+    // Whoever confirmed the sale, the operator or the manager, the answer is the same.
+    const byOp = await markSold(op, id, 1);
+    const byManager = await markSold(token, id, 1);
+    for (const sale of [byOp, byManager]) {
+      expect((await close(sale.body.sellOrderId)).status).toBe(200);
+      const r = await reopen(sale.body.sellOrderId);
+      expect(r.status).toBe(409);
+      expect(r.body.error).toContain('restore the sale');
+    }
+    // Both units are back on the listing, held once.
+    expect(await pickerQty(token, line.id)).toBe(line.qty - 2);
+
+    // The way back: restore the sale on the desk and confirm it again.
+    expect((await api('POST', `/api/ebay/sales/${byOp.body.saleId}/restore`, { token: op })).status).toBe(200);
+    const again = await api<{ sellOrderId: string }>('POST', `/api/ebay/sales/${byOp.body.saleId}/confirm`, { token: op });
+    expect(again.status).toBe(200);
+    expect(again.body.sellOrderId).not.toBe(byOp.body.sellOrderId);
+    expect(await pickerQty(token, line.id)).toBe(line.qty - 2);
+    const [old] = await getTestDb()<{ status: string }[]>`SELECT status FROM sell_orders WHERE id = ${byOp.body.sellOrderId}`;
+    expect(old.status).toBe('Closed');
+
+    // An ordinary closed order still reopens for its creator, and only for them.
+    const [{ id: customerId }] = await getTestDb()<{ id: string }[]>`SELECT id FROM customers WHERE name <> 'eBay' LIMIT 1`;
+    const plain = await api<{ id: string }>('POST', '/api/sell-orders', {
+      token, body: { customerId, lines: [{ inventoryId: line.id, category: 'RAM', label: 'x', qty: 1, unitPrice: 1 }] },
+    });
+    expect((await close(plain.body.id)).status).toBe(200);
+    const { token: sofia } = await loginAs(SOFIA);
+    expect((await api('POST', `/api/sell-orders/${plain.body.id}/status`, { token: sofia, body: { to: 'Draft', note: 'x' } })).status).toBe(403);
+    expect((await reopen(plain.body.id)).status).toBe(200);
   });
 });

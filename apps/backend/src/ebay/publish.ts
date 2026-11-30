@@ -290,7 +290,7 @@ export async function revisePriceTx(
  */
 export async function withdrawTx(
   tx: SqlLike, ctx: EbayContext, l: { ebay_sku: string; ebay_offer_id: string },
-): Promise<{ alreadyEnded: boolean }> {
+): Promise<{ alreadyEnded: boolean; offerMissing?: true }> {
   await allowSlowEbayTx(tx);
   try {
     await ctx.client.withdrawOffer(l.ebay_offer_id);
@@ -299,7 +299,9 @@ export async function withdrawTx(
     if (!(e instanceof EbayApiError)) throw e;
     const offer = (await ctx.client.getOffers(l.ebay_sku)).find((o) => o.offerId === l.ebay_offer_id);
     if (ebayStillSells(offer)) throw e;
-    return { alreadyEnded: true };
+    // Not on this account at all: ended and deleted by hand, or published
+    // from another eBay account. The caller can't assume the first.
+    return offer ? { alreadyEnded: true } : { alreadyEnded: true, offerMissing: true };
   }
 }
 

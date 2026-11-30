@@ -13,7 +13,8 @@ import {
   clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, UUID_RE,
 } from '../lib/pagination';
 import {
-  allowSlowEbayTx, ebayFailure, pickAccountDefaults, missingDefaults, requireEbay, saveAccountDefaults,
+  allowSlowEbayTx, ebayFailure, isUnavailable, openEbay, pickAccountDefaults, missingDefaults, requireEbay,
+  saveAccountDefaults,
 } from '../ebay/connection';
 import { PublishRefusal, prepareOfferTx, publishPreparedTx, revisePriceTx, withdrawTx } from '../ebay/publish';
 import { endListingTx, lotStock, markListedTx } from '../services/ebayListings';
@@ -688,12 +689,16 @@ ebay.patch('/listings/:id', async (c) => {
 ebay.post('/listings/:id/end', async (c) => {
   const u = c.var.user;
   const id = c.req.param('id');
-  const body = (await c.req.json().catch(() => null)) as { reason?: unknown; note?: unknown } | null;
+  const body = (await c.req.json().catch(() => null)) as { reason?: unknown; note?: unknown; forceLocal?: unknown } | null;
   const reason = typeof body?.reason === 'string' ? body.reason : '';
   if (!END_REASONS.has(reason)) return c.json({ error: `reason must be one of: ${[...END_REASONS].join(', ')}` }, 400);
   if (reason === 'cancelled' && u.role !== 'manager') return c.json({ error: 'only a manager can cancel a listing' }, 403);
   const note = textOrNull(body?.note, MAX_TEXT);
   if (note === undefined) return c.json({ error: 'note must be text' }, 400);
+  // Ending in the ERP alone, for a listing eBay can't be asked about.
+  const forceLocal = body?.forceLocal === true;
+  if (forceLocal && u.role !== 'manager') return c.json({ error: 'only a manager can end a listing without eBay' }, 403);
+  if (forceLocal && !note) return c.json({ error: 'say in the note how the listing came down on eBay' }, 400);
 
   const sql = getDb(c.env);
   const outcome = await refusing(() => sql.begin(async (tx) => {
@@ -713,13 +718,31 @@ ebay.post('/listings/:id/end', async (c) => {
     if (cur.detected > 0) throw new EbayRefusal(409, 'confirm or dismiss the sales waiting on this listing first');
     // Anything with an offer comes down on eBay first, a listing still to
     // post included: its publish may have reached eBay without being saved.
-    // If eBay won't take it down, the ERP doesn't end it either.
-    const withdrawn = cur.ebay_offer_id !== null
-      ? await withdrawTx(tx, await requireEbay(c.env, tx), { ebay_sku: cur.ebay_sku, ebay_offer_id: cur.ebay_offer_id })
-      : null;
+    // If eBay won't take it down, the ERP doesn't end it either. When eBay
+    // can't be asked (not set up, not connected, sign-in unreadable) or doesn't know the
+    // offer (another account's), a manager may end it here alone, having
+    // taken it down by hand; while eBay can be asked, it always is.
+    let withdrawn: { alreadyEnded: boolean; offerMissing?: true } | null = null;
+    let localOnly = false;
+    if (cur.ebay_offer_id !== null) {
+      const ctx = await openEbay(c.env, tx);
+      if (isUnavailable(ctx)) {
+        if (!forceLocal) {
+          throw new EbayRefusal(ctx.status, `${ctx.error} — or a manager can end it in the ERP only, after ending it on eBay by hand`);
+        }
+        localOnly = true;
+      } else {
+        withdrawn = await withdrawTx(tx, ctx, { ebay_sku: cur.ebay_sku, ebay_offer_id: cur.ebay_offer_id });
+        if (withdrawn.offerMissing && !forceLocal) {
+          throw new EbayRefusal(409, 'the connected eBay account has no offer for this listing (was it published from another account?)'
+            + ' — end it on eBay by hand; a manager can then end it in the ERP only');
+        }
+        localOnly = Boolean(withdrawn.offerMissing);
+      }
+    }
     await endListingTx(tx, id, u.id, {
       from: cur.status, inventoryId: cur.inventory_id, remaining: cur.remaining, reason, note,
-      detail: withdrawn ? { ebayWithdrawn: true, ...withdrawn } : {},
+      detail: localOnly ? { ebayWithdrawn: false, forcedLocal: true } : withdrawn ? { ebayWithdrawn: true, ...withdrawn } : {},
     });
     return { returnedQty: cur.remaining, alreadyEnded: withdrawn?.alreadyEnded ?? false };
   }));

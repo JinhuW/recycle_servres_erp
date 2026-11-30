@@ -47,7 +47,13 @@ async function connectionJson(c: Context<{ Bindings: Env; Variables: { user: Use
   `;
   const conn = row && row.environment === environment ? row : null;
   const now = Date.now();
+  const [{ n: publishedListings }] = await sql<{ n: number }[]>`
+    SELECT COUNT(*)::int AS n FROM ebay_listings
+    WHERE ebay_offer_id IS NOT NULL AND status IN ('Queued', 'Listed')
+  `;
   return {
+    // Listings the API published: ending one needs this account to own its offer.
+    publishedListings,
     configured: cfg !== null,
     keyAvailable: key !== null,
     // False when EBAY_KEY changed since the account was connected.
@@ -179,10 +185,11 @@ app.get('/oauth/callback', async (c) => {
       connected_at = EXCLUDED.connected_at,
       updated_at = EXCLUDED.updated_at,
       -- Reconnecting the same account keeps its place in the order history;
-      -- another account (or keyset) starts over.
+      -- another account (or keyset) starts over. So does one eBay didn't
+      -- name: unknown is not "the same" (= is NULL when either side is).
       sync_cursor = CASE
         WHEN ebay_connection.environment = EXCLUDED.environment
-         AND ebay_connection.ebay_user_id IS NOT DISTINCT FROM EXCLUDED.ebay_user_id
+         AND ebay_connection.ebay_user_id = EXCLUDED.ebay_user_id
         THEN ebay_connection.sync_cursor END,
       last_error = NULL
   `;
