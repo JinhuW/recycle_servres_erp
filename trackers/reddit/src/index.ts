@@ -66,11 +66,6 @@ async function deregister(): Promise<void> {
 let shuttingDown = false;
 
 async function main(): Promise<void> {
-  await importEnvKeys(sql, {
-    openrouter: config.openrouterApiKey,
-    anthropic: config.anthropicApiKey,
-    openai: config.openaiApiKey,
-  }, logger.child('llm-keys'));
   if (config.role === 'api') {
     await runApi();
     return;
@@ -93,6 +88,13 @@ async function runApi(): Promise<void> {
 
   const server = serve({fetch: app.fetch, port: config.apiPort});
   logger.info('api listening', {port: config.apiPort});
+  // The api alone imports env keys (llm/keys.ts says why). Not awaited: the
+  // check calls each provider, and serving must not wait on them.
+  void importEnvKeys(sql, {
+    openrouter: config.openrouterApiKey,
+    anthropic: config.anthropicApiKey,
+    openai: config.openaiApiKey,
+  }, logger.child('llm-keys'), {role: 'api'});
   const heartbeat = startHeartbeat('api');
 
   // The api is the one single-copy service, so it is the one that may poll
