@@ -189,7 +189,7 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
 
   /** Like stubUpstreams, but records whether the key's row existed when the tracker was called. */
   function stubWithRowCheck(trackerStatus: () => number) {
-    const seen: Array<{ method: string; rowExisted: boolean }> = [];
+    const seen: Array<{ method: string; rowExisted: boolean; removalPending?: boolean }> = [];
     const calls = stubUpstreams();
     const inner = globalThis.fetch;
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -198,7 +198,8 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
       if (url === 'http://tracker.test/api/settings') return inner(input, init);
       if (url.startsWith('http://tracker.test')) {
         const rows = await db()`SELECT 1 FROM ai_provider_keys WHERE provider = 'anthropic'`;
-        seen.push({ method: init?.method ?? 'GET', rowExisted: rows.length > 0 });
+        const pending = await db()`SELECT 1 FROM ai_provider_key_removals WHERE provider = 'anthropic'`;
+        seen.push({ method: init?.method ?? 'GET', rowExisted: rows.length > 0, removalPending: pending.length > 0 });
         calls.push({ url, method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: typeof init?.body === 'string' ? init.body : null });
         return new Response('{}', { status: trackerStatus() });
       }
@@ -210,11 +211,11 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
   it('stores the key before pushing it, then records the push', async () => {
     const { seen } = stubWithRowCheck(() => 200);
     expect((await put()).body).toMatchObject({ ok: true, trackerSynced: true });
-    expect(seen).toEqual([{ method: 'PUT', rowExisted: true }]);
+    expect(seen).toEqual([{ method: 'PUT', rowExisted: true, removalPending: false }]);
     expect((await db()`SELECT tracker_synced FROM ai_provider_keys`)[0]).toEqual({ tracker_synced: true });
   });
 
-  it('pushes a removal before deleting, and keeps an unconfirmed one for a retry', async () => {
+  it('deletes the key and records the removal before the push, and keeps an unconfirmed one for a retry', async () => {
     let tracker = 200;
     const { seen, calls } = stubWithRowCheck(() => tracker);
     await put();
@@ -222,7 +223,7 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     const r = await del();
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ trackerSynced: false });
-    expect(seen.at(-1)).toEqual({ method: 'DELETE', rowExisted: true });
+    expect(seen.at(-1)).toEqual({ method: 'DELETE', rowExisted: false, removalPending: true });
     expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(0);
     expect(await status()).toMatchObject({ source: null, configured: false, trackerSynced: false });
 
@@ -237,6 +238,15 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     expect(await db()`SELECT 1 FROM ai_provider_key_removals`).toHaveLength(0);
     expect((await status()).trackerSynced).toBeNull();
     expect((await sync()).status).toBe(404);
+  });
+
+  it('clears the removal once the tracker confirms it', async () => {
+    const { seen } = stubWithRowCheck(() => 200);
+    await put();
+    expect((await del()).body).toMatchObject({ ok: true, trackerSynced: true });
+    expect(seen.at(-1)).toEqual({ method: 'DELETE', rowExisted: false, removalPending: true });
+    expect(await db()`SELECT 1 FROM ai_provider_key_removals`).toHaveLength(0);
+    expect((await status()).trackerSynced).toBeNull();
   });
 
   it('a new save supersedes a pending removal', async () => {
@@ -474,6 +484,46 @@ describe('a key change never moves a feature to another provider', () => {
     stubUpstreams({ anthropic: 403 });
     expect((await put('anthropic')).status).toBe(400);
     expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(0);
+  });
+
+  const del = (provider: string) =>
+    api<{ ok?: boolean; error?: string; usedBy?: string[] }>('DELETE', `/api/ai/keys/${provider}`, { token, env: TRACKER });
+
+  it('the first key can be removed again in one step', async () => {
+    stubAll();
+    await put('anthropic');
+    expect((await del('anthropic')).status).toBe(200);
+    expect(await db()`SELECT 1 FROM workspace_settings WHERE key = 'ai_models'`).toHaveLength(0);
+  });
+
+  it('removing the key the unwritten default runs on is refused, and writes the default down', async () => {
+    stubAll();
+    await seedAiKey(db(), testEnv, 'openrouter', 'o');
+    await seedAiKey(db(), testEnv, 'anthropic', 'a');
+    const r = await del('openrouter');
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatch(/Default model/);
+    expect(await savedDefault()).toBe('openai/gpt-6-luna');
+    expect(await db()`SELECT 1 FROM ai_provider_keys WHERE provider = 'openrouter'`).toHaveLength(1);
+    // The other provider's key goes freely: nothing runs on it.
+    expect((await del('anthropic')).status).toBe(200);
+    expect(await resolveModel(testEnv, { feature: 'scan' })).toBe('openai/gpt-6-luna');
+  });
+
+  it('a model saved in the same moment as a key removal loses to it', async () => {
+    stubAll();
+    for (let round = 0; round < 20; round++) {
+      await db()`DELETE FROM workspace_settings WHERE key = 'ai_models'`;
+      await db()`DELETE FROM ai_provider_key_removals`;
+      await seedAiKey(db(), testEnv, 'anthropic', 'a');
+      const [removed, patched] = await Promise.all([
+        del('anthropic'),
+        api('PATCH', '/api/workspace', { token, body: { ai_models: { default: null, scan: 'anthropic:claude-sonnet-5-5' } } }),
+      ]);
+      const keyThere = (await db()`SELECT 1 FROM ai_provider_keys WHERE provider = 'anthropic'`).length > 0;
+      const outcome = [removed.status, patched.status, keyThere];
+      expect([[409, 200, true], [200, 400, false]], `round ${round}`).toContainEqual(outcome);
+    }
   });
 
   it('PATCH reads the key table, not a 30 s old cache', async () => {

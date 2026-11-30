@@ -2,13 +2,13 @@
 id: RS-643
 title: "AI providers: direct OpenAI effort, key and model races, unfinished web searches, missing prices"
 type: bug
-status: in-progress
+status: done
 priority: P2
 created: 2026-11-29
 reporter: jinhu
 branch: fix/ai-provider-fixes
-pr:
-version:
+pr: 1287
+version: 1.493.2
 related: []
 ---
 
@@ -31,7 +31,7 @@ workspace with only an OpenAI key very likely gets a 400 on every label.
 - [x] AI-4: the boot waits for the env import's database half; the tracker push runs behind the listener.
 - [x] AI-5: saving a key while another provider has one writes the model in use into *Default model* first, and the row says so.
 - [x] AI-6 (PATCH half): `PATCH /api/workspace` checks keys from the table, not the 30 s cache, under an advisory lock key saves also take.
-- [ ] AI-6 (DELETE half) and AI-5 on removal: the key removal's guard and delete in one transaction under the same lock. Not in this PR, see Notes.
+- [x] AI-6 (DELETE half) and AI-5 on removal: the key removal's guard and delete are one transaction under the same lock, and removing one of several keys writes the model in use into *Default model* first (v1.493.2, branch `fix/ai-key-removal-lock`; the rest shipped in v1.490.5).
 - [x] AI-7: a web search still paused after six legs is one `IncompleteTurnError`; the JSON re-ask goes out without the search tool.
 - [x] AI-8: an OpenAI refusal or `incomplete` answer is an error once, not asked twice.
 - [x] AI-9: prices for Opus 4.7, 4.6, 4.5, Sonnet 4.5, Fable 5 and the three Mythos models; Haiku 5.5's long-prompt rate; a warn when Anthropic lists a model with no price.
@@ -48,12 +48,10 @@ workspace with only an OpenAI key very likely gets a 400 on every label.
 
 Plan: `docs/review-2026-11-29/plans/WP11-ai-config-ops.md`, section A.
 
-- **AI-6's DELETE half is written and tested but not merged.** Another lane
-  is changing the same `DELETE /api/ai/keys/:provider` handler and had not
-  landed when this shipped. The commit is on the local branch
-  `fix/ai-key-removal-race`. Until it lands, removing one of several keys can
-  still move unpinned features to another provider, and a removal can still
-  cross a model save.
+- **AI-6's DELETE half shipped second**, after the other lane's change to
+  the same handler: the tracker is asked before the transaction, so no HTTP
+  call holds the lock. A removal now deletes the key and records the pending
+  removal first, then pushes to the tracker, then clears the record.
 - **AI-2 was fixed from OpenAI's docs, with no real call.** The owner's check
   is in the plan's A.4: the same request with `"effort":"minimal"` and then
   `"low"`.

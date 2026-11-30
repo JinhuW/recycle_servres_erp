@@ -5,12 +5,14 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-663](./RS-663-reddit-tracker-secrets-are-set-on-an-erp-page-not-in.md) | backlog | story | P3 | Reddit tracker secrets are set on an ERP page, not in Railway variables | — |
+| [RS-662](./RS-662-reddit-marketing-remove-the-atom-rss-reader.md) | in-review | bug | P2 | reddit_marketing: remove the Atom/RSS reader | — |
 | [RS-661](./RS-661-ebay-follow-ups-account-switch-reopen-disconnect.md) | done | bug | P3 | eBay follow-ups: account switch, reopen, disconnect | 1.491.4 |
 | [RS-660](./RS-660-telegram-hub-settings-are-set-in-the-erp-sealed-not.md) | done | story | P2 | Telegram hub settings are set in the ERP, sealed, not in env vars | 1.492.0 |
 | [RS-657](./RS-657-facebook-chat-approving-a-connection-request-can-han.md) | in-review | bug | P2 | Facebook chat: approving a connection request can hand an account to whoever claimed its Facebook id | 1.491.3 |
 | [RS-655](./RS-655-po-cost-payment-search-shows-while-the-ledger-loads.md) | done | bug | P2 | PO cost payment: search shows while the ledger loads, hides after a reversed link, and two tabs can both link | 1.489.15 |
 | [RS-654](./RS-654-follow-ups-per-ip-limit-on-unpark-no-action-cards-fo.md) | done | bug | P3 | Follow-ups: per-IP limit on unpark, no action cards for the eBay desk, action board rollback and filter | 1.492.3 |
-| [RS-643](./RS-643-ai-providers-direct-openai-effort-key-and-model-race.md) | in-progress | bug | P2 | AI providers: direct OpenAI effort, key and model races, unfinished web searches, missing prices | — |
+| [RS-643](./RS-643-ai-providers-direct-openai-effort-key-and-model-race.md) | done | bug | P2 | AI providers: direct OpenAI effort, key and model races, unfinished web searches, missing prices | 1.493.2 |
 | [RS-642](./RS-642-public-forms-a-long-note-with-an-emoji-is-lost-and-l.md) | in-review | bug | P2 | Public forms: a long note with an emoji is lost, and lead alerts can block the Telegram queue | 1.489.8 |
 | [RS-641](./RS-641-wechat-run-now-a-late-partial-push-can-replace-the-f.md) | in-review | bug | P2 | WeChat Run now: a late partial push can replace the full day, and the page decides the day itself | 1.489.13 |
 | [RS-640](./RS-640-ebay-sales-correctness.md) | done | bug | P1 | eBay sales correctness | 1.490.0 |
@@ -19,7 +21,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-630](./RS-630-reddit-a-refused-or-out-of-credit-ai-key-must-not-bu.md) | done | bug | P1 | Reddit: a refused or out-of-credit AI key must not burn posts | 1.493.0 |
 | [RS-628](./RS-628-telegram-hub-must-not-share-its-session-or-lose-it-s.md) | done | bug | P1 | Telegram hub must not share its session or lose it silently | 1.489.16 |
 | [RS-627](./RS-627-label-printer-across-tabs-a-label-is-skipped-while-a.md) | done | bug | P1 | Label printer across tabs: a label is skipped while another tab prints, and a dead owner tab stalls the rest | 1.489.2 |
-| [RS-626](./RS-626-railway-logs-no-errors-on-a-good-night-and-a-runbook.md) | in-progress | chore | P3 | Railway logs: no errors on a good night, and a runbook for database credentials | — |
+| [RS-626](./RS-626-railway-logs-no-errors-on-a-good-night-and-a-runbook.md) | done | chore | P3 | Railway logs: no errors on a good night, and a runbook for database credentials | 1.489.1 |
 | [RS-625](./RS-625-wechat-report-days-run-midnight-to-midnight.md) | done | feature | P2 | WeChat report days run midnight to midnight | 1.489.0 |
 | [RS-624](./RS-624-wechat-report-days-named-by-the-day-their-window-sta.md) | done | feature | P2 | WeChat report days named by the day their window starts | 1.488.0 |
 | [RS-623](./RS-623-wechat-market-over-mcp-and-run-now-for-the-day-in-pr.md) | done | story | P2 | WeChat market over MCP, and Run now for the day in progress | 1.487.0 |
