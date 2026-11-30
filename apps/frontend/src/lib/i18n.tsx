@@ -1324,6 +1324,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     webSubColPhotos: 'Photos',
     webSubTriage: 'Triage',
     webSubStaffNote: 'Staff note',
+    webSubTrapped: 'Caught by the spam trap: the form’s hidden field held “{value}”. Bots fill it, and so can a browser’s autofill. If this is a real customer, set the status to New. Photos sent with it were not kept.',
     webSubHandledBy: 'Last handled by {name} · {when}',
     transfersTitle: 'Transfer orders',
     transfersSubtitle: 'Inventory moving between warehouses, grouped by order.',

@@ -877,6 +877,7 @@ One submission from a public website form: a ram4cash.com sell lot or a recycles
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
 | `ip_key` | `text` |  |  | Rate-limit key for the sender (IPv6 /64 prefix, or the IPv4 address); the per-address daily share counts COALESCE(ip_key, ip). |
 | `purge_claimed_at` | `timestamptz` |  |  | Set by the purge before it deletes; triage and convert refuse a claimed row. A claim older than an hour is retaken. |
+| `honeypot` | `text` |  |  | What the form's hidden field held when it was filled; such a row is stored as `spam`. Null for an ordinary submission. |
 
 - **Primary key:** `id`
 - **References:** `handled_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null)

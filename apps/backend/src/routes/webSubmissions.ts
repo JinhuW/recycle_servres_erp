@@ -54,7 +54,7 @@ type Row = {
   cursor_ts?: string;
   name: string | null; company: string | null; email: string; phone: string | null;
   notes: string | null; source: string | null; payload: Record<string, unknown>;
-  order_id: string | null; staff_note: string | null;
+  order_id: string | null; staff_note: string | null; honeypot: string | null;
   handled_by: string | null; handled_by_name: string | null;
   photo_count: number; created_at: Date; updated_at: Date;
 };
@@ -74,6 +74,7 @@ function view(r: Row) {
     payload: r.payload,
     orderId: r.order_id,
     staffNote: r.staff_note,
+    honeypot: r.honeypot,
     handledBy: r.handled_by ? { id: r.handled_by, name: r.handled_by_name } : null,
     photoCount: Number(r.photo_count),
     createdAt: r.created_at,

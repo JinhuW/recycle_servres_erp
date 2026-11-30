@@ -558,6 +558,7 @@ const zh: Record<string, string> = {
   webSubColPhotos: '照片',
   webSubTriage: '处理',
   webSubStaffNote: '内部备注',
+  webSubTrapped: '被垃圾陷阱拦下：表单的隐藏字段里填了“{value}”。机器人会填它，浏览器的自动填充也可能填。如果这是真实客户，请把状态改为“新线索”。随附的照片没有保存。',
   webSubHandledBy: '最后处理：{name} · {when}',
   transfersFilterPending: '待收货', transfersFilterReceived: '已收货', transfersFilterAll: '全部',
   transfersMixed: '多个', transfersItems: '{n} 个批次',
