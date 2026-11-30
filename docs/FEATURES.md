@@ -4920,6 +4920,12 @@ inventory search, sell-order draft creation, and the WeChat market report.
     the row can use (one that reads images, or the evaluator's strict JSON),
     else leaves the model empty; OpenRouter's `~…-latest` aliases are not
     listed. The nightly prod→dev copy empties the pasted keys.
+    Saving a key never changes which model runs (v1.490.5): when another
+    provider already has a key and no default model is chosen, the model in
+    use is written into *Default model* before the save, and the row says so.
+    An OpenAI key that may not list models (a restricted project key) is
+    saved with a note; the pickers then offer no OpenAI model, and the
+    default still works.
   - **Keys and the default model are set only on this page** (v1.479.0,
     RS-612). The server's old `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`,
     `OPENAI_API_KEY` and `AI_MODEL` / `OPENROUTER_OCR_MODEL` are imported
