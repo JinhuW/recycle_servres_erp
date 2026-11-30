@@ -7,6 +7,7 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} fr
 import {createLogger} from '../src/logger.ts';
 import {
   OUTAGE_WARN_MS,
+  type OutageState,
   reactionsOnce,
   type ReactionsDeps,
   type TelegramUpdate,
@@ -237,6 +238,8 @@ describe('reactionsOnce', () => {
         JSON.stringify({ok: false, description: 'Bad Gateway'}), {status: 502})],
       ['a 429', async () => new Response(
         JSON.stringify({ok: false, description: 'Too Many Requests: retry after 5'}), {status: 429})],
+      ['a 409 from the api copy a redeploy is replacing', async () => new Response(
+        JSON.stringify({ok: false, description: 'Conflict: terminated by other getUpdates request'}), {status: 409})],
     ];
 
     it.each(failures)('does not warn about %s that has just started', async (_name, fail) => {
@@ -259,12 +262,44 @@ describe('reactionsOnce', () => {
       expect(lines.map((l) => l.level)).toEqual(['warn']);
     });
 
-    it('starts the window afresh after a successful poll', async () => {
-      stubUpdates();
-      const outage: {since: number | null} = {since: Date.now() - OUTAGE_WARN_MS};
+    it('warns once when the window is crossed, not on every iteration', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockImplementation(failures[1]![1]));
+      const {logger, lines} = recording();
+      const outage: OutageState = {since: Date.now() - OUTAGE_WARN_MS};
+
+      for (let i = 0; i < 5; i++) await reactionsOnce({...deps(logger), outage});
+      expect(lines.map((l) => l.level)).toEqual(['warn']);
+
+      // Still down a quarter of an hour later: it says so again.
+      outage.warnedAt = Date.now() - 16 * 60_000;
+      await reactionsOnce({...deps(logger), outage});
+      expect(lines.map((l) => l.level)).toEqual(['warn', 'warn']);
+    });
+
+    it('waits out the retry_after of a 429', async () => {
+      const spy = vi.fn().mockImplementation(async () => new Response(
+        JSON.stringify({ok: false, description: 'Too Many Requests: retry after 30', parameters: {retry_after: 30}}),
+        {status: 429}));
+      vi.stubGlobal('fetch', spy);
+      const outage: OutageState = {since: null};
 
       await reactionsOnce({...deps(), outage});
-      expect(outage.since).toBeNull();
+      expect(outage.retryAt).toBeGreaterThan(Date.now() + 25_000);
+      expect(await reactionsOnce({...deps(), outage})).toBe(false);
+      expect(await reactionsOnce({...deps(), outage})).toBe(false);
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      outage.retryAt = Date.now() - 1;
+      await reactionsOnce({...deps(), outage});
+      expect(spy).toHaveBeenCalledTimes(2);
+    });
+
+    it('starts the window afresh after a successful poll', async () => {
+      stubUpdates();
+      const outage: OutageState = {since: Date.now() - OUTAGE_WARN_MS, retryAt: Date.now() - 1, warnedAt: Date.now()};
+
+      await reactionsOnce({...deps(), outage});
+      expect(outage).toEqual({since: null});
     });
 
     it('still warns at once when Telegram refuses the token', async () => {

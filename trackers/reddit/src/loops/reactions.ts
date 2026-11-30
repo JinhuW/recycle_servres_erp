@@ -81,17 +81,27 @@ export interface ReactionsDeps {
 export interface OutageState {
   /** When the current run of transient failures began; null while healthy. */
   since: number | null;
+  /** Telegram said to wait until then (a 429's retry_after); no poll goes out before it. */
+  retryAt?: number;
+  /** When this run of failures last warned, so an outage pages once per interval. */
+  warnedAt?: number;
 }
+
+/** How often a lasting outage repeats its warning. */
+const OUTAGE_REWARN_MS = 15 * 60_000;
 
 /**
  * A transient failure is logged at info until the run of them has lasted
- * OUTAGE_WARN_MS, and at warn from then on, so a real outage still pages.
+ * OUTAGE_WARN_MS. It then warns once, and again every OUTAGE_REWARN_MS: the
+ * loop comes back every few seconds, and a warn each time flooded the ops
+ * group for as long as the outage lasted.
  */
 function noteTransient(deps: ReactionsDeps, message: string, fields: Record<string, unknown>): void {
   const outage = deps.outage ?? {since: null};
   outage.since ??= Date.now();
   const forMs = Date.now() - outage.since;
-  if (forMs >= OUTAGE_WARN_MS) {
+  if (forMs >= OUTAGE_WARN_MS && Date.now() - (outage.warnedAt ?? 0) >= OUTAGE_REWARN_MS) {
+    outage.warnedAt = Date.now();
     deps.logger.warn(message, {...fields, failingForMinutes: Math.floor(forMs / 60_000)});
   } else {
     deps.logger.info(message, fields);
@@ -103,6 +113,8 @@ function noteHealthy(deps: ReactionsDeps): void {
   if (!outage || outage.since === null) return;
   const forMs = Date.now() - outage.since;
   outage.since = null;
+  delete outage.retryAt;
+  delete outage.warnedAt;
   if (forMs >= OUTAGE_WARN_MS) {
     deps.logger.info('getUpdates recovered', {failedForMinutes: Math.floor(forMs / 60_000)});
   }
@@ -129,6 +141,8 @@ function reactionKey(reaction: ReactionType): string {
 /** One long poll. True when it brought back updates, so the loop asks again at once. */
 export async function reactionsOnce(deps: ReactionsDeps): Promise<boolean> {
   const {sql, logger} = deps;
+  // Asking again inside a flood wait can lengthen it.
+  if (deps.outage?.retryAt && Date.now() < deps.outage.retryAt) return false;
   const [state] = await sql<Array<{next_offset: string}>>`
     SELECT next_offset::text FROM telegram_state`;
   const offset = Number(state?.next_offset ?? 0);
@@ -152,15 +166,22 @@ export async function reactionsOnce(deps: ReactionsDeps): Promise<boolean> {
   const payload = await response.json().catch(() => ({})) as {
     ok?: boolean;
     description?: string;
+    parameters?: {retry_after?: number};
     result?: TelegramUpdate[];
   };
   if (response.status === 409) {
-    logger.warn('another process is polling this bot\'s updates; reactions are split between them', {
+    // Every api redeploy overlaps the old copy for a moment, and both poll.
+    // Only one that lasts is a second poller splitting the reactions.
+    noteTransient(deps, 'another process is polling this bot\'s updates; reactions are split between them', {
       description: payload.description,
     });
     return false;
   }
   if (response.status >= 500 || response.status === 429) {
+    const retryAfter = payload.parameters?.retry_after;
+    if (response.status === 429 && deps.outage && typeof retryAfter === 'number' && retryAfter > 0) {
+      deps.outage.retryAt = Date.now() + retryAfter * 1000;
+    }
     noteTransient(deps, 'getUpdates rejected', {status: response.status, description: payload.description});
     return false;
   }
