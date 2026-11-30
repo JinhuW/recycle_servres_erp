@@ -10,6 +10,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-661](./RS-661-ebay-follow-ups-account-switch-reopen-disconnect.md) | done | bug | P3 | eBay follow-ups: account switch, reopen, disconnect | 1.491.4 |
 | [RS-660](./RS-660-telegram-hub-settings-are-set-in-the-erp-sealed-not.md) | done | story | P2 | Telegram hub settings are set in the ERP, sealed, not in env vars | 1.492.0 |
 | [RS-657](./RS-657-facebook-chat-approving-a-connection-request-can-han.md) | done | bug | P2 | Facebook chat: approving a connection request can hand an account to whoever claimed its Facebook id | 1.491.3 |
+| [RS-656](./RS-656-account-pool-page-ships-every-worker-s-full-browser.md) | done | bug | P1 | Account pool page ships every worker's full browser session, and a save can overwrite a newer one | 1.495.1 |
 | [RS-655](./RS-655-po-cost-payment-search-shows-while-the-ledger-loads.md) | done | bug | P2 | PO cost payment: search shows while the ledger loads, hides after a reversed link, and two tabs can both link | 1.489.15 |
 | [RS-654](./RS-654-follow-ups-per-ip-limit-on-unpark-no-action-cards-fo.md) | done | bug | P3 | Follow-ups: per-IP limit on unpark, no action cards for the eBay desk, action board rollback and filter | 1.492.3 |
 | [RS-643](./RS-643-ai-providers-direct-openai-effort-key-and-model-race.md) | done | bug | P2 | AI providers: direct OpenAI effort, key and model races, unfinished web searches, missing prices | 1.493.2 |

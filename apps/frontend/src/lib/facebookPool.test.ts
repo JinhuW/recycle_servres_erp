@@ -15,12 +15,14 @@ import {
   loginTone,
   nextPoolAccount,
   parsePoolImport,
+  poolUpdateBody,
   poolTotp,
   proxyMarkFor,
   sessionContents,
   totpKey,
   validatePoolDraft,
   type PoolAccount,
+  type PoolDraft,
   type PoolStatus,
 } from './facebookPool';
 
@@ -208,6 +210,11 @@ describe('supplier formats', () => {
     ).toBe('287082');
   });
 });
+// The editor's draft of an account, as it opens.
+const draftOf = (a: PoolAccount): PoolDraft => ({
+  ...emptyPoolDraft(), uid: a.uid, password: a.password, totp: a.totp, email: a.email,
+  cookie: a.cookie, token: a.token, status: a.status, holder: a.holder,
+});
 describe('pool allocation and editing', () => {
   it('prefers the oldest account with a fresh matching cookie', () => {
     const accounts = SAMPLE;
@@ -245,6 +252,54 @@ describe('pool allocation and editing', () => {
     expect(sessionContents(`c_user=${uid}; xs=demo`)).toEqual({ cookies: 2, origins: 0 });
     expect(sessionContents('')).toBeNull();
     expect(sessionContents('{not json')).toBeNull();
+  });
+  it('sends the cookie back marked kept, and the token only when it changed', () => {
+    const view = JSON.stringify([{ name: 'c_user', value: uid }]);
+    const account: PoolAccount = {
+      ...fixture([[uid, 'fleet', 10, 1]])[0], cookie: view, token: 'EAAold', cookieAt: 1000, session: { cookies: 1, origins: 3 },
+    };
+    const draft = draftOf(account);
+
+    // Untouched: the shown cookie travels, marked kept, and the token stays home.
+    const kept = poolUpdateBody(account, { ...draft, note: 'n' });
+    expect(kept).toMatchObject({ cookieKept: true, edit: { cookie: view, note: 'n' } });
+    expect('cookieAt' in kept).toBe(false);
+    expect('token' in (kept as { edit: object }).edit).toBe(false);
+    expect(poolUpdateBody(account, { ...draft, cookie: `${view}\n ` })).toMatchObject({ cookieKept: true });
+
+    // A typed cookie is a replace, and says which load it replaces.
+    const typed = poolUpdateBody(account, { ...draft, cookie: `c_user=${uid}; xs=typed` });
+    expect(typed).toMatchObject({ cookieAt: 1000, edit: { cookie: `c_user=${uid}; xs=typed` } });
+    expect('cookieKept' in typed).toBe(false);
+    // An emptied box is one too, never a silent "kept".
+    expect(poolUpdateBody(account, { ...draft, cookie: '' })).toMatchObject({ cookieAt: 1000, edit: { cookie: '' } });
+    expect(poolUpdateBody({ ...account, cookieAt: null }, { ...draft, cookie: 'xs=1' })).toMatchObject({ cookieAt: null });
+
+    expect(poolUpdateBody(account, { ...draft, token: 'EAAnew' })).toMatchObject({ edit: { token: 'EAAnew' } });
+    expect(poolUpdateBody(account, { ...draft, token: '' })).toMatchObject({ edit: { token: '' } });
+  });
+  it('names the edit so that a backend older than the page it loaded from cannot store a view as the session', () => {
+    const [base] = fixture([[uid, 'fleet', 10, 1]]);
+    const draft = draftOf(base);
+    // From a backend that sends the session whole (no `session`): the whole
+    // text goes back as `draft`, which that backend reads as unchanged.
+    const whole = poolUpdateBody(base, { ...draft, note: 'n' });
+    expect(whole).toMatchObject({ cookieKept: true, draft: { cookie: base.cookie } });
+    expect('edit' in whole).toBe(false);
+    // From one that sends views, even for an account with no session yet:
+    // never `draft`, the one name the older backend would save from.
+    for (const session of [{ cookies: 2, origins: 1 }, null]) {
+      const body = poolUpdateBody({ ...base, session }, { ...draft, note: 'n' });
+      expect('draft' in body).toBe(false);
+      expect(body).toMatchObject({ cookieKept: true, edit: { cookie: base.cookie } });
+    }
+  });
+  it('reads cookie health from the cookies-only view', () => {
+    const now = Date.now();
+    const view = JSON.stringify([{ name: 'c_user', value: uid }, { name: 'xs', value: 'x' }]);
+    expect(cookieHealth({ uid, cookie: view, cookieAt: now }, now).kind).toBe('fresh');
+    expect(cookieUid(view)).toBe(uid);
+    expect(sessionContents(view)).toEqual({ cookies: 2, origins: 0 });
   });
   it('marks cookies stale after 21 full days and validates c_user as a whole value', () => {
     const now = Date.now(),

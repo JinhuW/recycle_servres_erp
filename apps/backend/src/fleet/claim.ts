@@ -244,6 +244,25 @@ export function storageStateFromText(text: string): FleetStorageState {
   return { cookies: cookiesFromText(text), origins: [] };
 }
 
+/** What the pool page shows of a stored session, and what it holds. A worker's
+ *  storage state is shown as its cookies alone: its site storage runs to
+ *  megabytes and is no use outside a worker. Any other form is shown as stored. */
+export function sessionView(text: string): { v: string; cookies: number; origins: number } {
+  const t = text.trim();
+  if (t.startsWith('{')) {
+    let value: unknown = null;
+    try { value = JSON.parse(t); } catch { /* shown as stored */ }
+    if (isRecord(value) && Array.isArray(value.cookies) && Array.isArray(value.origins)) {
+      return { v: JSON.stringify(value.cookies), cookies: value.cookies.length, origins: value.origins.length };
+    }
+  }
+  return { v: t, cookies: cookiesFromText(t).length, origins: 0 };
+}
+
+/** The view as its column stores it; null without a session. */
+export const sealSessionView = (text: string, key: Buffer): string | null =>
+  text ? seal(JSON.stringify(sessionView(text)), key) : null;
+
 // ─── Claim ────────────────────────────────────────────────────────────────────
 
 type ClaimRow = FleetSlotRow & {
@@ -928,7 +947,8 @@ worker.put('/session', workerAuth, async (c) => {
     // An absent token key keeps the stored token; null (or "") clears it.
     await tx`
       UPDATE fb_pool_accounts SET
-        cookie_enc = ${keep.length ? seal(text, key) : null}, cookie_uid = ${uid},
+        cookie_enc = ${keep.length ? seal(text, key) : null},
+        cookie_view_enc = ${keep.length ? sealSessionView(text, key) : null}, cookie_uid = ${uid},
         cookie_at = NOW(), cookie_by = ${w.worker_id}, updated_at = NOW(),
         token_enc = ${token === undefined ? tx`token_enc` : sealOrNull(token ?? '', key)}
       WHERE no = ${w.account_no}`;

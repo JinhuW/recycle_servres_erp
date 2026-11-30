@@ -132,6 +132,8 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     fpInvalidKey: "The setup key must use base32 letters A–Z and digits 2–7.",
     fpHolderRequired: "Enter a holder for a taken or fleet account.",
     fpTooLong: "A field is longer than the pool allows.",
+    fpCookieStale: "The saved session changed since this page loaded. Nothing was saved. Close this editor and open the account again.",
+    fpSessionReplaceWarn: "Saving replaces the session {who} saved, its site storage included. The account's next start signs in from this cookie instead.",
     fpTakenElsewhere: "Someone took that account a moment ago. Pick another.",
     fpNotTaken: "That account is not taken any more.",
     fpRepeated: "Repeated UID in this paste.",
