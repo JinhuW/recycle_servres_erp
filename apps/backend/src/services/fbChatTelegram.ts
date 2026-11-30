@@ -15,6 +15,7 @@ import { connectUserClient, terminalTelegramAuthError, userAccountCaller, type U
 import { StorageUnavailableError } from '../r2';
 import type { Env } from '../types';
 import { notifyOutbox } from './fbChat';
+import { postAlerts } from './fbChatAlerts';
 import { FB_CHAT_TELEGRAM_REFUSAL_TEXT, fbChatTelegramRefusal } from './fbChatTelegramGuard';
 import { readTelegramSettings, type TelegramSettings } from './fbChatTelegramSettings';
 
@@ -208,7 +209,7 @@ type Message = {
 
 type Update = { update_id: number; message?: Message };
 
-class Budget {
+export class Budget {
   private left = SENDS_PER_TICK;
   /**
    * Takes `n` sends, all or none. A fresh budget lets one step overdraw it, so
@@ -419,37 +420,7 @@ async function handleUnit(sql: postgres.Sql, cfg: FbChatTelegramConfig, unit: Up
   return rows.length;
 }
 
-// A lead chat the hub can't post to (not a member, wrong id) is retried this
-// often, and meanwhile holds up no other alert.
-const LEAD_RETRY_MS = 60_000;
-let leadRetryAt = 0;
-
-async function postAlerts(sql: postgres.Sql, cfg: FbChatTelegramConfig, budget: Budget): Promise<void> {
-  const leadsDue = !cfg.leadChatId || Date.now() >= leadRetryAt;
-  const alerts = await sql<{ id: number; kind: string; alert: string }[]>`
-    SELECT id::int AS id, kind, alert FROM fb_chat_events
-     WHERE alert IS NOT NULL AND alerted_at IS NULL AND (kind <> 'web_lead' OR ${leadsDue})
-     ORDER BY id LIMIT 5`;
-  for (const a of alerts) {
-    if (!budget.take()) return;
-    const leadChat = a.kind === 'web_lead' ? cfg.leadChatId : undefined;
-    if (leadChat && Date.now() < leadRetryAt) continue;
-    try {
-      await cfg.call('sendMessage', { chat_id: leadChat ?? cfg.chatId, text: a.alert });
-    } catch (e) {
-      if (!leadChat || (e instanceof TelegramError && e.retryAfterSec)) throw e;
-      leadRetryAt = Date.now() + LEAD_RETRY_MS;
-      flog.warn('web lead alert: could not post to WEB_LEAD_TELEGRAM_CHAT_ID', { error: e instanceof Error ? e.message : String(e) });
-      continue;
-    }
-    await sql`UPDATE fb_chat_events SET alerted_at = NOW() WHERE id = ${a.id}`;
-  }
-}
-
-/** Tests: forget a lead chat failure. */
-export function resetLeadRetryForTests(): void {
-  leadRetryAt = 0;
-}
+export { resetLeadRetryForTests } from './fbChatAlerts';
 
 type Unmirrored = {
   id: number; thread_id: number; direction: 'in' | 'out'; body: string; images: string[]; backfill: boolean;
