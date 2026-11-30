@@ -2,13 +2,13 @@
 id: RS-631
 title: Reddit tracker correctness: dedup, stall alert, vendor subscription, DM cap, opt-out
 type: bug
-status: in-progress
+status: done
 priority: P2
 created: 2026-11-29
 reporter: jinhu
 branch: fix/reddit-tracker-correctness
-pr:
-version:
+pr: 1301
+version: 1.495.0
 related: [RS-630]
 ---
 
@@ -35,8 +35,8 @@ vendor key field, status and Sync now for RD-3).
 - [ ] B1: across subreddits, a body-only match does not pair two posts whose titles name different kinds of goods, or share no size or model number.
 - [ ] B1: the stall alert counts `failed` posts only when two or more wait, and counts `duplicate` as judged.
 - [ ] B1: with a redditapis.com key stored, the api adds, removes and re-checks the vendor monitor's subreddits by itself, shows each subreddit's status on `GET /api/subreddits`, and pages when one stays unsynced for 45 minutes.
-- [ ] B2: the daily first-DM cap holds when two sends race; an opted-out seller a manager claims stays closed and off the badge.
-- [ ] B2: Monitors ▸ Reddit takes the vendor key, shows each subreddit's subscription status and has Sync now.
+- [x] B2: the daily first-DM cap holds when two sends race; an opted-out seller a manager claims stays closed and off the badge.
+- [x] B2: Monitors ▸ Reddit takes the vendor key, shows each subreddit's subscription status and has Sync now.
 
 ## Out of scope
 
@@ -45,4 +45,4 @@ reuses the `service_secrets` table B1 adds.
 
 ## Notes
 
-Plan: `docs/review-2026-11-29/plans/WP2-WP8-reddit-tracker.md`, PRs B1 and B2.
+Plan: `docs/review-2026-11-29/plans/WP2-WP8-reddit-tracker.md`. B1 (tracker) is #1295; B2 (ERP) is #1301.

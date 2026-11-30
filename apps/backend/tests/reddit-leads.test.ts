@@ -179,6 +179,68 @@ describe('reddit leads', () => {
     expect((await api<{ firstDmsToday: number }>('GET', BASE, { token: priya.token })).body.firstDmsToday).toBe(0);
   });
 
+  it('holds the daily first-DM cap when two sends race', async () => {
+    const alex = await loginAs(ALEX);
+    const names = Array.from({ length: 16 }, (_, i) => `seller_${String(i).padStart(2, '0')}`);
+    expect((await api('POST', `${BASE}/import`, { token: alex.token, body: { sellers: names.map((name) => ({ name, sales: 5, buys: 0 })) } })).status).toBe(201);
+    const { token, user } = await loginAs(MARCUS);
+    for (const u of names) expect((await api('POST', `${BASE}/${u}/claim`, { token })).status).toBe(200);
+    for (const u of names.slice(0, 14)) expect((await api('POST', `${BASE}/${u}/dm`, { token, body: { template: 'bulk' } })).status).toBe(200);
+
+    // Two tabs, two leads, one send left. Left to chance the two rarely
+    // overlap, so this holds the purchaser's lock until both sends are
+    // queued behind it: with no lock in /dm, nothing ever queues.
+    const sql = getTestDb();
+    let locked!: () => void, release!: () => void;
+    const isLocked = new Promise<void>((r) => { locked = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    const holder = sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${'reddit-lead-dm-cap:' + user.id}))`;
+      locked();
+      await gate;
+    });
+    await isLocked;
+    const race = Promise.all(names.slice(14).map((u) =>
+      api<{ code?: string }>('POST', `${BASE}/${u}/dm`, { token, body: { template: 'bulk' } })));
+    try {
+      await expect.poll(async () => (await sql<{ n: number }[]>`
+        SELECT COUNT(*)::int AS n FROM pg_locks
+        WHERE locktype = 'advisory' AND NOT granted
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`)[0]!.n,
+      { timeout: 10_000, interval: 50 }).toBe(2);
+    } finally {
+      release();
+      await holder;
+    }
+
+    const sent = await race;
+    expect(sent.map((r) => r.status).sort()).toEqual([200, 429]);
+    expect(sent.find((r) => r.status === 429)!.body.code).toBe('rlDailyCap');
+    expect((await api<{ firstDmsToday: number }>('GET', BASE, { token })).body.firstDmsToday).toBe(15);
+  });
+
+  it('an opted-out seller a manager claims stays closed and off the badge', async () => {
+    await seed();
+    const marcus = await loginAs(MARCUS), alex = await loginAs(ALEX);
+    await api('POST', `${BASE}/newuser156/claim`, { token: marcus.token });
+    await api('PUT', `${BASE}/newuser156/close`, { token: marcus.token, body: { closed: 'optout' } });
+    await api('POST', `${BASE}/newuser156/release`, { token: marcus.token });
+    const attention = async () => (await api<{ n: number }>('GET', `${BASE}/attention`, { token: alex.token })).body.n;
+
+    const claimed = await api<Lead & { optedOut: boolean }>('POST', `${BASE}/newuser156/claim`, { token: alex.token });
+    expect(claimed.body).toMatchObject({ mine: true, stage: 'claimed', closed: 'optout', optedOut: true });
+    expect(await attention()).toBe(0);
+    expect((await api('POST', `${BASE}/newuser156/dm`, { token: alex.token, body: { template: 'bulk' } })).status).toBe(409);
+
+    // A row claimed before the fix was left open with the stamp still on.
+    await getTestDb()`UPDATE reddit_leads SET closed = '' WHERE username = 'newuser156'`;
+    expect(await attention()).toBe(0);
+
+    const lifted = await api<Lead & { optedOut: boolean }>('POST', `${BASE}/newuser156/reopen`, { token: alex.token });
+    expect(lifted.body).toMatchObject({ closed: '', optedOut: false });
+    expect(await attention()).toBe(1);
+  });
+
   it('a seller who opted out stays out through release, and only a manager lifts it', async () => {
     await seed();
     const marcus = await loginAs(MARCUS), priya = await loginAs(PRIYA), alex = await loginAs(ALEX);

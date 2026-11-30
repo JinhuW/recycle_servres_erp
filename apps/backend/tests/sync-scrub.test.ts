@@ -131,6 +131,21 @@ describe('prod→dev sync scrub', () => {
     await run();
   });
 
+  it('empties the Reddit tracker’s secrets, and runs where prod has no such table yet', async () => {
+    const sql = getTestDb();
+    await sql`INSERT INTO tracker_secrets (name, value_enc, last4, tracker_synced) VALUES ('redditapis_key', 'v1.a.b.c', 'abcd', TRUE)`;
+    const run = () => sql.begin(async (tx) => {
+      await tx`SELECT pg_catalog.set_config('search_path', '', true)`;
+      await tx.unsafe(scrub);
+    });
+    await run();
+    expect(await sql`SELECT 1 FROM tracker_secrets`).toHaveLength(0);
+
+    await sql`DROP TABLE env_marker`;
+    await sql`DROP TABLE tracker_secrets`;
+    await run();
+  });
+
   it('forgets prod’s eBay account, and runs where prod has no eBay tables yet', async () => {
     const sql = getTestDb();
     const [{ id: userId }] = await sql<{ id: string }[]>`SELECT id FROM users LIMIT 1`;

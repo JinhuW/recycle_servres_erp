@@ -162,7 +162,7 @@ leads.get('/attention', async (c) => {
   const sql = getDb(c.env);
   const [{ n }] = await sql<{ n: number }[]>`
     SELECT COUNT(*)::int AS n FROM reddit_leads
-    WHERE claimed_by = ${c.var.user.id} AND closed = '' AND stage <> 'won'
+    WHERE claimed_by = ${c.var.user.id} AND closed = '' AND stage <> 'won' AND opted_out_at IS NULL
       AND (stage = 'claimed' OR follow_up <= ${today()})`;
   return c.json({ n });
 });
@@ -233,10 +233,12 @@ leads.post('/:username/claim', async (c) => {
     // A manager may take one to lift the stamp; nobody else may take one at all.
     if (row.opted_out_at !== null && user.role !== 'manager') return 'optedout';
     // A new claim starts the pipeline over; the old holder's history stays.
+    // A seller who opted out stays closed: only a manager's reopen lifts that.
     await tx`
       UPDATE reddit_leads
       SET claimed_by = ${user.id}, claimed_name = ${user.name}, claimed_at = NOW(),
-          stage = 'claimed', closed = '', follow_up = NULL, dm_at = NULL, updated_at = NOW()
+          stage = 'claimed', closed = CASE WHEN opted_out_at IS NOT NULL THEN 'optout' ELSE '' END,
+          follow_up = NULL, dm_at = NULL, updated_at = NOW()
       WHERE username = ${key}`;
     await writeEvent(tx, user, key, 'claimed');
     return 'ok';
@@ -320,6 +322,10 @@ leads.post('/:username/dm', async (c) => {
   const body = await c.req.json().catch(() => null) as { template?: unknown } | null;
   const template = typeof body?.template === 'string' ? body.template.slice(0, 60) : '';
   return held(c, async (tx, key, user) => {
+    // One purchaser's sends go one at a time: two tabs on two leads would
+    // both count one under the cap and both send. Taken after the lead's row,
+    // the only other lock here, so the order can't cycle.
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${'reddit-lead-dm-cap:' + user.id}))`;
     if (await isOptedOut(tx, key)) return OPTED_OUT;
     const [{ before }] = await tx<{ before: boolean }[]>`
       SELECT EXISTS (SELECT 1 FROM reddit_lead_events

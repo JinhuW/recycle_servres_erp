@@ -84,6 +84,17 @@ BEGIN
   END IF;
 END $$;
 
+-- The Reddit tracker's secrets pasted on Monitors ▸ Reddit: prod's
+-- redditapis.com key, sealed under prod's FB_POOL_KEY. The *_enc sweep above
+-- would only blank `value_enc` and leave a row the page reads as a saved key.
+-- Guarded: prod gains the table only when its release reaches main.
+DO $$
+BEGIN
+  IF pg_catalog.to_regclass('public.tracker_secrets') IS NOT NULL THEN
+    TRUNCATE public.tracker_secrets;
+  END IF;
+END $$;
+
 -- Prod's eBay seller account: its refresh token is sealed under prod's
 -- EBAY_KEY, and a dev that could open it would publish to and read orders
 -- from the live account. Dev connects its own (sandbox) account. The consent

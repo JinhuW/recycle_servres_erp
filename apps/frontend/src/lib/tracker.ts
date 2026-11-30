@@ -41,7 +41,61 @@ export type TrackerSubreddit = {
   last_status: string | null;
   consecutive_errors: number;
   claimed_by: string | null;
+  // Where it stands on the redditapis.com monitor; null when not enabled or
+  // not checked yet. Absent from a tracker older than the vendor sync.
+  vendor_status?: VendorStatus | null;
+  vendor_error?: string | null;
+  vendor_checked_at?: string | null;
 };
+
+export type VendorStatus = 'synced' | 'pending' | 'refused';
+
+// The tracker's own sync of its redditapis.com monitor with the list above.
+export type TrackerVendor = {
+  pollSource: 'reddit' | 'webhook';
+  keyConfigured: boolean;
+  monitorId: string | null;
+  lastOkAt: string | null;
+  lastError: string | null;
+};
+
+/** Null for a tracker older than the vendor sync, which sends no `vendor`. */
+export function parseVendor(raw: unknown): TrackerVendor | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const v = raw as Record<string, unknown>;
+  const text = (x: unknown) => (typeof x === 'string' && x !== '' ? x : null);
+  return {
+    pollSource: v.pollSource === 'webhook' ? 'webhook' : 'reddit',
+    keyConfigured: v.keyConfigured === true,
+    monitorId: text(v.monitorId),
+    lastOkAt: text(v.lastOkAt),
+    lastError: text(v.lastError),
+  };
+}
+
+/** Whether posts arrive by redditapis.com webhook, so subscriptions matter and polls don't. */
+export const vendorFed = (vendor: TrackerVendor | null): boolean => vendor?.pollSource === 'webhook';
+
+/**
+ * Enabled subreddits that aren't delivering: ones the vendor refused when
+ * posts arrive by webhook, ones whose polls fail otherwise.
+ */
+export function subredditsErroring(subs: readonly TrackerSubreddit[], vendor: TrackerVendor | null): number {
+  const on = subs.filter(s => s.enabled);
+  return vendorFed(vendor)
+    ? on.filter(s => s.vendor_status === 'refused').length
+    : on.filter(s => s.consecutive_errors > 0).length;
+}
+
+// The redditapis.com key as the ERP holds it: never the key, only its last four.
+export type VendorKeyStatus = {
+  configured: boolean;
+  last4: string | null;
+  trackerSynced: boolean | null;
+  unreadable: boolean;
+  canStore: boolean;
+};
+export type VendorKeySaved = { ok: boolean; last4?: string; trackerSynced: boolean; trackerError?: string };
 
 // Mirrors the tracker API's own validation so the form can reject bad input
 // before a round-trip.
@@ -425,7 +479,15 @@ export const trackerApi = {
       .then(r => r.value),
 
   listSubreddits: () =>
-    api.get<{ subreddits: TrackerSubreddit[] }>('/api/tracker/subreddits').then(r => r.subreddits),
+    api.get<{ subreddits: TrackerSubreddit[]; vendor?: unknown }>('/api/tracker/subreddits')
+      .then(r => ({ subreddits: r.subreddits, vendor: parseVendor(r.vendor) })),
+  // Asks the tracker to reconcile its vendor monitor on its next pass.
+  syncVendor: () => api.post<{ requested: boolean }>('/api/tracker/subreddits/vendor-sync', {}),
+  vendorKey: () => api.get<VendorKeyStatus>('/api/tracker/secrets/redditapis_key'),
+  setVendorKey: (value: string) =>
+    api.put<VendorKeySaved>('/api/tracker/secrets/redditapis_key', { value }),
+  removeVendorKey: () => api.delete<{ ok: boolean }>('/api/tracker/secrets/redditapis_key'),
+  resyncVendorKey: () => api.post<VendorKeySaved>('/api/tracker/secrets/redditapis_key/sync', {}),
   addSubreddit: (input: { name: string; pollIntervalSeconds?: number }) =>
     api.post<{ subreddit: TrackerSubreddit }>('/api/tracker/subreddits', input).then(r => r.subreddit),
   updateSubreddit: (name: string, patch: { enabled?: boolean; pollIntervalSeconds?: number }) =>

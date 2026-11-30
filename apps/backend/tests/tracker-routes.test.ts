@@ -363,6 +363,24 @@ describe('Tracker proxy routes (/api/tracker)', () => {
     expect(r.status).toBe(400);
   });
 
+  it('forwards the vendor sync request, to managers only', async () => {
+    const { token } = await loginAs(ALEX);
+    const spy = stubTracker(202, { requested: true });
+
+    const r = await api('POST', '/api/tracker/subreddits/vendor-sync', { token, env: TRACKER_ENV });
+
+    expect(r.status).toBe(202);
+    expect(r.body).toEqual({ requested: true });
+    expect(spy).toHaveBeenCalledTimes(1);
+    const [url, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://tracker.internal:8080/api/subreddits/vendor-sync');
+    expect(init.method).toBe('POST');
+
+    const { token: pur } = await loginAs(MARCUS);
+    expect((await api('POST', '/api/tracker/subreddits/vendor-sync', { token: pur, env: TRACKER_ENV })).status).toBe(403);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the live model setting manager-only', async () => {
     const { token } = await loginAs(MARCUS);
     const spy = stubTracker(200, {});
