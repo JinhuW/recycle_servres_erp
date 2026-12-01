@@ -33,6 +33,7 @@ const DesktopEditOrder = lazy(() => import('./pages/desktop/DesktopEditOrder').t
 const DesktopInventory = lazy(() => import('./pages/desktop/DesktopInventory').then(m => ({ default: m.DesktopInventory })));
 const DesktopInventoryEdit = lazy(() => import('./pages/desktop/DesktopInventoryEdit').then(m => ({ default: m.DesktopInventoryEdit })));
 const DesktopDashboard = lazy(() => import('./pages/desktop/DesktopDashboard').then(m => ({ default: m.DesktopDashboard })));
+const DesktopInventoryData = lazy(() => import('./pages/desktop/DesktopInventoryData').then(m => ({ default: m.DesktopInventoryData })));
 const DesktopAnalysis = lazy(() => import('./pages/desktop/DesktopAnalysis').then(m => ({ default: m.DesktopAnalysis })));
 const DesktopMarket = lazy(() => import('./pages/desktop/DesktopMarket').then(m => ({ default: m.DesktopMarket })));
 const DesktopSellOrders = lazy(() => import('./pages/desktop/DesktopSellOrders').then(m => ({ default: m.DesktopSellOrders })));
@@ -304,6 +305,21 @@ export function DesktopApp() {
               >{t('analysisTabInventory')}</a>
             </div>
           )}
+          {/* Inventory: the stock list, and what that stock cost. */}
+          {((view2 === 'inventory' && !editingItemId) || view2 === 'inventorydata') && user.role === 'manager' && (
+            <div className="seg page-tabs" role="tablist" aria-label={t('nav_inventory')}>
+              <a
+                role="tab" aria-selected={view2 === 'inventory'}
+                className={view2 === 'inventory' ? 'active' : ''}
+                href={hrefFor('/inventory')} onClick={onLinkClick('/inventory')}
+              >{t('invTabStock')}</a>
+              <a
+                role="tab" aria-selected={view2 === 'inventorydata'}
+                className={view2 === 'inventorydata' ? 'active' : ''}
+                href={hrefFor('/inventory/data')} onClick={onLinkClick('/inventory/data')}
+              >{t('invTabData')}</a>
+            </div>
+          )}
           {/* One boundary for the whole page area: every view below except the
               Home is a lazy chunk, and they are mutually exclusive. */}
           <Suspense fallback={<FormSkeleton fields={8} />}>
@@ -323,6 +339,7 @@ export function DesktopApp() {
             {view2 === 'clients'    && <DesktopClients showToast={showToast} />}
             {view2 === 'market'     && <DesktopMarket />}
             {view2 === 'inventory'  && inventoryOrEdit}
+            {view2 === 'inventorydata' && <DesktopInventoryData />}
             {view2 === 'stock'      && <DesktopAnalysis />}
             {view2 === 'sellorders' && (
               <DesktopSellOrders onNewFromInventory={() => navigate('/inventory')} onToast={showToast} />

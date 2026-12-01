@@ -1708,6 +1708,25 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 `Archived` status and are out of every stock view until the PO is unarchived
 (v1.137.0); like Sold, they are reachable through an explicit status filter.
 
+- **Inventory ▸ Data states what the stock cost** (v1.496.0, RS-665). Managers
+  get two tabs on desktop: **Stock**, the list, and **Data**
+  (`/inventory/data`).
+  - The headline is the total inventory cost to the cent: remaining quantity ×
+    unit cost over the lots the Stock tab lists for the same filters. A PO's
+    negotiated lot price is not spread over its lines.
+  - Beside it: units, lots and POs, average unit cost, expected sell, and the
+    projected profit and margin over the priced units only. It says how many
+    units have no sell price, and how many have a $0 unit cost.
+  - Filters: category, warehouse, status (in stock, in stock + sold, or one
+    line status), purchaser, and the list's search box.
+  - A breakdown table splits the total by category, warehouse, status, brand,
+    condition, purchaser or PO, largest cost first, with each row's share of
+    the cost. It lists the top 200 rows and says when there are more; the
+    total row is always the whole. A category, warehouse, status or purchaser
+    row narrows the page to it, and a PO row opens the PO.
+  - `GET /api/inventory/data` (manager-only) takes the list's parameters plus
+    `purchaser` and `groupBy`. Analysis ▸ Inventory is a different read: it
+    counts sold lines and rounds.
 - Flat and grouped views. Grouped is what goes outward to vendors and buyers,
   so it carries no cost, sell price or submitter (v1.51.0); flat keeps them for
   internal use.

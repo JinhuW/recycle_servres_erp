@@ -51,6 +51,12 @@ describe('Home and Analysis routes', () => {
     expect(pathToMobileView('/analysis')).toBe('analysis');
   });
 
+  it('serves Inventory ▸ Data as a tab, not as a lot id', () => {
+    expect(pathToDesktopView('/inventory/data')).toBe('inventorydata');
+    expect(pathToDesktopView('/inventory')).toBe('inventory');
+    expect(pathToDesktopView('/inventory/3f6bc6ca-a01f-4bd3-af5a-f94cc3591215')).toBe('inventory');
+  });
+
   it('keeps the old Dashboard and Inventory ▸ Analysis paths working', () => {
     expect(pathToDesktopView('/dashboard')).toBe('analysis');
     expect(pathToDesktopView('/inventory/analysis')).toBe('stock');

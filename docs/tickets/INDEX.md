@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-665](./RS-665-inventory-gets-a-data-subpage-with-the-total-invento.md) | in-review | story | P2 | Inventory gets a Data subpage with the total inventory cost and filters | 1.496.0 |
 | [RS-664](./RS-664-remove-the-per-po-line-drawer-from-the-desktop-po-li.md) | done | task | P2 | Remove the per-PO line drawer from the desktop PO list | 1.495.2 |
 | [RS-663](./RS-663-reddit-tracker-secrets-are-set-on-an-erp-page-not-in.md) | backlog | story | P3 | Reddit tracker secrets are set on an ERP page, not in Railway variables | — |
 | [RS-662](./RS-662-reddit-marketing-remove-the-atom-rss-reader.md) | in-review | bug | P2 | reddit_marketing: remove the Atom/RSS reader | — |

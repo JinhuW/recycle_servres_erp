@@ -88,6 +88,7 @@ describe('shownNav', () => {
   it('keeps Analysis and Payments lit on their tabs', () => {
     expect(leaf('manager', 'stock', 'analysis')?.active).toBe(true);
     expect(leaf('manager', 'internaltx', 'payments')?.active).toBe(true);
+    expect(leaf('manager', 'inventorydata', 'inventory')?.active).toBe(true);
     expect(leaf('manager', 'stock', 'inventory')?.active).toBe(false);
     expect(leaf('manager', 'home', 'analysis')?.active).toBe(false);
   });
@@ -164,7 +165,7 @@ describe('desktopViewFor', () => {
 
   it('sends a purchaser home from the manager pages, and from the stock tab to Analysis', () => {
     const managerOnly = ['inventory', 'sellorders', 'aftersales', 'transfers', 'websubmissions', 'leadsFacebook',
-      'activity', 'payments', 'internaltx', 'accounting', 'tracker', 'wechat', 'ebay'] as const;
+      'activity', 'payments', 'internaltx', 'accounting', 'tracker', 'wechat', 'ebay', 'inventorydata'] as const;
     for (const v of managerOnly) expect(desktopViewFor('purchaser', v), v).toBe('home');
     expect(desktopViewFor('purchaser', 'stock')).toBe('analysis');
     const open = ALL_VIEWS.filter(v => !(managerOnly as readonly string[]).includes(v) && v !== 'stock');

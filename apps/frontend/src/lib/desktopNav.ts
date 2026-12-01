@@ -52,7 +52,7 @@ export const DESKTOP_NAV: readonly NavGroup[] = [
         ],
       },
       { id: 'market',     tKey: 'nav_market',     icon: 'tag',        roles: ['manager', 'purchaser'] },
-      { id: 'inventory',  tKey: 'nav_inventory',  icon: 'inventory',  roles: ['manager'] },
+      { id: 'inventory',  tKey: 'nav_inventory',  icon: 'inventory',  roles: ['manager'], alsoActiveOn: ['inventorydata'] },
       { id: 'sellorders', tKey: 'nav_sellorders', icon: 'tag',        roles: ['manager'] },
       { id: 'aftersales', tKey: 'nav_aftersales', icon: 'refresh',    roles: ['manager'] },
       // The eBay operator's whole app: this page and nothing else.
@@ -144,6 +144,7 @@ export function shownNav(role: Role, view: DesktopViewId): ShownGroup[] {
 const UNLISTED_VIEW_ROLES: Partial<Record<DesktopViewId, readonly Role[]>> = {
   stock: ['manager'],
   internaltx: ['manager'],
+  inventorydata: ['manager'],
   shipping: ['manager', 'purchaser'],
 };
 
