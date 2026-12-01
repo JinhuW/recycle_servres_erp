@@ -7,7 +7,7 @@ priority: P2
 created: 2026-11-30
 reporter: jinhu
 branch: feat/inventory-insights
-pr:
+pr: 1306
 version: 1.496.0
 related: []
 ---
