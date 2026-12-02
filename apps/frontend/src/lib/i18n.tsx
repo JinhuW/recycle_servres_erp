@@ -2240,9 +2240,9 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     homeMarketLink: 'Market prices',
     // Home. homeStageSub_<lifecycle> is looked up by built key.
     nav_home: 'Home',
-    // Inventory ▸ Data. invDataGroup_<axis> is looked up by built key.
-    invTabStock: 'Stock',
-    invTabData: 'Data',
+    // Inventory ▸ Data, and the sidebar's two entries under Inventory. invDataGroup_<axis> is looked up by built key.
+    nav_inventory_stock: 'Stock',
+    nav_inventory_data: 'Data',
     invDataTitle: 'Inventory data',
     invDataSubtitle: 'What the stock on hand cost, where that money sits and how long it has sat. Every figure follows the filters.',
     invDataFilterCategory: 'Category',
@@ -2303,7 +2303,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     invDataRetSell: 'Expected sell',
     invDataProjectedProfit: 'Projected profit',
     invDataMargin: 'Margin',
-    invDataNothingPriced: 'None of this stock has a sell price yet, so there is no return to project. Set sell prices on the Stock tab.',
+    invDataNothingPriced: 'None of this stock has a sell price yet, so there is no return to project. Set sell prices in Inventory ▸ Stock.',
     invDataUnpriced: '{n} units have no sell price. Their {cost} of cost is left out of the profit above.',
     invDataUncosted: '{n} units have a unit cost of $0 and add nothing to the total.',
     invDataTopTitle: 'Largest lots',

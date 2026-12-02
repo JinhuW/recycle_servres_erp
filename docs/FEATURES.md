@@ -1709,11 +1709,12 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 (v1.137.0); like Sold, they are reachable through an explicit status filter.
 
 - **Inventory ▸ Data states what the stock on hand cost** (v1.496.0, RS-665).
-  Managers get two tabs on desktop: **Stock**, the list, and **Data**
-  (`/inventory/data`).
+  On desktop the sidebar's Inventory entry folds out, for managers, into
+  **Stock**, the list, and **Data** (`/inventory/data`) (a sidebar subpage
+  since v1.497.0, RS-666; a tab before).
   - The headline is the cost of the stock on hand to the cent: units on hand ×
     unit cost. A PO's negotiated lot price is not spread over its lines.
-  - On hand is narrower than the Stock tab's quantity. Units on a sell order
+  - On hand is narrower than the Stock page's quantity. Units on a sell order
     that is Shipped or Awaiting payment have been sold, but the lot's quantity
     only drops at Done; this page takes them off every figure and states them
     once as *Sold, not closed out*. Units on an eBay listing are still stock.

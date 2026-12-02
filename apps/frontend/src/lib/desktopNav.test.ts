@@ -88,7 +88,6 @@ describe('shownNav', () => {
   it('keeps Analysis and Payments lit on their tabs', () => {
     expect(leaf('manager', 'stock', 'analysis')?.active).toBe(true);
     expect(leaf('manager', 'internaltx', 'payments')?.active).toBe(true);
-    expect(leaf('manager', 'inventorydata', 'inventory')?.active).toBe(true);
     expect(leaf('manager', 'stock', 'inventory')?.active).toBe(false);
     expect(leaf('manager', 'home', 'analysis')?.active).toBe(false);
   });
@@ -155,6 +154,27 @@ describe('the eBay role', () => {
     expect(leaf('purchaser', 'home', 'ebay')).toBeUndefined();
     expect(desktopViewFor('manager', 'ebay')).toBe('ebay');
     expect(desktopViewFor('purchaser', 'ebay')).toBe('home');
+  });
+});
+
+describe('Inventory', () => {
+  const inv = (role: Role, view: DesktopViewId) => shownNav(role, view).flatMap(g => g.items)
+    .find((i): i is ShownParent => i.kind === 'parent' && i.parent.tKey === 'nav_inventory');
+
+  it('is a parent that leads to Stock, with Data beneath it', () => {
+    expect(inv('manager', 'home')?.target).toBe('inventory');
+    expect(inv('manager', 'home')?.open).toBe(false);
+    expect(inv('manager', 'home')?.children.map(c => c.leaf.id)).toEqual(['inventory', 'inventorydata']);
+  });
+
+  it('opens on either page and lights only the one shown', () => {
+    expect(inv('manager', 'inventory')?.children.map(c => c.active)).toEqual([true, false]);
+    expect(inv('manager', 'inventorydata')?.open).toBe(true);
+    expect(inv('manager', 'inventorydata')?.children.map(c => c.active)).toEqual([false, true]);
+  });
+
+  it('is not in a purchaser\'s sidebar', () => {
+    expect(inv('purchaser', 'home')).toBeUndefined();
   });
 });
 
