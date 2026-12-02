@@ -2,13 +2,13 @@
 id: RS-668
 title: Public buyer catalog: share a link, buyers send an offer
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-02
 reporter: jinhu
 branch: feat/public-buyer-catalog
-pr:
-version:
+pr: "#1309"
+version: 1.499.0
 related: [RS-130]
 ---
 
