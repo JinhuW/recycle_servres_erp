@@ -30,6 +30,7 @@ import { getUploadLimits, getWorkspaceSetting } from '../lib/settings';
 import { ImageRejectedError, shrinkImageToFit } from '../lib/image-shrink';
 import { deleteAttachments, uploadAttachment } from '../r2';
 import type { Env } from '../types';
+import type { CatalogOfferPayload } from './publicCatalog';
 
 const publicForms = new Hono<{ Bindings: Env }>();
 
@@ -73,7 +74,7 @@ type BudgetReservation = { retryAfter: number } | { release: () => Promise<void>
  * photos holds its place. The caller releases the reservation once the row
  * is stored or the request has failed.
  */
-async function reserveDailyBudget(
+export async function reserveDailyBudget(
   sql: ReturnType<typeof getDb>, incomingBytes: number, address: string | null,
 ): Promise<BudgetReservation> {
   const [maxSubmissions, maxBytes] = await Promise.all([
@@ -183,15 +184,15 @@ export function hasUnstorableText(v: unknown): boolean {
   return false;
 }
 
-const UNSTORABLE_ERROR = 'text contains characters that cannot be stored';
+export const UNSTORABLE_ERROR = 'text contains characters that cannot be stored';
 
-function text(v: unknown, max = MAX_TEXT): string | null {
+export function text(v: unknown, max = MAX_TEXT): string | null {
   if (typeof v !== 'string') return null;
   const t = v.trim();
   return t ? clipText(t, max) : null;
 }
 
-function email(v: unknown): string | null {
+export function email(v: unknown): string | null {
   const e = typeof v === 'string' ? v.trim().toLowerCase() : '';
   return e.length <= MAX_TEXT && isEmail(e) ? e : null;
 }
@@ -204,7 +205,7 @@ const TRAP_MAX = 200;
 // Kept for review, so a flood of them must not fill the table.
 const TRAPPED_DAILY_MAX = 50;
 
-function trapValue(b: Record<string, unknown>): string | null {
+export function trapValue(b: Record<string, unknown>): string | null {
   for (const k of TRAP_FIELDS) {
     const v = text(b[k], TRAP_MAX);
     if (v) return v;
@@ -326,16 +327,16 @@ function unidentified(l: SellLine, photos: File[]): boolean {
   return photos.length === 0 && !l.fields.part_number && !l.fields.capacity && !l.fields.description;
 }
 
-type HeaderReader = { req: { header(name: string): string | undefined } };
+export type HeaderReader = { req: { header(name: string): string | undefined } };
 
 // The sender's limiter key, when the Worker vouched for the address.
-function namedSender(c: HeaderReader): string | null {
+export function namedSender(c: HeaderReader): string | null {
   return c.req.header('x-client-ip') ? clientIp((n) => c.req.header(n)).key : null;
 }
 
 // What a submission row stores: the address as received, and the key the
 // daily share counts by. No address, no key — never the 'unknown' bucket.
-function storedAddress(c: HeaderReader): { ip: string | null; ipKey: string | null } {
+export function storedAddress(c: HeaderReader): { ip: string | null; ipKey: string | null } {
   const ip = clientIp((n) => c.req.header(n));
   return { ip: ip.full, ipKey: ip.full === null ? null : ip.key };
 }
@@ -356,13 +357,13 @@ publicForms.use('/quote', limit);
 // The answer a caught bot has always had. Still given to a trapped
 // submission that is not kept: one that fails validation, or one past the
 // day's cap.
-const TRAP_DROPPED = { ref: null } as const;
+export const TRAP_DROPPED = { ref: null } as const;
 
-type TrappedRow = {
-  site: 'ram4cash' | 'recycleservers'; kind: 'sell_lot' | 'quote';
+export type TrappedRow = {
+  site: 'ram4cash' | 'recycleservers'; kind: 'sell_lot' | 'quote' | 'catalog_offer';
   email: string; notes: string | null; source: string | null;
   name: string | null; company: string | null; phone: string | null;
-  payload: SellLotPayload | QuotePayload;
+  payload: SellLotPayload | QuotePayload | CatalogOfferPayload;
 };
 
 /**
@@ -371,7 +372,7 @@ type TrappedRow = {
  * Trapped rows stay out of the daily budget, so a bot cannot close the
  * forms to customers; the cap here is theirs alone, under the budget's lock.
  */
-async function storeTrapped(
+export async function storeTrapped(
   c: HeaderReader & { env: Env }, row: TrappedRow, trap: string,
 ): Promise<string | null> {
   const from = storedAddress(c);

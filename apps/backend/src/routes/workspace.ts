@@ -30,6 +30,8 @@ const KNOWN_SETTINGS: Record<string, (v: unknown) => boolean> = {
   // Written once by the boot import (ai/keys.ts); never by a PATCH, which
   // could otherwise make the next boot import a removed key again.
   ai_env_imported: () => false,
+  // The buyer catalog link: its own routes mint, switch and rotate it.
+  public_catalog: () => false,
 };
 
 // Most settings expose internal pricing/margin/upload config and stay
