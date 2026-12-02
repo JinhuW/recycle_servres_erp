@@ -2,12 +2,12 @@
 id: RS-667
 title: Remove the legacy Analysis ▸ Inventory page
 type: chore
-status: in-review
+status: done
 priority: P2
 created: 2026-12-02
 reporter: jinhu
 branch: chore/remove-inventory-analysis
-pr:
+pr: 1308
 version: 1.498.0
 related: []
 ---

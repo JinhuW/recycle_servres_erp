@@ -10,8 +10,8 @@ import type { Lang } from './types';
 // chunk — see loadDictionary below.
 //
 // Some key families are looked up with BUILT key names and never appear as
-// full literals anywhere: dim_<key> (DesktopAnalysis), homeStageSub_<lifecycle>
-// (DesktopHome), soCloseReason_<id>
+// full literals anywhere: homeStageSub_<lifecycle> (DesktopHome),
+// soCloseReason_<id>
 // (lib/closeReasons.ts), fbcState_<state> (FleetAccounts), fbcFlow_<stage>,
 // fbcFlowUnit_/fbcFlowWhere_/fbcFlowWhat_<stage> (FleetFlow), and
 // fbcHist_<event>, fbcStint_<outcome>, fbcIpStatus_/fbcIpStatusHint_<status>, fbcTlLogin_<outcome> and
