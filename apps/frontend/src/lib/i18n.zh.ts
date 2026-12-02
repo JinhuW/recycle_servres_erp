@@ -1404,9 +1404,9 @@ const zh: Record<string, string> = {
   homeMarketLink: '市场价格',
   // Home.
   nav_home: '首页',
-  // Inventory ▸ Data. invDataGroup_<axis> is looked up by built key.
-  invTabStock: '库存',
-  invTabData: '数据',
+  // Inventory ▸ Data, and the sidebar's two entries under Inventory. invDataGroup_<axis> is looked up by built key.
+  nav_inventory_stock: '库存列表',
+  nav_inventory_data: '数据',
   invDataTitle: '库存数据',
   invDataSubtitle: '现有库存的成本、资金分布以及压货时长。所有数字都随筛选条件变化。',
   invDataFilterCategory: '类别',
@@ -1467,7 +1467,7 @@ const zh: Record<string, string> = {
   invDataRetSell: '预期售价',
   invDataProjectedProfit: '预计利润',
   invDataMargin: '利润率',
-  invDataNothingPriced: '这些库存都还没有售价，无法预估回报。请在“库存”页设置售价。',
+  invDataNothingPriced: '这些库存都还没有售价，无法预估回报。请在“库存 ▸ 库存列表”设置售价。',
   invDataUnpriced: '{n} 件未定价，其 {cost} 的成本未计入上面的利润。',
   invDataUncosted: '{n} 件的单件成本为 $0，不计入总成本。',
   invDataTopTitle: '占用资金最多的批次',

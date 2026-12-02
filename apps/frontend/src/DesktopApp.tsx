@@ -305,21 +305,6 @@ export function DesktopApp() {
               >{t('analysisTabInventory')}</a>
             </div>
           )}
-          {/* Inventory: the stock list, and what that stock cost. */}
-          {((view2 === 'inventory' && !editingItemId) || view2 === 'inventorydata') && user.role === 'manager' && (
-            <div className="seg page-tabs" role="tablist" aria-label={t('nav_inventory')}>
-              <a
-                role="tab" aria-selected={view2 === 'inventory'}
-                className={view2 === 'inventory' ? 'active' : ''}
-                href={hrefFor('/inventory')} onClick={onLinkClick('/inventory')}
-              >{t('invTabStock')}</a>
-              <a
-                role="tab" aria-selected={view2 === 'inventorydata'}
-                className={view2 === 'inventorydata' ? 'active' : ''}
-                href={hrefFor('/inventory/data')} onClick={onLinkClick('/inventory/data')}
-              >{t('invTabData')}</a>
-            </div>
-          )}
           {/* One boundary for the whole page area: every view below except the
               Home is a lazy chunk, and they are mutually exclusive. */}
           <Suspense fallback={<FormSkeleton fields={8} />}>
