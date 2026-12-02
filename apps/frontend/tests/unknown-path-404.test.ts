@@ -63,11 +63,14 @@ describe('Worker document fallback', () => {
   );
 
   // The public buyer catalog lives at a real path: the link a manager shares.
-  it('serves the shell at a buyer catalog link', async () => {
-    const res = await get('/shop/AbCdEf_123-xyz456789');
-    expect(res.status).toBe(200);
-    expect(await res.text()).toBe(INDEX);
-  });
+  it.each(['/shop/AbCdEf_123-xyz456789', '/shop/AbCdEf_123-xyz456789/cart'])(
+    'serves the shell at a buyer catalog link %s',
+    async (path) => {
+      const res = await get(path);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe(INDEX);
+    },
+  );
 
   it.each(['/shop', '/shop/', '/shop/x', '/shop/AbCdEf_123-xyz456789/more'])(
     '404s a malformed catalog path %s',
@@ -130,6 +133,7 @@ describe('service worker navigation allowlist', () => {
 
   it('leaves the buyer catalog to the network', () => {
     expect(allowed('/shop/AbCdEf_123-xyz456789')).toBe(false);
+    expect(allowed('/shop/AbCdEf_123-xyz456789/cart')).toBe(false);
   });
 
   it('does not match unknown paths, so they reach the Worker 404', () => {

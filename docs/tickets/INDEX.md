@@ -5,7 +5,8 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-669](./RS-669-buyer-catalog-hides-stock-named-on-draft-sell-orders.md) | backlog | bug | P1 | Buyer catalog hides stock named on Draft sell orders | — |
+| [RS-670](./RS-670-buyer-catalog-cart-page-product-photos-buyers-saved.md) | backlog | story | P2 | Buyer catalog: cart page, product photos, buyers saved as Customers | — |
+| [RS-669](./RS-669-buyer-catalog-hides-stock-named-on-draft-sell-orders.md) | done | bug | P1 | Buyer catalog hides stock named on Draft sell orders | 1.499.1 |
 | [RS-668](./RS-668-public-buyer-catalog-share-a-link-buyers-send-an-off.md) | done | story | P2 | Public buyer catalog: share a link, buyers send an offer | 1.499.0 |
 | [RS-667](./RS-667-remove-the-legacy-analysis-inventory-page.md) | done | chore | P2 | Remove the legacy Analysis ▸ Inventory page | 1.498.0 |
 | [RS-666](./RS-666-inventory-s-data-page-moves-to-a-sidebar-subpage.md) | done | story | P2 | Inventory's Data page moves to a sidebar subpage | 1.497.0 |

@@ -4896,9 +4896,16 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     an active eBay listing holds. Draft and Packing orders reserve nothing, as
     everywhere else in the ERP (1.499.1).
     Products fold the way the grouped Inventory view folds them. Each card
-    shows category, specs, part number, conditions, a label photo and the free
+    shows category, specs, part number, conditions, a photo and the free
     quantity, in a dense list sorted by stock or part number. The page follows
     the device's language.
+  - **Photos** (1.500.0). Each product carries up to six photos from its lots:
+    the label scan first, then the goods photos added to the PO lines. The list
+    shows the first as a thumbnail resized by Cloudflare on
+    `static.recycleservers.com`, with "+n" when there are more. Clicking it
+    opens a full-screen viewer with arrows and the arrow keys. Clicking the
+    photo there magnifies it where it was clicked, so the label can be read;
+    moving pans, and a second click or Esc zooms back out.
   - **Filters.** A search box plus filters by category and spec
     (`lib/shopFacets.ts`):
     - RAM: generation, capacity, speed, module type, rank, use and brand.
@@ -4913,14 +4920,23 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     open in a sheet. Cost, sell price, PO, warehouse, people and line ids are
     never sent.
   - **The offer** (`POST /api/public/catalog/:token/offer`). The cart is kept
-    in the buyer's browser. Each line has a quantity (up to what is free) and an
-    optional target price per unit in USD. Name and email are required; phone,
+    in the buyer's browser and has a page of its own, `/shop/<token>/cart`
+    (1.500.0): every item with its photo, stock, quantity, price and subtotal,
+    the total at the buyer's prices, and the contact form beside it. The
+    browser's Back returns to the list as it was left. Each line has a quantity
+    (up to what is free) and an optional target price per unit in USD. Name and email are required; phone,
     company and a note are optional. Availability is checked again on submit:
     a 409 brings the cart down to what is left and asks the buyer to look again.
     The offer becomes an **Inventory offer** in Leads ▸ Website with an items
     table and the total at the buyer's prices. It also raises the in-app
     notification and Telegram lead alert, and is answered from the
     recycleservers mailbox. It can't become a PO or a sell order from there.
+  - **Buyers become Customers** (1.500.0). Each offer files its sender in
+    Settings ▸ Customers: the customer already on file with that email
+    (case-insensitive) is linked as it is, otherwise one is created, named by
+    the company or else the person, tagged New. The lead's contact card and
+    the Telegram alert name the customer, the alert with "new" or "existing".
+    A spam-trapped offer files nobody.
   - **Limits.** Same as the website forms: the hidden trap field, 5 offers a
     minute per address, and the shared daily ceiling. Browsing allows 60 reads a
     minute per address. The catalog endpoints also answer the marketing-site

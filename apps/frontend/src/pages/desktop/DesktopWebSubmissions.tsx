@@ -47,6 +47,8 @@ export type WebSubmission = {
   // What the form's hidden trap field held; set only on a row filed as spam for it.
   honeypot: string | null;
   handledBy: { id: string; name: string | null } | null;
+  // The Customer a buyer-catalog offer filed its sender as; on the detail read only.
+  customer?: { id: string; name: string } | null;
   photoCount: number;
   createdAt: string;
   updatedAt: string;
@@ -395,6 +397,10 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
             <Field label={t('webSubCompany')} value={s.company} />
             <Field label={t('webSubEmail')} value={<a href={`mailto:${s.email}`}>{s.email}</a>} />
             <Field label={t('webSubPhone')} value={s.phone ? <a href={`tel:${s.phone}`}>{s.phone}</a> : null} />
+            {s.customer && (
+              <Field label={t('webSubCustomer')}
+                     value={<a href="#/settings?section=customers">{s.customer.name}</a>} />
+            )}
             {sell && (
               <>
                 <Field label={t('webSubHandoff')}

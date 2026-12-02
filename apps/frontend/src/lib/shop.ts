@@ -19,6 +19,8 @@ export type CatalogProduct = {
   conditions: string[];
   qty: number;
   image: string | null;
+  /** Label scan first, then photos of the goods. Absent from a backend older than the cart page. */
+  images?: string[];
 };
 
 export type CartLine = { key: string; qty: number; targetPrice: string };
@@ -28,6 +30,29 @@ export type Contact = { name: string; email: string; phone: string; company: str
 
 export function shopTokenFromPath(pathname: string): string | null {
   return SHOP_PATH.exec(pathname)?.[1] ?? null;
+}
+
+export type ShopView = 'list' | 'cart';
+
+export function shopView(pathname: string): ShopView {
+  return SHOP_PATH.exec(pathname)?.[2] ? 'cart' : 'list';
+}
+
+export function shopPath(token: string, view: ShopView): string {
+  return view === 'cart' ? `/shop/${token}/cart` : `/shop/${token}`;
+}
+
+export function productPhotos(p: CatalogProduct): string[] {
+  return p.images ?? (p.image ? [p.image] : []);
+}
+
+// Label photos are 200 KB+ phone shots; Cloudflare resizes them on our image
+// host, so a list of hundreds pulls a few KB each. Any other host is served as is.
+const IMAGE_HOST = 'https://static.recycleservers.com/';
+
+export function photoUrl(url: string, width: number): string {
+  if (!url.startsWith(IMAGE_HOST) || url.startsWith(`${IMAGE_HOST}cdn-cgi/`)) return url;
+  return `${IMAGE_HOST}cdn-cgi/image/width=${width},quality=75,format=auto,fit=scale-down/${url.slice(IMAGE_HOST.length)}`;
 }
 
 /** "Samsung 32GB DDR4 2933 RDIMM 2Rx4" — what a buyer reads as the item's name. */

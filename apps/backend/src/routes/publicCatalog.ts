@@ -11,7 +11,7 @@
 // new reference: there is no "my offers", so no buyer sees another's.
 
 import { Hono, type MiddlewareHandler } from 'hono';
-import { getDb } from '../db';
+import { getDb, type SqlLike } from '../db';
 import { nextHumanId } from '../lib/id-seq';
 import { createRateLimiter } from '../lib/rate-limit';
 import { clientIp } from '../lib/clientIp';
@@ -180,11 +180,12 @@ publicCatalog.post('/:token/offer', limiter(offerLimited, 'too many submissions,
     ref = await sql.begin(async (tx) => {
       const id = await nextHumanId(tx, 'WS', 'WS');
       const from = storedAddress(c);
+      const customer = await fileCustomer(tx, payload, id);
       await tx`
-        INSERT INTO web_submissions (id, site, kind, name, company, email, phone, notes, source, payload, ip, ip_key, user_agent)
+        INSERT INTO web_submissions (id, site, kind, name, company, email, phone, notes, source, payload, ip, ip_key, user_agent, customer_id)
         VALUES (${id}, 'recycleservers', 'catalog_offer', ${payload.name}, ${payload.company}, ${payload.email},
                 ${payload.phone}, ${payload.notes}, NULL, ${tx.json(payload as never)}, ${from.ip}, ${from.ipKey},
-                ${text(c.req.header('user-agent'), 300)})
+                ${text(c.req.header('user-agent'), 300)}, ${customer.id})
       `;
       await notifyManagers(tx, {
         kind: 'web_submission',
@@ -193,7 +194,7 @@ publicCatalog.post('/:token/offer', limiter(offerLimited, 'too many submissions,
         title: `New inventory offer ${id} · catalog`,
         body: `${payload.name}${payload.company ? ` (${payload.company})` : ''} · ${payload.lines.length} item${payload.lines.length === 1 ? '' : 's'} · ${units} unit${units === 1 ? '' : 's'}`,
       });
-      await queueWebLeadAlert(tx, { kind: 'catalog_offer', ref: id, payload });
+      await queueWebLeadAlert(tx, { kind: 'catalog_offer', ref: id, payload, customer });
       return id;
     });
   } finally {
@@ -202,5 +203,26 @@ publicCatalog.post('/:token/offer', limiter(offerLimited, 'too many submissions,
   kickFbChatTelegram();
   return c.json({ ref }, 201);
 });
+
+// Every buyer who sends an offer is a Customer, the record a sell order is
+// made out to. A returning email links to the customer already on file,
+// whatever its name, notes or tags say now; staff curate those. The lock keeps
+// two offers sent at once from filing the same buyer twice.
+async function fileCustomer(tx: SqlLike, o: CatalogOfferPayload, ref: string): Promise<OfferCustomer> {
+  const email = o.email.toLowerCase();
+  await tx`SELECT pg_advisory_xact_lock(hashtext(${'catalog-customer:' + email}))`;
+  const [found] = await tx<{ id: string; name: string }[]>`
+    SELECT id, name FROM customers WHERE lower(contact_email) = ${email}
+     ORDER BY active DESC, created_at LIMIT 1`;
+  if (found) return { ...found, created: false };
+  const [made] = await tx<{ id: string; name: string }[]>`
+    INSERT INTO customers (name, contact_name, contact_email, contact_phone, tags, notes)
+    VALUES (${o.company ?? o.name}, ${o.name}, ${o.email}, ${o.phone}, ${['New']},
+            ${`Sent buyer catalog offer ${ref}.`})
+    RETURNING id, name`;
+  return { ...made, created: true };
+}
+
+export type OfferCustomer = { id: string; name: string; created: boolean };
 
 export default publicCatalog;

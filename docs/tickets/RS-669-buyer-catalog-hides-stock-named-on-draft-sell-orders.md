@@ -2,13 +2,13 @@
 id: RS-669
 title: Buyer catalog hides stock named on Draft sell orders
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-02
 reporter: jinhu
 branch: fix/catalog-drafts-hold-nothing
-pr:
-version:
+pr: "#1310"
+version: 1.499.1
 related: [RS-668]
 ---
 

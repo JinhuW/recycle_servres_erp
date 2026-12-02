@@ -32,10 +32,13 @@ export type CatalogProduct = {
   part_number: string | null;
   conditions: string[];
   qty: number;
+  /** images[0]; kept for pages loaded before `images` existed. */
   image: string | null;
+  images: string[];
 };
 
 const RAW_CAP = 5000;
+const MAX_IMAGES = 6;
 
 const SPEC = ['brand', 'capacity', 'generation', 'type', 'classification', 'rank', 'speed',
   'interface', 'form_factor', 'description'] as const;
@@ -45,7 +48,7 @@ type Row = {
   brand: string | null; capacity: string | null; generation: string | null; type: string | null;
   classification: string | null; rank: string | null; speed: string | null; interface: string | null;
   form_factor: string | null; description: string | null; condition: string | null;
-  avail: number; image: string | null;
+  avail: number; images: string[] | null;
 };
 
 export async function loadPublicCatalog(sql: SqlLike): Promise<CatalogProduct[]> {
@@ -55,13 +58,21 @@ export async function loadPublicCatalog(sql: SqlLike): Promise<CatalogProduct[]>
              l.brand, l.capacity, l.generation, l.type, l.classification, l.rank, l.speed,
              l.interface, l.form_factor, l.description, l.condition,
              l.qty - ${committedQtySql(sql, sql`l.id`)} AS avail,
-             img.delivery_url AS image, l.created_at
+             img.images, l.created_at
         FROM order_lines l
         JOIN orders o ON o.id = l.order_id
+        -- The label scan first, then the goods photos in strip order. Only
+        -- served URLs: dev and tests store 'stub-…' placeholders.
         LEFT JOIN LATERAL (
-          SELECT ls.delivery_url FROM label_scans ls
-           WHERE ls.cf_image_id = l.scan_image_id AND ls.delivery_url IS NOT NULL
-           ORDER BY ls.created_at ASC LIMIT 1
+          SELECT array_agg(u.url ORDER BY u.rank, u.pos) AS images FROM (
+            (SELECT ls.delivery_url AS url, 0 AS rank, 0 AS pos FROM label_scans ls
+              WHERE ls.cf_image_id = l.scan_image_id AND ls.delivery_url LIKE 'https://%'
+              ORDER BY ls.created_at ASC LIMIT 1)
+            UNION ALL
+            (SELECT p.delivery_url, 1, p.position FROM order_line_photos p
+              WHERE p.order_line_id = l.id AND p.delivery_url LIKE 'https://%'
+              ORDER BY p.position LIMIT ${MAX_IMAGES})
+          ) u
         ) img ON TRUE
        WHERE l.status = ANY(${sellableLineStatuses()}::text[])
          AND o.archived_at IS NULL
@@ -98,13 +109,18 @@ export async function loadPublicCatalog(sql: SqlLike): Promise<CatalogProduct[]>
       part_number: rep.part_number ? groupPartLabel(key, rep.part_number, lots) : null,
       conditions: [...new Set(lots.map((l) => l.condition).filter((c): c is string => !!c))].sort(),
       qty: lots.reduce((n, l) => n + Number(l.avail), 0),
-      image: lots.find((l) => l.image)?.image ?? null,
+      ...photos(lots),
     });
   }
   out.sort((a, b) => a.category.localeCompare(b.category)
     || (a.brand ?? '').localeCompare(b.brand ?? '')
     || (a.part_number ?? '').localeCompare(b.part_number ?? ''));
   return out;
+}
+
+function photos(lots: Row[]): Pick<CatalogProduct, 'image' | 'images'> {
+  const images = [...new Set(lots.flatMap((l) => l.images ?? []))].slice(0, MAX_IMAGES);
+  return { image: images[0] ?? null, images };
 }
 
 function publicKey(groupKey: string): string {
