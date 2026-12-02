@@ -2,13 +2,13 @@
 id: RS-670
 title: Buyer catalog: cart page, product photos, buyers saved as Customers
 type: story
-status: backlog
+status: done
 priority: P2
 created: 2026-12-02
 reporter: jinhu
 branch: feat/catalog-cart-photos-customers
-pr:
-version:
+pr: "#1311"
+version: 1.500.0
 related: [RS-668, RS-669]
 ---
 
