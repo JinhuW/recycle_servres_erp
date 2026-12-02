@@ -63,6 +63,8 @@ import workspaceRoutes from './routes/workspace';
 import { fxRates as fxRatesRoutes } from './routes/fxRates';
 import publicFormsRoutes from './routes/publicForms';
 import webSubmissionsRoutes from './routes/webSubmissions';
+import publicCatalogRoutes from './routes/publicCatalog';
+import catalogLinkRoutes from './routes/catalogLink';
 import activityRoutes from './routes/activity';
 import clientErrorRoutes from './routes/clientErrors';
 import clientTimingRoutes from './routes/clientTimings';
@@ -184,13 +186,14 @@ const DEFAULT_PUBLIC_FORM_ORIGINS = [
   'https://ram4cash.com', 'https://www.ram4cash.com',
   'https://recycleservers.com', 'https://www.recycleservers.com',
 ];
+const publicFormOrigin = (origin: string, c: { env: unknown }) => {
+  const configured = ((c.env as Env).PUBLIC_FORM_ORIGINS ?? '')
+    .split(',').map((s: string) => s.trim()).filter(Boolean);
+  return (configured.length > 0 ? configured : DEFAULT_PUBLIC_FORM_ORIGINS).includes(origin)
+    ? origin : null;
+};
 const publicFormCors = cors({
-  origin: (origin, c) => {
-    const configured = ((c.env as Env).PUBLIC_FORM_ORIGINS ?? '')
-      .split(',').map((s: string) => s.trim()).filter(Boolean);
-    return (configured.length > 0 ? configured : DEFAULT_PUBLIC_FORM_ORIGINS).includes(origin)
-      ? origin : null;
-  },
+  origin: publicFormOrigin,
   allowMethods: ['POST', 'OPTIONS'],
   allowHeaders: ['Content-Type'],
   exposeHeaders: ['Retry-After'],
@@ -218,8 +221,22 @@ const appCors = cors({
   credentials: true,
 });
 
+// The buyer catalog is read and posted to from the ERP's own /shop page, and
+// in time from a section of the website's home page: same sites, same
+// credential-less policy as the forms, plus the GET that lists the stock.
+const isPublicCatalogPath = (path: string) => path.startsWith('/api/public/catalog/');
+const publicCatalogCors = cors({
+  origin: publicFormOrigin,
+  allowMethods: ['GET', 'POST', 'OPTIONS'],
+  allowHeaders: ['Content-Type'],
+  exposeHeaders: ['Retry-After'],
+  credentials: false,
+});
+
 app.use('*', (c, next) =>
-  PUBLIC_FORM_PATHS.has(c.req.path) ? publicFormCors(c, next) : appCors(c, next));
+  PUBLIC_FORM_PATHS.has(c.req.path) ? publicFormCors(c, next)
+    : isPublicCatalogPath(c.req.path) ? publicCatalogCors(c, next)
+    : appCors(c, next));
 app.use('*', metricsMiddleware);
 app.get('/metrics', metricsHandler);
 app.use('*', csrfGuard);
@@ -378,6 +395,7 @@ app.use('*', async (c, next) => {
 // ── Public ──────────────────────────────────────────────────────────────────
 app.route('/api/auth', authRoutes);
 // Website forms (ram4cash.com sell lot, recycleservers.com quote).
+app.route('/api/public/catalog', publicCatalogRoutes);
 app.route('/api/public', publicFormsRoutes);
 app.route('/api/public/shippo', shippoWebhookRoutes);
 app.route('/.well-known', wellKnown);
@@ -487,6 +505,7 @@ app.route('/api/tracker', trackerRoutes);
 // Same shape: self-applied authMiddleware + manager gate.
 app.route('/api/ai', aiModelsRoutes);
 app.route('/api/web-submissions', webSubmissionsRoutes);
+app.route('/api/catalog-link', catalogLinkRoutes);
 // Same shape: self-applied authMiddleware + manager gate.
 app.route('/api/coordinator', coordinatorRoutes);
 // Self-applies its auth: Bearer (pool:write) on /push/*; otherwise cookie, with

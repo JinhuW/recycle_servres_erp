@@ -23,8 +23,14 @@ export const SHELL_PATHS: readonly string[] = [
   '/sell-orders',
 ];
 
+// The public buyer catalog (ShopApp.tsx): one segment of link token, and
+// nothing else under /shop. Left out of the service worker's allowlist on
+// purpose: a buyer's visit always goes to the network, never to a cached
+// staff shell.
+export const SHOP_PATH = /^\/shop\/([A-Za-z0-9_-]{8,64})\/?$/;
+
 export function isShellPath(pathname: string): boolean {
-  return SHELL_PATHS.includes(pathname);
+  return SHELL_PATHS.includes(pathname) || SHOP_PATH.test(pathname);
 }
 
 // The same list as Workbox NavigationRoute allowlist patterns. Workbox tests

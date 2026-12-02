@@ -4881,6 +4881,41 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   fails validation or comes past that cap is still dropped. The sidebar item carries a badge with the number still `new`
   (v1.405.0). It polls each minute while the tab is visible, re-reads when the
   tab returns, and follows a triage, conversion or reply at once.
+- **Public buyer catalog** (v1.499.0, RS-668). A manager shares one link and
+  anyone who opens it can browse what we have and send an offer, with no
+  account and no questions asked of the manager first.
+  - **Sharing.** Desktop Inventory ▸ **Share catalog** copies
+    `https://<erp>/shop/<token>`, creating the link on first use. The caret
+    beside it opens the catalog, turns the link off or on, or replaces it with
+    a **New link** (with a confirm). A switched-off or replaced link shows
+    "This link is no longer active". The link is the workspace setting
+    `public_catalog`, managed only by `/api/catalog-link` (manager-only).
+  - **What a buyer sees** (`GET /api/public/catalog/:token`). Only stock that
+    is in hand and free: lines in Reviewing or Done on a PO that isn't
+    archived, less every unit an open sell order holds (Draft and Packing
+    included, unlike the desk's own view) or an active eBay listing offers.
+    Products fold the way the grouped Inventory view folds them. Each card
+    shows category, specs, part number, conditions, a label photo and the free
+    quantity. There is a search and category chips, and the page follows the
+    device's language. Cost, sell price, PO, warehouse, people and line ids are
+    never sent.
+  - **The offer** (`POST /api/public/catalog/:token/offer`). The cart is kept
+    in the buyer's browser. Each line has a quantity (up to what is free) and an
+    optional target price per unit in USD. Name and email are required; phone,
+    company and a note are optional. Availability is checked again on submit:
+    a 409 brings the cart down to what is left and asks the buyer to look again.
+    The offer becomes an **Inventory offer** in Leads ▸ Website with an items
+    table and the total at the buyer's prices. It also raises the in-app
+    notification and Telegram lead alert, and is answered from the
+    recycleservers mailbox. It can't become a PO or a sell order from there.
+  - **Limits.** Same as the website forms: the hidden trap field, 5 offers a
+    minute per address, and the shared daily ceiling. Browsing allows 60 reads a
+    minute per address. The catalog endpoints also answer the marketing-site
+    origins without credentials, for a future home-page section on
+    recycleservers.com.
+  - The tokenised vendor bid portal this replaces was removed in v1.191.0
+    (RS-130): no bid was ever placed, and its shared link showed every vendor
+    the others' bids. There is no "my offers" view here for that reason.
 - **The public forms have a daily ceiling and their own CORS** (v1.195.0).
   Together they accept 300 submissions or 2 GB of photos per UTC day
   (workspace settings `public_form_daily_submissions` and

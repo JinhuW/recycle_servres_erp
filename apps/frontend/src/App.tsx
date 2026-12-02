@@ -4,6 +4,7 @@ import { LangProvider, useT } from './lib/i18n';
 import { useAuth } from './lib/auth';
 import { PHONE_BREAKPOINT } from './lib/viewport';
 import { DiscardConfirmHost, confirmDiscard } from './lib/unsavedGuard';
+import { shopTokenFromPath } from './lib/shop';
 
 // desktop.css stays here despite the name: it owns the shared modal and card
 // layer the phone shell renders too, so it is the main stylesheet rather than
@@ -20,6 +21,7 @@ const PwaUpdateToast = lazy(() =>
 const BundleUpdateToast = lazy(() =>
   import('./components/PwaUpdateToast').then(m => ({ default: m.BundleUpdateToast })));
 
+const ShopApp = lazy(() => import('./ShopApp').then(m => ({ default: m.ShopApp })));
 const DesktopApp = lazy(() => import('./DesktopApp').then(m => ({ default: m.DesktopApp })));
 const MobileApp  = lazy(() => import('./MobileApp').then(m => ({ default: m.MobileApp })));
 
@@ -53,6 +55,23 @@ function LayoutSwitch({ toPhone, onSwitch }: { toPhone: boolean; onSwitch: () =>
 }
 
 export default function App() {
+  // The public buyer catalog: no login, no staff shell, no install prompt.
+  const shopToken = shopTokenFromPath(window.location.pathname);
+  if (shopToken) {
+    return (
+      <LangProvider>
+        <ErrorBoundary>
+          <Suspense fallback={<div className="app-loading" />}>
+            <ShopApp token={shopToken} />
+          </Suspense>
+        </ErrorBoundary>
+      </LangProvider>
+    );
+  }
+  return <StaffApp />;
+}
+
+function StaffApp() {
   const { isPhone, mismatch, fitsPhone, switchShell } = useShell();
   // The shell is remounted whenever the signed-in identity changes. Its
   // state — the PO open in the editor, a phone capture in progress, loaded

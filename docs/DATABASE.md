@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-11-29:** ERP migration `0284`, Reddit tracker migration `0016`,
+**As of 2026-12-02:** ERP migration `0285`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -853,20 +853,20 @@ A purchaser's "not interested" on a seller suggested from package history, so it
 
 #### `web_submissions`
 
-One submission from a public website form: a ram4cash.com sell lot or a recycleservers.com quote request. Inserted anonymously by routes/publicForms.ts, triaged on the manager-only Web submissions page; a sell lot becomes a Draft PO only when a manager converts it.
+One submission from a public website form: a ram4cash.com sell lot, a recycleservers.com quote request, or a buyer's offer from the public inventory catalog (`/shop/<token>`, site 'recycleservers'). Inserted anonymously by routes/publicForms.ts and routes/publicCatalog.ts, triaged on the manager-only Web submissions page; a sell lot becomes a Draft PO only when a manager converts it.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
 | `id` | `text` | ✓ |  | Human id 'WS-<n>' from `id_counters`; the reference shown to the sender. |
 | `site` | `text` | ✓ |  | 'ram4cash' (sell form) or 'recycleservers' (quote form). |
-| `kind` | `text` | ✓ |  | 'sell_lot' (lines of RAM/SSD/CPU with label photos) or 'quote'. |
+| `kind` | `text` | ✓ |  | 'sell_lot' (lines of RAM/SSD/CPU with label photos), 'quote', or 'catalog_offer' (a catalog cart: `payload.lines` of `{key, label, part_number, category, qty, target_price}`, since 0285). |
 | `status` | `text` | ✓ | `'new'` | 'new', 'contacted' (set by hand, or automatically when a reply is sent to a new one), 'converted' (set only by convert), 'archived', 'spam'. |
-| `name` | `text` |  |  | Sender name; quote form only. |
-| `company` | `text` |  |  | Sender company; quote form only. |
+| `name` | `text` |  |  | Sender name; quote form and catalog offers. |
+| `company` | `text` |  |  | Sender company; quote form and catalog offers. |
 | `email` | `text` | ✓ |  | Sender email; replies go here. |
-| `phone` | `text` |  |  | Sender phone; quote form only. |
+| `phone` | `text` |  |  | Sender phone; quote form and catalog offers. |
 | `notes` | `text` |  |  | Sender's free-text notes. |
-| `source` | `text` |  |  | Sell lot's ?src= channel: 'web', 'facebook', 'reddit'. NULL on quotes. |
+| `source` | `text` |  |  | Sell lot's ?src= channel: 'web', 'facebook', 'reddit'. NULL on quotes and catalog offers. |
 | `payload` | `jsonb` | ✓ |  | The validated form body as JSON; its shape depends on `kind`. |
 | `ip` | `text` |  |  | Sender address as received. |
 | `user_agent` | `text` |  |  | Sender user agent, truncated to 300 chars. |
@@ -881,7 +881,7 @@ One submission from a public website form: a ram4cash.com sell lot or a recycles
 
 - **Primary key:** `id`
 - **References:** `handled_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null)
-- **Checks:** `kind IN ('sell_lot', 'quote')`; `site IN ('ram4cash', 'recycleservers')`; `status IN ('new', 'contacted', 'converted', 'archived', 'spam')`
+- **Checks:** `kind IN ('sell_lot', 'quote', 'catalog_offer')`; `site IN ('ram4cash', 'recycleservers')`; `status IN ('new', 'contacted', 'converted', 'archived', 'spam')`
 - **Indexes:** `web_submissions_created_idx` (created_at DESC, id DESC); `web_submissions_handled_by_idx` (handled_by); `web_submissions_order_idx` (order_id); `web_submissions_status_idx` (status)
 
 Spam or archived rows that were never converted are purged 30 days after `updated_at`, photos first (lib/webSubmissionPurge.ts). A converted row is kept, as the PO's record of who sold it.
@@ -3276,7 +3276,7 @@ Workspace-wide settings as key → JSON value; managers read and change them on 
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `key` | `text` | ✓ |  | Setting name. Read by the backend: target_margin (fraction; max buy = basis × (1 − it)), low_margin_floor, category_default_margin, low_health_pct, upload_max_bytes, upload_allowed_mime, public_form_daily_submissions, public_form_daily_bytes, po_ai_review, ai_models (which provider and model each AI read uses: `{default, scan, receipt, paypal, serial}`, each a model ref or null; migration-free, v1.474.0), ai_env_imported (written once by the boot import of the old AI env vars, `{providers, model, at}`; refused by PATCH, v1.479.0), po_company_txn_required_from, po_self_pay_chat_required_from, po_cash_shot_required_from, mcp.sellOrderCustomerId and crm.* (cadenceDays, tierFloorUsd, quietMultiple, lostMultiple). |
+| `key` | `text` | ✓ |  | Setting name. Read by the backend: target_margin (fraction; max buy = basis × (1 − it)), low_margin_floor, category_default_margin, low_health_pct, upload_max_bytes, upload_allowed_mime, public_form_daily_submissions, public_form_daily_bytes, po_ai_review, ai_models (which provider and model each AI read uses: `{default, scan, receipt, paypal, serial}`, each a model ref or null; migration-free, v1.474.0), ai_env_imported (written once by the boot import of the old AI env vars, `{providers, model, at}`; refused by PATCH, v1.479.0), public_catalog (the shareable buyer catalog link, `{enabled, token}`; written only by `/api/catalog-link`, refused by PATCH, v1.499.0), po_company_txn_required_from, po_self_pay_chat_required_from, po_cash_shot_required_from, mcp.sellOrderCustomerId and crm.* (cadenceDays, tierFloorUsd, quietMultiple, lostMultiple). |
 | `value` | `jsonb` | ✓ |  | The value as JSON. The po_*_required_from keys hold the timestamp a PO rule took effect in this environment (older POs exempt; absent = rule off). |
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
 

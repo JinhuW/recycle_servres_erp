@@ -119,7 +119,8 @@ export function siteBrand(site: string): { name: string; label: string } {
 // Carries the WS id on purpose: a reply whose client dropped our threading
 // headers still finds its submission by subject (match.ts).
 export function baseSubject(sub: { id: string; site: string; kind: string }): string {
-  const what = sub.kind === 'sell_lot' ? 'sell request' : 'quote request';
+  const what = sub.kind === 'sell_lot' ? 'sell request'
+    : sub.kind === 'catalog_offer' ? 'offer' : 'quote request';
   return `Your ${what} ${sub.id} · ${siteBrand(sub.site).label}`;
 }
 

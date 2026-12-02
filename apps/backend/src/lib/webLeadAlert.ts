@@ -2,6 +2,7 @@ import type postgres from 'postgres';
 import type { SqlLike } from '../db';
 import { clipText } from './clipText';
 import type { QuotePayload, SellLotPayload } from '../routes/publicForms';
+import type { CatalogOfferPayload } from '../routes/publicCatalog';
 
 // Tells the team on Telegram about a new website submission. The alert rides
 // the Facebook chat hub's queue: an fb_chat_events row with no account or
@@ -17,7 +18,8 @@ const MAX_NOTES = 600;
 
 export type WebLead =
   | { kind: 'sell_lot'; ref: string; payload: SellLotPayload; photos: number }
-  | { kind: 'quote'; ref: string; payload: QuotePayload };
+  | { kind: 'quote'; ref: string; payload: QuotePayload }
+  | { kind: 'catalog_offer'; ref: string; payload: CatalogOfferPayload };
 
 export async function queueWebLeadAlert(tx: SqlLike, lead: WebLead): Promise<void> {
   const detail = { submission_id: lead.ref, form: lead.kind } as postgres.JSONValue;
@@ -46,6 +48,18 @@ export function formatWebLead(lead: WebLead): string {
       const spec = [f.brand, f.capacity, f.classification, f.speed, f.rank, f.interface, f.form_factor, f.description]
         .filter(Boolean).join(' ');
       out.push(`• ${l.qty}× ${l.category}${spec ? ` ${spec}` : ''}${f.part_number ? ` [${f.part_number}]` : ''}`);
+    }
+  } else if (lead.kind === 'catalog_offer') {
+    const o = lead.payload;
+    const units = o.lines.reduce((n, l) => n + l.qty, 0);
+    out.push(`🟢 New inventory offer ${lead.ref} · catalog`);
+    out.push(`Name: ${o.name}${o.company ? ` (${o.company})` : ''}`);
+    out.push(`Email: ${o.email}`);
+    if (o.phone) out.push(`Phone: ${o.phone}`);
+    out.push([plural(o.lines.length, 'item'), plural(units, 'unit')].join(' · '));
+    for (const l of o.lines) {
+      const price = l.target_price === null ? '' : ` @ $${l.target_price.toFixed(2)}`;
+      out.push(`• ${l.qty}× ${l.label}${l.part_number ? ` [${l.part_number}]` : ''}${price}`);
     }
   } else {
     const q = lead.payload;

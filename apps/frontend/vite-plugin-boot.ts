@@ -24,7 +24,9 @@ const BOOT_ENDPOINTS = ['/api/me', '/api/lookups', '/api/workspace'];
 // the Vite config's context, not the app's.
 const PHONE_BREAKPOINT = 720;
 
+// The public buyer catalog has no staff shell and no session to prefetch.
 const source = (desktop: string[], mobile: string[]): string => `(function () {
+  if (location.pathname.indexOf('/shop/') === 0) return;
   var shell = window.innerWidth < ${PHONE_BREAKPOINT}
     ? ${JSON.stringify(mobile)}
     : ${JSON.stringify(desktop)};

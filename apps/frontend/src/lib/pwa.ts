@@ -25,6 +25,8 @@ export function pwaUpdatePending(): boolean {
 
 export function registerPwa(): void {
   if (!('serviceWorker' in navigator)) return;
+  // A buyer on the public catalog is not installing the staff app.
+  if (window.location.pathname.startsWith('/shop/')) return;
   // PWA is mobile-only.
   if (window.innerWidth >= PHONE_BREAKPOINT) {
     // A SW registered during a narrow-width visit (device emulation, resized
