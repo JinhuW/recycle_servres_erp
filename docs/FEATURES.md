@@ -1708,6 +1708,39 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 `Archived` status and are out of every stock view until the PO is unarchived
 (v1.137.0); like Sold, they are reachable through an explicit status filter.
 
+- **Inventory ▸ Data states what the stock on hand cost** (v1.496.0, RS-665).
+  Managers get two tabs on desktop: **Stock**, the list, and **Data**
+  (`/inventory/data`).
+  - The headline is the cost of the stock on hand to the cent: units on hand ×
+    unit cost. A PO's negotiated lot price is not spread over its lines.
+  - On hand is narrower than the Stock tab's quantity. Units on a sell order
+    that is Shipped or Awaiting payment have been sold, but the lot's quantity
+    only drops at Done; this page takes them off every figure and states them
+    once as *Sold, not closed out*. Units on an eBay listing are still stock.
+    Sold and archived lots cannot be reached from the page.
+  - Beside the total: cost and units on the shelf (Reviewing, Done) and on the
+    way in (Draft, In Transit), and the average age in days since the PO,
+    weighted by cost.
+  - *Where the cost sits*: one bar of the whole total cut by category,
+    warehouse, status, brand, condition, purchaser or PO (five named, the rest
+    folded into one segment), over a table with each group's lots, units, cost,
+    share, average unit cost, average age, expected sell and margin. It lists
+    the top 200 rows and says when there are more; the total row is always the
+    whole. A category, warehouse, status or purchaser row narrows the page to
+    it, and a PO row opens the PO.
+  - *How long it has sat*: cost by days since the PO (0–30, 31–60, 61–90,
+    91–180, over 180). A row filters the page to its bucket; the chart keeps
+    every bucket while one is chosen.
+  - *What it should fetch*: cost against expected sell over the priced units
+    only, with projected profit and margin (profit ÷ sell). It says how much
+    cost has no sell price, and how many units have a $0 unit cost.
+  - *Largest lots*: the eight lots holding the most money, with their share
+    and age, linked to the lot and its PO.
+  - Filters: category, warehouse, status, purchaser, age, and the list's
+    search box.
+  - `GET /api/inventory/data` (manager-only) takes the list's parameters plus
+    `purchaser`, `age` and `groupBy`. Analysis ▸ Inventory is a different
+    read: it counts sold lines and rounds.
 - Flat and grouped views. Grouped is what goes outward to vendors and buyers,
   so it carries no cost, sell price or submitter (v1.51.0); flat keeps them for
   internal use.

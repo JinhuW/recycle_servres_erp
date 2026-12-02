@@ -372,6 +372,7 @@ export const DESKTOP_VIEW_TO_PATH = {
   clients:    '/clients',
   market:     '/market',
   inventory:  '/inventory',
+  inventorydata: '/inventory/data',
   sellorders: '/sell-orders',
   aftersales: '/after-sales',
   ebay:       '/ebay',
@@ -408,6 +409,8 @@ export function knownDesktopView(path: string): DesktopViewId | null {
   if (parseShippingRoute(path)) return 'shipping';
   if (path === '/clients' || match('/clients/:id', path)) return 'clients';
   if (path === '/market') return 'market';
+  // A tab under Inventory; checked first, or `data` would read as a lot's id.
+  if (path === '/inventory/data') return 'inventorydata';
   if (path === '/inventory' || match('/inventory/:id', path)) return 'inventory';
   if (path === '/sell-orders' || match('/sell-orders/:id', path) || match('/sell-orders/:id/edit', path)
     || matchSellOrderPack(path)) return 'sellorders';
