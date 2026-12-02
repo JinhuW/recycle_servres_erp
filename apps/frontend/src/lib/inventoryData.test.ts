@@ -1,48 +1,66 @@
 import { describe, it, expect } from 'vitest';
-import { groupShare, inventoryDataFigures, inventoryDataQuery, type InventoryDataFilters } from './inventoryData';
-
-const NONE: InventoryDataFilters = { category: 'all', warehouse: 'all', status: 'stock', purchaser: 'all', search: '' };
+import {
+  costSegments, inventoryDataQuery, pricedReturn, shareOf, NO_INVENTORY_DATA_FILTERS as NONE,
+} from './inventoryData';
 
 describe('inventoryDataQuery', () => {
   it('sends only the group for the unfiltered page', () => {
     expect(inventoryDataQuery(NONE, 'category')).toBe('groupBy=category');
   });
 
-  it('speaks the list\'s parameters', () => {
+  it('speaks the list\'s parameters, plus purchaser and age', () => {
     const q = new URLSearchParams(inventoryDataQuery(
-      { category: 'RAM', warehouse: 'WH-LA1', status: 'Done', purchaser: 'u-1', search: '  m393  ' }, 'brand'));
+      { category: 'RAM', warehouse: 'WH-LA1', status: 'Done', purchaser: 'u-1', age: '181+', search: '  m393  ' }, 'brand'));
     expect(Object.fromEntries(q)).toEqual({
-      category: 'RAM', warehouse: 'WH-LA1', status: 'Done', purchaser: 'u-1', q: 'm393', groupBy: 'brand',
+      category: 'RAM', warehouse: 'WH-LA1', status: 'Done', purchaser: 'u-1', age: '181+', q: 'm393', groupBy: 'brand',
     });
   });
 
-  it('turns "with sold" into the Show sold toggle, not a status', () => {
-    const q = new URLSearchParams(inventoryDataQuery({ ...NONE, status: 'stock+sold' }, 'status'));
-    expect(q.get('includeSold')).toBe('1');
+  it('never asks for sold stock', () => {
+    const q = new URLSearchParams(inventoryDataQuery(NONE, 'status'));
+    expect(q.has('includeSold')).toBe(false);
     expect(q.has('status')).toBe(false);
   });
 });
 
-describe('inventoryDataFigures', () => {
-  const totals = { lots: 3, units: 10, pos: 2, cost: 1000, sell: 900, priced_cost: 600, unpriced_units: 4, uncosted_units: 0 };
+describe('pricedReturn', () => {
+  const t = { units: 10, sell: 900, priced_cost: 600, unpriced_units: 4 };
 
   it('takes profit and margin over the priced units only', () => {
-    const f = inventoryDataFigures(totals);
-    expect(f.avgUnitCost).toBe(100);
-    expect(f.projectedProfit).toBe(300);
-    expect(f.margin).toBeCloseTo(33.33, 2);
+    const r = pricedReturn(t);
+    expect(r.profit).toBe(300);
+    expect(r.margin).toBeCloseTo(33.33, 2);
   });
 
-  it('has no profit to state when nothing is priced, and no average with no units', () => {
-    expect(inventoryDataFigures({ ...totals, sell: 0, priced_cost: 0, unpriced_units: 10 }))
-      .toMatchObject({ projectedProfit: null, margin: null });
-    expect(inventoryDataFigures({ ...totals, units: 0, unpriced_units: 0, cost: 0 }).avgUnitCost).toBeNull();
+  it('has no profit to state when nothing is priced', () => {
+    expect(pricedReturn({ ...t, sell: 0, priced_cost: 0, unpriced_units: 10 })).toEqual({ profit: null, margin: null });
   });
 });
 
-describe('groupShare', () => {
-  it('is the group\'s part of the total, and 0 of an empty total', () => {
-    expect(groupShare(250, 1000)).toBe(25);
-    expect(groupShare(0, 0)).toBe(0);
+describe('shareOf', () => {
+  it('is the part of the whole, and 0 of an empty whole', () => {
+    expect(shareOf(250, 1000)).toBe(25);
+    expect(shareOf(0, 0)).toBe(0);
+  });
+});
+
+describe('costSegments', () => {
+  const groups = [
+    { key: 'a', label: 'A', cost: 500 }, { key: 'b', label: 'B', cost: 300 },
+    { key: 'c', label: 'C', cost: 150 }, { key: 'd', label: 'D', cost: 50 }, { key: 'e', label: 'E', cost: 0 },
+  ];
+
+  it('keeps every group when they fit, dropping the ones that cost nothing', () => {
+    expect(costSegments(groups, 1000, 5).map(s => s.key)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('folds what does not fit into one closing segment that fills the bar', () => {
+    const segs = costSegments(groups, 1000, 2);
+    expect(segs.map(s => [s.key, s.cost, s.rest])).toEqual([['a', 500, undefined], ['b', 300, undefined], ['', 200, 2]]);
+    expect(segs.reduce((s, x) => s + x.share, 0)).toBeCloseTo(100);
+  });
+
+  it('is empty for an empty total', () => {
+    expect(costSegments([], 0, 5)).toEqual([]);
   });
 });

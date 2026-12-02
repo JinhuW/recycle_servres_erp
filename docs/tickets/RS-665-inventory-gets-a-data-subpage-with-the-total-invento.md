@@ -18,6 +18,12 @@ related: []
 >
 > I hope to get an total inventory cost. It will be great to also apply an filter.
 
+Follow-ups on the open PR, 2026-12-01:
+
+> Pls design a well design data analysis UI for manager to review the data.
+
+> The data seem include sold inventory
+
 ## Context
 
 Inventory had one page, the stock list (`pages/desktop/DesktopInventory.tsx`),
@@ -37,14 +43,22 @@ qty × unit cost is the cost of a lot today.
 - [x] Inventory has two tabs for a manager, **Stock** (the list, `/inventory`)
       and **Data** (`/inventory/data`); the sidebar's Inventory entry stays lit
       on both.
-- [x] Data shows the total inventory cost to the cent, with units, lots, POs,
-      average unit cost, expected sell and projected profit beside it.
-- [x] The total is the sum of qty × unit cost over the lots the Stock tab lists
-      for the same filters.
-- [x] Filters: category, warehouse, status (in stock, in stock + sold, or one
-      status), purchaser, and the list's search box. Every figure follows them.
-- [x] A breakdown table splits the total by category, warehouse, status, brand,
-      condition, purchaser or PO, largest cost first, with each row's share.
+- [x] Data shows the cost of the stock on hand to the cent, with units, lots,
+      POs and the cost per unit beside it.
+- [x] No sold stock is in any figure: units on a Shipped or Awaiting payment
+      sell order come off the total and are stated separately, and Sold and
+      archived lots cannot be reached from the page.
+- [x] The total is split into on the shelf and on the way in, with the average
+      age weighted by cost.
+- [x] Filters: category, warehouse, status, purchaser, age, and the list's
+      search box. Every figure follows them.
+- [x] The total is shown as one bar and a table, split by category, warehouse,
+      status, brand, condition, purchaser or PO, largest cost first, with each
+      group's share, average age, expected sell and margin.
+- [x] Cost by age bucket, where a row filters the page to its bucket.
+- [x] Cost against expected sell over the priced units, with projected profit
+      and margin.
+- [x] The eight lots holding the most money, linked to the lot and its PO.
 - [x] A purchaser cannot open the page or read `GET /api/inventory/data` (403).
 
 ## Out of scope
@@ -75,3 +89,17 @@ is the cost history under *Out of scope*.
 Margin on the page is over the priced units only (profit ÷ expected sell). An
 unpriced lot has a cost and no sell price; counting its cost against a sell
 total it adds nothing to would read as a loss.
+
+**Sold stock in the total (2026-12-01).** The first cut summed the Stock
+tab's rows, and the reporter saw sold inventory in it. The cause:
+`order_lines.qty` only drops when a sell order reaches Done
+(`services/sellOrderStatus.ts`), so units on a Shipped or Awaiting payment
+order were still in each lot's quantity. On the seed that was $17,802.83 of an
+$88,771.39 total. The page now subtracts those units (the committed statuses in
+`lib/sellCommitment.ts`) and shows them once, outside the total. The Stock tab
+is unchanged and still counts them; whether it should is a separate question.
+The first cut also offered "In stock + sold" and "Sold" as status filters;
+both are gone, and the endpoint ignores them.
+
+Age is counted from the PO's `created_at`, not the line's: a line added to an
+old PO later is still that purchase.
