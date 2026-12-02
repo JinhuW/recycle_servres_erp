@@ -2,12 +2,12 @@
 id: RS-666
 title: Inventory's Data page moves to a sidebar subpage
 type: story
-status: in-review
+status: done
 priority: P2
 created: 2026-12-02
 reporter: jinhu
 branch: feat/inventory-data-subnav
-pr:
+pr: 1307
 version: 1.497.0
 related: []
 ---
