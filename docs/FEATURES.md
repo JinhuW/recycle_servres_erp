@@ -4892,8 +4892,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     `public_catalog`, managed only by `/api/catalog-link` (manager-only).
   - **What a buyer sees** (`GET /api/public/catalog/:token`). Only stock that
     is in hand and free: lines in Reviewing or Done on a PO that isn't
-    archived, less every unit an open sell order holds (Draft and Packing
-    included, unlike the desk's own view) or an active eBay listing offers.
+    archived, less what a committed sell order (Shipped, Awaiting payment) or
+    an active eBay listing holds. Draft and Packing orders reserve nothing, as
+    everywhere else in the ERP (1.499.1).
     Products fold the way the grouped Inventory view folds them. Each card
     shows category, specs, part number, conditions, a label photo and the free
     quantity, in a dense list sorted by stock or part number. The page follows
