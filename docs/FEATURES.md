@@ -4903,7 +4903,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     the label scan first, then the goods photos added to the PO lines. The list
     shows the first as a thumbnail resized by Cloudflare on
     `static.recycleservers.com`, with "+n" when there are more. Clicking it
-    opens a full-screen viewer with arrows and the arrow keys.
+    opens a full-screen viewer with arrows and the arrow keys. Clicking the
+    photo there magnifies it where it was clicked, so the label can be read;
+    moving pans, and a second click or Esc zooms back out.
   - **Filters.** A search box plus filters by category and spec
     (`lib/shopFacets.ts`):
     - RAM: generation, capacity, speed, module type, rank, use and brand.

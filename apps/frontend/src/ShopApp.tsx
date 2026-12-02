@@ -398,13 +398,25 @@ function PhotoViewer({ p, start, onClose }: { p: CatalogProduct; start: number; 
   const { t } = useT();
   const photos = productPhotos(p);
   const [i, setI] = useState(Math.min(start, photos.length - 1));
+  // Clicking the photo magnifies it at that spot, so a buyer can read the
+  // label's part and serial numbers; moving pans, a second click zooms back out.
+  const [zoom, setZoom] = useState<{ x: number; y: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  const step = useCallback((d: number) => setI((x) => (x + d + photos.length) % photos.length), [photos.length]);
+  const step = useCallback((d: number) => {
+    setZoom(null);
+    setI((x) => (x + d + photos.length) % photos.length);
+  }, [photos.length]);
+  const at = (e: React.MouseEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * 100, y: ((e.clientY - r.top) / r.height) * 100 };
+  };
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     ref.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') { if (zoomRef.current) setZoom(null); else onClose(); }
       else if (e.key === 'ArrowLeft') step(-1);
       else if (e.key === 'ArrowRight') step(1);
     };
@@ -421,7 +433,13 @@ function PhotoViewer({ p, start, onClose }: { p: CatalogProduct; start: number; 
     <div ref={ref} tabIndex={-1} className="shop-viewer" role="dialog" aria-modal="true"
          aria-label={t('shopViewPhotos', { name: p.part_number ?? productTitle(p) })} onClick={onClose}>
       <figure onClick={(e) => e.stopPropagation()}>
-        <img key={photos[i]} src={photoUrl(photos[i], 1600)} alt="" />
+        <button type="button" className={`shop-viewer-stage${zoom ? ' zoomed' : ''}`}
+                aria-label={t(zoom ? 'shopZoomOut' : 'shopZoomIn')} aria-pressed={!!zoom}
+                onClick={(e) => setZoom(zoom ? null : at(e))}
+                onMouseMove={(e) => { if (zoom) setZoom(at(e)); }}>
+          <img key={photos[i]} src={photoUrl(photos[i], zoom ? 3200 : 1600)} alt=""
+               style={zoom ? { transformOrigin: `${zoom.x}% ${zoom.y}%` } : undefined} />
+        </button>
         <figcaption>
           <span className="shop-pn sm">{p.part_number ?? productTitle(p)}</span>
           {p.part_number && <span>{productTitle(p)}</span>}

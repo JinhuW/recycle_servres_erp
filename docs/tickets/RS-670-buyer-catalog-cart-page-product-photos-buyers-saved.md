@@ -18,6 +18,10 @@ related: [RS-668, RS-669]
 >
 > All new contact should go to our client DB.
 
+and, while it was in review:
+
+> when i user click the image, it shoudl zoom out
+
 Asked which "client DB" was meant, the owner picked **Customers** (the sell
 side, Settings ▸ Customers), not the Clients page (suppliers).
 
@@ -38,6 +42,7 @@ used. An offer's contact was stored only on the lead.
 - [x] An offer links the customer with the same email (case-insensitive) and changes nothing on it, or creates one named by company or person, tagged New.
 - [x] Leads ▸ Website shows the customer on the contact card; the Telegram alert says "Customer: X (new/existing)".
 - [x] A spam-trapped offer creates no customer.
+- [x] In the viewer, clicking the photo magnifies it 2.5× at that spot (a 3200 px copy), moving pans, a second click or Esc zooms back out.
 
 ## Out of scope
 

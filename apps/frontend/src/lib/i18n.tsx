@@ -1281,6 +1281,8 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     shopColSubtotal: 'At your price',
     shopViewPhotos: 'Photos of {name}',
     shopPhotoOf: '{i} of {n}',
+    shopZoomIn: 'Zoom in',
+    shopZoomOut: 'Zoom out',
     shopPrevPhoto: 'Previous photo',
     shopNextPhoto: 'Next photo',
     shopLoading: 'Loading inventory…',

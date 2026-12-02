@@ -23,7 +23,9 @@ the filters and scroll as they were.
 **Real photos.** The list showed one 64 px label photo that couldn't be
 opened, and each one downloaded at full size, about 220 KB, so the whole
 catalog pulled over 100 MB. Thumbnails are now resized by Cloudflare to a
-few KB, and clicking one opens a full-screen viewer. A product shows up to six
+few KB, and clicking one opens a full-screen viewer. Clicking the photo there
+magnifies it where it was clicked, enough to read the label's part and
+serial numbers; a second click or Esc zooms back out. A product shows up to six
 photos from its lots: the label scan, then the goods photos added to the PO
 lines, which the catalog didn't use before.
 

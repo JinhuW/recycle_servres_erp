@@ -515,6 +515,8 @@ const zh: Record<string, string> = {
   shopColSubtotal: '按您的价格',
   shopViewPhotos: '{name} 的照片',
   shopPhotoOf: '第 {i} / {n} 张',
+  shopZoomIn: '放大',
+  shopZoomOut: '缩小',
   shopPrevPhoto: '上一张',
   shopNextPhoto: '下一张',
   shopLoading: '正在加载库存…',
