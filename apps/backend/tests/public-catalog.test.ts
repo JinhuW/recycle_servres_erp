@@ -85,12 +85,15 @@ describe('GET /api/public/catalog/:token', () => {
     }
   });
 
-  it('shows only what is free: any open sell order, even a Draft, takes its units off', async () => {
+  it('takes off what a committed sell order holds, and nothing for a Draft', async () => {
     const mgr = (await loginAs(ALEX)).token;
     const { token } = await link();
     const before = units(await catalog(token));
     const line = await freeSellableLine(mgr, 2);
-    await createSellOrderOn(mgr, line.id, 'X', 2);
+    const so = await createSellOrderOn(mgr, line.id, 'X', 2);
+    expect(units(await catalog(token))).toBe(before);
+    const moved = await api('POST', `/api/sell-orders/${so}/status`, { token: mgr, body: { to: 'Awaiting payment', note: 'a' } });
+    expect(moved.status).toBe(200);
     expect(units(await catalog(token))).toBe(before - 2);
   });
 

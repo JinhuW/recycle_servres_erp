@@ -2,15 +2,16 @@ import { createHash } from 'node:crypto';
 import type { SqlLike } from '../db';
 import { canonPartCol } from './part-number';
 import { log } from './log';
-import { committedQtySql, openSellStatuses, sellableLineStatuses } from './sellCommitment';
+import { committedQtySql, sellableLineStatuses } from './sellCommitment';
 import { groupPartLabel, productGroupKey } from './productGroup';
 
 // What the public buyer catalog shows: stock we hold and nobody has claimed.
-// Received lines only (no In Transit, Sold or archived), and every unit any
-// open sell order holds — a Draft or Packing one too, unlike the desk's own
-// view — or an active eBay listing offers is taken off, so a buyer is never
-// offered something already promised elsewhere. Products fold the way the
-// grouped Inventory view folds them.
+// Received lines only (no In Transit, Sold or archived), less what a committed
+// sell order (Shipped, Awaiting payment) or an active eBay listing holds — the
+// ERP's own reservation rule. Drafts and Packing orders reserve nothing here
+// either: the desk writes Drafts that name most of the stock, and counting
+// them hid two thirds of it from buyers. Products fold the way the grouped
+// Inventory view folds them.
 //
 // The shape is an allowlist. Cost, sell price, PO, warehouse, people and line
 // ids never leave this module.
@@ -53,7 +54,7 @@ export async function loadPublicCatalog(sql: SqlLike): Promise<CatalogProduct[]>
       SELECT l.id, l.category, l.part_number, ${canonPartCol(sql, sql`l.part_number`)} AS canon,
              l.brand, l.capacity, l.generation, l.type, l.classification, l.rank, l.speed,
              l.interface, l.form_factor, l.description, l.condition,
-             l.qty - ${committedQtySql(sql, sql`l.id`, { statuses: openSellStatuses() })} AS avail,
+             l.qty - ${committedQtySql(sql, sql`l.id`)} AS avail,
              img.delivery_url AS image, l.created_at
         FROM order_lines l
         JOIN orders o ON o.id = l.order_id
