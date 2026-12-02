@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  addToCart, cartTargetTotal, cartUnits, matchesSearch, productTitle, reconcileCart, removeLine,
-  shopTokenFromPath, updateLine, type CatalogProduct,
+  addToCart, cartTargetTotal, cartUnits, matchesSearch, photoUrl, productPhotos, productTitle, reconcileCart,
+  removeLine, shopPath, shopTokenFromPath, shopView, updateLine, type CatalogProduct,
 } from './shop';
 
 const product = (key: string, qty: number, extra: Partial<CatalogProduct> = {}): CatalogProduct => ({
@@ -18,6 +18,33 @@ describe('shopTokenFromPath', () => {
     expect(shopTokenFromPath('/shop/short')).toBeNull();
     expect(shopTokenFromPath('/shop/abcdefghij/extra')).toBeNull();
     expect(shopTokenFromPath('/inventory')).toBeNull();
+  });
+
+  it('knows the cart page from the list', () => {
+    expect(shopTokenFromPath('/shop/AbC_def-123456789/cart')).toBe('AbC_def-123456789');
+    expect(shopView('/shop/AbC_def-123456789/cart')).toBe('cart');
+    expect(shopView('/shop/AbC_def-123456789/cart/')).toBe('cart');
+    expect(shopView('/shop/AbC_def-123456789')).toBe('list');
+    expect(shopTokenFromPath('/shop/AbC_def-123456789/carts')).toBeNull();
+    expect(shopPath('AbC_def-123456789', 'cart')).toBe('/shop/AbC_def-123456789/cart');
+    expect(shopPath('AbC_def-123456789', 'list')).toBe('/shop/AbC_def-123456789');
+  });
+});
+
+describe('photos', () => {
+  it('resizes on our image host and leaves any other URL alone', () => {
+    expect(photoUrl('https://static.recycleservers.com/label-scans/a-label.jpg', 160))
+      .toBe('https://static.recycleservers.com/cdn-cgi/image/width=160,quality=75,format=auto,fit=scale-down/label-scans/a-label.jpg');
+    expect(photoUrl('https://static.recycleservers.com/cdn-cgi/image/width=9/x.jpg', 160))
+      .toBe('https://static.recycleservers.com/cdn-cgi/image/width=9/x.jpg');
+    expect(photoUrl('https://elsewhere.example/x.jpg', 160)).toBe('https://elsewhere.example/x.jpg');
+  });
+
+  it('falls back to the single image from an older backend', () => {
+    expect(productPhotos(product('a', 1, { image: 'https://x/1.jpg' }))).toEqual(['https://x/1.jpg']);
+    expect(productPhotos(product('a', 1, { image: 'https://x/1.jpg', images: ['https://x/1.jpg', 'https://x/2.jpg'] })))
+      .toEqual(['https://x/1.jpg', 'https://x/2.jpg']);
+    expect(productPhotos(product('a', 1))).toEqual([]);
   });
 });
 

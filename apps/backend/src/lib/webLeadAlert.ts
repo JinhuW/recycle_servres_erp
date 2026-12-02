@@ -19,7 +19,7 @@ const MAX_NOTES = 600;
 export type WebLead =
   | { kind: 'sell_lot'; ref: string; payload: SellLotPayload; photos: number }
   | { kind: 'quote'; ref: string; payload: QuotePayload }
-  | { kind: 'catalog_offer'; ref: string; payload: CatalogOfferPayload };
+  | { kind: 'catalog_offer'; ref: string; payload: CatalogOfferPayload; customer?: { name: string; created: boolean } };
 
 export async function queueWebLeadAlert(tx: SqlLike, lead: WebLead): Promise<void> {
   const detail = { submission_id: lead.ref, form: lead.kind } as postgres.JSONValue;
@@ -56,6 +56,7 @@ export function formatWebLead(lead: WebLead): string {
     out.push(`Name: ${o.name}${o.company ? ` (${o.company})` : ''}`);
     out.push(`Email: ${o.email}`);
     if (o.phone) out.push(`Phone: ${o.phone}`);
+    if (lead.customer) out.push(`Customer: ${lead.customer.name} (${lead.customer.created ? 'new' : 'existing'})`);
     out.push([plural(o.lines.length, 'item'), plural(units, 'unit')].join(' · '));
     for (const l of o.lines) {
       const price = l.target_price === null ? '' : ` @ $${l.target_price.toFixed(2)}`;

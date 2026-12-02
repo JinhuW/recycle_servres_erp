@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-02:** ERP migration `0285`, Reddit tracker migration `0016`,
+**As of 2026-12-02:** ERP migration `0286`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -878,11 +878,12 @@ One submission from a public website form: a ram4cash.com sell lot, a recycleser
 | `ip_key` | `text` |  |  | Rate-limit key for the sender (IPv6 /64 prefix, or the IPv4 address); the per-address daily share counts COALESCE(ip_key, ip). |
 | `purge_claimed_at` | `timestamptz` |  |  | Set by the purge before it deletes; triage and convert refuse a claimed row. A claim older than an hour is retaken. |
 | `honeypot` | `text` |  |  | What the form's hidden field held when it was filled; such a row is stored as `spam`. Null for an ordinary submission. |
+| `customer_id` | `uuid` |  |  | → customers. The Customer a catalog offer filed its sender as: the one already on file with that email (case-insensitive), or a new one tagged 'New'. NULL on the other kinds (since 0286). |
 
 - **Primary key:** `id`
-- **References:** `handled_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null)
+- **References:** `customer_id` → `customers.id` (on delete set null); `handled_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null)
 - **Checks:** `kind IN ('sell_lot', 'quote', 'catalog_offer')`; `site IN ('ram4cash', 'recycleservers')`; `status IN ('new', 'contacted', 'converted', 'archived', 'spam')`
-- **Indexes:** `web_submissions_created_idx` (created_at DESC, id DESC); `web_submissions_handled_by_idx` (handled_by); `web_submissions_order_idx` (order_id); `web_submissions_status_idx` (status)
+- **Indexes:** `web_submissions_created_idx` (created_at DESC, id DESC); `web_submissions_customer_id_idx` (customer_id); `web_submissions_handled_by_idx` (handled_by); `web_submissions_order_idx` (order_id); `web_submissions_status_idx` (status)
 
 Spam or archived rows that were never converted are purged 30 days after `updated_at`, photos first (lib/webSubmissionPurge.ts). A converted row is kept, as the PO's record of who sold it.
 
@@ -1146,7 +1147,7 @@ erDiagram
 
 #### `customers`
 
-A buyer we sell to, the counterparty of a sell order. Managers create them in the Customers panel or inline from the sell-order draft form. Archiving sets `active` to false; it does not delete the row.
+A buyer we sell to, the counterparty of a sell order. Managers create them in the Customers panel or inline from the sell-order draft form, and a buyer-catalog offer files its sender as one (matched by email, else created with the tag 'New'; `web_submissions.customer_id`). Archiving sets `active` to false; it does not delete the row.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -1165,7 +1166,7 @@ A buyer we sell to, the counterparty of a sell order. Managers create them in th
 | `country` | `text` |  |  |  |
 
 - **Primary key:** `id`
-- **Indexes:** `customers_name_idx` (name)
+- **Indexes:** `customers_name_idx` (name); `customers_contact_email_lower_idx` (lower(contact_email))
 
 Contact details are structured columns since migration 0018, which dropped the old single `contact` string along with `terms` and `credit_limit`.
 

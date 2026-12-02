@@ -1,14 +1,14 @@
 // The public buyer catalog at /shop/<token>: what we have free to sell, filters
-// by the specs buyers shop by, a cart, and an offer form that asks only for
-// contact details. No login and no staff shell. The token is the link a
+// by the specs buyers shop by, photos, and a cart page at /shop/<token>/cart
+// with an offer form that asks only for contact details. No login and no staff shell. The token is the link a
 // manager copied from Inventory; a link that was switched off or replaced shows
 // the "no longer active" card.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useT, systemLang } from './lib/i18n';
 import {
-  addToCart, cartTargetTotal, cartUnits, fetchCatalog, loadCart, matchesSearch, productTitle,
-  reconcileCart, removeLine, saveCart, submitOffer, updateLine,
-  type Cart, type CatalogProduct, type Contact,
+  addToCart, cartTargetTotal, cartUnits, fetchCatalog, loadCart, matchesSearch, photoUrl, productPhotos,
+  productTitle, reconcileCart, removeLine, saveCart, shopPath, shopView, submitOffer, updateLine,
+  type Cart, type CatalogProduct, type Contact, type ShopView,
 } from './lib/shop';
 import {
   buildFacets, facetFields, matchesSelection, pruneSelection, selectionCount, toggle,
@@ -30,8 +30,10 @@ export function ShopApp({ token }: { token: string }) {
   const [category, setCategory] = useState<string | null>(null);
   const [sel, setSel] = useState<Selection>({});
   const [sort, setSort] = useState<Sort>('stock');
-  const [cartOpen, setCartOpen] = useState(false);
+  const [view, setView] = useState<ShopView>(() => shopView(window.location.pathname));
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [viewer, setViewer] = useState<{ p: CatalogProduct; i: number } | null>(null);
+  const listScroll = useRef(0);
   const [sentRef, setSentRef] = useState<string | null | undefined>(undefined);
 
   useEffect(() => { setLang(systemLang()); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -50,6 +52,22 @@ export function ShopApp({ token }: { token: string }) {
   };
   useEffect(() => { void refresh(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { saveCart(token, cart); }, [token, cart]);
+
+  // The cart is a page of its own, so Back returns to the list where the buyer
+  // left it: filters live in this component, and the scroll is put back.
+  const go = useCallback((next: ShopView) => {
+    if (next === 'cart') listScroll.current = window.scrollY;
+    window.history.pushState(null, '', shopPath(token, next));
+    setView(next);
+  }, [token]);
+  useEffect(() => {
+    const onPop = () => setView(shopView(window.location.pathname));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  useEffect(() => {
+    window.scrollTo(0, view === 'list' ? listScroll.current : 0);
+  }, [view]);
 
   const products = load.state === 'ready' ? load.products : [];
   const byKey = useMemo(() => new Map(products.map((p) => [p.key, p])), [products]);
@@ -102,8 +120,29 @@ export function ShopApp({ token }: { token: string }) {
         <div className="shop-notice">
           <h2>{t('shopThanksTitle')}</h2>
           <p>{sentRef ? t('shopThanksBodyRef', { ref: sentRef }) : t('shopThanksBody')}</p>
-          <button type="button" className="shop-btn" onClick={() => { setSentRef(undefined); void refresh(); }}>{t('shopBackToCatalog')}</button>
+          <button type="button" className="shop-btn" onClick={() => { setSentRef(undefined); go('list'); void refresh(); }}>{t('shopBackToCatalog')}</button>
         </div>
+      </div>
+    );
+  }
+
+  const photoViewer = viewer && (
+    <PhotoViewer p={viewer.p} start={viewer.i} onClose={() => setViewer(null)} />
+  );
+
+  if (view === 'cart') {
+    return (
+      <div className="shop">
+        <ShopBand />
+        <CartPage
+          token={token} cart={cart} byKey={byKey}
+          onChange={setCart}
+          onBack={() => go('list')}
+          onPhoto={(p) => setViewer({ p, i: 0 })}
+          onStale={refresh}
+          onSent={(ref) => { setCart([]); setSentRef(ref); }}
+        />
+        {photoViewer}
       </div>
     );
   }
@@ -119,7 +158,7 @@ export function ShopApp({ token }: { token: string }) {
     <div className="shop">
       <ShopBand
         right={cart.length > 0 ? (
-          <button type="button" className="shop-btn gold shop-offer-btn" onClick={() => setCartOpen(true)}>
+          <button type="button" className="shop-btn gold shop-offer-btn" onClick={() => go('cart')}>
             {t('shopYourOffer')}
             <span className="shop-count">{cartUnits(cart)}</span>
           </button>
@@ -165,15 +204,16 @@ export function ShopApp({ token }: { token: string }) {
             <ul className="shop-list">
               {shown.map((p) => (
                 <ProductRow key={p.key} p={p} inCart={inCart.get(p.key) ?? 0}
-                            onAdd={(n) => setCart((c) => addToCart(c, p, n))} />
+                            onAdd={(n) => setCart((c) => addToCart(c, p, n))}
+                            onPhoto={(i) => setViewer({ p, i })} />
               ))}
             </ul>
           )}
         </main>
       </div>
 
-      {cart.length > 0 && !cartOpen && (
-        <button type="button" className="shop-btn gold shop-cart-bar" onClick={() => setCartOpen(true)}>
+      {cart.length > 0 && (
+        <button type="button" className="shop-btn gold shop-cart-bar" onClick={() => go('cart')}>
           {t('shopCartBar', { items: cart.length, n: cartUnits(cart) })}
         </button>
       )}
@@ -192,15 +232,7 @@ export function ShopApp({ token }: { token: string }) {
         </Sheet>
       )}
 
-      {cartOpen && (
-        <CartSheet
-          token={token} cart={cart} byKey={byKey}
-          onChange={setCart}
-          onClose={() => setCartOpen(false)}
-          onStale={refresh}
-          onSent={(ref) => { setCart([]); setCartOpen(false); setSentRef(ref); }}
-        />
-      )}
+      {photoViewer}
     </div>
   );
 }
@@ -282,7 +314,9 @@ function FacetGroup({ facet, picked, onToggle }: {
   );
 }
 
-function ProductRow({ p, inCart, onAdd }: { p: CatalogProduct; inCart: number; onAdd: (n: number) => void }) {
+function ProductRow({ p, inCart, onAdd, onPhoto }: {
+  p: CatalogProduct; inCart: number; onAdd: (n: number) => void; onPhoto: (i: number) => void;
+}) {
   const { t } = useT();
   const left = p.qty - inCart;
   const [n, setN] = useState(1);
@@ -290,9 +324,7 @@ function ProductRow({ p, inCart, onAdd }: { p: CatalogProduct; inCart: number; o
   const title = productTitle(p);
   return (
     <li className="shop-row">
-      {p.image
-        ? <img className="shop-thumb" src={p.image} alt="" loading="lazy" />
-        : <div className="shop-thumb shop-thumb-none" aria-hidden="true">{p.category}</div>}
+      <Thumb p={p} onOpen={() => onPhoto(0)} />
       <div className="shop-row-main">
         <div className="shop-pn">{p.part_number ?? title}</div>
         {p.part_number && <div className="shop-spec">{title}</div>}
@@ -347,12 +379,75 @@ function Sheet({ side, label, onClose, busy = false, children }: {
   );
 }
 
-function CartSheet({ token, cart, byKey, onChange, onClose, onStale, onSent }: {
+// A product's first photo, resized, opening the viewer; "+n" says more wait there.
+function Thumb({ p, onOpen }: { p: CatalogProduct; onOpen: () => void }) {
+  const { t } = useT();
+  const photos = productPhotos(p);
+  if (photos.length === 0) return <div className="shop-thumb shop-thumb-none" aria-hidden="true">{p.category}</div>;
+  return (
+    <button type="button" className="shop-thumb" onClick={onOpen}
+            aria-label={t('shopViewPhotos', { name: p.part_number ?? productTitle(p) })}>
+      <img src={photoUrl(photos[0], 160)} srcSet={`${photoUrl(photos[0], 160)} 1x, ${photoUrl(photos[0], 320)} 2x`}
+           alt="" loading="lazy" decoding="async" />
+      {photos.length > 1 && <span className="shop-thumb-more" aria-hidden="true">+{photos.length - 1}</span>}
+    </button>
+  );
+}
+
+function PhotoViewer({ p, start, onClose }: { p: CatalogProduct; start: number; onClose: () => void }) {
+  const { t } = useT();
+  const photos = productPhotos(p);
+  const [i, setI] = useState(Math.min(start, photos.length - 1));
+  const ref = useRef<HTMLDivElement>(null);
+  const step = useCallback((d: number) => setI((x) => (x + d + photos.length) % photos.length), [photos.length]);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowLeft') step(-1);
+      else if (e.key === 'ArrowRight') step(1);
+    };
+    window.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+      prev?.focus?.();
+    };
+  }, [onClose, step]);
+  const many = photos.length > 1;
+  return (
+    <div ref={ref} tabIndex={-1} className="shop-viewer" role="dialog" aria-modal="true"
+         aria-label={t('shopViewPhotos', { name: p.part_number ?? productTitle(p) })} onClick={onClose}>
+      <figure onClick={(e) => e.stopPropagation()}>
+        <img key={photos[i]} src={photoUrl(photos[i], 1600)} alt="" />
+        <figcaption>
+          <span className="shop-pn sm">{p.part_number ?? productTitle(p)}</span>
+          {p.part_number && <span>{productTitle(p)}</span>}
+          {many && <span className="shop-viewer-n">{t('shopPhotoOf', { i: i + 1, n: photos.length })}</span>}
+        </figcaption>
+      </figure>
+      {many && (
+        <>
+          <button type="button" className="shop-viewer-nav prev" aria-label={t('shopPrevPhoto')}
+                  onClick={(e) => { e.stopPropagation(); step(-1); }}>‹</button>
+          <button type="button" className="shop-viewer-nav next" aria-label={t('shopNextPhoto')}
+                  onClick={(e) => { e.stopPropagation(); step(1); }}>›</button>
+        </>
+      )}
+      <button type="button" className="shop-viewer-close" aria-label={t('shopClose')} onClick={onClose}>✕</button>
+    </div>
+  );
+}
+
+function CartPage({ token, cart, byKey, onChange, onBack, onPhoto, onStale, onSent }: {
   token: string;
   cart: Cart;
   byKey: Map<string, CatalogProduct>;
   onChange: (c: Cart) => void;
-  onClose: () => void;
+  onBack: () => void;
+  onPhoto: (p: CatalogProduct) => void;
   onStale: () => Promise<CatalogProduct[] | null>;
   onSent: (ref: string | null) => void;
 }) {
@@ -362,6 +457,10 @@ function CartSheet({ token, cart, byKey, onChange, onClose, onStale, onSent }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const total = cartTargetTotal(cart);
+  const lines = cart.flatMap((l) => {
+    const p = byKey.get(l.key);
+    return p ? [{ l, p }] : [];
+  });
 
   const set = (k: keyof Contact) => (e: { target: { value: string } }) => setContact((c) => ({ ...c, [k]: e.target.value }));
 
@@ -392,66 +491,99 @@ function CartSheet({ token, cart, byKey, onChange, onClose, onStale, onSent }: {
     }
   };
 
-  return (
-    <Sheet side="right" label={t('shopYourOffer')} onClose={onClose} busy={busy}>
-      <div className="shop-sheet-head">
-        <h2>{t('shopYourOffer')}</h2>
-        <button type="button" className="shop-icon-btn" onClick={onClose} disabled={busy} aria-label={t('shopClose')}>✕</button>
-      </div>
+  const head = (
+    <div className="shop-cart-head">
+      <button type="button" className="shop-link shop-back" onClick={onBack}>‹ {t('shopBackToParts')}</button>
+      <h2>{t('shopYourOffer')}</h2>
+      {lines.length > 0 && (
+        <p>{t('shopCartItems', { n: lines.length })} · {t('shopCartUnits', { n: cartUnits(cart) })}</p>
+      )}
+    </div>
+  );
 
-      {cart.length === 0
-        ? <div className="shop-status">{t('shopCartEmpty')}</div>
-        : (
-          <ul className="shop-lines">
-            {cart.map((l) => {
-              const p = byKey.get(l.key);
-              if (!p) return null;
+  if (lines.length === 0) {
+    return (
+      <main className="shop-cart">
+        {head}
+        <div className="shop-notice left">
+          <h2>{t('shopCartEmpty')}</h2>
+          <p>{t('shopCartEmptyBody')}</p>
+          <button type="button" className="shop-btn gold" onClick={onBack}>{t('shopBackToParts')}</button>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="shop-cart">
+      {head}
+      <div className="shop-cart-grid">
+        <section className="shop-cart-items" aria-label={t('shopYourOffer')}>
+          <div className="shop-cart-cols" aria-hidden="true">
+            <span>{t('shopColItem')}</span>
+            <span>{t('shopQty')}</span>
+            <span>{t('shopTargetPrice')}</span>
+            <span>{t('shopColSubtotal')}</span>
+          </div>
+          <ul className="shop-cart-list">
+            {lines.map(({ l, p }) => {
+              const price = Number(l.targetPrice);
+              const priced = l.targetPrice.trim() !== '' && Number.isFinite(price) && price >= 0;
               return (
-                <li key={l.key} className="shop-line">
-                  <div className="shop-line-name">
+                <li key={l.key} className="shop-cart-row">
+                  <Thumb p={p} onOpen={() => onPhoto(p)} />
+                  <div className="shop-cart-name">
                     <div className="shop-pn sm">{p.part_number ?? productTitle(p)}</div>
                     <div className="shop-line-spec">{p.part_number ? productTitle(p) : p.category}</div>
+                    <div className="shop-sub">
+                      {p.conditions.map((c) => <span key={c} className="shop-cond">{c}</span>)}
+                      <span className="shop-cart-stock">{p.qty} {t('shopFree')}</span>
+                    </div>
                   </div>
-                  <label className="shop-field-sm">
-                    <span>{t('shopQty')}</span>
-                    <input type="number" min={1} max={p.qty} value={l.qty}
+                  <div className="shop-stepper" role="group" aria-label={t('shopQty')}>
+                    <button type="button" onClick={() => onChange(updateLine(cart, l.key, { qty: l.qty - 1 }, p.qty))}
+                            disabled={l.qty <= 1} aria-label={t('shopLess')}>−</button>
+                    <input type="number" min={1} max={p.qty} value={l.qty} aria-label={t('shopQty')}
                            onChange={(e) => onChange(updateLine(cart, l.key, { qty: Number(e.target.value) }, p.qty))} />
+                    <button type="button" onClick={() => onChange(updateLine(cart, l.key, { qty: l.qty + 1 }, p.qty))}
+                            disabled={l.qty >= p.qty} aria-label={t('shopMore')}>+</button>
+                  </div>
+                  <label className="shop-money">
+                    <span aria-hidden="true">$</span>
+                    <input type="number" min={0} step="0.01" inputMode="decimal" placeholder={t('shopPriceOpen')}
+                           value={l.targetPrice} aria-label={t('shopTargetPrice')}
+                           onChange={(e) => onChange(updateLine(cart, l.key, { targetPrice: e.target.value }, p.qty))} />
                   </label>
-                  <label className="shop-field-sm">
-                    <span>{t('shopTargetPrice')}</span>
-                    <span className="shop-money">
-                      <span aria-hidden="true">$</span>
-                      <input type="number" min={0} step="0.01" inputMode="decimal" placeholder={t('shopPriceOpen')} value={l.targetPrice}
-                             onChange={(e) => onChange(updateLine(cart, l.key, { targetPrice: e.target.value }, p.qty))} />
-                    </span>
-                  </label>
-                  <button type="button" className="shop-link danger" onClick={() => onChange(removeLine(cart, l.key))}>{t('shopRemove')}</button>
+                  <div className="shop-cart-sub">
+                    {priced ? `$${(price * l.qty).toFixed(2)}` : <span className="shop-muted">{t('shopPriceOpen')}</span>}
+                  </div>
+                  <button type="button" className="shop-link danger shop-cart-remove"
+                          onClick={() => onChange(removeLine(cart, l.key))}>{t('shopRemove')}</button>
                 </li>
               );
             })}
           </ul>
-        )}
-      <div className="shop-offer-foot">
-        <p>{t('shopPriceHint')}</p>
-        {total !== null && <strong>{t('shopTargetTotal', { total: total.toFixed(2) })}</strong>}
-      </div>
+          <div className="shop-offer-foot">
+            <p>{t('shopPriceHint')}</p>
+            {total !== null && <strong>{t('shopTargetTotal', { total: total.toFixed(2) })}</strong>}
+          </div>
+        </section>
 
-      <form className="shop-form" onSubmit={(e) => { void submit(e); }}>
-        <h3>{t('shopContactTitle')}</h3>
-        <div className="shop-form-grid">
+        <form className="shop-form shop-cart-form" onSubmit={(e) => { void submit(e); }}>
+          <h3>{t('shopContactTitle')}</h3>
           <label><span>{t('shopName')}</span><input required maxLength={120} autoComplete="name" value={contact.name} onChange={set('name')} /></label>
           <label><span>{t('shopEmail')}</span><input required type="email" maxLength={120} autoComplete="email" value={contact.email} onChange={set('email')} /></label>
           <label><span>{t('shopPhone')} <em>{t('shopOptional')}</em></span><input type="tel" maxLength={40} autoComplete="tel" value={contact.phone} onChange={set('phone')} /></label>
           <label><span>{t('shopCompany')} <em>{t('shopOptional')}</em></span><input maxLength={120} autoComplete="organization" value={contact.company} onChange={set('company')} /></label>
-        </div>
-        <label><span>{t('shopNotes')} <em>{t('shopOptional')}</em></span><textarea rows={3} maxLength={2000} value={contact.notes} onChange={set('notes')} /></label>
-        {/* No person sees this field; a bot fills it. */}
-        <input className="shop-hp" tabIndex={-1} autoComplete="off" aria-hidden="true" name="rs_hp" value={trap} onChange={(e) => setTrap(e.target.value)} />
-        {error && <div className="shop-error" role="alert">{error}</div>}
-        <button type="submit" className="shop-btn gold wide" disabled={busy || cart.length === 0}>
-          {busy ? t('shopSending') : t('shopSend')}
-        </button>
-      </form>
-    </Sheet>
+          <label><span>{t('shopNotes')} <em>{t('shopOptional')}</em></span><textarea rows={3} maxLength={2000} value={contact.notes} onChange={set('notes')} /></label>
+          {/* No person sees this field; a bot fills it. */}
+          <input className="shop-hp" tabIndex={-1} autoComplete="off" aria-hidden="true" name="rs_hp" value={trap} onChange={(e) => setTrap(e.target.value)} />
+          {error && <div className="shop-error" role="alert">{error}</div>}
+          <button type="submit" className="shop-btn gold wide" disabled={busy}>
+            {busy ? t('shopSending') : t('shopSend')}
+          </button>
+        </form>
+      </div>
+    </main>
   );
 }
