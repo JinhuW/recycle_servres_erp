@@ -2,7 +2,7 @@
 id: RS-665
 title: Inventory gets a Data subpage with the total inventory cost and filters
 type: story
-status: in-review
+status: done
 priority: P2
 created: 2026-11-30
 reporter: jinhu
