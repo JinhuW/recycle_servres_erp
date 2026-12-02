@@ -112,7 +112,6 @@ function publicKey(groupKey: string): string {
 
 /** A buyer-facing name for a product, for the lead and its alert. */
 export function catalogLabel(p: CatalogProduct): string {
-  const spec = [p.brand, p.capacity, p.generation, p.speed, p.classification, p.rank,
-    p.interface, p.form_factor].filter(Boolean).join(' ');
-  return [p.category, spec || p.description].filter(Boolean).join(' ');
+  return [p.category, p.brand, p.capacity, p.generation, p.speed, p.classification, p.rank,
+    p.interface, p.form_factor, p.description].filter(Boolean).join(' ');
 }

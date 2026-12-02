@@ -18,9 +18,12 @@ Managers can now send anyone a link to what we have for sale (RS-668). On
 desktop Inventory, **Share catalog** copies `https://<erp>/shop/<token>`,
 creating the link the first time. There is nothing to set up and nothing to
 answer. The buyer opens it without an account and sees available stock
-grouped by product: category, specs, part number, condition, a photo and how
-many are free. They can search, add items to a cart with an optional target
-price per unit, and send the cart with their name and email (phone, company
+grouped by product: part number, specs, condition, a photo and how many are
+free. Filters follow what buyers shop by: category, then for RAM generation,
+capacity, speed, module type, rank and brand, for drives capacity, interface
+and form factor, and condition everywhere. Each value shows a live count, and
+values that would match nothing are hidden. They can search, add items to a
+cart with an optional target price per unit, and send the cart with their name and email (phone, company
 and a note are optional).
 
 The offer lands in **Leads ▸ Website** as an *Inventory offer* with its items

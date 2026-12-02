@@ -17,7 +17,7 @@ const pub = <T>(method: string, path: string, body?: unknown, h: Record<string, 
   api<T>(method, path, { body, headers: { 'X-Forwarded-For': ip(), 'X-Requested-By': '', ...h } });
 
 async function link(): Promise<Link> {
-  const mgr = await loginAs(ALEX);
+  const mgr = (await loginAs(ALEX)).token;
   const r = await api<Link>('GET', '/api/catalog-link', { token: mgr });
   expect(r.status).toBe(200);
   return r.body;
@@ -41,19 +41,19 @@ describe('catalog link', () => {
     expect(a.enabled).toBe(true);
     expect(a.token.length).toBeGreaterThan(16);
     expect((await link()).token).toBe(a.token);
-    const purchaser = await loginAs(MARCUS);
+    const purchaser = (await loginAs(MARCUS)).token;
     expect((await api('GET', '/api/catalog-link', { token: purchaser })).status).toBe(403);
     expect((await api('GET', '/api/catalog-link')).status).toBe(401);
   });
 
   it('cannot be written through PATCH /api/workspace', async () => {
-    const mgr = await loginAs(ALEX);
+    const mgr = (await loginAs(ALEX)).token;
     const r = await api('PATCH', '/api/workspace', { token: mgr, body: { public_catalog: { enabled: true, token: 'mine' } } });
     expect(r.status).toBe(400);
   });
 
   it('answers 404 for an unknown, switched-off or replaced token', async () => {
-    const mgr = await loginAs(ALEX);
+    const mgr = (await loginAs(ALEX)).token;
     const { token } = await link();
     expect((await pub('GET', '/api/public/catalog/not-a-token')).status).toBe(404);
 
@@ -86,7 +86,7 @@ describe('GET /api/public/catalog/:token', () => {
   });
 
   it('shows only what is free: any open sell order, even a Draft, takes its units off', async () => {
-    const mgr = await loginAs(ALEX);
+    const mgr = (await loginAs(ALEX)).token;
     const { token } = await link();
     const before = units(await catalog(token));
     const line = await freeSellableLine(mgr, 2);
@@ -95,7 +95,7 @@ describe('GET /api/public/catalog/:token', () => {
   });
 
   it('leaves out lines not yet received and archived POs', async () => {
-    const mgr = await loginAs(ALEX);
+    const mgr = (await loginAs(ALEX)).token;
     const sql = getTestDb();
     const { token } = await link();
     const before = units(await catalog(token));
@@ -136,7 +136,7 @@ describe('POST /api/public/catalog/:token/offer', () => {
     expect(ev.alert).toContain('@ $12.50');
 
     // Managers see it in Leads ▸ Website.
-    const mgr = await loginAs(ALEX);
+    const mgr = (await loginAs(ALEX)).token;
     const list = await api<{ items: { id: string; kind: string }[] }>('GET', '/api/web-submissions', { token: mgr });
     expect(list.body.items.find((i) => i.id === r.body.ref)?.kind).toBe('catalog_offer');
   });
@@ -179,7 +179,7 @@ describe('POST /api/public/catalog/:token/offer', () => {
   });
 
   it('refuses an offer on a switched-off link', async () => {
-    const mgr = await loginAs(ALEX);
+    const mgr = (await loginAs(ALEX)).token;
     const { token } = await link();
     const [a] = await catalog(token);
     await api('PATCH', '/api/catalog-link', { token: mgr, body: { enabled: false } });

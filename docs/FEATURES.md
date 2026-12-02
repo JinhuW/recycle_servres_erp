@@ -4896,8 +4896,20 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     included, unlike the desk's own view) or an active eBay listing offers.
     Products fold the way the grouped Inventory view folds them. Each card
     shows category, specs, part number, conditions, a label photo and the free
-    quantity. There is a search and category chips, and the page follows the
-    device's language. Cost, sell price, PO, warehouse, people and line ids are
+    quantity, in a dense list sorted by stock or part number. The page follows
+    the device's language.
+  - **Filters.** A search box plus filters by category and spec
+    (`lib/shopFacets.ts`):
+    - RAM: generation, capacity, speed, module type, rank, use and brand.
+    - SSD and HDD: capacity, interface, form factor and brand.
+    - Everything else: brand.
+    - Every category: condition.
+
+    Values in one filter widen the results (DDR4 or DDR5); filters together
+    narrow them. Each value shows how many parts it would match given the other
+    picks. A filter with a single value is hidden, and sizes sort by magnitude.
+    Picks show as removable pills with Clear filters. On a phone the filters
+    open in a sheet. Cost, sell price, PO, warehouse, people and line ids are
     never sent.
   - **The offer** (`POST /api/public/catalog/:token/offer`). The cart is kept
     in the buyer's browser. Each line has a quantity (up to what is free) and an

@@ -32,9 +32,10 @@ export function shopTokenFromPath(pathname: string): string | null {
 
 /** "Samsung 32GB DDR4 2933 RDIMM 2Rx4" — what a buyer reads as the item's name. */
 export function productTitle(p: CatalogProduct): string {
-  const spec = [p.brand, p.capacity, p.generation, p.speed, p.classification, p.rank, p.interface, p.form_factor]
+  // A CPU's spec is only its brand; its model is in the description.
+  const name = [p.brand, p.capacity, p.generation, p.speed, p.classification, p.rank, p.interface, p.form_factor, p.description]
     .filter(Boolean).join(' ');
-  return spec || p.description || p.part_number || p.category;
+  return name || p.part_number || p.category;
 }
 
 export function matchesSearch(p: CatalogProduct, q: string): boolean {
