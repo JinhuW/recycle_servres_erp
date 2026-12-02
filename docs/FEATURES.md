@@ -1294,9 +1294,8 @@ A purchaser can drag only their own Draft.
   than landing at a stock status behind the flag (v1.138.4). An
   archived PO is frozen — edits, stage moves, delete and inventory line edits
   (Sold lines included) all refuse until it is unarchived — and both edit
-  shells render it locked and say so. Analysis ▸ Inventory leaves archived goods
-  out of every aggregate (v1.137.1), Sold lines excepted — they are the sales
-  record and keep counting (v1.138.4).
+  shells render it locked and say so. Inventory ▸ Data leaves archived goods
+  out of every figure.
 - **Removing a PO line is refused while an open, non-archived sell order
   names it** (v1.145.2), and the refusal names the sell orders. Open means
   Draft, Packing, Shipped or Awaiting payment — the same set the archive dialog
@@ -1703,7 +1702,7 @@ saying what the tab is for.
 
 There is **no inventory table**. Stock is `order_lines` whose PO is Done or In
 Transit. A line counted down to 0 stays on its PO but is never stock: the list,
-the export, the grouped view and Analysis ▸ Inventory leave it out (v1.213.0). A PO whose every line has sold carries
+the export, the grouped view and Inventory ▸ Data leave it out (v1.213.0). A PO whose every line has sold carries
 the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Lines of an archived PO sit at the
 `Archived` status and are out of every stock view until the PO is unarchived
 (v1.137.0); like Sold, they are reachable through an explicit status filter.
@@ -1740,8 +1739,10 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
   - Filters: category, warehouse, status, purchaser, age, and the list's
     search box.
   - `GET /api/inventory/data` (manager-only) takes the list's parameters plus
-    `purchaser`, `age` and `groupBy`. Analysis ▸ Inventory is a different
-    read: it counts sold lines and rounds.
+    `purchaser`, `age` and `groupBy`.
+  - It replaced the stock snapshot that was Analysis ▸ Inventory, removed in
+    v1.498.0 (RS-667) with `GET /api/inventory/analysis`. That page's two old
+    addresses, `/analysis/inventory` and `/inventory/analysis`, open Data.
 - Flat and grouped views. Grouped is what goes outward to vendors and buyers,
   so it carries no cost, sell price or submitter (v1.51.0); flat keeps them for
   internal use.
@@ -3456,10 +3457,9 @@ every two minutes.
 ## Analysis
 
 The money dashboard, at `/analysis` (it was `/dashboard`, the home page,
-until v1.350.0, and that path still resolves). Managers get a second tab,
-**Inventory** (`/analysis/inventory`), the stock snapshot that was Inventory ▸
-Analysis; a purchaser sent there lands on the first tab. On the phone it is
-the Numbers screen, opened from Home.
+until v1.350.0, and that path still resolves). It is one page: the managers'
+second tab, the stock snapshot, was removed in v1.498.0 (RS-667) in favour of
+Inventory ▸ Data. On the phone it is the Numbers screen, opened from Home.
 
 Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
 

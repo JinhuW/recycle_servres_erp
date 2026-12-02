@@ -365,7 +365,6 @@ export const DESKTOP_VIEW_TO_PATH = {
   home:       '/',
   analysis:   '/analysis',
   actions:    '/actions',
-  stock:      '/analysis/inventory',
   submit:     '/submit',
   history:    '/purchase-orders',
   shipping:   '/shipping',
@@ -399,10 +398,12 @@ export function pathToDesktopView(path: string): DesktopViewId {
 /** The view a path names, or null for one no view claims, which the shell lands on Home. */
 export function knownDesktopView(path: string): DesktopViewId | null {
   if (path === '/' || path === '/home') return 'home';
-  // The money dashboard and the stock analysis became Analysis's two tabs;
-  // their old paths keep resolving for bookmarks and old links.
+  // /dashboard is Analysis's old path, kept for bookmarks and old links.
   if (path === '/analysis' || path === '/dashboard') return 'analysis';
-  if (path === '/analysis/inventory' || path === '/inventory/analysis') return 'stock';
+  // The stock analysis page is gone; its two old paths open Inventory ▸ Data,
+  // which replaced it. Checked before /inventory/:id, which would read
+  // "analysis" as a lot id.
+  if (path === '/analysis/inventory' || path === '/inventory/analysis') return 'inventorydata';
   if (path === '/submit') return 'submit';
   if (path === ACTIONS_PATH || path === ACTIONS_ARCHIVE_PATH || matchActionCard(path)) return 'actions';
   if (path === '/purchase-orders' || matchPurchaseOrder(path) || matchPoCheck(path)) return 'history';
