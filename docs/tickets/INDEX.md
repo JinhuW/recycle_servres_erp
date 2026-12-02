@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-667](./RS-667-remove-the-legacy-analysis-inventory-page.md) | done | chore | P2 | Remove the legacy Analysis ▸ Inventory page | 1.498.0 |
 | [RS-666](./RS-666-inventory-s-data-page-moves-to-a-sidebar-subpage.md) | done | story | P2 | Inventory's Data page moves to a sidebar subpage | 1.497.0 |
 | [RS-665](./RS-665-inventory-gets-a-data-subpage-with-the-total-invento.md) | done | story | P2 | Inventory gets a Data subpage with the total inventory cost and filters | 1.496.0 |
 | [RS-664](./RS-664-remove-the-per-po-line-drawer-from-the-desktop-po-li.md) | done | task | P2 | Remove the per-PO line drawer from the desktop PO list | 1.495.2 |
