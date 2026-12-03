@@ -18,7 +18,29 @@ deployed?" harder to answer.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-02
+
 ### Fixed
+
+- **A worker whose tab crashed recovers on its own instead of parking for
+  good.** The vendored monitor (pin `3f4585c`): Chromium's "Page crashed" left
+  the Playwright page dead, `goto_url` retried that dead page ten times and
+  parked `connect_failed`, and a Mark healthy or auto-resume navigated the same
+  dead page and parked again a minute later. The ERP showed these as "Page
+  didn't load", and on 2026-12-02 nine workers sat there for up to 25 days. A
+  crash now opens a new tab in the same browser context (same cookies, no
+  login, no new browser) and tries the page once more; a crash on the new tab
+  too parks at once.
+- **A listing that did not parse is not reopened on every sweep.** It was never
+  cached, so an account whose Facebook is set to another language (two
+  accounts showed Chinese) failed every listing and reloaded each one every
+  sweep, thousands of loads in one tab, which grew its renderer past 4 GB in
+  hours and crashed it. Such a listing now stays out of the sweeps for 6 h, and
+  25 failures in a row log a warning to set the account's language to English.
+  See `docs/debug-notes/2026-12-02-page-crashed-parks-as-connect-failed.md`.
+- **The status-change test no longer fails with the calendar.** It wrote
+  events dated 2026-10-18, which the 30-day retention pruned from 2026-11-17,
+  so `release.sh` refused to release. It now runs yesterday. Tests only.
 
 - **`rs-poster` and `rs-messenger` work through an authenticated proxy.**
   `PosterSession` handed Chromium the whole `http://user:pass@host:port` URL
