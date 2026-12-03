@@ -1,9 +1,18 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import sharp from 'sharp';
+import app from '../src/index';
 import { resetDb, getTestDb } from './helpers/db';
-import { api } from './helpers/app';
+import { api, testEnv } from './helpers/app';
 import { loginAs, ALEX, MARCUS } from './helpers/auth';
 import { createSellOrderOn } from './helpers/fixtures';
 import { freeSellableLine } from './helpers/inventory';
+
+// R2 is not reachable from tests; the photo route reads through this map.
+const { stored } = vi.hoisted(() => ({ stored: new Map<string, Buffer>() }));
+vi.mock('../src/r2', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/r2')>();
+  return { ...actual, getAttachmentBytes: async (_env: unknown, key: string) => stored.get(key) ?? null };
+});
 
 // The limiters are module state shared by the whole file, so each request
 // speaks from its own address unless a test means to repeat one.
@@ -30,6 +39,38 @@ async function catalog(token: string): Promise<Product[]> {
 }
 
 const units = (ps: Product[]) => ps.reduce((n, p) => n + p.qty, 0);
+
+// Raw fetch: api() reads the body as text, which mangles image bytes.
+const photo = (path: string) =>
+  app.fetch(new Request('http://test' + path, { headers: { 'X-Forwarded-For': ip() } }), testEnv);
+
+const tagOf = (url: string) => new URL(url).pathname.split('/').pop()!;
+
+// A free line with a stored label scan and two goods photos (plus a stub that
+// must never show), in the order the catalog lists them.
+async function lineWithPhotos(mgr: string) {
+  const sql = getTestDb();
+  const line = await freeSellableLine(mgr, 1);
+  const [ls] = await sql<{ id: string; cf_image_id: string }[]>`
+    INSERT INTO label_scans (user_id, cf_image_id, delivery_url, category)
+    SELECT id, 'label-scans/one-label.jpg', 'https://static.example/label-scans/one-label.jpg', 'RAM'
+      FROM users WHERE email = ${ALEX} RETURNING id, cf_image_id`;
+  await sql`UPDATE order_lines SET scan_image_id = ${ls.cf_image_id} WHERE id = ${line.id}`;
+  const ids: Record<number, string> = {};
+  for (const [pos, url, key] of [
+    [1, 'https://static.example/p/b.jpg', 'orders/PO-X/lines/b-secret.jpg'],
+    [0, 'https://static.example/p/a.jpg', 'orders/PO-X/lines/a-secret.jpg'],
+    [2, 'stub-c', 'stub-c'],
+  ] as const) {
+    const [r] = await sql<{ id: string }[]>`
+      INSERT INTO order_line_photos (order_line_id, order_id, filename, size_bytes, mime_type, storage_key, delivery_url, position)
+      SELECT id, order_id, 'secret-name.jpg', 1, 'image/jpeg', ${key}, ${url}, ${pos} FROM order_lines WHERE id = ${line.id}
+      RETURNING id`;
+    ids[pos] = r.id;
+  }
+  const [{ order_id }] = await sql<{ order_id: string }[]>`SELECT order_id FROM order_lines WHERE id = ${line.id}`;
+  return { line, orderId: order_id, scan: ls.id, a: ids[0], b: ids[1], stub: ids[2] };
+}
 
 const buyer = { name: 'Pat Buyer', company: 'Rack Co', email: 'Pat@Rack.example', phone: '303-555-0199', notes: 'Can pick up' };
 
@@ -77,7 +118,8 @@ describe('GET /api/public/catalog/:token', () => {
     const products = await catalog(token);
     expect(products.length).toBeGreaterThan(0);
     const allowed = new Set(['key', 'category', 'brand', 'capacity', 'generation', 'type', 'classification',
-      'rank', 'speed', 'interface', 'form_factor', 'description', 'part_number', 'conditions', 'qty', 'image', 'images']);
+      'rank', 'speed', 'interface', 'form_factor', 'description', 'part_number', 'part_numbers', 'conditions', 'qty',
+      'image', 'images']);
     for (const p of products) {
       for (const k of Object.keys(p)) expect(allowed.has(k), k).toBe(true);
       expect(p.qty).toBeGreaterThan(0);
@@ -97,28 +139,22 @@ describe('GET /api/public/catalog/:token', () => {
     expect(units(await catalog(token))).toBe(before - 2);
   });
 
-  it('lists the label scan, then the goods photos, as served URLs only', async () => {
+  it('lists the label scan, then the goods photos, by catalog URL only', async () => {
     const mgr = (await loginAs(ALEX)).token;
-    const sql = getTestDb();
     const { token } = await link();
-    const line = await freeSellableLine(mgr, 1);
-    const scan = 'https://static.example/label-scans/one-label.jpg';
-    const [ls] = await sql<{ cf_image_id: string }[]>`
-      INSERT INTO label_scans (user_id, cf_image_id, delivery_url, category)
-      SELECT id, 'label-scans/one-label.jpg', ${scan}, 'RAM' FROM users WHERE email = ${ALEX} RETURNING cf_image_id`;
-    await sql`UPDATE order_lines SET scan_image_id = ${ls.cf_image_id} WHERE id = ${line.id}`;
-    for (const [pos, url] of [[1, 'https://static.example/p/b.jpg'], [0, 'https://static.example/p/a.jpg'], [2, 'stub-c']] as const) {
-      await sql`
-        INSERT INTO order_line_photos (order_line_id, order_id, filename, size_bytes, mime_type, storage_key, delivery_url, position)
-        SELECT id, order_id, 'x.jpg', 1, 'image/jpeg', ${'k' + pos}, ${url}, ${pos} FROM order_lines WHERE id = ${line.id}`;
-    }
-    const p = (await catalog(token)).find((x) => (x.images as string[]).includes(scan))!;
+    const f = await lineWithPhotos(mgr);
+    const raw = await pub('GET', `/api/public/catalog/${token}`);
+    const json = JSON.stringify(raw.body);
+    for (const leak of ['static.example', f.orderId, 'secret', 'one-label', 'orders/']) expect(json).not.toContain(leak);
+
+    const p = (await catalog(token)).find((x) => (x.images as string[]).some((u) => tagOf(u) === `s${f.scan}`))!;
     expect(p).toBeDefined();
-    const mine = (p.images as string[]).filter((u) => u.startsWith('https://static.example/'));
-    expect(mine).toEqual([scan, 'https://static.example/p/a.jpg', 'https://static.example/p/b.jpg']);
-    expect(p.images as string[]).not.toContain('stub-c');
-    expect((p.images as string[]).length).toBeLessThanOrEqual(6);
-    expect(p.image).toBe((p.images as string[])[0]);
+    const images = p.images as string[];
+    for (const u of images) expect(new URL(u).pathname).toMatch(new RegExp(`^/api/public/catalog/${token}/photos/[sp][0-9a-f-]{36}$`));
+    const mine = images.map(tagOf).filter((t) => [f.scan, f.a, f.b, f.stub].includes(t.slice(1)));
+    expect(mine).toEqual([`s${f.scan}`, `p${f.a}`, `p${f.b}`]);
+    expect(images.length).toBeLessThanOrEqual(6);
+    expect(p.image).toBe(images[0]);
   });
 
   it('leaves out lines not yet received and archived POs', async () => {
@@ -132,6 +168,70 @@ describe('GET /api/public/catalog/:token', () => {
     await sql`UPDATE order_lines SET status = 'Reviewing' WHERE id = ${line.id}`;
     await sql`UPDATE orders SET archived_at = NOW() WHERE id = (SELECT order_id FROM order_lines WHERE id = ${line.id})`;
     expect(units(await catalog(token))).toBeLessThanOrEqual(before - line.qty);
+  });
+});
+
+describe('GET /api/public/catalog/:token/photos/:tag', () => {
+  beforeEach(async () => { await resetDb(); stored.clear(); });
+
+  it('serves a listed photo and label scan, and a smaller copy on ?w=', async () => {
+    const mgr = (await loginAs(ALEX)).token;
+    const { token } = await link();
+    const f = await lineWithPhotos(mgr);
+    const jpeg = await sharp({ create: { width: 1200, height: 900, channels: 3, background: { r: 9, g: 90, b: 60 } } }).jpeg().toBuffer();
+    stored.set('orders/PO-X/lines/a-secret.jpg', jpeg);
+    stored.set('label-scans/one-label.jpg', jpeg);
+
+    const r = await photo(`/api/public/catalog/${token}/photos/p${f.a}`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toBe('image/jpeg');
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(r.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(Buffer.from(await r.arrayBuffer()).equals(jpeg)).toBe(true);
+
+    const scan = await photo(`/api/public/catalog/${token}/photos/s${f.scan}`);
+    expect(scan.status).toBe(200);
+    expect(scan.headers.get('content-type')).toBe('image/jpeg');
+
+    const small = await photo(`/api/public/catalog/${token}/photos/p${f.a}?w=320`);
+    expect(small.status).toBe(200);
+    expect(small.headers.get('content-type')).toBe('image/webp');
+    expect((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width).toBe(320);
+    // Any other width is the original.
+    const odd = await photo(`/api/public/catalog/${token}/photos/p${f.a}?w=5000`);
+    expect(odd.headers.get('content-type')).toBe('image/jpeg');
+  });
+
+  it('answers 404 for a bad token, an unknown or stub tag, a missing object, or a line no longer listed', async () => {
+    const mgr = (await loginAs(ALEX)).token;
+    const sql = getTestDb();
+    const { token } = await link();
+    const f = await lineWithPhotos(mgr);
+    stored.set('orders/PO-X/lines/a-secret.jpg', Buffer.from('jpeg'));
+    const at = (tag: string, tok = token) => photo(`/api/public/catalog/${tok}/photos/${tag}`);
+
+    expect((await at(`p${f.a}`)).status).toBe(200);
+    expect((await at(`p${f.a}`, 'not-a-token')).status).toBe(404);
+    expect((await at(`p${crypto.randomUUID()}`)).status).toBe(404);
+    expect((await at(`x${f.a}`)).status).toBe(404);
+    expect((await at('p../../etc')).status).toBe(404);
+    expect((await at(`p${f.stub}`)).status).toBe(404);
+    // Listed, but its object is gone from storage.
+    expect((await at(`p${f.b}`)).status).toBe(404);
+
+    await sql`UPDATE order_lines SET status = 'In Transit' WHERE id = ${f.line.id}`;
+    expect((await at(`p${f.a}`)).status).toBe(404);
+  });
+
+  it('answers 404 once a committed sell order holds the whole line', async () => {
+    const mgr = (await loginAs(ALEX)).token;
+    const { token } = await link();
+    const f = await lineWithPhotos(mgr);
+    stored.set('orders/PO-X/lines/a-secret.jpg', Buffer.from('jpeg'));
+    const so = await createSellOrderOn(mgr, f.line.id, 'X', f.line.qty);
+    expect((await photo(`/api/public/catalog/${token}/photos/p${f.a}`)).status).toBe(200);
+    await api('POST', `/api/sell-orders/${so}/status`, { token: mgr, body: { to: 'Awaiting payment', note: 'a' } });
+    expect((await photo(`/api/public/catalog/${token}/photos/p${f.a}`)).status).toBe(404);
   });
 });
 
@@ -168,50 +268,30 @@ describe('POST /api/public/catalog/:token/offer', () => {
     expect(list.body.items.find((i) => i.id === r.body.ref)?.kind).toBe('catalog_offer');
   });
 
-  it('files the buyer as a Customer, and a returning email links the same one', async () => {
+  it('files no customer, but links one already on file under the email', async () => {
     const sql = getTestDb();
     const { token } = await link();
     const [a] = await catalog(token);
-    const send = (extra: Record<string, unknown>) => pub<{ ref: string }>(
+    const send = (extra: Record<string, unknown> = {}) => pub<{ ref: string }>(
       'POST', `/api/public/catalog/${token}/offer`, { ...buyer, ...extra, lines: [{ key: a.key, qty: 1 }] });
 
-    const first = await send({});
+    const first = await send();
     expect(first.status).toBe(201);
-    const [c] = await sql<{ id: string; name: string; contact_name: string; contact_email: string; contact_phone: string; tags: string[]; notes: string }[]>`
-      SELECT cu.id, cu.name, cu.contact_name, cu.contact_email, cu.contact_phone, cu.tags, cu.notes
-        FROM web_submissions w JOIN customers cu ON cu.id = w.customer_id WHERE w.id = ${first.body.ref}`;
-    expect(c).toMatchObject({ name: 'Rack Co', contact_name: 'Pat Buyer', contact_email: 'pat@rack.example', contact_phone: '303-555-0199', tags: ['New'] });
-    expect(c.notes).toContain(first.body.ref);
-    const [ev] = await sql<{ alert: string }[]>`SELECT alert FROM fb_chat_events WHERE detail->>'submission_id' = ${first.body.ref}`;
-    expect(ev.alert).toContain('Customer: Rack Co (new)');
+    expect(await sql`SELECT 1 FROM customers WHERE lower(contact_email) = 'pat@rack.example'`).toHaveLength(0);
+    const [w1] = await sql<{ customer_id: string | null }[]>`SELECT customer_id FROM web_submissions WHERE id = ${first.body.ref}`;
+    expect(w1.customer_id).toBeNull();
+    const [ev1] = await sql<{ alert: string }[]>`SELECT alert FROM fb_chat_events WHERE detail->>'submission_id' = ${first.body.ref}`;
+    expect(ev1.alert).not.toContain('Customer:');
 
-    // Staff rename the customer; a second offer, email in another case, keeps it.
-    await sql`UPDATE customers SET name = 'Rack Company LLC', notes = 'net 30' WHERE id = ${c.id}`;
-    const second = await send({ email: 'PAT@rack.EXAMPLE', company: undefined });
+    const [known] = await sql<{ id: string }[]>`
+      INSERT INTO customers (name, contact_email) VALUES ('Rack Company LLC', 'pat@rack.example') RETURNING id`;
+    const second = await send({ email: 'PAT@rack.EXAMPLE' });
     expect(second.status).toBe(201);
     const [w2] = await sql<{ customer_id: string }[]>`SELECT customer_id FROM web_submissions WHERE id = ${second.body.ref}`;
-    expect(w2.customer_id).toBe(c.id);
-    const n = await sql`SELECT 1 FROM customers WHERE lower(contact_email) = 'pat@rack.example'`;
-    expect(n).toHaveLength(1);
-    const [kept] = await sql<{ name: string; notes: string }[]>`SELECT name, notes FROM customers WHERE id = ${c.id}`;
-    expect(kept).toEqual({ name: 'Rack Company LLC', notes: 'net 30' });
-
-    // Leads ▸ Website names the customer.
-    const mgr = (await loginAs(ALEX)).token;
-    const one = await api<{ submission: { customer: { id: string; name: string } | null } }>(
-      'GET', `/api/web-submissions/${second.body.ref}`, { token: mgr });
-    expect(one.body.submission.customer).toEqual({ id: c.id, name: 'Rack Company LLC' });
-  });
-
-  it('names a buyer with no company by their own name', async () => {
-    const sql = getTestDb();
-    const { token } = await link();
-    const [a] = await catalog(token);
-    const r = await pub<{ ref: string }>('POST', `/api/public/catalog/${token}/offer`,
-      { name: 'Sam Solo', email: 'sam@solo.example', lines: [{ key: a.key, qty: 1 }] });
-    const [c] = await sql<{ name: string }[]>`
-      SELECT cu.name FROM web_submissions w JOIN customers cu ON cu.id = w.customer_id WHERE w.id = ${r.body.ref}`;
-    expect(c.name).toBe('Sam Solo');
+    expect(w2.customer_id).toBe(known.id);
+    const [ev2] = await sql<{ alert: string }[]>`SELECT alert FROM fb_chat_events WHERE detail->>'submission_id' = ${second.body.ref}`;
+    expect(ev2.alert).toContain('Customer: Rack Company LLC (existing)');
+    expect(await sql`SELECT 1 FROM customers WHERE lower(contact_email) = 'pat@rack.example'`).toHaveLength(1);
   });
 
   it('refuses more than is free with the available quantity', async () => {
@@ -278,5 +358,74 @@ describe('POST /api/public/catalog/:token/offer', () => {
     const r = await pub('GET', `/api/public/catalog/${token}`, undefined, { Origin: 'https://recycleservers.com' });
     expect(r.headers.get('access-control-allow-origin')).toBe('https://recycleservers.com');
     expect(r.headers.get('access-control-allow-credentials')).toBeNull();
+  });
+});
+
+describe('POST /api/web-submissions/:id/customer', () => {
+  beforeEach(async () => { await resetDb(); });
+
+  const offer = async (token: string, key: string, extra: Record<string, unknown> = {}) => {
+    const r = await pub<{ ref: string }>('POST', `/api/public/catalog/${token}/offer`, { ...buyer, ...extra, lines: [{ key, qty: 1 }] });
+    expect(r.status).toBe(201);
+    return r.body.ref;
+  };
+  type Filed = { customer: { id: string; name: string; created: boolean }; submission: { customer: { id: string; name: string } | null } };
+
+  it('files the buyer as a Customer, and links a returning email to the same one', async () => {
+    const sql = getTestDb();
+    const mgr = (await loginAs(ALEX)).token;
+    const { token } = await link();
+    const [a] = await catalog(token);
+    const ref = await offer(token, a.key);
+
+    const r = await api<Filed>('POST', `/api/web-submissions/${ref}/customer`, { token: mgr });
+    expect(r.status).toBe(201);
+    expect(r.body.customer.created).toBe(true);
+    expect(r.body.submission.customer).toEqual({ id: r.body.customer.id, name: 'Rack Co' });
+    const [c] = await sql<{ name: string; contact_name: string; contact_email: string; contact_phone: string; tags: string[]; notes: string }[]>`
+      SELECT name, contact_name, contact_email, contact_phone, tags, notes FROM customers WHERE id = ${r.body.customer.id}`;
+    expect(c).toMatchObject({ name: 'Rack Co', contact_name: 'Pat Buyer', contact_email: 'pat@rack.example', contact_phone: '303-555-0199', tags: ['New'] });
+    expect(c.notes).toContain(ref);
+    expect((await api('POST', `/api/web-submissions/${ref}/customer`, { token: mgr })).status).toBe(409);
+
+    // A second offer under the same email is linked at once now; one from
+    // before it was filed links to the same customer, which staff renamed.
+    await sql`UPDATE customers SET name = 'Rack Company LLC', notes = 'net 30' WHERE id = ${r.body.customer.id}`;
+    const later = await offer(token, a.key, { email: 'PAT@rack.EXAMPLE', company: undefined });
+    const [w] = await sql<{ customer_id: string }[]>`SELECT customer_id FROM web_submissions WHERE id = ${later}`;
+    expect(w.customer_id).toBe(r.body.customer.id);
+    await sql`UPDATE web_submissions SET customer_id = NULL WHERE id = ${later}`;
+    const again = await api<Filed>('POST', `/api/web-submissions/${later}/customer`, { token: mgr });
+    expect(again.status).toBe(201);
+    expect(again.body.customer).toEqual({ id: r.body.customer.id, name: 'Rack Company LLC', created: false });
+    expect(await sql`SELECT 1 FROM customers WHERE lower(contact_email) = 'pat@rack.example'`).toHaveLength(1);
+    const [kept] = await sql<{ notes: string }[]>`SELECT notes FROM customers WHERE id = ${r.body.customer.id}`;
+    expect(kept.notes).toBe('net 30');
+  });
+
+  it('names a buyer with no company by their own name', async () => {
+    const mgr = (await loginAs(ALEX)).token;
+    const { token } = await link();
+    const [a] = await catalog(token);
+    const ref = await offer(token, a.key, { name: 'Sam Solo', email: 'sam@solo.example', company: undefined });
+    const r = await api<Filed>('POST', `/api/web-submissions/${ref}/customer`, { token: mgr });
+    expect(r.body.customer.name).toBe('Sam Solo');
+  });
+
+  it('is manager-only and only for a catalog offer', async () => {
+    const sql = getTestDb();
+    const mgr = (await loginAs(ALEX)).token;
+    const purchaser = (await loginAs(MARCUS)).token;
+    const { token } = await link();
+    const [a] = await catalog(token);
+    const ref = await offer(token, a.key);
+    expect((await api('POST', `/api/web-submissions/${ref}/customer`, { token: purchaser })).status).toBe(403);
+    expect(await sql`SELECT 1 FROM customers WHERE lower(contact_email) = 'pat@rack.example'`).toHaveLength(0);
+
+    await sql`
+      INSERT INTO web_submissions (id, site, kind, email, payload)
+      VALUES ('WS-QUOTE-1', 'recycleservers', 'quote', 'q@example.com', '{}'::jsonb)`;
+    expect((await api('POST', '/api/web-submissions/WS-QUOTE-1/customer', { token: mgr })).status).toBe(400);
+    expect((await api('POST', '/api/web-submissions/WS-NOPE/customer', { token: mgr })).status).toBe(404);
   });
 });

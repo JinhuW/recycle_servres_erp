@@ -15,6 +15,7 @@
 // Listed, and a listing put back to Listed by an undone sale is ended when
 // eBay no longer sells it (recheckReleased).
 
+import type postgres from 'postgres';
 import { getDb, type SqlLike } from '../db';
 import { log } from '../lib/log';
 import { notifyManagers } from '../lib/notify';
@@ -205,10 +206,11 @@ async function recoverQueued(tx: SqlLike, ctx: EbayContext, c: SaleCandidate, sk
  * each is still for sale. One that isn't is taken down if need be and ended,
  * which hands its units back to the lot. One with a sale waiting, or with an
  * order line this run couldn't record, is left for the next run: ending it
- * would return a unit a buyer has. Returns how many it ended.
+ * would return a unit a buyer has. So is one eBay refuses a request about,
+ * without holding up the others. Returns how many it ended.
  */
 async function recheckReleased(
-  tx: SqlLike, ctx: EbayContext, unrecorded: ReadonlySet<string>,
+  tx: postgres.TransactionSql, ctx: EbayContext, unrecorded: ReadonlySet<string>,
 ): Promise<number> {
   const flagged = await tx<{ id: string }[]>`
     SELECT id FROM ebay_listings WHERE ebay_recheck AND status = 'Listed' ORDER BY id LIMIT ${MAX_RECHECKS}
@@ -216,37 +218,49 @@ async function recheckReleased(
   let ended = 0;
   for (const { id } of flagged) {
     if (unrecorded.has(id)) continue;
-    const [l] = await tx<{
-      status: string; inventory_id: string | null; remaining: number; detected: number;
-      ebay_sku: string; ebay_offer_id: string | null; ebay_recheck: boolean;
-    }[]>`
-      SELECT el.status, el.inventory_id, ${ebayRemainingSql(tx, tx`el`)} AS remaining,
-             el.ebay_sku, el.ebay_offer_id, el.ebay_recheck,
-             (SELECT COUNT(*)::int FROM ebay_sales d WHERE d.listing_id = el.id AND d.status = 'Detected') AS detected
-      FROM ebay_listings el WHERE el.id = ${id} FOR UPDATE
-    `;
-    if (!l || !l.ebay_recheck || l.status !== 'Listed' || l.ebay_offer_id === null || l.detected > 0) continue;
-    const offer = (await ctx.client.getOffers(l.ebay_sku)).find((o) => o.offerId === l.ebay_offer_id);
-    // No such offer on this account: it can't be told apart from another
-    // account's listing, so a person decides (the flag stays).
-    if (!offer) continue;
-    if (ebayStillSells(offer)) {
-      await tx`UPDATE ebay_listings SET ebay_recheck = FALSE WHERE id = ${id}`;
-      continue;
+    try {
+      if (await tx.savepoint((sp) => recheckOne(sp, ctx, id))) ended++;
+    } catch (e) {
+      if (ebayFailure(e)?.status !== 422) throw e;
+      ebayLog.warn('recheck of a released listing was refused by eBay', {
+        listingId: id, error: e instanceof Error ? e.message : String(e),
+      });
     }
-    // Out of stock is still a listing on eBay: it comes down, so nothing can
-    // restock it behind the ERP's back.
-    if (offer.status === 'PUBLISHED' && offer.listing?.listingStatus !== 'ENDED') {
-      await withdrawTx(tx, ctx, { ebay_sku: l.ebay_sku, ebay_offer_id: l.ebay_offer_id });
-    }
-    await endListingTx(tx, id, null, {
-      from: 'Listed', inventoryId: l.inventory_id, remaining: l.remaining, reason: 'other',
-      note: 'no longer for sale on eBay after a sale was undone — send the units to eBay again to relist',
-      detail: { via: 'sync', ebayListingStatus: offer.listing?.listingStatus ?? offer.status },
-    });
-    ended++;
   }
   return ended;
+}
+
+/** One listing of recheckReleased; true when it was ended. */
+async function recheckOne(tx: SqlLike, ctx: EbayContext, id: string): Promise<boolean> {
+  const [l] = await tx<{
+    status: string; inventory_id: string | null; remaining: number; detected: number;
+    ebay_sku: string; ebay_offer_id: string | null; ebay_recheck: boolean;
+  }[]>`
+    SELECT el.status, el.inventory_id, ${ebayRemainingSql(tx, tx`el`)} AS remaining,
+           el.ebay_sku, el.ebay_offer_id, el.ebay_recheck,
+           (SELECT COUNT(*)::int FROM ebay_sales d WHERE d.listing_id = el.id AND d.status = 'Detected') AS detected
+    FROM ebay_listings el WHERE el.id = ${id} FOR UPDATE
+  `;
+  if (!l || !l.ebay_recheck || l.status !== 'Listed' || l.ebay_offer_id === null || l.detected > 0) return false;
+  const offer = (await ctx.client.getOffers(l.ebay_sku)).find((o) => o.offerId === l.ebay_offer_id);
+  // No such offer on this account: it can't be told apart from another
+  // account's listing, so a person decides (the flag stays).
+  if (!offer) return false;
+  if (ebayStillSells(offer)) {
+    await tx`UPDATE ebay_listings SET ebay_recheck = FALSE WHERE id = ${id}`;
+    return false;
+  }
+  // Out of stock is still a listing on eBay: it comes down, so nothing can
+  // restock it behind the ERP's back.
+  if (offer.status === 'PUBLISHED' && offer.listing?.listingStatus !== 'ENDED') {
+    await withdrawTx(tx, ctx, { ebay_sku: l.ebay_sku, ebay_offer_id: l.ebay_offer_id });
+  }
+  await endListingTx(tx, id, null, {
+    from: 'Listed', inventoryId: l.inventory_id, remaining: l.remaining, reason: 'other',
+    note: 'no longer for sale on eBay after a sale was undone — send the units to eBay again to relist',
+    detail: { via: 'sync', ebayListingStatus: offer.listing?.listingStatus ?? offer.status },
+  });
+  return true;
 }
 
 export type SyncOptions = { fetch?: FetchFn; now?: () => Date };
@@ -315,8 +329,11 @@ export async function syncEbayOrders(env: Env, opts: SyncOptions = {}): Promise<
           Object.assign(out, tally);
           queuedSku = null;
         } catch (e) {
-          if (ebayFailure(e)) throw e;
-          const error = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+          // eBay down, rate-limited or signed out fails the run, to be retried
+          // whole; eBay refusing this one request is about this line alone.
+          const failure = ebayFailure(e);
+          if (failure && failure.status !== 422) throw e;
+          const error = (failure?.body.error ?? (e instanceof Error ? e.message : String(e))).slice(0, 300);
           ebayLog.error('eBay order line could not be recorded', {
             ebayOrderId: c.ebayOrderId, ebayLineItemId: c.ebayLineItemId, listingId: c.listingId, error,
           });

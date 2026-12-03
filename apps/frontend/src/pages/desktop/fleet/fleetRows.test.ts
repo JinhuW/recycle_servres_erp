@@ -55,11 +55,23 @@ describe('fleetRows', () => {
     expect(more.at(-1)?.key).toBe('erp:worker-60-14-2');
     expect(more.some(r => r.key === 'erp:worker-60-14-3')).toBe(false);
   });
-  it('reads a silent worker as parked whatever its host reports', () => {
+  it('reads a worker whose account another worker took as free', () => {
     const silent = { ...WORKERS[0], worker_id: 'homelab-14', account_no: 4, task: null, last_heartbeat_at: ago(280) };
+    const more = fleetRows({ ...input, workers: [...WORKERS, silent] }, NOW);
+    const row = more.find(r => r.workerId === 'homelab-14')!;
+    // Account 4 is homelab-1's now: the row names it as the one it had, but not homelab-1's minutes.
+    expect(row).toMatchObject({ kind: 'free', running: false, no: 4, epoch: null, minutes: null, budget: null });
+    expect(row.slot?.worker_id).toBe('homelab-1');
+    // Nothing of its own to release.
+    expect(releasableRows(more).release.some(r => r.workerId === 'homelab-14')).toBe(false);
+    // Still reporting after the claim that fenced it: free already.
+    const live = fleetRows({ ...input, workers: [...WORKERS, { ...silent, last_heartbeat_at: ago(0.2) }] }, NOW);
+    expect(live.find(r => r.workerId === 'homelab-14')).toMatchObject({ kind: 'free', running: true });
+  });
+  it('reads a silent worker on a lapsed slot no one holds as parked', () => {
+    const silent = { ...WORKERS[0], worker_id: 'homelab-14', account_no: 33, task: null, last_heartbeat_at: ago(280) };
     const row = fleetRows({ ...input, workers: [...WORKERS, silent] }, NOW).find(r => r.workerId === 'homelab-14')!;
-    // Account 4 is homelab-1's now: the row names it, but not homelab-1's minutes.
-    expect(row).toMatchObject({ kind: 'parked', running: false, no: 4, epoch: null, minutes: null, budget: null });
+    expect(row).toMatchObject({ kind: 'parked', running: false, no: 33 });
   });
   it('reads a stopped worker whose account left the fleet as free', () => {
     const silent = (worker_id: string, account_no: number) =>
@@ -103,7 +115,7 @@ describe('fleetRows', () => {
     expect(sorted.findIndex(r => r.workerId === 'homelab-7')).toBeGreaterThanOrEqual(held);
   });
   it('leaves out a parked worker above the count once its host removed its container', () => {
-    const parked = { ...WORKERS[0], worker_id: 'homelab-7', host_id: 'homelab', state: 'CHECKPOINT', task: null, last_heartbeat_at: ago(30) };
+    const parked = { ...WORKERS[0], worker_id: 'homelab-7', host_id: 'homelab', account_no: 33, state: 'CHECKPOINT', task: null, last_heartbeat_at: ago(30) };
     const report = { version: '1', containers: [{ worker_id: 'homelab-1', image: 'img:2', state: 'running', started_at: null }] };
     const rowWith = (count: number) => fleetRows({
       ...input, workers: [...WORKERS, parked], hosts: [{ host_id: 'homelab', report, desired: { count, image: 'img:2', version: '0.14.0', roll: null as never } }],

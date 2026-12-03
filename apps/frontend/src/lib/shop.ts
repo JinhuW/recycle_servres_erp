@@ -16,6 +16,8 @@ export type CatalogProduct = {
   form_factor: string | null;
   description: string | null;
   part_number: string | null;
+  /** Every member's part number; part_number is null or a family label once lots differ. */
+  part_numbers?: string[];
   conditions: string[];
   qty: number;
   image: string | null;
@@ -46,11 +48,18 @@ export function productPhotos(p: CatalogProduct): string[] {
   return p.images ?? (p.image ? [p.image] : []);
 }
 
-// Label photos are 200 KB+ phone shots; Cloudflare resizes them on our image
-// host, so a list of hundreds pulls a few KB each. Any other host is served as is.
+// Label photos are 200 KB+ phone shots, so a list of hundreds asks for small
+// copies. The catalog's own photo route makes two widths; past the larger one
+// it serves the original. Cloudflare resizes on our image host. Any other URL
+// is served as is.
 const IMAGE_HOST = 'https://static.recycleservers.com/';
+const CATALOG_PHOTO = /\/api\/public\/catalog\/[^/?#]+\/photos\/[^/?#]+$/;
 
 export function photoUrl(url: string, width: number): string {
+  if (CATALOG_PHOTO.test(url)) {
+    if (width > 800) return url;
+    return `${url}?w=${width <= 320 ? 320 : 800}`;
+  }
   if (!url.startsWith(IMAGE_HOST) || url.startsWith(`${IMAGE_HOST}cdn-cgi/`)) return url;
   return `${IMAGE_HOST}cdn-cgi/image/width=${width},quality=75,format=auto,fit=scale-down/${url.slice(IMAGE_HOST.length)}`;
 }
@@ -66,12 +75,22 @@ export function productTitle(p: CatalogProduct): string {
 export function matchesSearch(p: CatalogProduct, q: string): boolean {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const hay = [p.category, productTitle(p), p.description, p.part_number, p.type, ...p.conditions]
+  const hay = [p.category, productTitle(p), p.description, p.part_number, ...(p.part_numbers ?? []), p.type, ...p.conditions]
     .filter(Boolean).join(' ').toLowerCase();
   return words.every((w) => hay.includes(w));
 }
 
 const clamp = (n: number, max: number) => Math.max(1, Math.min(Math.floor(n) || 1, Math.max(1, max)));
+
+/**
+ * What a quantity box settles on when the buyer is done typing: their number
+ * held to 1..max, or the last good value when the box is empty or not a number.
+ */
+export function commitQty(text: string, last: number, max: number): number {
+  const n = Number(text);
+  if (text.trim() === '' || !Number.isFinite(n)) return last;
+  return clamp(n, max);
+}
 
 /** Adds `qty` of a product, or tops up its line, never past what is free. */
 export function addToCart(cart: Cart, p: CatalogProduct, qty = 1): Cart {

@@ -250,7 +250,7 @@ function WorkerRow({ row: r, hostVersion, proxy, proxyUnlisted, cityName, room, 
   // A parked worker names why when its account is the reason. One that could
   // not load a page is not dead: its browser waits for Mark healthy.
   const stateChip = r.kind === 'healthy' ? <span className="chip pos">{t('fleetKindHealthy')}</span>
-    : r.kind === 'free' ? <span className="chip" title={t('fleetStateFreeHint')}>{t('fleetStateFree')}</span>
+    : r.kind === 'free' ? <span className="chip" title={r.slot?.worker_id ? t('fleetStateFreeTakenHint', { worker: r.slot.worker_id }) : t('fleetStateFreeHint')}>{t('fleetStateFree')}</span>
     : r.resumable ? <span className="chip warn" title={r.parkError ?? undefined}>{t('fleetStateNoPage')}</span>
     : r.infraPark ? <span className="chip warn" title={t(`fleetParkHint_${r.infraPark}`)}>{t(`fleetPark_${r.infraPark}`)}</span>
     : fleetStateParked(r.state) ? <WorkerStateChip state={r.state!} />

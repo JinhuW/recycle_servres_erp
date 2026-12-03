@@ -380,8 +380,10 @@ export class EbayClient {
       });
       return body?.offers ?? [];
     } catch (e) {
-      // eBay answers 404 for a SKU with no offers rather than an empty list.
-      if (e instanceof EbayApiError && e.status === 404) return [];
+      // eBay answers 404 for a SKU with no offers rather than an empty list,
+      // and 400 / 25702 for a SKU it has no inventory item for.
+      if (e instanceof EbayApiError
+        && (e.status === 404 || (e.status === 400 && e.errors.some((x) => x.errorId === 25702)))) return [];
       throw e;
     }
   }

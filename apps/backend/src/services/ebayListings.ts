@@ -16,8 +16,9 @@ export async function lotListings(sql: SqlLike, inventoryId: string) {
     FROM ebay_listings el WHERE el.inventory_id = ${inventoryId}
     ORDER BY el.created_at DESC, el.id DESC
   `;
+  // remaining is below zero on a Sold listing eBay sold past its qty, which offers nothing.
   return rows.map(r => ({
-    id: r.id, listingNo: r.id, status: r.status, qty: r.qty, remaining: r.remaining, listPrice: r.list_price,
+    id: r.id, listingNo: r.id, status: r.status, qty: r.qty, remaining: Math.max(0, r.remaining), listPrice: r.list_price,
     spec: r.spec, title: r.title, ebayItemId: r.ebay_item_id, ebayUrl: r.ebay_url, createdAt: r.created_at,
     active: activeEbayStatuses().includes(r.status),
   }));
@@ -59,7 +60,7 @@ export async function ebayLinksByLine(sql: SqlLike, lineIds: readonly string[]):
   `;
   for (const r of rows) {
     out.get(r.inventory_id.toLowerCase())?.push({
-      listingId: r.id, listingNo: r.id, spec: r.spec, status: r.status, remaining: r.remaining,
+      listingId: r.id, listingNo: r.id, spec: r.spec, status: r.status, remaining: Math.max(0, r.remaining),
       ebayItemId: r.ebay_item_id, ebayUrl: r.ebay_url,
     });
   }
@@ -95,12 +96,12 @@ export async function lotStock(sql: SqlLike, inventoryId: string): Promise<LotSt
 /**
  * A sell order raised from an eBay sale was Closed: the buyer cancelled or
  * sent it back. Its sales are Dismissed, so their units count against the
- * listing's remainder again — a sold-out listing is Listed once more (and, if
- * it was published through the API, marked for the order sync to check
- * against eBay), and an Ended one stays Ended, which hands the units back to
- * the lot. Runs in the
- * close's transaction, after the sell order's lock; the listing is locked
- * here, as confirming a sale locks it.
+ * listing's remainder again — a sold-out listing left with something to
+ * offer is Listed once more (and, if it was published through the API, marked
+ * for the order sync to check against eBay), and an Ended one stays Ended,
+ * which hands the units back to the lot. Runs in the close's transaction,
+ * after the sell order's lock; the listing is locked here, as confirming a
+ * sale locks it.
  */
 export async function releaseEbaySalesTx(
   tx: SqlLike, sellOrderId: string, actorId: string, reason: string,
@@ -120,7 +121,12 @@ export async function releaseEbaySalesTx(
       VALUES (${s.listing_id}, 'sale_dismissed', ${`sell order ${sellOrderId} closed`},
               ${tx.json({ saleId: s.id, qty: s.qty, sellOrderId, closeReason: reason })}, ${actorId})
     `;
-    if (listing.status === 'Sold') {
+    // A sale eBay made past the listing's qty, once undone, leaves it with
+    // nothing to offer: it stays Sold rather than hold units it never had.
+    const [{ remaining }] = await tx<{ remaining: number }[]>`
+      SELECT ${ebayRemainingSql(tx, tx`el`)} AS remaining FROM ebay_listings el WHERE el.id = ${s.listing_id}
+    `;
+    if (listing.status === 'Sold' && remaining > 0) {
       // Listed again, so the units stay held until eBay has been asked: an
       // item published through the API may have come down when it sold out
       // (the order sync checks, ebay/sync.ts → recheckReleased).

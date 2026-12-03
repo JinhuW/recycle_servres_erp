@@ -114,6 +114,8 @@ export function fbChatTelegramConfigured(s: TelegramSettings): boolean {
 // accepts the session, and how many may fail before it reconnects.
 const HEALTH_MS = 5 * 60_000;
 const HEALTH_FAILURES_MAX = 3;
+// Passes that may fail in a row, a blip, before the status says so.
+const LOOP_FAILURES_SHOWN = 3;
 
 type HubState = { state: FbChatTelegramState; error: string | null; since: Date };
 let hub: HubState = { state: 'off', error: null, since: new Date() };
@@ -852,10 +854,13 @@ let adoptedChat: string | null = null;
  * Message and topic ids belong to one group. When the hub starts on another,
  * the account cursor would ask the new group for messages after the old one's
  * last id, and threads would post to the old group's topic ids: both start
- * over.
+ * over. The account cursor also starts over after the hub ran as the bot,
+ * which moves only its own offset: the account would otherwise read the bot's
+ * posts since as replies.
  */
-async function adoptGroup(sql: postgres.Sql, chatId: string): Promise<void> {
-  if (adoptedChat === chatId) return;
+async function adoptGroup(sql: postgres.Sql, chatId: string, mode: FbChatTelegramConfig['mode']): Promise<void> {
+  const key = `${chatId}|${mode}`;
+  if (adoptedChat === key) return;
   // One statement, so it is atomic without holding a transaction open (an
   // account's pass runs without one). NULL is the first run: adopt, reset nothing.
   const [r] = await sql<{ was: string | null }[]>`
@@ -868,17 +873,21 @@ async function adoptGroup(sql: postgres.Sql, chatId: string): Promise<void> {
     u AS (
       UPDATE fb_chat_telegram_state
          SET cursor_chat_id = ${chatId},
-             user_last_message_id = CASE WHEN cursor_chat_id IS NULL THEN user_last_message_id ELSE 0 END
-       WHERE cursor_chat_id IS DISTINCT FROM ${chatId}
+             cursor_mode = ${mode},
+             user_last_message_id = CASE
+               WHEN cursor_chat_id IS NOT NULL AND cursor_chat_id <> ${chatId} THEN 0
+               WHEN cursor_mode IS NOT NULL AND cursor_mode <> ${mode} THEN 0
+               ELSE user_last_message_id END
+       WHERE cursor_chat_id IS DISTINCT FROM ${chatId} OR cursor_mode IS DISTINCT FROM ${mode}
     )
     SELECT was FROM s`;
   if (r?.was != null && r.was !== chatId) flog.info('fb chat telegram group changed; reply cursor and topics start over');
-  adoptedChat = chatId;
+  adoptedChat = key;
 }
 
 async function pass(sql: postgres.Sql, cfg: FbChatTelegramConfig): Promise<FbChatTickResult> {
   const budget = new Budget();
-  await adoptGroup(sql, cfg.chatId);
+  await adoptGroup(sql, cfg.chatId, cfg.mode);
   try {
     const queued = await pollUpdates(sql, cfg);
     await postAlerts(sql, cfg, budget);
@@ -922,6 +931,8 @@ export function kickFbChatTelegram(): void {
 type LoopHooks = {
   /** A pass ran. */
   onRan?: () => void;
+  /** Several passes in a row have failed, for reasons that may pass. */
+  onFailing?: (error: string) => void;
   /** Telegram no longer accepts the session or token. The loop has stopped itself. */
   onFatal?: (reason: string) => void;
 };
@@ -930,6 +941,9 @@ function runLoop(sql: postgres.Sql, cfg: FbChatTelegramConfig, hooks: LoopHooks 
   let stopped = false;
   let busy = false;
   let again = false;
+  let failures = 0;
+  // Another instance may have run the hub in the other mode since this one adopted.
+  adoptedChat = null;
   const stop = () => {
     stopped = true;
     // A loop stopped late must not take a newer loop's kick with it.
@@ -943,9 +957,15 @@ function runLoop(sql: postgres.Sql, cfg: FbChatTelegramConfig, hooks: LoopHooks 
     busy = true;
     try {
       const r = await runFbChatTelegramTick(sql, cfg);
-      if (r.ran) hooks.onRan?.();
+      // A pass that outlived its loop speaks for a connection already gone.
+      if (stopped) return;
+      if (r.ran) {
+        failures = 0;
+        hooks.onRan?.();
+      }
       if (r.queued || r.posted) flog.info('fb chat telegram tick', r);
     } catch (e) {
+      if (stopped) return;
       const reason = terminalTelegramAuthError(e);
       if (reason && hooks.onFatal) {
         // Every later pass would fail the same way, one error line each.
@@ -954,6 +974,8 @@ function runLoop(sql: postgres.Sql, cfg: FbChatTelegramConfig, hooks: LoopHooks 
         return;
       }
       flog.error('fb chat telegram tick failed', e);
+      failures += 1;
+      if (failures >= LOOP_FAILURES_SHOWN) hooks.onFailing?.(e instanceof Error ? e.message : String(e));
     } finally {
       busy = false;
       if (again) { again = false; setImmediate(() => void tick()); }
@@ -1130,7 +1152,11 @@ function userSessionLoop(env: Env, session: UserSessionConfig, live: Live): Sess
       get userIds() { return live.userIds; },
       get leadChatId() { return live.leadChatId; },
     };
-    const loop = runLoop(sql, cfg, { onFatal: (reason) => { fatal = reason; void tick(); } });
+    const loop = runLoop(sql, cfg, {
+      onRan: () => setHub('connected'),
+      onFailing: (error) => setHub('connecting', `Last pass failed: ${error}`),
+      onFatal: (reason) => { fatal = reason; void tick(); },
+    });
     held = { ...loop, disconnect, ping: () => client.ping() };
     failures = 0;
     pingFailures = 0;
@@ -1197,6 +1223,7 @@ function startBotLoop(env: Env, cfg: FbChatTelegramConfig, live: Live, fingerpri
   liveCall = mine;
   const loop = runLoop(sql, cfg, {
     onRan: () => setHub('connected'),
+    onFailing: (error) => setHub('connecting', `Last pass failed: ${error}`),
     onFatal: (reason) => {
       const error = `Telegram refused the bot token (${reason}). Set a working bot token on Leads ▸ Facebook ▸ Settings.`;
       setHub('dead', error);

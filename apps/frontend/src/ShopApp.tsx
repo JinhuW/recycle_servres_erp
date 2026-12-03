@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useT, systemLang } from './lib/i18n';
 import {
-  addToCart, cartTargetTotal, cartUnits, fetchCatalog, loadCart, matchesSearch, photoUrl, productPhotos,
+  addToCart, cartTargetTotal, cartUnits, commitQty, fetchCatalog, loadCart, matchesSearch, photoUrl, productPhotos,
   productTitle, reconcileCart, removeLine, saveCart, shopPath, shopView, submitOffer, updateLine,
   type Cart, type CatalogProduct, type Contact, type ShopView,
 } from './lib/shop';
@@ -339,8 +339,7 @@ function ProductRow({ p, inCart, onAdd, onPhoto }: {
         <div className="shop-buy-controls">
           <div className="shop-stepper" role="group" aria-label={t('shopQty')}>
             <button type="button" onClick={() => setN(Math.max(1, qty - 1))} disabled={left <= 0 || qty <= 1} aria-label={t('shopLess')}>−</button>
-            <input type="number" min={1} max={Math.max(1, left)} value={qty} disabled={left <= 0} aria-label={t('shopQty')}
-                   onChange={(e) => setN(Math.max(1, Math.min(Number(e.target.value) || 1, Math.max(1, left))))} />
+            <QtyInput value={qty} max={left} disabled={left <= 0} onCommit={setN} />
             <button type="button" onClick={() => setN(Math.min(left, qty + 1))} disabled={left <= 0 || qty >= left} aria-label={t('shopMore')}>+</button>
           </div>
           <button type="button" className="shop-btn gold" disabled={left <= 0} onClick={() => { onAdd(qty); setN(1); }}>
@@ -350,6 +349,25 @@ function ProductRow({ p, inCart, onAdd, onPhoto }: {
         {inCart > 0 && <div className="shop-incart">{t('shopInOffer', { n: inCart })}</div>}
       </div>
     </li>
+  );
+}
+
+// Holds what the buyer types until they leave the box or press Enter, so
+// clearing it to type a new number doesn't snap it back to 1 first.
+function QtyInput({ value, max, disabled = false, onCommit }: {
+  value: number; max: number; disabled?: boolean; onCommit: (n: number) => void;
+}) {
+  const { t } = useT();
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    onCommit(commitQty(draft, value, max));
+    setDraft(null);
+  };
+  return (
+    <input type="number" min={1} max={Math.max(1, max)} value={draft ?? value} disabled={disabled} aria-label={t('shopQty')}
+           onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }} />
   );
 }
 
@@ -561,8 +579,8 @@ function CartPage({ token, cart, byKey, onChange, onBack, onPhoto, onStale, onSe
                   <div className="shop-stepper" role="group" aria-label={t('shopQty')}>
                     <button type="button" onClick={() => onChange(updateLine(cart, l.key, { qty: l.qty - 1 }, p.qty))}
                             disabled={l.qty <= 1} aria-label={t('shopLess')}>−</button>
-                    <input type="number" min={1} max={p.qty} value={l.qty} aria-label={t('shopQty')}
-                           onChange={(e) => onChange(updateLine(cart, l.key, { qty: Number(e.target.value) }, p.qty))} />
+                    <QtyInput value={l.qty} max={p.qty}
+                              onCommit={(n) => onChange(updateLine(cart, l.key, { qty: n }, p.qty))} />
                     <button type="button" onClick={() => onChange(updateLine(cart, l.key, { qty: l.qty + 1 }, p.qty))}
                             disabled={l.qty >= p.qty} aria-label={t('shopMore')}>+</button>
                   </div>

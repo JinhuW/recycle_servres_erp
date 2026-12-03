@@ -131,7 +131,8 @@ describe('PO guards for lots on eBay', () => {
     expect((await api('POST', `/api/ebay/sales/${late.id}/confirm`, {
       token: alex.token, body: { notDuplicate: true } })).status).toBe(200);
     const [row] = await sql<{ status: string; qty: number }[]>`SELECT status, qty FROM ebay_listings WHERE id = ${listingId}`;
-    expect(row).toEqual({ status: 'Sold', qty: 2 });
+    // The listing is sold out on eBay, so the unit comes from the lot and the listing keeps its qty.
+    expect(row).toEqual({ status: 'Sold', qty: 1 });
 
     // Both of line A's units are on sell orders now.
     const r = await api<Refusal>('PATCH', `/api/orders/${id}`, { token: alex.token, body: { lines: [{ id: a.id, qty: 1 }] } });
