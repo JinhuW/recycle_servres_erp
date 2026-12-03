@@ -7,3 +7,7 @@
 // The double-underscore form is deliberate: a real type is a part name a
 // purchaser typed, so this cannot be mistaken for one.
 export const UNTYPED_ITEM = '__untyped__';
+
+// The same kind of sentinel for `?warehouse=`: stock whose line and PO both
+// name no warehouse. A blank value already means "any warehouse".
+export const NO_WAREHOUSE = '__none__';

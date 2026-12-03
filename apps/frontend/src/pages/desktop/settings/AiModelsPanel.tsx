@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AI_FEATURES, isAiModelsSetting, isModelRef, type AiFeature, type AiModelsSetting } from '@recycle-erp/shared';
 import { useT } from '../../../lib/i18n';
 import { api } from '../../../lib/api';
 import { handleFetchError } from '../../../lib/errorToast';
 import {
-  loadAiProviders, READS_IMAGES, removeAiKey, resyncAiKey, saveAiKey, type AiProviderStatus,
+  loadAiProviders, READS_IMAGES, rebaseAiModelsDraft, removeAiKey, resyncAiKey, saveAiKey, type AiProviderStatus,
 } from '../../../lib/aiModels';
 import { ProviderModelSelect, useAiProviders } from '../../../components/ProviderModelSelect';
 
@@ -121,17 +121,22 @@ export function AiModelsPanel() {
   // empty placeholder would overwrite every model saved there.
   const [loaded, setLoaded] = useState(false);
 
+  // Read again after every key change: saving or removing a key can pin the
+  // default model on the server, and the fallback it names moves with the keys.
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
   useEffect(() => {
     loadAiProviders().then(r => { setFallbackModel(r.fallbackModel); setCanStore(r.canStore); }).catch(() => {});
     api.get<{ settings: Record<string, unknown> }>('/api/workspace')
       .then(({ settings }) => {
         const v = isAiModelsSetting(settings.ai_models) ? settings.ai_models : EMPTY;
+        const before = savedRef.current;
         setSaved(v);
-        setDraft(v);
+        setDraft(d => rebaseAiModelsDraft(before, d, v));
         setLoaded(true);
       })
       .catch(handleFetchError);
-  }, []);
+  }, [version]);
 
   const keys = ['default', ...AI_FEATURES] as const;
   const val = (k: (typeof keys)[number]) => draft[k] ?? '';

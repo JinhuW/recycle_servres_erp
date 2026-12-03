@@ -266,7 +266,8 @@ function listingJson(
     status: r.status,
     qty: r.qty,
     soldQty: r.qty - r.remaining,
-    remaining: r.remaining,
+    // Below zero on a Sold listing eBay sold past its qty, which offers nothing.
+    remaining: Math.max(0, r.remaining),
     listPrice: r.list_price,
     title: r.title,
     spec: r.spec,
@@ -300,7 +301,7 @@ function listingJson(
       orderId: r.order_id,
       productNo: r.product_no,
       otherListings: (extras.siblings.get(r.line_id) ?? []).filter(s => s.id !== r.id).map(s => ({
-        id: s.id, listingNo: s.id, spec: s.spec, status: s.status, qty: s.qty, remaining: s.remaining,
+        id: s.id, listingNo: s.id, spec: s.spec, status: s.status, qty: s.qty, remaining: Math.max(0, s.remaining),
       })),
     } : null,
   };
@@ -436,10 +437,12 @@ ebay.get('/sales', async (c) => {
   const sales = await sql<(SaleRow & {
     listing_status: string; listing_title: string | null; listing_spec: string | null; listing_remaining: number;
     twin_id: string | null; twin_sell_order_id: string | null;
+    dismissed_note: string | null; dismissed_via: string | null; dismissed_seen: boolean;
   })[]>`
     SELECT x.*, el.status AS listing_status, el.title AS listing_title, el.spec AS listing_spec,
-           ${ebayRemainingSql(sql, sql`el`)} AS listing_remaining,
-           tw.id AS twin_id, tw.sell_order_id AS twin_sell_order_id
+           GREATEST(${ebayRemainingSql(sql, sql`el`)}, 0) AS listing_remaining,
+           tw.id AS twin_id, tw.sell_order_id AS twin_sell_order_id,
+           dm.note AS dismissed_note, dm.via AS dismissed_via, dm.seen IS NOT NULL AS dismissed_seen
     FROM (${saleFrom(sql)} WHERE s.status = ${status}) x
     JOIN ebay_listings el ON el.id = x.listing_id
     -- The same test as manualTwin, which confirm enforces.
@@ -451,6 +454,13 @@ ebay.get('/sales', async (c) => {
                           AND x.sold_at + make_interval(days => ${DUPLICATE_WINDOW_DAYS})
       ORDER BY m.created_at LIMIT 1
     ) tw ON TRUE
+    -- Why it was set aside: restore refuses eBay's own cancellations.
+    LEFT JOIN LATERAL (
+      SELECT e.note, e.detail->>'via' AS via, TRUE AS seen FROM ebay_listing_events e
+      WHERE x.status = 'Dismissed' AND e.listing_id = x.listing_id AND e.kind = 'sale_dismissed'
+        AND e.detail->>'saleId' = x.id::text
+      ORDER BY e.created_at DESC, e.id DESC LIMIT 1
+    ) dm ON TRUE
     ORDER BY x.sold_at DESC, x.id
     LIMIT ${limit}
   `;
@@ -462,6 +472,7 @@ ebay.get('/sales', async (c) => {
         remaining: s.listing_remaining,
       },
       possibleDuplicateOf: s.twin_id ? { saleId: s.twin_id, sellOrderId: s.twin_sell_order_id } : null,
+      dismissedReason: s.dismissed_seen ? { note: s.dismissed_note, via: s.dismissed_via } : null,
     })),
   });
 });
@@ -665,36 +676,39 @@ ebay.patch('/listings/:id', async (c) => {
       if (patch[k] !== cur[k]) changes[k] = { from: cur[k], to: patch[k] };
     }
     if (Object.keys(changes).length === 0) return cur.status;
-    // A live item published through the API is repriced on eBay first; if eBay
-    // refuses, so does this edit.
-    const reprice = changes.list_price !== undefined && cur.status === 'Listed' && cur.ebay_offer_id !== null;
-    if (reprice) {
-      await revisePriceTx(tx, await requireEbay(c.env, tx), {
-        ebay_sku: cur.ebay_sku, ebay_offer_id: cur.ebay_offer_id!,
-      }, patch.list_price!);
-    }
     const listing = cur.status === 'Queued' && patch.ebay_item_id !== undefined;
-    // A publish that failed part-way left its offer id behind. The item posted
-    // by hand is that offer only if eBay says so; otherwise the id would aim
-    // price edits, End and the release recheck at an offer that isn't the
-    // live item, so it goes.
+    const relink = cur.status === 'Listed' && changes.ebay_item_id !== undefined;
+    // A publish that failed part-way left its offer id behind, and a live
+    // listing linked to another item has moved off its offer. The item is that
+    // offer only if eBay says so; otherwise the id would aim price edits, End
+    // and the release recheck at an offer that isn't the live item, so it goes.
     let droppedOfferId: string | null = null;
-    if (listing && cur.ebay_offer_id !== null) {
+    if ((listing || relink) && cur.ebay_offer_id !== null) {
       const ctx = await openEbay(c.env, tx);
       let offer: EbayOffer | undefined;
       if (!isUnavailable(ctx)) {
         await allowSlowEbayTx(tx);
         offer = (await ctx.client.getOffers(cur.ebay_sku)).find((o) => o.offerId === cur.ebay_offer_id);
       }
-      if (offer?.status === 'PUBLISHED' && offer.listing?.listingId !== patch.ebay_item_id) {
+      if (listing && offer?.status === 'PUBLISHED' && offer.listing?.listingId !== patch.ebay_item_id) {
         throw new EbayRefusal(409, `this listing's publish already went live on eBay${offer.listing?.listingId
           ? ` as item ${offer.listing.listingId}` : ''} — press Publish to record it`);
       }
-      if (offer?.status !== 'PUBLISHED') droppedOfferId = cur.ebay_offer_id;
+      const isThatItem = offer?.status === 'PUBLISHED' && offer.listing?.listingId === patch.ebay_item_id;
+      if (!isThatItem) droppedOfferId = cur.ebay_offer_id;
+    }
+    // A live item published through the API is repriced on eBay first; if eBay
+    // refuses, so does this edit. An offer just dropped is no longer the item.
+    const reprice = changes.list_price !== undefined && cur.status === 'Listed'
+      && cur.ebay_offer_id !== null && droppedOfferId === null;
+    if (reprice) {
+      await revisePriceTx(tx, await requireEbay(c.env, tx), {
+        ebay_sku: cur.ebay_sku, ebay_offer_id: cur.ebay_offer_id!,
+      }, patch.list_price!);
     }
     await tx`
       UPDATE ebay_listings SET ${tx(patch)}, updated_at = NOW()
-        ${droppedOfferId ? tx`, ebay_offer_id = NULL` : tx``}
+        ${droppedOfferId ? tx`, ebay_offer_id = NULL, ebay_recheck = FALSE` : tx``}
        WHERE id = ${id}`;
     await writeEvent(tx, id, u.id, 'edited', {
       detail: { changes, ...(reprice ? { ebayRepriced: true } : {}), ...(droppedOfferId ? { droppedOfferId } : {}) },
@@ -850,7 +864,8 @@ async function confirmSaleTx(
   const listing = (await tx<{
     status: ListingStatus; inventory_id: string | null; spec: string | null; remaining: number;
   }[]>`
-    SELECT el.status, el.inventory_id, el.spec, ${ebayRemainingSql(tx, tx`el`)} AS remaining
+    -- A Sold listing that took a sale past its qty stays below zero.
+    SELECT el.status, el.inventory_id, el.spec, GREATEST(${ebayRemainingSql(tx, tx`el`)}, 0) AS remaining
     FROM ebay_listings el WHERE el.id = ${listingId} FOR UPDATE
   `)[0];
   if (!listing) throw new EbayRefusal(404, 'Not found');
@@ -910,15 +925,18 @@ async function confirmSaleTx(
 
   // Units this sale needs beyond what the listing still holds for eBay. They
   // come out of the lot's free stock (validateSellLines, below, refuses when
-  // there is none); the listing's qty grows by them so that qty less the
-  // confirmed sales never goes below zero, which a relisted listing would
-  // otherwise subtract from the lot's holds.
+  // there is none). A live listing's qty grows by them, so that qty less the
+  // confirmed sales never goes below zero while it holds units. A Sold or
+  // Ended one holds nothing and its eBay item is gone: its qty stays what was
+  // listed, and undoing a sale only puts it back on sale when it then has
+  // something left to offer (releaseEbaySalesTx).
   const short = Math.max(0, input.qty - listing.remaining);
   if (short > 0 && !fromSync) {
     throw new EbayRefusal(409, `${input.qty} sold but the listing has only ${listing.remaining} left`);
   }
-  if (short > 0) {
-    await tx`UPDATE ebay_listings SET qty = qty + ${short}, updated_at = NOW() WHERE id = ${listingId}`;
+  const grown = listing.status === 'Listed' ? short : 0;
+  if (grown > 0) {
+    await tx`UPDATE ebay_listings SET qty = qty + ${grown}, updated_at = NOW() WHERE id = ${listingId}`;
   }
 
   if (saleId) {
@@ -982,7 +1000,7 @@ async function confirmSaleTx(
   }
   await tx`UPDATE ebay_sales SET sell_order_id = ${created.id} WHERE id = ${saleId}`;
 
-  const remaining = listing.remaining + short - input.qty;
+  const remaining = Math.max(0, listing.remaining + grown - input.qty);
   const late = listing.status !== 'Listed';
   await writeEvent(tx, listingId, actorId, 'sale_confirmed', {
     detail: {
@@ -1139,11 +1157,33 @@ ebay.post('/sales/:id/restore', async (c) => {
   if (!listingId) return c.json({ error: 'Not found' }, 404);
   const outcome = await refusing(() => sql.begin(async (tx) => {
     await tx`SELECT 1 FROM ebay_listings WHERE id = ${listingId} FOR UPDATE`;
-    const [row] = await tx<{ status: string; qty: number; sell_order_id: string | null }[]>`
-      SELECT status, qty, sell_order_id FROM ebay_sales WHERE id = ${saleId} FOR UPDATE
+    const [row] = await tx<{ status: string; qty: number; sell_order_id: string | null; ebay_order_id: string | null }[]>`
+      SELECT status, qty, sell_order_id, ebay_order_id FROM ebay_sales WHERE id = ${saleId} FOR UPDATE
     `;
     if (!row) throw new EbayRefusal(404, 'Not found');
     if (row.status !== 'Dismissed') throw new EbayRefusal(409, `only a dismissed sale can be restored — this one is ${row.status}`);
+    // Mark sold's rule: one order # is one sale per listing, or confirming
+    // this one would raise a second sell order for it.
+    if (row.ebay_order_id !== null) {
+      const [same] = await tx<{ status: string; sell_order_id: string | null }[]>`
+        SELECT status, sell_order_id FROM ebay_sales
+        WHERE listing_id = ${listingId} AND ebay_order_id = ${row.ebay_order_id} AND id <> ${saleId}
+          AND status <> 'Dismissed'
+        ORDER BY created_at LIMIT 1
+      `;
+      if (same) {
+        throw new EbayRefusal(409, same.status === 'Detected'
+          ? `eBay order ${row.ebay_order_id} is already waiting on this listing — confirm it under Sales to confirm`
+          : `order ${row.ebay_order_id} is already recorded on this listing${same.sell_order_id ? ` as ${same.sell_order_id}` : ''}`);
+      }
+    }
+    // A buyer's cancellation is eBay's word, and the sync would only see it again.
+    const [dismissal] = await tx<{ via: string | null }[]>`
+      SELECT detail->>'via' AS via FROM ebay_listing_events
+      WHERE listing_id = ${listingId} AND kind = 'sale_dismissed' AND detail->>'saleId' = lower(${saleId}::text)
+      ORDER BY created_at DESC, id DESC LIMIT 1
+    `;
+    if (dismissal?.via === 'sync') throw new EbayRefusal(409, 'eBay cancelled this order — it can’t be restored');
     await tx`
       UPDATE ebay_sales SET status = 'Detected', sell_order_id = NULL, confirmed_by = NULL, confirmed_at = NULL
        WHERE id = ${saleId}

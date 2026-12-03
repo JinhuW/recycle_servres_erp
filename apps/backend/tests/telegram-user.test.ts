@@ -72,6 +72,13 @@ describe('userAccountCaller', () => {
     expect(updates[1]!.message).toMatchObject({ is_topic_message: false, from: { id: 7, is_bot: false, first_name: 'Jin' } });
   });
 
+  it('marks a bot’s posts as a bot, as the hub’s own when it ran as one', async () => {
+    const { client } = fake([msg(41), msg(42, { fromId: '8', bot: true }), msg(43)]);
+    const call = userAccountCaller(client, '-1001234');
+    const updates = await call<Array<{ update_id: number; message: { from: { id: number; is_bot: boolean } } }>>('getUpdates', { offset: 42, limit: 50 });
+    expect(updates.map((u) => [u.update_id, u.message.from.id, u.message.from.is_bot])).toEqual([[42, 8, true], [43, 7, false]]);
+  });
+
   it('relays a reply typed from the account itself, never a post the hub made', async () => {
     const history = [
       msg(900, { out: true, fromId: '5', text: '👤 Jinhu Wang: How much for DDR4' }),
@@ -98,6 +105,17 @@ describe('userAccountCaller', () => {
     ping();
     await call('getUpdates', { offset: 42 });
     expect(calls.filter(([name]) => name === 'history')).toHaveLength(2);
+  });
+
+  it('reads again at the next call after a read that failed', async () => {
+    const { client, calls } = fake([msg(41)]);
+    const read = client.history.bind(client);
+    client.history = async () => { throw new Error('ETIMEDOUT'); };
+    const call = userAccountCaller(client, '-1001234');
+    await expect(call('getUpdates', { offset: 42 })).rejects.toThrow('ETIMEDOUT');
+    client.history = read;
+    await call('getUpdates', { offset: 42 });
+    expect(calls.filter(([name]) => name === 'history')).toHaveLength(1);
   });
 
   it('posts, replies, creates and renames topics, and reacts', async () => {

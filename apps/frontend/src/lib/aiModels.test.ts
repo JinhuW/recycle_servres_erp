@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  modelMeta, modelShapeHintKey, modelsFor, preselectModel, READS_IMAGES, TEXT_JSON_MODEL, type AiModel,
+  modelMeta, modelShapeHintKey, modelsFor, preselectModel, READS_IMAGES, rebaseAiModelsDraft, TEXT_JSON_MODEL,
+  type AiModel,
 } from './aiModels';
 
 const t = (key: string, vars?: Record<string, string | number>) =>
@@ -77,5 +78,21 @@ describe('modelShapeHintKey', () => {
     expect(modelShapeHintKey('gpt-4o')).toBe('trkModelInvalid');
     expect(modelShapeHintKey('anthropic:claude/sonnet')).toBe('trkModelInvalidDirect');
     expect(modelShapeHintKey('openai:a b')).toBe('trkModelInvalidDirect');
+  });
+});
+
+describe('rebaseAiModelsDraft', () => {
+  it('takes a default the server pinned after a key save, keeping the fields the user edited', () => {
+    const saved = { default: null };
+    const draft = { default: null, receipt: 'openai:gpt-5' };
+    const server = { default: 'anthropic:claude-sonnet-5-5' };
+    expect(rebaseAiModelsDraft(saved, draft, server))
+      .toEqual({ default: 'anthropic:claude-sonnet-5-5', receipt: 'openai:gpt-5' });
+  });
+
+  it('keeps an edited default over the server\'s, and drops a feature the server cleared', () => {
+    const saved = { default: 'a/one', scan: 'a/scan' };
+    const draft = { default: 'b/two', scan: 'a/scan' };
+    expect(rebaseAiModelsDraft(saved, draft, { default: 'c/three' })).toEqual({ default: 'b/two' });
   });
 });

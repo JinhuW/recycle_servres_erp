@@ -102,15 +102,11 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
     })),
   );
 
-  // Load customers; default the picker to the first one if available.
+  // No default customer: the first in the list is just whoever sorts first,
+  // and an order saved to them by accident goes to the wrong buyer.
   useEffect(() => {
     api.get<{ items: Customer[] }>('/api/customers')
-      .then(r => {
-        setCustomers(r.items);
-        if (r.items.length && !customerId) {
-          setCustomerId(r.items[0].id);
-        }
-      })
+      .then(r => setCustomers(r.items))
       .catch(handleFetchError);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

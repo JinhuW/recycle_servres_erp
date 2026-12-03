@@ -434,6 +434,8 @@ export type EbaySaleWithListing = EbaySale & {
   listing: { id: string; status: EbayListingStatus; title: string | null; spec: string | null; remaining: number };
   /** A sale recorded by hand that this reported one looks like a copy of. */
   possibleDuplicateOf: { saleId: string; sellOrderId: string | null } | null;
+  /** On a dismissed sale: why. `via: 'sync'` is eBay's cancellation, which can't be restored. */
+  dismissedReason: { note: string | null; via: string | null } | null;
 };
 export type EbaySaleOutcome = {
   ok: true; saleId: string; sellOrderId: string; listingStatus: EbayListingStatus; remaining: number;

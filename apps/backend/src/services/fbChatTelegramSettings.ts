@@ -8,7 +8,7 @@ import { getDb } from '../db';
 import { log } from '../lib/log';
 import { seal, unseal } from '../lib/sealed';
 import type { Env } from '../types';
-import { fbChatTelegramRefusal } from './fbChatTelegramGuard';
+import { fbChatTelegramRefusal, isProdCopy } from './fbChatTelegramGuard';
 
 const slog = log.child({ module: 'fbChat' });
 // A save on this instance drops the cache at once; this is how long another
@@ -144,8 +144,9 @@ async function runImport(env: Env): Promise<TelegramEnvImport> {
   if (!v.chatId && !v.leadChatId && !v.session && !v.botToken) return 'nothing';
   const sql = getDb(env);
   // A copy of production must not seal production's session into itself: the
-  // variables on dev were the same ones prod held.
-  if (await fbChatTelegramRefusal(env, sql)) {
+  // variables on dev were the same ones prod held. The override is for a test
+  // ERP's own account, which it saves on the page, so it does not lift this.
+  if (await isProdCopy(sql) || await fbChatTelegramRefusal(env, sql)) {
     slog.warn('Telegram settings in env were not imported: this ERP is not production');
     return 'refused';
   }

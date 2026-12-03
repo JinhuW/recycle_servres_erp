@@ -24,7 +24,12 @@ export async function fbChatTelegramRefusal(env: Env, sql: SqlLike): Promise<FbC
   if (env.FB_CHAT_TELEGRAM_ALLOW_NONPROD === '1') return null;
   const railway = env.RAILWAY_ENVIRONMENT_NAME || env.RAILWAY_ENVIRONMENT;
   if (railway && railway !== 'production') return 'non_production';
+  return (await isProdCopy(sql)) ? 'copy' : null;
+}
+
+/** The database arrived from prod by the nightly sync. No override lifts this. */
+export async function isProdCopy(sql: SqlLike): Promise<boolean> {
   // Only the prod→dev sync creates this table (deploy/railway-sync/scrub.sql).
   const [marker] = await sql<{ present: boolean }[]>`SELECT to_regclass('public.env_marker') IS NOT NULL AS present`;
-  return marker?.present ? 'copy' : null;
+  return !!marker?.present;
 }

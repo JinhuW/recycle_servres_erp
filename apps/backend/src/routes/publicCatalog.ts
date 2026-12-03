@@ -1,7 +1,8 @@
 // The public buyer catalog, mounted under /api/public/catalog (CSRF-exempt,
 // no session):
-//   GET  /:token        — what we have free to sell (lib/publicCatalog.ts)
-//   POST /:token/offer  — a buyer's cart and contact details
+//   GET  /:token              — what we have free to sell (lib/publicCatalog.ts)
+//   GET  /:token/photos/:tag  — one of a listed product's photos (?w=320|800)
+//   POST /:token/offer        — a buyer's cart and contact details
 //
 // The token is the one shareable link a manager copies from Inventory
 // (lib/catalogLink.ts); a wrong, old or switched-off token is a plain 404.
@@ -10,15 +11,22 @@
 // their per-address and daily budgets. A buyer reads back nothing but the
 // new reference: there is no "my offers", so no buyer sees another's.
 
-import { Hono, type MiddlewareHandler } from 'hono';
-import { getDb, type SqlLike } from '../db';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import sharp from 'sharp';
+import { getDb } from '../db';
 import { nextHumanId } from '../lib/id-seq';
 import { createRateLimiter } from '../lib/rate-limit';
 import { clientIp } from '../lib/clientIp';
 import { notifyManagers } from '../lib/notify';
 import { queueWebLeadAlert } from '../lib/webLeadAlert';
 import { catalogTokenValid } from '../lib/catalogLink';
-import { catalogLabel, loadPublicCatalog } from '../lib/publicCatalog';
+import { catalogLabel, findCatalogPhoto, loadPublicCatalog, type PhotoUrl } from '../lib/publicCatalog';
+import { findCatalogCustomer } from '../lib/catalogCustomer';
+import { MAX_INPUT_PIXELS } from '../lib/image-shrink';
+import { createSemaphore } from '../lib/semaphore';
+import { log } from '../lib/log';
+import { resolvePublicOrigin } from '../oauth/metadata';
+import { getAttachmentBytes } from '../r2';
 import { kickFbChatTelegram } from '../services/fbChatTelegram';
 import {
   TRAP_DROPPED, UNSTORABLE_ERROR, email, hasUnstorableText, namedSender, reserveDailyBudget,
@@ -114,6 +122,8 @@ const publicCatalog = new Hono<{ Bindings: Env }>();
 // every second is not.
 const browseLimited = createRateLimiter(60_000, 60);
 const offerLimited = createRateLimiter(60_000, 5);
+// One catalog page shows dozens of thumbnails at once.
+const photoLimited = createRateLimiter(60_000, 600);
 
 function limiter(check: (key: string) => number | null, message: string): MiddlewareHandler<{ Bindings: Env }> {
   return async (c, next) => {
@@ -128,11 +138,55 @@ function limiter(check: (key: string) => number | null, message: string): Middle
 
 const NOT_FOUND = { error: 'This catalog link is no longer active.' } as const;
 
+// Absolute: the company website reads the list cross-origin.
+function photoUrls(c: Context<{ Bindings: Env }>, token: string): PhotoUrl {
+  const base = `${resolvePublicOrigin(c)}/api/public/catalog/${encodeURIComponent(token)}/photos/`;
+  return (tag) => base + tag;
+}
+
 publicCatalog.get('/:token', limiter(browseLimited, 'too many requests, try again shortly'), async (c) => {
   const sql = getDb(c.env);
+  const token = c.req.param('token');
   c.header('Cache-Control', 'no-store');
+  if (!(await catalogTokenValid(sql, token))) return c.json(NOT_FOUND, 404);
+  return c.json({ products: await loadPublicCatalog(sql, photoUrls(c, token)) });
+});
+
+// Only raster types a browser renders inline; a label scan records no MIME,
+// so its key's extension stands in.
+const PHOTO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+};
+const SERVED_MIME = new Set(Object.values(PHOTO_MIME));
+const PHOTO_WIDTHS = new Set([320, 800]);
+const runResize = createSemaphore(2, 10_000, () => new Error('resize busy'));
+
+async function resized(bytes: Buffer, width: number): Promise<Buffer | null> {
+  try {
+    return await runResize(() => sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS })
+      .rotate().resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer());
+  } catch (e) {
+    log.warn('catalog photo resize failed; serving the original', { error: e instanceof Error ? e.message : String(e) });
+    return null;
+  }
+}
+
+publicCatalog.get('/:token/photos/:tag', limiter(photoLimited, 'too many requests, try again shortly'), async (c) => {
+  const sql = getDb(c.env);
   if (!(await catalogTokenValid(sql, c.req.param('token')))) return c.json(NOT_FOUND, 404);
-  return c.json({ products: await loadPublicCatalog(sql) });
+  const photo = await findCatalogPhoto(sql, c.req.param('tag'));
+  const mime = photo && (photo.mime ?? PHOTO_MIME[photo.storageKey.split('.').pop()?.toLowerCase() ?? '']);
+  if (!photo || !mime || !SERVED_MIME.has(mime)) return c.json({ error: 'Not found' }, 404);
+  const bytes = await getAttachmentBytes(c.env, photo.storageKey);
+  if (!bytes) return c.json({ error: 'Not found' }, 404);
+
+  const w = Number(c.req.query('w'));
+  const small = PHOTO_WIDTHS.has(w) ? await resized(bytes, w) : null;
+  return c.body(new Uint8Array(small ?? bytes), 200, {
+    'Content-Type': small ? 'image/webp' : mime,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'public, max-age=86400',
+  });
 });
 
 publicCatalog.post('/:token/offer', limiter(offerLimited, 'too many submissions, try again shortly'), async (c) => {
@@ -146,7 +200,7 @@ publicCatalog.post('/:token/offer', limiter(offerLimited, 'too many submissions,
   if ('error' in parsed) return c.json(TRAP_DROPPED, 200);
 
   // Checked against what is free now, not what the page showed: stock moves.
-  const products = new Map((await loadPublicCatalog(sql)).map((p) => [p.key, p]));
+  const products = new Map((await loadPublicCatalog(sql, () => '')).map((p) => [p.key, p]));
   const unavailable = parsed.ok.lines
     .filter((l) => (products.get(l.key)?.qty ?? 0) < l.qty)
     .map((l) => ({ key: l.key, available: products.get(l.key)?.qty ?? 0 }));
@@ -180,12 +234,14 @@ publicCatalog.post('/:token/offer', limiter(offerLimited, 'too many submissions,
     ref = await sql.begin(async (tx) => {
       const id = await nextHumanId(tx, 'WS', 'WS');
       const from = storedAddress(c);
-      const customer = await fileCustomer(tx, payload, id);
+      // Linked only to a customer already on file: anyone can post here, so
+      // filing a new one waits for a manager (Leads ▸ Website).
+      const customer = await findCatalogCustomer(tx, payload.email);
       await tx`
         INSERT INTO web_submissions (id, site, kind, name, company, email, phone, notes, source, payload, ip, ip_key, user_agent, customer_id)
         VALUES (${id}, 'recycleservers', 'catalog_offer', ${payload.name}, ${payload.company}, ${payload.email},
                 ${payload.phone}, ${payload.notes}, NULL, ${tx.json(payload as never)}, ${from.ip}, ${from.ipKey},
-                ${text(c.req.header('user-agent'), 300)}, ${customer.id})
+                ${text(c.req.header('user-agent'), 300)}, ${customer?.id ?? null})
       `;
       await notifyManagers(tx, {
         kind: 'web_submission',
@@ -194,7 +250,7 @@ publicCatalog.post('/:token/offer', limiter(offerLimited, 'too many submissions,
         title: `New inventory offer ${id} · catalog`,
         body: `${payload.name}${payload.company ? ` (${payload.company})` : ''} · ${payload.lines.length} item${payload.lines.length === 1 ? '' : 's'} · ${units} unit${units === 1 ? '' : 's'}`,
       });
-      await queueWebLeadAlert(tx, { kind: 'catalog_offer', ref: id, payload, customer });
+      await queueWebLeadAlert(tx, { kind: 'catalog_offer', ref: id, payload, customer: customer ?? undefined });
       return id;
     });
   } finally {
@@ -203,26 +259,5 @@ publicCatalog.post('/:token/offer', limiter(offerLimited, 'too many submissions,
   kickFbChatTelegram();
   return c.json({ ref }, 201);
 });
-
-// Every buyer who sends an offer is a Customer, the record a sell order is
-// made out to. A returning email links to the customer already on file,
-// whatever its name, notes or tags say now; staff curate those. The lock keeps
-// two offers sent at once from filing the same buyer twice.
-async function fileCustomer(tx: SqlLike, o: CatalogOfferPayload, ref: string): Promise<OfferCustomer> {
-  const email = o.email.toLowerCase();
-  await tx`SELECT pg_advisory_xact_lock(hashtext(${'catalog-customer:' + email}))`;
-  const [found] = await tx<{ id: string; name: string }[]>`
-    SELECT id, name FROM customers WHERE lower(contact_email) = ${email}
-     ORDER BY active DESC, created_at LIMIT 1`;
-  if (found) return { ...found, created: false };
-  const [made] = await tx<{ id: string; name: string }[]>`
-    INSERT INTO customers (name, contact_name, contact_email, contact_phone, tags, notes)
-    VALUES (${o.company ?? o.name}, ${o.name}, ${o.email}, ${o.phone}, ${['New']},
-            ${`Sent buyer catalog offer ${ref}.`})
-    RETURNING id, name`;
-  return { ...made, created: true };
-}
-
-export type OfferCustomer = { id: string; name: string; created: boolean };
 
 export default publicCatalog;

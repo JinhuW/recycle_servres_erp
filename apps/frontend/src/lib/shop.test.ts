@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  addToCart, cartTargetTotal, cartUnits, matchesSearch, photoUrl, productPhotos, productTitle, reconcileCart,
+  addToCart, cartTargetTotal, cartUnits, commitQty, matchesSearch, photoUrl, productPhotos, productTitle, reconcileCart,
   removeLine, shopPath, shopTokenFromPath, shopView, updateLine, type CatalogProduct,
 } from './shop';
 
@@ -40,6 +40,15 @@ describe('photos', () => {
     expect(photoUrl('https://elsewhere.example/x.jpg', 160)).toBe('https://elsewhere.example/x.jpg');
   });
 
+  it('asks the catalog photo route for one of its two widths, or the original past them', () => {
+    const u = 'https://erp.example/api/public/catalog/AbC_def-123456789/photos/p0b4c2c64-4a8e-4c11-9f0e-1d2b3c4d5e6f';
+    expect(photoUrl(u, 160)).toBe(`${u}?w=320`);
+    expect(photoUrl(u, 320)).toBe(`${u}?w=320`);
+    expect(photoUrl(u, 640)).toBe(`${u}?w=800`);
+    expect(photoUrl(u, 1600)).toBe(u);
+    expect(photoUrl(`${u}?w=800`, 160)).toBe(`${u}?w=800`);
+  });
+
   it('falls back to the single image from an older backend', () => {
     expect(productPhotos(product('a', 1, { image: 'https://x/1.jpg' }))).toEqual(['https://x/1.jpg']);
     expect(productPhotos(product('a', 1, { image: 'https://x/1.jpg', images: ['https://x/1.jpg', 'https://x/2.jpg'] })))
@@ -67,6 +76,17 @@ describe('cart', () => {
     expect(updateLine(cart, 'a', { qty: 0 }, a.qty)[0].qty).toBe(1);
     expect(updateLine(cart, 'a', { targetPrice: '12.5' }, a.qty)[0]).toEqual({ key: 'a', qty: 1, targetPrice: '12.5' });
     expect(removeLine(cart, 'a')).toEqual([]);
+  });
+
+  it('commits a typed quantity: empty or junk keeps the last one, a number is held to 1..available', () => {
+    expect(commitQty('', 3, 5)).toBe(3);
+    expect(commitQty('  ', 3, 5)).toBe(3);
+    expect(commitQty('abc', 3, 5)).toBe(3);
+    expect(commitQty('4', 3, 5)).toBe(4);
+    expect(commitQty('99', 3, 5)).toBe(5);
+    expect(commitQty('0', 3, 5)).toBe(1);
+    expect(commitQty('-2', 3, 5)).toBe(1);
+    expect(commitQty('2.7', 3, 5)).toBe(2);
   });
 
   it('follows the catalog: gone products drop, short ones come down', () => {
@@ -97,5 +117,19 @@ describe('search and titles', () => {
     expect(matchesSearch(p, 'samsung 32gb')).toBe(true);
     expect(matchesSearch(p, 'm393a4k40')).toBe(true);
     expect(matchesSearch(p, 'samsung ddr5')).toBe(false);
+  });
+
+  it('finds a group by any member part number', () => {
+    // A RAM family shows a wildcard label; a DDR5 spec group whose lots differ shows none.
+    const family = product('f', 4, {
+      part_number: 'M393A2K43BB1-CTD*', part_numbers: ['M393A2K43BB1-CTD', 'M393A2K43BB1-CTD7Q'],
+    });
+    expect(matchesSearch(family, 'm393a2k43bb1-ctd7q')).toBe(true);
+    const spec = product('s', 6, {
+      generation: 'DDR5', speed: '4800', part_number: null, part_numbers: ['M321R4GA0BB0-CQK', 'HMCG88MEBRA107N'],
+    });
+    expect(matchesSearch(spec, 'hmcg88mebra107n')).toBe(true);
+    expect(matchesSearch(spec, 'm321r4ga0bb0')).toBe(true);
+    expect(matchesSearch(spec, 'mta36asf')).toBe(false);
   });
 });

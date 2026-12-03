@@ -111,7 +111,15 @@ describe('the chat hub’s Telegram settings', () => {
       await getTestDb()`CREATE TABLE env_marker (name TEXT PRIMARY KEY)`;
       expect(await importEnvTelegramSettings({ ...env, RAILWAY_ENVIRONMENT_NAME: 'production' })).toBe('refused');
       expect(await row()).toMatchObject({ chat_id: null, session_enc: null, env_imported_at: null });
-      expect(await importEnvTelegramSettings({ ...env, FB_CHAT_TELEGRAM_ALLOW_NONPROD: '1' })).toBe('imported');
+      // The override is for a test ERP's own account; prod's variables on a copy stay out.
+      expect(await importEnvTelegramSettings({ ...env, FB_CHAT_TELEGRAM_ALLOW_NONPROD: '1' })).toBe('refused');
+      expect(await row()).toMatchObject({ chat_id: null, session_enc: null, env_imported_at: null });
+    });
+
+    it('imports where the override says so, on a database that is not a copy', async () => {
+      expect(await importEnvTelegramSettings({ ...env, RAILWAY_ENVIRONMENT_NAME: 'dev', FB_CHAT_TELEGRAM_ALLOW_NONPROD: '1' }))
+        .toBe('imported');
+      expect((await row()).session_enc).not.toBeNull();
     });
 
     it('does not import without a sealing key in production', async () => {

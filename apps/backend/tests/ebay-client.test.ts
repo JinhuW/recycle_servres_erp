@@ -242,7 +242,10 @@ describe('ebay client', () => {
       if (p.endsWith('/withdraw')) return json({ listingId: '1234567890' });
       if (call.method === 'PUT') return json({ offerId: '9001' });
       if (p === '/sell/inventory/v1/offer') {
-        return call.url.searchParams.get('sku') === 'none'
+        const sku = call.url.searchParams.get('sku');
+        if (sku === 'unknown') return json({ errors: [{ errorId: 25702, message: 'SKU could not be found.' }] }, 400);
+        if (sku === 'bad') return json({ errors: [{ errorId: 25001, message: 'A system error has occurred.' }] }, 400);
+        return sku === 'none'
           ? json({ errors: [{ errorId: 25713, message: 'This Offer is not available.' }] }, 404)
           : json({ total: 1, offers: [{ offerId: '9001', sku: 'RS-EB-7', status: 'PUBLISHED',
             listing: { listingId: '1234567890', listingStatus: 'ACTIVE' } }] });
@@ -267,6 +270,10 @@ describe('ebay client', () => {
     expect((await c.getOffers('RS-EB-7'))[0].listing?.listingId).toBe('1234567890');
     expect(calls.at(-1)!.url.searchParams.get('marketplace_id')).toBe('EBAY_US');
     expect(await c.getOffers('none')).toEqual([]);
+    // A SKU eBay has no inventory item for has no offers either; any other
+    // request error is still an error.
+    expect(await c.getOffers('unknown')).toEqual([]);
+    await expect(c.getOffers('bad')).rejects.toMatchObject({ status: 400 });
 
     expect((await c.getFulfillmentPolicies())[0].fulfillmentPolicyId).toBe('f1');
     expect((await c.getPaymentPolicies())[0].paymentPolicyId).toBe('p1');

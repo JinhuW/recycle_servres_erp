@@ -330,6 +330,21 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
     }
   };
 
+  const saveCustomer = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post<{ customer: { name: string }; submission: WebSubmission }>(
+        `/api/web-submissions/${encodeURIComponent(id)}/customer`, {});
+      setS(r.submission);
+      webSubChanged();
+      onToast?.(t('webSubCustomerSaved', { name: r.customer.name }));
+    } catch (e) {
+      onToast?.(errMsg(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const back = (
     <button className="btn" onClick={() => navigate(DESKTOP_VIEW_TO_PATH.websubmissions)}>
       <Icon name="chevronLeft" size={13} /> {t('webSubBack')}
@@ -379,6 +394,11 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
           {sell && !s.orderId && (
             <button className="btn accent" disabled={busy} onClick={convert}>
               <Icon name="plus" size={13} /> {t('webSubConvert')}
+            </button>
+          )}
+          {offer && !s.customer && (
+            <button className="btn accent" disabled={busy} onClick={saveCustomer}>
+              <Icon name="plus" size={13} /> {t('webSubSaveCustomer')}
             </button>
           )}
           {s.orderId && (
