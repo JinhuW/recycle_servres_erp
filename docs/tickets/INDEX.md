@@ -5,7 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-677](./RS-677-limit-how-many-accounts-may-ever-use-one-exit-ip-wit.md) | in-progress | story | P2 | Limit how many accounts may ever use one exit IP, with a Facebook Settings tab | 1.503.0 |
+| [RS-677](./RS-677-limit-how-many-accounts-may-ever-use-one-exit-ip-wit.md) | done | story | P2 | Limit how many accounts may ever use one exit IP, with a Facebook Settings tab | 1.503.0 |
 | [RS-676](./RS-676-account-pool-opens-on-available.md) | in-review | story | P3 | Account pool opens on Available | 1.502.2 |
 | [RS-675](./RS-675-fleet-banner-calls-a-hand-parked-worker-waiting-for.md) | done | bug | P3 | Fleet banner calls a hand-parked worker 'waiting for a person' | 1.502.1 |
 | [RS-674](./RS-674-fleet-status-drops-free-account-pool-opens-on-health.md) | done | story | P2 | Fleet status drops Free; Account pool opens on Healthy | 1.502.0 |
