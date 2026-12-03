@@ -37,6 +37,8 @@ export type UserMessage = {
   firstName?: string;
   lastName?: string;
   username?: string;
+  /** Sent by a bot, as the hub posts when it runs as one. */
+  bot?: boolean;
   /** The text, or the caption when the message carries a file. */
   text: string;
   /** A photo, a file, or something else (video, sticker, voice); absent on plain text and link previews. */
@@ -98,7 +100,14 @@ export function userAccountCaller(client: TelegramUserClient, chatId: string): T
         if (!dirty && Date.now() - lastFetch < CATCH_UP_MS) return [];
         dirty = false;
         lastFetch = Date.now();
-        const messages = await client.history(Math.max(0, offset - 1), num(p.limit) ?? 50);
+        let messages: UserMessage[];
+        try {
+          messages = await client.history(Math.max(0, offset - 1), num(p.limit) ?? 50);
+        } catch (e) {
+          // The next pass reads again rather than passing as nothing new.
+          dirty = true;
+          throw e;
+        }
         return messages.map((m) => ({
           update_id: m.id,
           message: {
@@ -109,7 +118,7 @@ export function userAccountCaller(client: TelegramUserClient, chatId: string): T
             chat,
             // The first read only places the cursor: nothing before it is a reply.
             from: offset === 0 || !m.fromId ? undefined : {
-              id: Number(m.fromId), is_bot: isPost(m), first_name: m.firstName, last_name: m.lastName, username: m.username,
+              id: Number(m.fromId), is_bot: isPost(m) || !!m.bot, first_name: m.firstName, last_name: m.lastName, username: m.username,
             },
             text: m.media ? undefined : m.text || undefined,
           },
@@ -329,6 +338,7 @@ async function connected(tg: TelegramClient, cfg: UserSessionConfig): Promise<Co
             firstName: sender?.firstName ?? undefined,
             lastName: sender?.lastName ?? undefined,
             username: sender?.username ?? undefined,
+            bot: !!sender?.bot,
             text: m.message ?? '',
             media: mediaOf(m),
             groupedId: m.groupedId ? m.groupedId.toString() : undefined,

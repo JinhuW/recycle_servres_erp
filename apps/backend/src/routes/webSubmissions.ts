@@ -4,6 +4,7 @@
 //   GET    /api/web-submissions/:id        one submission with its photos
 //   PATCH  /api/web-submissions/:id        triage: status, staff note
 //   POST   /api/web-submissions/:id/convert  a ram4cash sell lot → Draft PO
+//   POST   /api/web-submissions/:id/customer a catalog offer's buyer → Customer
 //   GET    /api/web-submissions/:id/messages  the email thread + mail mode
 //   POST   /api/web-submissions/:id/messages  send a reply from the shared box
 //
@@ -23,6 +24,8 @@ import { syncOrderGoodsTotal } from '../services/orderGoodsTotal';
 import { writeOrderEvent } from '../services/orderAudit';
 import { isoDatePlus, loadCrmSettings } from '../services/supplierCrm';
 import { WEB_CHANNEL_SOURCES, type SellLotPayload } from './publicForms';
+import type { CatalogOfferPayload } from './publicCatalog';
+import { fileCatalogCustomer } from '../lib/catalogCustomer';
 import { baseSubject, mailConfig, recipientAllowed, replySubject, siteBrand } from '../mail';
 import { sendSubmissionReply, threadMessageIds } from '../mail/send';
 import type { Env, User } from '../types';
@@ -399,6 +402,28 @@ webSubmissions.post('/:id/convert', async (c) => {
   }
 
   return c.json({ orderId, submission: await loadOne(sql, id) }, 201);
+});
+
+webSubmissions.post('/:id/customer', async (c) => {
+  const id = c.req.param('id');
+  const sql = getDb(c.env);
+  const r = await sql.begin(async (tx) => {
+    const [sub] = await tx<{ kind: string; customer_id: string | null; purge_claimed_at: Date | null; payload: CatalogOfferPayload }[]>`
+      SELECT kind, customer_id, purge_claimed_at, payload FROM web_submissions WHERE id = ${id} FOR UPDATE
+    `;
+    if (!sub) return { status: 404 as const, error: 'Not found' };
+    if (sub.kind !== 'catalog_offer') return { status: 400 as const, error: 'only a catalog offer files a customer' };
+    if (sub.customer_id) return { status: 409 as const, error: 'already linked to a customer' };
+    if (sub.purge_claimed_at) return { status: 409 as const, error: 'This submission is being purged' };
+    const customer = await fileCatalogCustomer(tx, sub.payload, id);
+    await tx`
+      UPDATE web_submissions SET customer_id = ${customer.id}, handled_by = ${c.var.user.id}, updated_at = NOW()
+      WHERE id = ${id}
+    `;
+    return { customer };
+  });
+  if ('error' in r) return c.json({ error: r.error }, r.status);
+  return c.json({ customer: r.customer, submission: await loadOne(sql, id) }, 201);
 });
 
 // A send that never settled — the process died mid-SMTP — may or may not have

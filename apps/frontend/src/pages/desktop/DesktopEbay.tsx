@@ -319,12 +319,24 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
                   </div>
                   <footer>
                     {showDismissed ? (
-                      <button type="button" className="btn accent" onClick={() => restore(s)}>{t('ebRestoreSale')}</button>
+                      <>
+                        {s.dismissedReason && (s.dismissedReason.via === 'sync' || s.dismissedReason.note) && (
+                          <span className="help" style={{ marginRight: 'auto' }}>
+                            {s.dismissedReason.via === 'sync'
+                              ? t('ebDismissedCancelled')
+                              : t('ebDismissedNote', { note: s.dismissedReason.note ?? '' })}
+                          </span>
+                        )}
+                        {s.dismissedReason?.via !== 'sync' && (
+                          <button type="button" className="btn accent" onClick={() => restore(s)}>{t('ebRestoreSale')}</button>
+                        )}
+                      </>
                     ) : s.possibleDuplicateOf ? (
                       <>
                         <span className="help rt-help-invalid" style={{ marginRight: 'auto' }}>
                           {t('ebMaybeDuplicate', { so: s.possibleDuplicateOf.sellOrderId ?? '—' })}
                         </span>
+                        <button type="button" className="btn" onClick={() => dismiss(s)}>{t('ebNotThisListing')}</button>
                         <button type="button" className="btn" onClick={() => confirm(s, true)}>{t('ebAnotherSale')}</button>
                         <button type="button" className="btn accent" onClick={() => sameSale(s)}>{t('ebSameSale')}</button>
                       </>

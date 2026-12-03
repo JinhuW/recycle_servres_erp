@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { resetDb } from './helpers/db';
+import { NO_WAREHOUSE } from '@recycle-erp/shared';
+import { getTestDb, resetDb } from './helpers/db';
 import { api } from './helpers/app';
 import { loginAs, ALEX, MARCUS } from './helpers/auth';
 import { freeSellableLine } from './helpers/inventory';
@@ -143,6 +144,23 @@ describe('GET /api/inventory/data', () => {
     expect(cents(aged.totals.cost)).toBe(cents(bucket.cost));
     expect(aged.totals.units).toBe(bucket.units);
     expect(aged.ages).toEqual(full.ages);
+  });
+
+  it('filters to the stock with no warehouse recorded, the row the page calls Not recorded', async () => {
+    const { token } = await loginAs(ALEX);
+    const line = await freeSellableLine(token);
+    const db = getTestDb();
+    await db`UPDATE order_lines SET warehouse_id = NULL WHERE id = ${line.id}`;
+    await db`UPDATE orders SET warehouse_id = NULL WHERE id = (SELECT order_id FROM order_lines WHERE id = ${line.id})`;
+
+    const full = (await api<Data>('GET', '/api/inventory/data?groupBy=warehouse', { token })).body;
+    const blank = full.groups.find(g => g.key === '')!;
+    expect(blank.lots).toBeGreaterThan(0);
+    const none = (await api<Data>('GET', `/api/inventory/data?groupBy=warehouse&warehouse=${NO_WAREHOUSE}`, { token })).body;
+    expect(none.groups.map(g => g.key)).toEqual(['']);
+    expect(none.totals.lots).toBe(blank.lots);
+    expect(cents(none.totals.cost)).toBe(cents(blank.cost));
+    expect(none.totals.lots).toBeLessThan(full.totals.lots);
   });
 
   it('is stock only: the list\'s ways of showing sold lots are not passed through', async () => {

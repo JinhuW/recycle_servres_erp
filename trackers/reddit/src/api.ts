@@ -506,8 +506,14 @@ export function createApi(deps: ApiDeps): Hono {
          WHERE status = 'new' ORDER BY discovered_at LIMIT 1`,
     ]);
 
-    const failed = await deps.sql<Array<{reddit_id: string; title: string; attempts: number}>>`
-      SELECT reddit_id, title, attempts FROM posts
+    // No column records when a post failed. releasePostFailure set
+    // next_retry_at that moment plus the last backoff, so take the backoff off
+    // again; the probe alerts only on fresh failures.
+    const failed = await deps.sql<Array<{reddit_id: string; title: string; attempts: number; failed_at: Date | null}>>`
+      SELECT reddit_id, title, attempts,
+             next_retry_at - LEAST(make_interval(secs => 30 * POWER(2, GREATEST(attempts - 1, 0))),
+                                   INTERVAL '15 minutes') AS failed_at
+        FROM posts
        WHERE status = 'failed' ORDER BY discovered_at DESC LIMIT 50`;
 
     // For an outside health probe (scripts/health-probe.sh), which must not

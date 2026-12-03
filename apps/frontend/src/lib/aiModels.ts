@@ -1,4 +1,6 @@
-import { isModelRef, parseModelRef, type AiProviderId } from '@recycle-erp/shared';
+import {
+  AI_FEATURES, isModelRef, parseModelRef, type AiModelsSetting, type AiProviderId,
+} from '@recycle-erp/shared';
 import { api } from './api';
 
 /**
@@ -163,4 +165,22 @@ export function modelMeta(m: AiModel, locale: string, t: Translate): string {
     parts.push(t('aiModelContext', { n }));
   }
   return parts.join(' · ');
+}
+
+/**
+ * The draft after the stored setting was read again: the server's value for
+ * every field the user hasn't edited, the user's edit for the rest. A key save
+ * can pin the default server-side, and a draft still holding the old value
+ * would send it back on the next Save.
+ */
+export function rebaseAiModelsDraft(
+  saved: AiModelsSetting, draft: AiModelsSetting, server: AiModelsSetting,
+): AiModelsSetting {
+  const out: AiModelsSetting = { default: null };
+  for (const k of ['default', ...AI_FEATURES] as const) {
+    const edited = (draft[k] ?? null) !== (saved[k] ?? null);
+    const v = edited ? draft[k] ?? null : server[k] ?? null;
+    if (k === 'default' || v !== null) out[k] = v;
+  }
+  return out;
 }

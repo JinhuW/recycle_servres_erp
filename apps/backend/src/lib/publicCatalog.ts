@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
+import type postgres from 'postgres';
 import type { SqlLike } from '../db';
 import { canonPartCol } from './part-number';
 import { log } from './log';
 import { committedQtySql, sellableLineStatuses } from './sellCommitment';
-import { groupPartLabel, productGroupKey } from './productGroup';
+import { groupPartLabel, groupPartNumbers, productGroupKey } from './productGroup';
 
 // What the public buyer catalog shows: stock we hold and nobody has claimed.
 // Received lines only (no In Transit, Sold or archived), less what a committed
@@ -14,7 +15,9 @@ import { groupPartLabel, productGroupKey } from './productGroup';
 // Inventory view folds them.
 //
 // The shape is an allowlist. Cost, sell price, PO, warehouse, people and line
-// ids never leave this module.
+// ids never leave this module, nor do photo storage URLs: their keys name the
+// PO and the uploaded file, so photos are served by tag through the catalog
+// route instead.
 
 export type CatalogProduct = {
   key: string;
@@ -30,6 +33,8 @@ export type CatalogProduct = {
   form_factor: string | null;
   description: string | null;
   part_number: string | null;
+  /** Every member's part number, for search: part_number is null or a family label once lots differ. */
+  part_numbers: string[];
   conditions: string[];
   qty: number;
   /** images[0]; kept for pages loaded before `images` existed. */
@@ -51,32 +56,45 @@ type Row = {
   avail: number; images: string[] | null;
 };
 
-export async function loadPublicCatalog(sql: SqlLike): Promise<CatalogProduct[]> {
+type SqlFragment = postgres.PendingQuery<postgres.Row[]>;
+
+// Which lines the catalog lists, for `order_lines l JOIN orders o`. The photo
+// route checks the same two pieces, so a photo is served exactly while its
+// line is on show.
+export function catalogLineFilter(sql: SqlLike): SqlFragment {
+  return sql`l.status = ANY(${sellableLineStatuses()}::text[]) AND o.archived_at IS NULL AND l.qty > 0`;
+}
+export function catalogLineAvail(sql: SqlLike): SqlFragment {
+  return sql`(l.qty - ${committedQtySql(sql, sql`l.id`)})`;
+}
+
+/** Turns a photo tag (`s<label scan id>`, `p<line photo id>`) into the URL the catalog publishes. */
+export type PhotoUrl = (tag: string) => string;
+
+export async function loadPublicCatalog(sql: SqlLike, photoUrl: PhotoUrl): Promise<CatalogProduct[]> {
   const rows = (await sql`
     SELECT * FROM (
       SELECT l.id, l.category, l.part_number, ${canonPartCol(sql, sql`l.part_number`)} AS canon,
              l.brand, l.capacity, l.generation, l.type, l.classification, l.rank, l.speed,
              l.interface, l.form_factor, l.description, l.condition,
-             l.qty - ${committedQtySql(sql, sql`l.id`)} AS avail,
+             ${catalogLineAvail(sql)} AS avail,
              img.images, l.created_at
         FROM order_lines l
         JOIN orders o ON o.id = l.order_id
         -- The label scan first, then the goods photos in strip order. Only
-        -- served URLs: dev and tests store 'stub-…' placeholders.
+        -- stored objects: dev and tests store 'stub-…' placeholders.
         LEFT JOIN LATERAL (
-          SELECT array_agg(u.url ORDER BY u.rank, u.pos) AS images FROM (
-            (SELECT ls.delivery_url AS url, 0 AS rank, 0 AS pos FROM label_scans ls
-              WHERE ls.cf_image_id = l.scan_image_id AND ls.delivery_url LIKE 'https://%'
+          SELECT array_agg(u.tag ORDER BY u.rank, u.pos) AS images FROM (
+            (SELECT ${PHOTO_SQL.scan(sql)} AS tag, 0 AS rank, 0 AS pos FROM label_scans ls
+              WHERE ls.cf_image_id = l.scan_image_id AND ${PHOTO_SQL.scanStored(sql)}
               ORDER BY ls.created_at ASC LIMIT 1)
             UNION ALL
-            (SELECT p.delivery_url, 1, p.position FROM order_line_photos p
-              WHERE p.order_line_id = l.id AND p.delivery_url LIKE 'https://%'
+            (SELECT ${PHOTO_SQL.photo(sql)}, 1, p.position FROM order_line_photos p
+              WHERE p.order_line_id = l.id AND ${PHOTO_SQL.photoStored(sql)}
               ORDER BY p.position LIMIT ${MAX_IMAGES})
           ) u
         ) img ON TRUE
-       WHERE l.status = ANY(${sellableLineStatuses()}::text[])
-         AND o.archived_at IS NULL
-         AND l.qty > 0
+       WHERE ${catalogLineFilter(sql)}
     ) x
     WHERE x.avail > 0
     ORDER BY x.created_at DESC
@@ -107,9 +125,10 @@ export async function loadPublicCatalog(sql: SqlLike): Promise<CatalogProduct[]>
       category: rep.category,
       ...spec,
       part_number: rep.part_number ? groupPartLabel(key, rep.part_number, lots) : null,
+      part_numbers: groupPartNumbers(lots),
       conditions: [...new Set(lots.map((l) => l.condition).filter((c): c is string => !!c))].sort(),
       qty: lots.reduce((n, l) => n + Number(l.avail), 0),
-      ...photos(lots),
+      ...photos(lots, photoUrl),
     });
   }
   out.sort((a, b) => a.category.localeCompare(b.category)
@@ -118,9 +137,48 @@ export async function loadPublicCatalog(sql: SqlLike): Promise<CatalogProduct[]>
   return out;
 }
 
-function photos(lots: Row[]): Pick<CatalogProduct, 'image' | 'images'> {
-  const images = [...new Set(lots.flatMap((l) => l.images ?? []))].slice(0, MAX_IMAGES);
+// Tags and the stored-object test, shared with the photo lookup below so the
+// two can't drift apart.
+const PHOTO_SQL = {
+  scan: (sql: SqlLike) => sql`'s' || ls.id::text`,
+  photo: (sql: SqlLike) => sql`'p' || p.id::text`,
+  scanStored: (sql: SqlLike) => sql`ls.delivery_url LIKE 'https://%' AND ls.cf_image_id NOT LIKE 'stub-%'`,
+  photoStored: (sql: SqlLike) => sql`p.delivery_url LIKE 'https://%' AND p.storage_key NOT LIKE 'stub-%'`,
+};
+
+function photos(lots: Row[], photoUrl: PhotoUrl): Pick<CatalogProduct, 'image' | 'images'> {
+  const images = [...new Set(lots.flatMap((l) => l.images ?? []))].slice(0, MAX_IMAGES).map(photoUrl);
   return { image: images[0] ?? null, images };
+}
+
+const TAG = /^([sp])([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+export type CatalogPhoto = { storageKey: string; mime: string | null };
+
+/**
+ * The object behind a published photo tag, or null when the tag is malformed,
+ * unknown, a stub, or no line the catalog lists carries it any more.
+ * `mime` is null for a label scan, which records none.
+ */
+export async function findCatalogPhoto(sql: SqlLike, tag: string): Promise<CatalogPhoto | null> {
+  const m = TAG.exec(tag);
+  if (!m) return null;
+  const [kind, id] = [m[1], m[2]];
+  const listed = sql`${catalogLineFilter(sql)} AND ${catalogLineAvail(sql)} > 0`;
+  if (kind === 's') {
+    const [row] = await sql<{ key: string }[]>`
+      SELECT ls.cf_image_id AS key FROM label_scans ls
+       WHERE ls.id = ${id} AND ${PHOTO_SQL.scanStored(sql)}
+         AND EXISTS (SELECT 1 FROM order_lines l JOIN orders o ON o.id = l.order_id
+                      WHERE l.scan_image_id = ls.cf_image_id AND ${listed})`;
+    return row ? { storageKey: row.key, mime: null } : null;
+  }
+  const [row] = await sql<{ key: string; mime: string }[]>`
+    SELECT p.storage_key AS key, p.mime_type AS mime FROM order_line_photos p
+      JOIN order_lines l ON l.id = p.order_line_id
+      JOIN orders o ON o.id = l.order_id
+     WHERE p.id = ${id} AND ${PHOTO_SQL.photoStored(sql)} AND ${listed}`;
+  return row ? { storageKey: row.key, mime: row.mime } : null;
 }
 
 function publicKey(groupKey: string): string {

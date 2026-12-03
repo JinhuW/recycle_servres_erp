@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { NO_WAREHOUSE } from '@recycle-erp/shared';
 import { useT } from '../../lib/i18n';
 import { api } from '../../lib/api';
 import { usePersisted } from '../../lib/listMemory';
@@ -92,6 +93,7 @@ export function DesktopInventoryData() {
           <select className="select sm" value={filters.warehouse} onChange={e => set('warehouse', e.target.value)}>
             <option value="all">{t('invDataAll')}</option>
             {whs.map(w => <option key={w.id} value={w.id}>{w.short ?? w.id}</option>)}
+            <option value={NO_WAREHOUSE}>{t('invDataNotRecorded')}</option>
           </select>
         </label>
         <label className="an-field"><span>{t('invDataFilterStatus')}</span>
@@ -230,7 +232,7 @@ export function DesktopInventoryData() {
                                   ? <RouteLink to={'/purchase-orders/' + encodeURIComponent(g.key)} className="mono rec-link">{name}</RouteLink>
                                   : filterKey
                                     ? <button type="button" className="ivd-rowbtn" title={t('invDataFilterTo', { name })}
-                                        onClick={() => set(filterKey, g.key)}>{name}</button>
+                                        onClick={() => set(filterKey, filterKey === 'warehouse' && g.key === '' ? NO_WAREHOUSE : g.key)}>{name}</button>
                                     : <span className={g.label ? undefined : 'muted'}>{name}</span>}
                               </span>
                             </td>

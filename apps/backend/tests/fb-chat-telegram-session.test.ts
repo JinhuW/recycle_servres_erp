@@ -357,4 +357,64 @@ describe('the chat hub’s Telegram session', () => {
     await tick('-1009876543');
     expect(await state()).toEqual({ cursor: '0', chat: '-1009876543', topic: null, name: null, header: null });
   });
+
+  it('an account back from the bot starts its reply cursor over and keeps the topics', async () => {
+    const db = getTestDb();
+    const [a] = await db<{ id: string }[]>`INSERT INTO fb_chat_accounts (fb_uid) VALUES ('uid-1') RETURNING id`;
+    await db`
+      INSERT INTO fb_chat_threads (account_id, fb_thread_id, telegram_topic_id, telegram_topic_name, header_sent_at)
+      VALUES (${a!.id}, 't-1', 77, 'Buyer', NOW())`;
+    // Before the column: the chat is known, the mode is not.
+    await db`UPDATE fb_chat_telegram_state SET user_last_message_id = 48213, cursor_chat_id = ${CHAT}`;
+    const state = async () => {
+      const [s] = await db<{ cursor: string; mode: string | null }[]>`
+        SELECT user_last_message_id::text AS cursor, cursor_mode AS mode FROM fb_chat_telegram_state`;
+      const [t] = await db<{ topic: string | null; name: string | null }[]>`
+        SELECT telegram_topic_id::text AS topic, telegram_topic_name AS name FROM fb_chat_threads`;
+      return { ...s!, ...t! };
+    };
+    const call: TelegramCall = async <T>() => [] as T;
+    const tick = (mode: 'user' | 'bot') =>
+      runFbChatTelegramTick(getDb(testEnv), { call, chatId: CHAT, mode, userIds: new Set<string>() });
+
+    await tick('user');
+    expect(await state()).toEqual({ cursor: '48213', mode: 'user', topic: '77', name: 'Buyer' });
+
+    await tick('bot');
+    expect(await state()).toMatchObject({ mode: 'bot', topic: '77', name: 'Buyer' });
+
+    // The account's cursor as it stood when the bot took over.
+    await db`UPDATE fb_chat_telegram_state SET user_last_message_id = 48213`;
+    await tick('user');
+    expect(await state()).toEqual({ cursor: '0', mode: 'user', topic: '77', name: 'Buyer' });
+  });
+
+  it('says so when passes keep failing, and is connected again once one runs', async () => {
+    let failing = true;
+    const history = vi.fn(async () => {
+      if (failing) throw new Error('ETIMEDOUT');
+      return [];
+    });
+    connect.mockResolvedValue({ client: fakeClient({ history }), disconnect });
+    const loop = fbChatUserSessionLoopForTests(env, SESSION, LIVE);
+    try {
+      await loop.tick();
+      expect(fbChatTelegramState().state).toBe('connected');
+      await vi.waitFor(() => {
+        kickFbChatTelegram();
+        expect(fbChatTelegramState().state).toBe('connecting');
+      });
+      expect(history.mock.calls.length).toBeGreaterThanOrEqual(3);
+      expect(fbChatTelegramState().error).toMatch(/ETIMEDOUT/);
+      expect(disconnect).not.toHaveBeenCalled();
+
+      failing = false;
+      await vi.waitFor(() => {
+        kickFbChatTelegram();
+        expect(fbChatTelegramState()).toMatchObject({ state: 'connected', error: null });
+      });
+    } finally {
+      await loop.stop();
+    }
+  });
 });

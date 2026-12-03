@@ -19,7 +19,7 @@ import {
   CATEGORY_ORDER, SPEC_COLS_BY_CATEGORY, exportCategory, lineSpecFields, categoryTabSheets,
   sortSheetRows, type ExportCategory,
 } from '../lib/categoryColumns';
-import { UNTYPED_ITEM, chipMarkingCanon, isInventorySortCol, normSellPrice, ramShortCode, ramShortCodes, sortProductGroups, SPEC_FIELD_TO_DB_COL, specConflicts } from '@recycle-erp/shared';
+import { NO_WAREHOUSE, UNTYPED_ITEM, chipMarkingCanon, isInventorySortCol, normSellPrice, ramShortCode, ramShortCodes, sortProductGroups, SPEC_FIELD_TO_DB_COL, specConflicts } from '@recycle-erp/shared';
 import { groupPartLabel, groupPartNumbers, productGroupKey, type GroupKeyRow } from '../lib/productGroup';
 import { goodsTotalIsMirror, syncOrderGoodsTotal } from '../services/orderGoodsTotal';
 import { diff, writeOrderEvent } from '../services/orderAudit';
@@ -170,7 +170,8 @@ function inventoryWhereFrag(
   // Effective warehouse = override on the line if present, else the parent
   // order's warehouse. Lets a manager transfer a line to a different warehouse
   // without rewriting the order.
-  const whFrag       = warehouse ? sql`COALESCE(l.warehouse_id, o.warehouse_id) = ${warehouse}` : sql`TRUE`;
+  const whFrag       = warehouse === NO_WAREHOUSE ? sql`COALESCE(l.warehouse_id, o.warehouse_id) IS NULL`
+    : warehouse ? sql`COALESCE(l.warehouse_id, o.warehouse_id) = ${warehouse}` : sql`TRUE`;
   const searchFrag   = lineSearchFrag(sql, search);
   const attrFrag     = attrFragments(sql, attrs);
   const pendingFrag  = pendingSellOrderFrag(sql, hidePending);

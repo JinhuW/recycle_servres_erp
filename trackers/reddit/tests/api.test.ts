@@ -623,6 +623,16 @@ describe('stats and requeue', () => {
     expect(body.failed[0]?.reddit_id).toBe('t3_f');
   });
 
+  it('says when each failed post failed, for an outside probe', async () => {
+    // Failing on the 5th attempt waited 30 * 2^4 s = 8 minutes before the retry it never got.
+    await db.sql`
+      INSERT INTO posts (reddit_id, subreddit, title, url, posted_at, status, attempts, next_retry_at)
+      VALUES ('t3_f', 'homelab', 'broken', 'https://x', NOW(), 'failed', 5, NOW() - INTERVAL '2 hours' + INTERVAL '8 minutes')`;
+    const body = await (await request('/api/stats')).json() as {failed: Array<{reddit_id: string; failed_at: string}>};
+    const age = Date.now() - Date.parse(body.failed[0]!.failed_at);
+    expect(Math.abs(age - 2 * 3600_000)).toBeLessThan(60_000);
+  });
+
   it('reports the last evaluate error of the past four hours, for an outside probe', async () => {
     const stats = async () => (await (await request('/api/stats')).json() as {
       lastEvaluateError: {error: string; at: string} | null;
