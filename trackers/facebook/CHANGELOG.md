@@ -18,6 +18,8 @@ deployed?" harder to answer.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-02
+
 ### Fixed
 
 - **A worker whose tab crashed recovers on its own instead of parking for
