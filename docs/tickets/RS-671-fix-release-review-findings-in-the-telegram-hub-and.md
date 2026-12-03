@@ -2,13 +2,13 @@
 id: RS-671
 title: Fix release-review findings in the Telegram hub and eBay sales
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-02
 reporter: jinhu
 branch: fix/release-review-findings
-pr:
-version:
+pr: 1313
+version: 1.501.0
 related: []
 ---
 
