@@ -435,7 +435,13 @@ describe('fleetAttention', () => {
       { worker_id: 'b-1', state: 'running', outage_attempts: 2 },
       { worker_id: 'b-2', state: 'exited', outage_attempts: 0 },
       { worker_id: 'a-3', state: 'crash_limit', hold: 'crash_limit' },
-    ])])).toEqual({ outage: 2, probing: 1, held: ['a-3'] });
+      { worker_id: 'a-1', state: 'operator_needed', hold: 'operator_needed' },
+    ])])).toEqual({ outage: 2, probing: 1, held: ['a-1', 'a-3'] });
+  });
+  it('leaves out a container someone stopped by hand', () => {
+    expect(fleetAttention([], [host([
+      { worker_id: 'c-2', state: 'operator_stopped', hold: 'operator_stopped' },
+    ])])).toEqual({ outage: 0, probing: 0, held: [] });
   });
   it('is empty on a healthy fleet, and on a host with no report', () => {
     expect(fleetAttention([], [{ report: null } as never])).toEqual({ outage: 0, probing: 0, held: [] });
