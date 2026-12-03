@@ -216,10 +216,16 @@ function mediaOf(m: Api.Message): UserMessage['media'] {
 
 export type UserSessionConfig = { apiId: number; apiHash: string; session: string; chatId: string };
 
-export class TelegramNotSignedInError extends Error {
-  constructor() {
-    super('the Telegram session is not signed in');
-  }
+// GramJS gives up reconnecting after `connectionRetries` and then never
+// settles the calls still waiting, so each one the hub awaits has a deadline.
+export const TELEGRAM_DEADLINES = { connectMs: 60_000, pingMs: 30_000, disconnectMs: 15_000 };
+
+function withDeadline<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Telegram did not answer the ${what} within ${ms / 1000} s`)), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
 const TERMINAL_AUTH = /\b(AUTH_KEY_DUPLICATED|AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|AUTH_KEY_PERM_EMPTY|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED_BAN|USER_DEACTIVATED)\b/;
@@ -230,7 +236,6 @@ const TERMINAL_AUTH = /\b(AUTH_KEY_DUPLICATED|AUTH_KEY_UNREGISTERED|AUTH_KEY_INV
  * TelegramError a pass sees, which carry the name in different fields.
  */
 export function terminalTelegramAuthError(e: unknown): string | null {
-  if (e instanceof TelegramNotSignedInError) return 'NOT_SIGNED_IN';
   if (!(e instanceof Error)) return null;
   const name = (e instanceof RPCError && e.errorMessage) || e.message;
   const known = TERMINAL_AUTH.exec(name)?.[1];
@@ -251,18 +256,22 @@ export async function connectUserClient(cfg: UserSessionConfig, make: MakeClient
   // GramJS logs to stdout on its own; the hub logs through lib/log.
   tg.setLogLevel('none' as never);
   try {
-    return await connected(tg, cfg);
+    return await withDeadline(connected(tg, cfg), TELEGRAM_DEADLINES.connectMs, 'sign-in');
   } catch (e) {
     // connect() opens a reconnecting socket before the request that fails, so
     // a client left alone here keeps the session connected from this process.
-    await tg.destroy().catch(() => {});
+    await withDeadline(tg.destroy(), TELEGRAM_DEADLINES.disconnectMs, 'disconnect').catch(() => {});
     throw e;
   }
 }
 
 async function connected(tg: TelegramClient, cfg: UserSessionConfig): Promise<Connected> {
-  await tg.connect();
-  if (!(await tg.checkAuthorization())) throw new TelegramNotSignedInError();
+  if (!(await tg.connect())) throw new Error('Telegram refused the connection');
+  // Not checkAuthorization(): it answers false for any error, a 500 or a flood
+  // wait included, and false would read as a session gone for good. Asked
+  // directly, a signed-out session fails with an auth error that
+  // terminalTelegramAuthError names, and anything else stays a retry.
+  await tg.invoke(new Api.updates.GetState());
   // Resolving a group needs its access hash, which the dialog list caches.
   await tg.getDialogs({ limit: 200 });
   const peer = await tg.getInputEntity(cfg.chatId);
@@ -399,8 +408,8 @@ async function connected(tg: TelegramClient, cfg: UserSessionConfig): Promise<Co
       });
     },
     async ping() {
-      await tg.invoke(new Api.updates.GetState());
+      await withDeadline(tg.invoke(new Api.updates.GetState()), TELEGRAM_DEADLINES.pingMs, 'health check');
     },
   };
-  return { client, disconnect: async () => { await tg.destroy(); } };
+  return { client, disconnect: () => withDeadline(tg.destroy(), TELEGRAM_DEADLINES.disconnectMs, 'disconnect') };
 }

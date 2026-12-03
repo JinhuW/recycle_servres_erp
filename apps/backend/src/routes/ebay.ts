@@ -16,6 +16,7 @@ import {
   allowSlowEbayTx, ebayFailure, isUnavailable, openEbay, pickAccountDefaults, missingDefaults, requireEbay,
   saveAccountDefaults,
 } from '../ebay/connection';
+import type { EbayOffer } from '../ebay/client';
 import { PublishRefusal, prepareOfferTx, publishPreparedTx, revisePriceTx, withdrawTx } from '../ebay/publish';
 import { endListingTx, lotStock, markListedTx } from '../services/ebayListings';
 import { createSellOrderDraftTx } from '../services/sellOrderCreate';
@@ -445,7 +446,7 @@ ebay.get('/sales', async (c) => {
     LEFT JOIN LATERAL (
       SELECT m.id, m.sell_order_id FROM ebay_sales m
       WHERE x.status = 'Detected' AND m.listing_id = x.listing_id AND m.id <> x.id AND m.status = 'Confirmed'
-        AND m.ebay_order_id IS NULL AND m.ebay_line_item_id IS NULL AND m.qty = x.qty
+        AND m.ebay_line_item_id IS NULL AND m.qty = x.qty
         AND m.sold_at BETWEEN x.sold_at - make_interval(days => ${DUPLICATE_WINDOW_DAYS})
                           AND x.sold_at + make_interval(days => ${DUPLICATE_WINDOW_DAYS})
       ORDER BY m.created_at LIMIT 1
@@ -673,8 +674,31 @@ ebay.patch('/listings/:id', async (c) => {
       }, patch.list_price!);
     }
     const listing = cur.status === 'Queued' && patch.ebay_item_id !== undefined;
-    await tx`UPDATE ebay_listings SET ${tx(patch)}, updated_at = NOW() WHERE id = ${id}`;
-    await writeEvent(tx, id, u.id, 'edited', { detail: { changes, ...(reprice ? { ebayRepriced: true } : {}) } });
+    // A publish that failed part-way left its offer id behind. The item posted
+    // by hand is that offer only if eBay says so; otherwise the id would aim
+    // price edits, End and the release recheck at an offer that isn't the
+    // live item, so it goes.
+    let droppedOfferId: string | null = null;
+    if (listing && cur.ebay_offer_id !== null) {
+      const ctx = await openEbay(c.env, tx);
+      let offer: EbayOffer | undefined;
+      if (!isUnavailable(ctx)) {
+        await allowSlowEbayTx(tx);
+        offer = (await ctx.client.getOffers(cur.ebay_sku)).find((o) => o.offerId === cur.ebay_offer_id);
+      }
+      if (offer?.status === 'PUBLISHED' && offer.listing?.listingId !== patch.ebay_item_id) {
+        throw new EbayRefusal(409, `this listing's publish already went live on eBay${offer.listing?.listingId
+          ? ` as item ${offer.listing.listingId}` : ''} — press Publish to record it`);
+      }
+      if (offer?.status !== 'PUBLISHED') droppedOfferId = cur.ebay_offer_id;
+    }
+    await tx`
+      UPDATE ebay_listings SET ${tx(patch)}, updated_at = NOW()
+        ${droppedOfferId ? tx`, ebay_offer_id = NULL` : tx``}
+       WHERE id = ${id}`;
+    await writeEvent(tx, id, u.id, 'edited', {
+      detail: { changes, ...(reprice ? { ebayRepriced: true } : {}), ...(droppedOfferId ? { droppedOfferId } : {}) },
+    });
     if (listing) {
       await markListedTx(tx, id, u.id, { itemId: patch.ebay_item_id!, url: patch.ebay_url! });
       return 'Listed' as const;
@@ -799,14 +823,15 @@ type ConfirmSale =
 
 type Twin = { id: string; status: string; sell_order_id: string | null };
 
-// A sale typed in by hand, with no order #, that looks like the one eBay now
-// reports: same listing, same qty, within a week. Rows that have an order #
-// are matched exactly instead (the sync links them, Mark sold refuses them).
+// A sale typed in by hand that looks like the one eBay now reports: same
+// listing, same qty, within a week, and not yet linked by the sync. Its order
+// # is not compared: the sync links an exact match itself, so a hand record
+// still unlinked here may carry a mistyped one.
 function manualTwin(tx: SqlLike, listingId: string, qty: number, soldAt: Date, exceptId: string) {
   return tx<Twin[]>`
     SELECT id, status, sell_order_id FROM ebay_sales
     WHERE listing_id = ${listingId} AND id <> ${exceptId} AND status = 'Confirmed'
-      AND ebay_order_id IS NULL AND ebay_line_item_id IS NULL AND qty = ${qty}
+      AND ebay_line_item_id IS NULL AND qty = ${qty}
       AND sold_at BETWEEN ${soldAt}::timestamptz - make_interval(days => ${DUPLICATE_WINDOW_DAYS})
                       AND ${soldAt}::timestamptz + make_interval(days => ${DUPLICATE_WINDOW_DAYS})
     ORDER BY created_at LIMIT 1
@@ -1081,9 +1106,6 @@ ebay.post('/sales/:id/dismiss', async (c) => {
     if (manual.qty !== row.qty) {
       throw new EbayRefusal(409, `the quantities differ (${manual.qty} recorded, ${row.qty} on eBay) — correct the sell order instead`);
     }
-    if (manual.ebay_order_id !== null && manual.ebay_order_id !== row.ebay_order_id) {
-      throw new EbayRefusal(409, `that sale is eBay order ${manual.ebay_order_id}, not ${row.ebay_order_id}`);
-    }
     await tx`DELETE FROM ebay_sales WHERE id = ${saleId}`;
     await tx`
       UPDATE ebay_sales
@@ -1093,7 +1115,12 @@ ebay.post('/sales/:id/dismiss', async (c) => {
     `;
     await writeEvent(tx, listingId, u.id, 'sale_dismissed', {
       note: note ?? 'same sale as one already recorded',
-      detail: { saleId, qty: row.qty, mergedInto: sameAs, ebayOrderId: row.ebay_order_id },
+      detail: {
+        saleId, qty: row.qty, mergedInto: sameAs, ebayOrderId: row.ebay_order_id,
+        // The number typed by hand, which eBay's replaces.
+        ...(manual.ebay_order_id !== null && manual.ebay_order_id !== row.ebay_order_id
+          ? { replacedOrderId: manual.ebay_order_id } : {}),
+      },
     });
   }));
   if (outcome instanceof EbayRefusal) return c.json({ error: outcome.message }, outcome.status);

@@ -126,7 +126,10 @@ describe('PO guards for lots on eBay', () => {
     const [late] = await sql<{ id: string }[]>`
       INSERT INTO ebay_sales (listing_id, qty, unit_price, ebay_order_id, ebay_line_item_id, status)
       VALUES (${listingId}, 1, 40, '12-10000-00002', 'L9', 'Detected') RETURNING id`;
-    expect((await api('POST', `/api/ebay/sales/${late.id}/confirm`, { token: alex.token })).status).toBe(200);
+    // Same qty as the hand sale, so it asks first; it is another order.
+    expect((await api('POST', `/api/ebay/sales/${late.id}/confirm`, { token: alex.token })).status).toBe(409);
+    expect((await api('POST', `/api/ebay/sales/${late.id}/confirm`, {
+      token: alex.token, body: { notDuplicate: true } })).status).toBe(200);
     const [row] = await sql<{ status: string; qty: number }[]>`SELECT status, qty FROM ebay_listings WHERE id = ${listingId}`;
     expect(row).toEqual({ status: 'Sold', qty: 2 });
 

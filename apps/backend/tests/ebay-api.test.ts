@@ -546,6 +546,41 @@ describe('eBay publish and the listing hooks', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('posting by hand after a failed publish keeps the offer only if eBay published it as that item', async () => {
+    const { token } = await loginAs(ALEX);
+    const link = (id: string, ebayItemId: string, ebay: Partial<Env> | null = EBAY_ENV) =>
+      api<{ error: string; status: string }>('PATCH', `/api/ebay/listings/${id}`, {
+        token, env: ebay ?? undefined, body: { ebayItemId } });
+    let state: unknown = LIVE;
+
+    // Live as another item: that one is the listing, and Publish records it.
+    const a = await halfPublished(token);
+    offerOnEbay(() => state);
+    const other = await link(a.id, '110555000111');
+    expect(other.status).toBe(409);
+    expect(other.body.error).toContain('110555000999');
+    expect(await listing(a.id)).toMatchObject({ status: 'Queued', ebay_offer_id: 'off-1' });
+
+    // Live as the item pasted: the offer is that item, and stays.
+    expect((await link(a.id, '110555000999')).status).toBe(200);
+    expect(await listing(a.id)).toMatchObject({ status: 'Listed', ebay_offer_id: 'off-1', ebay_item_id: '110555000999' });
+
+    // Never published: the hand-posted item is not that offer.
+    const b = await halfPublished(token);
+    state = NOT_LIVE;
+    offerOnEbay(() => state);
+    expect((await link(b.id, '110555000333')).status).toBe(200);
+    expect(await listing(b.id)).toMatchObject({ status: 'Listed', ebay_offer_id: null, ebay_item_id: '110555000333' });
+    expect((await events(b.id, 'edited'))[0].detail).toMatchObject({ droppedOfferId: 'off-1' });
+
+    // eBay can't be asked: the offer can't be shown to be the item, so it goes too.
+    const c = await halfPublished(token);
+    calls = [];
+    expect((await link(c.id, '110555000444', null)).status).toBe(200);
+    expect(calls).toHaveLength(0);
+    expect(await listing(c.id)).toMatchObject({ status: 'Listed', ebay_offer_id: null });
+  });
+
   it('publish refuses when the listing changed between its two halves', async () => {
     const { token } = await loginAs(ALEX);
     const { id } = await queuedListing(token, 2, 45);
@@ -1107,6 +1142,32 @@ describe('eBay order sync', () => {
     const another = await confirmSale(token, detected.id, { notDuplicate: true });
     expect(another.status).toBe(200);
     expect(another.body.remaining).toBe(1);
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 5);
+  });
+
+  it('a hand record with a mistyped order # still catches the detected sale, and "same sale" takes eBay’s number', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await handLinked(token, 5);
+    const typed = await markSold(token, a.id, 2, '12-34567-89021');
+    expect(typed.status).toBe(201);
+    await getTestDb()`UPDATE ebay_sales SET sold_at = '2026-11-21T08:00:00Z' WHERE id = ${typed.body.saleId}`;
+    orders = [order(a.id)];
+    expect(await syncEbayOrders(env)).toMatchObject({ newSales: 1, linkedManual: 0 });
+    const detected = (await sales(a.id)).find(x => x.status === 'Detected')!;
+
+    const asked = await confirmSale(token, detected.id);
+    expect(asked.status).toBe(409);
+    expect(asked.body.possibleDuplicateOf).toEqual({ saleId: typed.body.saleId, sellOrderId: typed.body.sellOrderId });
+    expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 5);
+
+    const merged = await api('POST', `/api/ebay/sales/${detected.id}/dismiss`, { token, body: { sameAs: typed.body.saleId } });
+    expect(merged.status).toBe(200);
+    const [row] = await getTestDb()<{ ebay_order_id: string; ebay_line_item_id: string }[]>`
+      SELECT ebay_order_id, ebay_line_item_id FROM ebay_sales WHERE id = ${typed.body.saleId}`;
+    expect(row).toEqual({ ebay_order_id: '12-34567-89012', ebay_line_item_id: '10055' });
+    expect((await events(a.id, 'sale_dismissed'))[0].detail).toMatchObject({
+      mergedInto: typed.body.saleId, ebayOrderId: '12-34567-89012', replacedOrderId: '12-34567-89021',
+    });
     expect(await pickerQty(token, a.lineId)).toBe(a.lotQty - 5);
   });
 

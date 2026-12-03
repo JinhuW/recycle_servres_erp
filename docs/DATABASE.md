@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-02:** ERP migration `0286`, Reddit tracker migration `0016`,
+**As of 2026-12-02:** ERP migration `0287`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -3068,6 +3068,7 @@ One row: the reply cursors and the connection's last state. A bot reads updates;
 | `session_error` | `text` |  |  | Why it is `dead`, in words for the Settings page. |
 | `session_changed_at` | `timestamptz` | ✓ | `now()` | When `session_state` last changed. |
 | `session_fingerprint` | `text` |  |  | The first 16 hex characters of the sha256 of the session (or bot token) the state is about. A different session has a different one, and connects. |
+| `cursor_chat_id` | `text` |  |  | The group `user_last_message_id` and the threads' `telegram_topic_*` columns belong to (0287). When the hub starts on another group, the cursor goes to 0 and every thread's topic is cleared. NULL until the hub first runs, which adopts its group without resetting anything. |
 
 - **Primary key:** `id`
 - **Checks:** `id`; `session_state IN ('off', 'connected', 'dead')`
