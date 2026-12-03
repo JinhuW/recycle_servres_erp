@@ -2,12 +2,12 @@
 id: RS-677
 title: Limit how many accounts may ever use one exit IP, with a Facebook Settings tab
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-03
 reporter: Jinhu Wang
 branch: JinhuW/fb-account-ip-usage
-pr:
+pr: 1326
 version: 1.503.0
 related: [RS-556, RS-584]
 ---
