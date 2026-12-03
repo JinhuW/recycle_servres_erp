@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-03
 reporter: jinhu
 branch: session/20261203-093849
-pr:
+pr: https://github.com/JinhuW/recycle_servres_erp/pull/1321
 version: 1.502.0
 related: []
 ---
