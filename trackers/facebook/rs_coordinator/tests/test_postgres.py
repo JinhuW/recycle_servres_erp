@@ -450,19 +450,27 @@ def test_queue_config_is_one_json_row_per_key(backend):
 
 
 def test_status_changes_append_and_move_the_marker(backend):
+    # Status events are kept STATUS_EVENT_DAYS, so the test runs yesterday.
+    day = (datetime.now(timezone.utc) - timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
+    def at(hour: int) -> str:
+        return (day + timedelta(hours=hour)).isoformat(timespec="seconds")
+
     backend.upsert_worker("mw-1", status="ok", heartbeat=True)
     backend.log_status_changes(
         "mw-1",
         [
-            ("2026-10-18T10:00:00+00:00", "liveness", "live", "stale"),
-            ("2026-10-18T14:00:00+00:00", "liveness", "stale", "dead"),
+            (at(10), "liveness", "live", "stale"),
+            (at(14), "liveness", "stale", "dead"),
         ],
         "dead",
     )
-    backend.log_status_changes("mw-1", [("2026-10-18T14:00:00+00:00", "state", None, "DEAD")], "dead")
+    backend.log_status_changes("mw-1", [(at(14), "state", None, "DEAD")], "dead")
     assert backend.get_worker("mw-1")["logged_liveness"] == "dead"
 
-    rows = backend.status_events_since("2026-10-18T00:00:00+00:00", 10)
+    rows = backend.status_events_since(at(0), 10)
     # Newest first; a tie on `at` goes to the later insert.
     assert [(r["kind"], r["was"], r["became"]) for r in rows] == [
         ("state", None, "DEAD"),
@@ -470,13 +478,13 @@ def test_status_changes_append_and_move_the_marker(backend):
         ("liveness", "live", "stale"),
     ]
     assert rows[0]["worker_id"] == "mw-1"
-    assert len(backend.status_events_since("2026-10-18T12:00:00+00:00", 10)) == 2
-    assert len(backend.status_events_since("2026-10-18T00:00:00+00:00", 1)) == 1
+    assert len(backend.status_events_since(at(12), 10)) == 2
+    assert len(backend.status_events_since(at(0), 1)) == 1
 
     # A baseline alone moves the marker without a row.
     backend.log_status_changes("mw-1", [], None)
     assert backend.get_worker("mw-1")["logged_liveness"] is None
-    assert len(backend.status_events_since("2026-10-18T00:00:00+00:00", 10)) == 3
+    assert len(backend.status_events_since(at(0), 10)) == 3
 
 
 def test_city_tier_config_saves_settings_and_replaces_pins(backend):

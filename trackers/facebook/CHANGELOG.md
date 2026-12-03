@@ -36,6 +36,9 @@ deployed?" harder to answer.
   hours and crashed it. Such a listing now stays out of the sweeps for 6 h, and
   25 failures in a row log a warning to set the account's language to English.
   See `docs/debug-notes/2026-12-02-page-crashed-parks-as-connect-failed.md`.
+- **The status-change test no longer fails with the calendar.** It wrote
+  events dated 2026-10-18, which the 30-day retention pruned from 2026-11-17,
+  so `release.sh` refused to release. It now runs yesterday. Tests only.
 
 - **`rs-poster` and `rs-messenger` work through an authenticated proxy.**
   `PosterSession` handed Chromium the whole `http://user:pass@host:port` URL
