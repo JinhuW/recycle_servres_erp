@@ -4400,7 +4400,11 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     not its last heartbeat. It reads Stopping while the container runs, No
     account with no VNC port after that, and is left out once the container is
     gone. A stopped worker of a deleted host reads Parked, not Free: no
-    agent is left to start it (v1.387.1). A Free worker whose container its
+    agent is left to start it (v1.387.1). Since v1.501.1 (RS-672) a worker
+    whose account another worker has since claimed (a roll moving accounts
+    between hosts) also reads Free, running or silent, and its chip's hint
+    names the worker the account moved to; before, a silent one read Parked
+    with the old account shown as if it were stuck. A Free worker whose container its
     host no longer reports (the agent removed it for being on an old image)
     is left out of the table (v1.388.0); since v1.390.1 so is a Parked one
     above the host's count. Retire on the Account Pool page
