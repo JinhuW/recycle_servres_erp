@@ -332,4 +332,29 @@ describe('the chat hub’s Telegram session', () => {
     }
     expect(TelegramError).toBeDefined();
   });
+
+  it('a new group starts the reply cursor and the topics over; the first run keeps them', async () => {
+    const db = getTestDb();
+    const [a] = await db<{ id: string }[]>`INSERT INTO fb_chat_accounts (fb_uid) VALUES ('uid-1') RETURNING id`;
+    await db`
+      INSERT INTO fb_chat_threads (account_id, fb_thread_id, telegram_topic_id, telegram_topic_name, header_sent_at)
+      VALUES (${a!.id}, 't-1', 77, 'Buyer', NOW())`;
+    await db`UPDATE fb_chat_telegram_state SET user_last_message_id = 48213`;
+    const state = async () => {
+      const [s] = await db<{ cursor: string; chat: string | null }[]>`
+        SELECT user_last_message_id::text AS cursor, cursor_chat_id AS chat FROM fb_chat_telegram_state`;
+      const [t] = await db<{ topic: string | null; name: string | null; header: Date | null }[]>`
+        SELECT telegram_topic_id::text AS topic, telegram_topic_name AS name, header_sent_at AS header FROM fb_chat_threads`;
+      return { ...s!, ...t! };
+    };
+    const call: TelegramCall = async <T>() => [] as T;
+    const tick = (chatId: string) =>
+      runFbChatTelegramTick(getDb(testEnv), { call, chatId, mode: 'user', userIds: new Set<string>() });
+
+    await tick(CHAT);
+    expect(await state()).toMatchObject({ cursor: '48213', chat: CHAT, topic: '77', name: 'Buyer' });
+
+    await tick('-1009876543');
+    expect(await state()).toEqual({ cursor: '0', chat: '-1009876543', topic: null, name: null, header: null });
+  });
 });

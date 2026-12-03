@@ -3,7 +3,7 @@ import { RPCError } from 'telegram/errors/index.js';
 import { describe, expect, it, vi } from 'vitest';
 import { TelegramError, TelegramUpload } from '../src/lib/telegramBot';
 import {
-  TelegramNotSignedInError, connectUserClient, terminalTelegramAuthError, userAccountCaller,
+  TELEGRAM_DEADLINES, connectUserClient, terminalTelegramAuthError, userAccountCaller,
   type TelegramUserClient, type UserMessage,
 } from '../src/lib/telegramUser';
 
@@ -175,11 +175,10 @@ describe('userAccountCaller', () => {
 });
 
 // GramJS's client, as far as a connect touches it.
-function fakeTg(over: Partial<Record<'connect' | 'checkAuthorization' | 'getDialogs' | 'getInputEntity', () => Promise<unknown>>> = {}) {
+function fakeTg(over: Partial<Record<'connect' | 'getDialogs' | 'getInputEntity' | 'invoke' | 'destroy', () => Promise<unknown>>> = {}) {
   return {
     setLogLevel: vi.fn(),
     connect: vi.fn(async () => true),
-    checkAuthorization: vi.fn(async () => true),
     getDialogs: vi.fn(async () => []),
     getInputEntity: vi.fn(async () => ({})),
     destroy: vi.fn(async () => {}),
@@ -202,11 +201,54 @@ describe('connectUserClient', () => {
     expect(tg.destroy).toHaveBeenCalledTimes(1);
   });
 
-  it('destroys a client that is not signed in', async () => {
-    const tg = fakeTg({ checkAuthorization: async () => false });
-    await expect(connect(tg)).rejects.toBeInstanceOf(TelegramNotSignedInError);
+  it('destroys a client that is not signed in, and calls that terminal', async () => {
+    const tg = fakeTg({ invoke: async () => { throw rpc(401, 'AUTH_KEY_UNREGISTERED'); } });
+    const e = await connect(tg).catch((x: unknown) => x);
+    expect(terminalTelegramAuthError(e)).toBe('AUTH_KEY_UNREGISTERED');
     expect(tg.destroy).toHaveBeenCalledTimes(1);
     expect(tg.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('leaves a passing fault at sign-in to a retry', async () => {
+    for (const fault of [rpc(500, 'INTERNAL_SERVER_ERROR'), rpc(-503, 'Timeout'), rpc(420, 'FLOOD_WAIT_300')]) {
+      const tg = fakeTg({ invoke: async () => { throw fault; } });
+      const e = await connect(tg).catch((x: unknown) => x);
+      expect(e).toBe(fault);
+      expect(terminalTelegramAuthError(e)).toBeNull();
+      expect(tg.destroy).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('fails a connect Telegram refuses', async () => {
+    const tg = fakeTg({ connect: async () => false });
+    await expect(connect(tg)).rejects.toThrow(/refused the connection/);
+    expect(tg.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up on a sign-in, a ping or a disconnect that never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      const never = () => new Promise<never>(() => {});
+      const stuck = fakeTg({ getDialogs: never });
+      const signIn = connect(stuck).catch((x: unknown) => x);
+      await vi.advanceTimersByTimeAsync(TELEGRAM_DEADLINES.connectMs);
+      const e = await signIn;
+      expect(String(e)).toMatch(/did not answer the sign-in/);
+      expect(terminalTelegramAuthError(e)).toBeNull();
+      expect(stuck.destroy).toHaveBeenCalledTimes(1);
+
+      const tg = fakeTg({ destroy: never });
+      const { client, disconnect } = await connect(tg);
+      tg.invoke.mockImplementation(never);
+      const ping = client.ping().catch((x: unknown) => x);
+      await vi.advanceTimersByTimeAsync(TELEGRAM_DEADLINES.pingMs);
+      expect(String(await ping)).toMatch(/did not answer the health check/);
+      const gone = disconnect().catch((x: unknown) => x);
+      await vi.advanceTimersByTimeAsync(TELEGRAM_DEADLINES.disconnectMs);
+      expect(String(await gone)).toMatch(/did not answer the disconnect/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('destroys a client whose dialog read fails', async () => {
@@ -232,6 +274,7 @@ describe('connectUserClient', () => {
   it('pings with one cheap call', async () => {
     const tg = fakeTg();
     const { client } = await connect(tg);
+    tg.invoke.mockClear();
     await client.ping();
     expect(tg.invoke).toHaveBeenCalledTimes(1);
     expect((tg.invoke.mock.calls[0] as unknown[])[0]).toBeInstanceOf(Api.updates.GetState);
@@ -243,7 +286,6 @@ describe('terminalTelegramAuthError', () => {
     expect(terminalTelegramAuthError(rpc(406, 'AUTH_KEY_DUPLICATED'))).toBe('AUTH_KEY_DUPLICATED');
     expect(terminalTelegramAuthError(new TelegramError('AUTH_KEY_UNREGISTERED', 401, null))).toBe('AUTH_KEY_UNREGISTERED');
     expect(terminalTelegramAuthError(new TelegramError('Unauthorized', 401, null))).toBe('Unauthorized');
-    expect(terminalTelegramAuthError(new TelegramNotSignedInError())).toBe('NOT_SIGNED_IN');
     expect(terminalTelegramAuthError(rpc(401, 'SESSION_REVOKED'))).toBe('SESSION_REVOKED');
     expect(terminalTelegramAuthError(rpc(401, 'USER_DEACTIVATED_BAN'))).toBe('USER_DEACTIVATED_BAN');
   });

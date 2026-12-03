@@ -1598,7 +1598,9 @@ The sidebar row shows the number of unread chats.
   `apps/backend/scripts/telegram-session.ts`). Secrets are stored sealed and
   the page shows only their last four characters. A save applies within 15
   seconds with no deploy: a new group, account or token reconnects, and a new
-  lead chat or reply list applies to the running connection. **Send a test
+  lead chat or reply list applies to the running connection. On a new group,
+  replies are read from its newest message and each thread opens a new topic
+  there (v1.501.0). **Send a test
   message** posts to the group and the lead chat and says which worked. A bot
   token is checked with Telegram before it is stored; a session is not, since
   checking it is a second sign-in. The old `FB_CHAT_TELEGRAM_*` and
@@ -2588,11 +2590,17 @@ shown.
   (v1.490.0). A sale that arrives after its listing ended or sold out, or for
   more than the listing has left, confirms from the lot's free stock; when the
   lot can't supply it the refusal names who holds the units (v1.490.0). A
-  reported sale that looks like one recorded by hand without an order # asks
-  first: **Same sale** links the two, **Another sale** confirms it (v1.490.0).
+  reported sale that looks like one recorded by hand asks first: **Same sale**
+  links the two, **Another sale** confirms it (v1.490.0). From v1.501.0 that
+  includes a hand record whose order # was mistyped, and **Same sale** gives
+  it eBay's number.
 - **Linking** a listing posted by hand: paste the eBay listing link (or the
   item number) and it moves to **Live**. The link is stored as
-  `https://www.ebay.com/itm/<id>`; one eBay item can't be linked twice.
+  `https://www.ebay.com/itm/<id>`; one eBay item can't be linked twice. After a
+  Publish that failed part-way, eBay is asked about the offer it left (v1.501.0):
+  if it went live as another item, linking is refused and Publish records it;
+  if it never went live, the ERP forgets it, so price edits and End don't act on
+  it.
 - **Sold or not sold.** **Mark sold** takes qty, price each and the eBay order
   #, which is required and can't be one already recorded or waiting on that
   listing (v1.490.0). Each confirmed sale creates a sell order to customer **eBay** at Awaiting

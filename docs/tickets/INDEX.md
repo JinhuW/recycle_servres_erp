@@ -5,7 +5,8 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-670](./RS-670-buyer-catalog-cart-page-product-photos-buyers-saved.md) | done | story | P2 | Buyer catalog: cart page, product photos, buyers saved as Customers | — |
+| [RS-671](./RS-671-fix-release-review-findings-in-the-telegram-hub-and.md) | backlog | bug | P1 | Fix release-review findings in the Telegram hub and eBay sales | — |
+| [RS-670](./RS-670-buyer-catalog-cart-page-product-photos-buyers-saved.md) | done | story | P2 | Buyer catalog: cart page, product photos, buyers saved as Customers | 1.500.0 |
 | [RS-669](./RS-669-buyer-catalog-hides-stock-named-on-draft-sell-orders.md) | done | bug | P1 | Buyer catalog hides stock named on Draft sell orders | 1.499.1 |
 | [RS-668](./RS-668-public-buyer-catalog-share-a-link-buyers-send-an-off.md) | done | story | P2 | Public buyer catalog: share a link, buyers send an offer | 1.499.0 |
 | [RS-667](./RS-667-remove-the-legacy-analysis-inventory-page.md) | done | chore | P2 | Remove the legacy Analysis ▸ Inventory page | 1.498.0 |

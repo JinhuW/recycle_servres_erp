@@ -126,6 +126,7 @@ function setHub(state: FbChatTelegramState, error: string | null = null, since =
 /** Tests: start from a hub that has done nothing. */
 export function resetFbChatTelegramStateForTests(): void {
   hub = { state: 'off', error: null, since: new Date() };
+  adoptedChat = null;
 }
 
 /** This instance's view of the connection. */
@@ -845,8 +846,39 @@ let pausedUntil = 0;
 
 export type FbChatTickResult = { ran: boolean; queued: number; posted: number };
 
+let adoptedChat: string | null = null;
+
+/**
+ * Message and topic ids belong to one group. When the hub starts on another,
+ * the account cursor would ask the new group for messages after the old one's
+ * last id, and threads would post to the old group's topic ids: both start
+ * over.
+ */
+async function adoptGroup(sql: postgres.Sql, chatId: string): Promise<void> {
+  if (adoptedChat === chatId) return;
+  // One statement, so it is atomic without holding a transaction open (an
+  // account's pass runs without one). NULL is the first run: adopt, reset nothing.
+  const [r] = await sql<{ was: string | null }[]>`
+    WITH s AS (SELECT cursor_chat_id AS was FROM fb_chat_telegram_state),
+    t AS (
+      UPDATE fb_chat_threads SET telegram_topic_id = NULL, telegram_topic_name = NULL, header_sent_at = NULL
+       WHERE (SELECT was FROM s) IS NOT NULL AND (SELECT was FROM s) <> ${chatId}
+         AND (telegram_topic_id IS NOT NULL OR header_sent_at IS NOT NULL)
+    ),
+    u AS (
+      UPDATE fb_chat_telegram_state
+         SET cursor_chat_id = ${chatId},
+             user_last_message_id = CASE WHEN cursor_chat_id IS NULL THEN user_last_message_id ELSE 0 END
+       WHERE cursor_chat_id IS DISTINCT FROM ${chatId}
+    )
+    SELECT was FROM s`;
+  if (r?.was != null && r.was !== chatId) flog.info('fb chat telegram group changed; reply cursor and topics start over');
+  adoptedChat = chatId;
+}
+
 async function pass(sql: postgres.Sql, cfg: FbChatTelegramConfig): Promise<FbChatTickResult> {
   const budget = new Budget();
+  await adoptGroup(sql, cfg.chatId);
   try {
     const queued = await pollUpdates(sql, cfg);
     await postAlerts(sql, cfg, budget);
