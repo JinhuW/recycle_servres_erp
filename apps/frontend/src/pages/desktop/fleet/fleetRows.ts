@@ -100,13 +100,16 @@ function erpRow(worker: FleetWorker, slot: FleetSlot | null, release: FleetRelea
   const running = beat === 'live' || beat === 'stale';
   // The account's slot may since be another worker's.
   const holds = !!slot && slot.worker_id === worker.worker_id;
+  // Another worker took the account (a roll's claims race): this one has
+  // none, and the account is fine where it went.
+  const taken = !!slot && slot.worker_id !== null && !holds;
   const replacing = running && release?.state === 'rolling' && release.current?.worker_id === worker.worker_id;
   // A manager's park holds the slot whatever state the worker still reports.
   // Without a slot the account is out of the fleet: the host starts the
   // worker again only for an account added since, whatever it did with it;
   // a deleted host has no agent to start it. Free does not wait for the
   // worker to go silent: its next call is refused and it exits.
-  const kind: FleetRowKind = !slot && !hostless ? 'free'
+  const kind: FleetRowKind = (!slot || taken) && !hostless ? 'free'
     : running && !fleetStateParked(worker.state) && !(holds && slot.parked) ? 'healthy' : 'parked';
   const task = running ? worker.task ?? null : null;
   const no = slot?.account_no ?? worker.account_no ?? null;
