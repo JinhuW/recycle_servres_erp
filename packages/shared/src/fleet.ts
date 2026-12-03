@@ -599,7 +599,7 @@ export type FleetIpAccount = {
 export type FleetIpPort = { exit: string; source: FleetProxySource; proxy_id: number | null; label: string | null };
 
 /**
- * One exit IP as the IPs tab reads it (fleet/ipUsage.ts). `used` counts the
+ * One exit IP and the accounts behind it, as a Proxies row unfolds it (fleet/ipUsage.ts). `used` counts the
  * accounts seen there since `reset_at`, plus the non-parked ERP slots on its
  * ports that haven't signed in yet: those are what Add to fleet goes by.
  */

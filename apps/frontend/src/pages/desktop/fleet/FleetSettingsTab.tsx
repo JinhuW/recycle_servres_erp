@@ -117,7 +117,7 @@ export function SettingsForm({ saved, onSaved }: { saved: FleetSettings; onSaved
     }
   };
 
-  const ipsTab = fleetTabPath('ips');
+  const proxiesTab = fleetTabPath('proxies');
   return (
     <form className="fp-pool fleet-settings" onSubmit={submit}>
       <div className="fleet-tab-head">
@@ -131,7 +131,7 @@ export function SettingsForm({ saved, onSaved }: { saved: FleetSettings; onSaved
               <div className="card-sub">{t(section.sub)}</div>
             </div>
             {section.id === 'ips' && (
-              <a className="btn sm" href={hrefFor(ipsTab)} onClick={onLinkClick(ipsTab)}>{t('fleetSettingsSeeIps')}</a>
+              <a className="btn sm" href={hrefFor(proxiesTab)} onClick={onLinkClick(proxiesTab)}>{t('fleetSettingsSeeProxies')}</a>
             )}
           </div>
           <dl className="fleet-rules fleet-settings-fields">

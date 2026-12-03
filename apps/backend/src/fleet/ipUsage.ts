@@ -74,7 +74,7 @@ export async function ipUsedUpRefusal(tx: SqlLike, proxyId: number, name: string
   const [exit] = await tx<{ exit_ip: string }[]>`${latestExitOf(tx, tx`${proxyId}::int`)}`;
   const out = exit ? await usedUpFor(tx, exit.exit_ip, no) : null;
   return out && conflict('ip_used_up',
-    `${name} exits from ${out.ip}, which ${out.used} accounts have used (the limit is ${out.limit}); mark it reusable on Facebook ▸ IPs, rotate its IP, or pick another proxy`);
+    `${name} exits from ${out.ip}, which ${out.used} accounts have used (the limit is ${out.limit}); mark it reusable on Facebook ▸ Proxies, rotate its IP, or pick another proxy`);
 }
 
 /** The same for a homelab worker's port, `scheme://host:port`, by whichever side last measured it. */

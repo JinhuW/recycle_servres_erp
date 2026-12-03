@@ -1,6 +1,6 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { FleetProxyHealth } from '@recycle-erp/shared';
+import type { FleetIpUsage, FleetProxyHealth } from '@recycle-erp/shared';
 
 // The Proxies tab's table renders its rows to markup without a DOM; with no
 // language provider `t` returns its key. The fetchers are swapped out so the
@@ -38,6 +38,12 @@ const DOWN: FleetProxyHealth = {
   exit_change: null, previous_ip: null, uptime: 0, checks: 4, buckets: [...empty.slice(2), 'down', 'down'],
 };
 const UNCHECKED: FleetProxyHealth = { ...UP, proxy_id: 2, label: 'Decodo NY 2', exit: 'NY 2', port: 10002, slots: [], state: 'unchecked', last: null, previous_ip: null, uptime: null, checks: 0, buckets: empty };
+const USAGE: FleetIpUsage = {
+  ip: '203.0.113.9', city: 'Ashburn', region: 'Virginia', country: 'US', org: 'AS64500',
+  ports: [{ exit: UP.exit, source: 'erp', proxy_id: 1, label: 'Decodo NY 1' }],
+  used: 3, reserved: [], limit: 3, used_up: true, reset_at: null, reset_by: null,
+  accounts: [{ account_no: 12, uid: '61512', proxy_url: UP.exit, first_seen_at: at, last_seen_at: at, before_reset: false, on_now: true }],
+};
 const filter = { state: 'all' as const, source: '' as const, q: '' };
 const noop = () => undefined;
 
@@ -58,17 +64,37 @@ describe('Proxies tab', () => {
     expect(html).toContain('fleetProxyCheckOneHomelab');
   });
 
-  it('says on hover what each state filter means, and flags a used-up IP', () => {
-    const editing = { proxies: PROXIES, limit: 2, ipLimit: 3 };
-    const html = renderToString(<ProxiesHealthTable rows={[{ ...UP, ip_used: 3, ip_used_up: true }, DOWN]} marks={null} filter={filter} onFilter={noop} busy={null} editing={editing} now={NOW} />);
-    for (const k of ['All', 'Up', 'Degraded', 'Down', 'Unchecked', 'Exhausted', 'IpUsedUp']) expect(html).toContain(`title="fleetProxyHint${k}"`);
-    expect(html).toContain('fleetIpUsedUp');
-    expect(html).toContain('href="#/fleet/ips"');
-    const room = renderToString(<ProxiesHealthTable rows={[{ ...UP, ip_used: 2 }]} marks={null} filter={filter} onFilter={noop} busy={null} editing={editing} now={NOW} />);
+  it('has three filters, each saying on hover what it means, and puts a slow port under Working', () => {
+    const html = renderToString(<ProxiesHealthTable rows={[UP, DOWN, UNCHECKED]} marks={null} filter={filter} onFilter={noop} busy={null} now={NOW} />);
+    for (const k of ['All', 'Working', 'Down']) expect(html).toContain(`title="fleetProxyHint${k}"`);
+    for (const k of ['Up', 'Degraded', 'Unchecked', 'Exhausted', 'IpUsedUp']) expect(html).not.toContain(`title="fleetProxyHint${k}"`);
+    const slow = { ...UP, state: 'degraded' as const };
+    const working = renderToString(<ProxiesHealthTable rows={[slow, DOWN, UNCHECKED]} marks={null} filter={{ ...filter, state: 'working' }} onFilter={noop} busy={null} now={NOW} />);
+    expect(working).toContain('Decodo NY 1');
+    expect(working).toContain('fleetProxyDegradedSlow');
+    expect(working).not.toContain('Decodo NY 2');          // unchecked: only under All
+    expect(working).not.toContain('isp.example.com:10003');
+  });
+
+  it("labels a port whose IP is used up Rotate IP, first in the table, and shows the IP's count as a fold", () => {
+    const editing = { proxies: PROXIES, limit: 2, ipLimit: 3, ips: [USAGE] };
+    const html = renderToString(<ProxiesHealthTable rows={[DOWN, { ...UP, ip_used: 3, ip_used_up: true }]} marks={null} filter={filter} onFilter={noop} busy={null} editing={editing} now={NOW} />);
+    expect(html).toContain('fleetProxyRotateIp');
+    expect(html).toContain('title="fleetProxyRotateUsedUpHint"');
+    expect(html.indexOf('isp.example.net:10001')).toBeLessThan(html.indexOf('isp.example.com:10003'));
+    expect(html).toContain('fleetIpUsedOf');
+    expect(html).toContain('fleet-ip-toggle is-out');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain('href="#/fleet/ips"');
+    const room = renderToString(<ProxiesHealthTable rows={[UP]} marks={null} filter={filter} onFilter={noop} busy={null}
+      editing={{ ...editing, ips: [{ ...USAGE, used: 1, used_up: false }] }} now={NOW} />);
+    expect(room).not.toContain('fleetProxyRotateIp');
     expect(room).toContain('fleetIpUsedOf');
-    const usedUp = renderToString(<ProxiesHealthTable rows={[{ ...UP, ip_used_up: true }, DOWN]} marks={null} filter={{ ...filter, state: 'ipUsedUp' }} onFilter={noop} busy={null} now={NOW} />);
-    expect(usedUp).toContain('Decodo NY 1');
-    expect(usedUp).not.toContain('isp.example.com:10003');
+    // The limit off, or no IP read: no count.
+    expect(renderToString(<ProxiesHealthTable rows={[UP]} marks={null} filter={filter} onFilter={noop} busy={null} editing={{ ...editing, ipLimit: 0 }} now={NOW} />))
+      .not.toContain('fleetIpUsedOf');
+    expect(renderToString(<ProxiesHealthTable rows={[UP]} marks={null} filter={filter} onFilter={noop} busy={null} editing={{ ...editing, ips: null }} now={NOW} />))
+      .not.toContain('fleetIpUsedOf');
   });
 
   it('filters by state and by the search box', () => {
@@ -134,19 +160,17 @@ describe('Proxies tab', () => {
 
 describe('an exhausted proxy on the Proxies tab', () => {
   const mark = (failed: number, exhausted: boolean) => ({ url: UP.exit, ip: '192.0.2.1', failed, exhausted, exhaustedAt: exhausted ? NOW : null, revivedAt: null, revivedBy: null });
-  const table = (m: ReturnType<typeof mark>, state: 'all' | 'exhausted' = 'all') =>
-    renderToString(<ProxiesHealthTable rows={[UP, DOWN]} marks={[m]} filter={{ ...filter, state }} onFilter={noop} busy={null} now={NOW} />);
+  const table = (m: ReturnType<typeof mark>) =>
+    renderToString(<ProxiesHealthTable rows={[DOWN, UP]} marks={[m]} filter={filter} onFilter={noop} busy={null} now={NOW} />);
 
-  it('shows the chip past the limit, and the count of five below it', () => {
+  it('labels it Rotate IP past the limit, first in the table, and shows the count of five below it', () => {
     const spent = table(mark(5, true));
-    expect(spent).toContain('fbcProxyExhausted');
+    expect(spent).toContain('fleetProxyRotateIp');
+    expect(spent).toContain('title="fleetProxyRotateExhaustedHint"');
     expect(spent).not.toContain('fleetProxyFailedOf');
-    expect(table(mark(3, false))).toContain('fleetProxyFailedOf');
-  });
-
-  it('filters to the exhausted ones', () => {
-    const only = table(mark(5, true), 'exhausted');
-    expect(only).toContain(`${UP.host}:${UP.port}`);
-    expect(only).not.toContain(`${DOWN.host}:${DOWN.port}`);
+    expect(spent.indexOf(`${UP.host}:${UP.port}`)).toBeLessThan(spent.indexOf(`${DOWN.host}:${DOWN.port}`));
+    const near = table(mark(3, false));
+    expect(near).toContain('fleetProxyFailedOf');
+    expect(near).not.toContain('fleetProxyRotateIp');
   });
 });

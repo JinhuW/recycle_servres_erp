@@ -22,7 +22,7 @@ describe('the fleet Settings tab', () => {
     const html = renderToString(<SettingsForm saved={SETTINGS} onSaved={() => undefined} />);
     expect(html.indexOf('fleetRule_max_accounts_per_ip')).toBeLessThan(html.indexOf('fleetRule_max_accounts_per_proxy'));
     expect(html).toContain('fleetRuleHint_max_accounts_per_ip');
-    expect(html).toContain('href="#/fleet/ips"');
+    expect(html).toContain('href="#/fleet/proxies"');
     for (const k of ['per_day_default', 'budget_minutes', 'lease_minutes', 'task_max_minutes', 'familiar_days', 'start_fresh_hours',
       'quarantine_hours', 'quarantine_probe_hours', 'retention_days', 'pace_percent', 'cloak_max_slots']) {
       expect(html).toContain(`fleetRule_${k}`);
