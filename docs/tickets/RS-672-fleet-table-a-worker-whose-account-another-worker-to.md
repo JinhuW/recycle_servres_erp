@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-03
 reporter: jinhu
 branch: session/20261203-085138
-pr:
+pr: 1317
 version: 1.501.1
 related: []
 ---
