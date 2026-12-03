@@ -82,6 +82,10 @@
   --fp-color: var(--info);
   --fp-tint: var(--info-soft);
 }
+.fp-healthy {
+  --fp-color: var(--pos);
+  --fp-tint: var(--pos-soft);
+}
 .fp-fleet {
   --fp-color: var(--fg-subtle);
   --fp-tint: var(--bg-soft);

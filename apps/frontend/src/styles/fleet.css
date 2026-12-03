@@ -260,10 +260,6 @@
 .fleet-rack-head .fleet-dot-all .fp-dot {
   display: none;
 }
-.fleet-rack-head .fleet-dot-muted .fp-dot {
-  background: repeating-linear-gradient(135deg, var(--border-strong) 0 2px, var(--bg-soft) 2px 4px);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-}
 .fleet-rack-actions {
   margin-left: auto;
   display: flex;
@@ -343,10 +339,6 @@ button.fleet-bay:focus-visible {
   font-weight: 700;
   line-height: 24px;
   text-align: center;
-}
-.fleet-bay-free {
-  background: repeating-linear-gradient(135deg, var(--border-strong) 0 2px, var(--bg-soft) 2px 5px);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 .fleet-bay-empty {
   box-shadow: inset 0 0 0 1px var(--border);

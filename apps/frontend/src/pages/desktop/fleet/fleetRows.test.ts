@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COORDINATOR, NOW, POOL, RELEASE, SLOTS, WORKERS } from './fixtures';
-import { FLEET_ROW_KINDS, fleetCloakRoom, hostBays, rowCloakSwitchable, rowStockRevertible, filterFleetRows, fleetRowCounts, fleetRowHosts, fleetRows, fleetRunning, releasableRows, rowProxy, sortFleetRows, type FleetRow, type HostBay } from './fleetRows';
+import { FLEET_ROW_KINDS, fleetCloakRoom, healthyAccountNos, hostBays, rowCloakSwitchable, rowStockRevertible, filterFleetRows, fleetRowCounts, fleetRowHosts, fleetRows, fleetRunning, releasableRows, rowProxy, sortFleetRows, type FleetRow, type HostBay } from './fleetRows';
 import type { FleetProxyHealth } from '../../../lib/fleet';
 
 const input = { slots: SLOTS, workers: WORKERS, release: RELEASE, coordinator: COORDINATOR, challenges: null, pool: POOL };
@@ -55,64 +55,31 @@ describe('fleetRows', () => {
     expect(more.at(-1)?.key).toBe('erp:worker-60-14-2');
     expect(more.some(r => r.key === 'erp:worker-60-14-3')).toBe(false);
   });
-  it('reads a worker whose account another worker took as free', () => {
+  it('leaves out a worker whose account another worker took', () => {
     const silent = { ...WORKERS[0], worker_id: 'homelab-14', account_no: 4, task: null, last_heartbeat_at: ago(280) };
     const more = fleetRows({ ...input, workers: [...WORKERS, silent] }, NOW);
-    const row = more.find(r => r.workerId === 'homelab-14')!;
-    // Account 4 is homelab-1's now: the row names it as the one it had, but not homelab-1's minutes.
-    expect(row).toMatchObject({ kind: 'free', running: false, no: 4, epoch: null, minutes: null, budget: null });
-    expect(row.slot?.worker_id).toBe('homelab-1');
-    // Nothing of its own to release.
-    expect(releasableRows(more).release.some(r => r.workerId === 'homelab-14')).toBe(false);
-    // Still reporting after the claim that fenced it: free already.
+    expect(more.some(r => r.workerId === 'homelab-14')).toBe(false);
+    // Account 4 stays homelab-1's.
+    expect(more.find(r => r.workerId === 'homelab-1')).toMatchObject({ no: 4, kind: 'healthy' });
+    // Still reporting after the claim that fenced it: no row either.
     const live = fleetRows({ ...input, workers: [...WORKERS, { ...silent, last_heartbeat_at: ago(0.2) }] }, NOW);
-    expect(live.find(r => r.workerId === 'homelab-14')).toMatchObject({ kind: 'free', running: true });
+    expect(live.some(r => r.workerId === 'homelab-14')).toBe(false);
   });
   it('reads a silent worker on a lapsed slot no one holds as parked', () => {
     const silent = { ...WORKERS[0], worker_id: 'homelab-14', account_no: 33, task: null, last_heartbeat_at: ago(280) };
     const row = fleetRows({ ...input, workers: [...WORKERS, silent] }, NOW).find(r => r.workerId === 'homelab-14')!;
     expect(row).toMatchObject({ kind: 'parked', running: false, no: 33 });
   });
-  it('reads a stopped worker whose account left the fleet as free', () => {
-    const silent = (worker_id: string, account_no: number) =>
-      ({ ...WORKERS[0], worker_id, account_no, task: null, last_heartbeat_at: ago(30) });
+  it('leaves out a worker whose account left the fleet, running or not', () => {
+    const free = (last_heartbeat_at: string) =>
+      ({ ...WORKERS[0], worker_id: 'homelab-7', host_id: 'homelab', account_no: 70, task: null, last_heartbeat_at });
     // Account 70 has no slot (retired).
-    const more = fleetRows({ ...input, workers: [...WORKERS, silent('homelab-7', 70)] }, NOW);
-    expect(more.find(r => r.workerId === 'homelab-7')).toMatchObject({ kind: 'free', running: false, no: 70, slot: null });
-    expect(fleetRowCounts(more)).toMatchObject({ free: 1 });
-    expect(fleetRunning(more)).toEqual(fleetRunning(rows));
-    // Still reporting, it is free already (its next call is refused) but still counts as running.
-    const live = fleetRows({ ...input, workers: [...WORKERS, { ...silent('homelab-7', 70), last_heartbeat_at: ago(0.2) }] }, NOW);
-    expect(live.find(r => r.workerId === 'homelab-7')).toMatchObject({ kind: 'free', running: true });
-  });
-  it('leaves out a free worker once its host no longer reports its container', () => {
-    const free = { ...WORKERS[0], worker_id: 'homelab-7', host_id: 'homelab', account_no: 70, task: null, last_heartbeat_at: ago(30) };
-    const report = (ids: string[]) => ({ version: '1', containers: ids.map(worker_id => ({ worker_id, image: 'img:1', state: 'exited', started_at: null })) });
-    const rowsWith = (hosts: Parameters<typeof fleetRows>[0]['hosts']) =>
-      fleetRows({ ...input, workers: [...WORKERS, free], hosts }, NOW).find(r => r.workerId === 'homelab-7');
-    expect(rowsWith([{ host_id: 'homelab', report: report(['homelab-1']) }])).toBeUndefined();
-    expect(rowsWith([{ host_id: 'homelab', report: report(['homelab-1', 'homelab-7']) }])?.kind).toBe('free');
-    // No report yet: unknown is not gone.
-    expect(rowsWith([{ host_id: 'homelab', report: null }])?.kind).toBe('free');
-  });
-  it('reads a free worker from its host report, not its last heartbeat', () => {
-    const free = { ...WORKERS[0], worker_id: 'homelab-7', host_id: 'homelab', account_no: 70, vnc_port: 5907, last_heartbeat_at: ago(5) };
-    const report = (state: string) => ({ version: '1', containers: [{ worker_id: 'homelab-7', image: 'img:1', state, started_at: null }] });
-    const rowWith = (hosts: Parameters<typeof fleetRows>[0]['hosts']) =>
-      fleetRows({ ...input, workers: [...WORKERS, free], hosts }, NOW).find(r => r.workerId === 'homelab-7');
-    expect(rowWith([{ host_id: 'homelab', report: report('exited') }]))
-      .toMatchObject({ kind: 'free', running: false, vncPort: null, now: null, task: null, no: 70 });
-    // Removed by the agent: gone now, not when the heartbeat ages out.
-    expect(rowWith([{ host_id: 'homelab', report: { version: '1', containers: [] } }])).toBeUndefined();
-    // Still up, or nothing reported: the heartbeat stands.
-    expect(rowWith([{ host_id: 'homelab', report: report('running') }])).toMatchObject({ running: true, vncPort: 5907 });
-    expect(rowWith([{ host_id: 'homelab', report: null }])).toMatchObject({ running: true, vncPort: 5907 });
-  });
-  it('sorts a free worker as holding no account', () => {
-    const free = { ...WORKERS[0], worker_id: 'homelab-7', host_id: 'homelab', account_no: 1, task: null, last_heartbeat_at: ago(30) };
-    const sorted = sortFleetRows(fleetRows({ ...input, workers: [...WORKERS, free] }, NOW), 'account', 'asc');
-    const held = sorted.filter(r => r.no !== null && r.kind !== 'free').length;
-    expect(sorted.findIndex(r => r.workerId === 'homelab-7')).toBeGreaterThanOrEqual(held);
+    for (const beat of [ago(30), ago(0.2)]) {
+      const more = fleetRows({ ...input, workers: [...WORKERS, free(beat)] }, NOW);
+      expect(more.some(r => r.workerId === 'homelab-7')).toBe(false);
+      expect(fleetRowCounts(more)).toEqual(fleetRowCounts(rows));
+      expect(fleetRunning(more)).toEqual(fleetRunning(rows));
+    }
   });
   it('leaves out a parked worker above the count once its host removed its container', () => {
     const parked = { ...WORKERS[0], worker_id: 'homelab-7', host_id: 'homelab', account_no: 33, state: 'CHECKPOINT', task: null, last_heartbeat_at: ago(30) };
@@ -124,7 +91,7 @@ describe('fleetRows', () => {
     // Within the count the agent runs it again: still a row.
     expect(rowWith(8)?.kind).toBe('parked');
   });
-  it('reads a stopped worker of a deleted host as parked, not free: no agent starts it', () => {
+  it('reads a stopped worker of a deleted host as parked: no agent starts it', () => {
     const gone = { ...WORKERS[0], worker_id: 'gone-1', host_id: 'gone', account_no: 70, task: null, last_heartbeat_at: ago(30) };
     const more = fleetRows({ ...input, workers: [...WORKERS, gone], hosts: [{ host_id: 'homelab' }] }, NOW);
     expect(more.find(r => r.workerId === 'gone-1')?.kind).toBe('parked');
@@ -151,12 +118,12 @@ describe('fleetRows', () => {
     expect(by('coord:homelab-9')).toMatchObject({ no: null, kind: 'parked', running: false, host: 'homelab', heartbeat: null });
   });
   it('counts the legend and the foot', () => {
-    expect(fleetRowCounts(rows)).toEqual({ all: 7, healthy: 5, free: 0, parked: 2 });
+    expect(fleetRowCounts(rows)).toEqual({ all: 7, healthy: 5, parked: 2 });
     expect(fleetRunning(rows)).toEqual({ running: 5, hosts: 2 });
     expect(fleetRowHosts(rows, ['worker-60-14', 'office-mini'])).toEqual(['homelab', 'office-mini', 'worker-60-14']);
   });
   it('has three kinds, and no row for a retired coordinator worker', () => {
-    expect(FLEET_ROW_KINDS).toEqual(['healthy', 'free', 'parked']);
+    expect(FLEET_ROW_KINDS).toEqual(['healthy', 'parked']);
     expect(rows.some(r => r.workerId === 'homelab-20')).toBe(false);
     expect(filterFleetRows(rows, { kind: 'parked', host: '', q: '' }).map(r => r.key)).toEqual(['erp:homelab-2', 'coord:homelab-9']);
     const lone = fleetRows({ ...input, workers: [], slots: [], coordinator: { ...COORDINATOR, workers: [COORDINATOR.workers[3]] } }, NOW);
@@ -193,6 +160,17 @@ describe('fleetRows', () => {
     const bare = fleetRows({ slots: SLOTS, workers: WORKERS, release: null, coordinator: null, challenges: null, pool: null }, NOW);
     expect(bare.length).toBe(WORKERS.length);
     expect(bare.find(r => r.key === 'erp:homelab-3')?.kind).toBe('healthy');
+  });
+});
+
+describe('healthyAccountNos', () => {
+  it('is the accounts of the healthy rows, one per account', () => {
+    const rows = fleetRows(input, NOW);
+    const nos = healthyAccountNos(rows);
+    expect(nos.size).toBe(rows.filter(r => r.kind === 'healthy' && r.no !== null).length);
+    expect(nos.has(4)).toBe(true);
+    // homelab-2 is parked on SESSION_EXPIRED.
+    expect(nos.has(7)).toBe(false);
   });
 });
 
