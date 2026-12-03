@@ -7,7 +7,7 @@ priority: P3
 created: 2026-12-03
 reporter: jinhu
 branch: fix/account-pool-default-available
-pr:
+pr: 1325
 version: 1.502.2
 related: []
 ---
