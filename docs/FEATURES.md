@@ -1616,12 +1616,12 @@ The sidebar row shows the number of unread chats.
   database, unless `FB_CHAT_TELEGRAM_ALLOW_NONPROD=1` is set on that backend: two ERPs signed in with
   one session get it revoked for both. The one-time import of the old
   `FB_CHAT_TELEGRAM_*` variables never runs on a copy of prod, override or not
-  (v1.501.1). When Telegram ends the session the hub
+  (v1.501.2). When Telegram ends the session the hub
   stops instead of retrying, tells managers once in the app, and the uptime
   monitor posts to ERP · Uptime once a day. Settings ▸ Telegram shows
   Connected, Connecting, Standby, Signed out (with the reason and what to do)
   or Off; `/api/health` carries the same state as `providers.fbChatTelegram`.
-  From v1.501.1 three failed passes in a row (the hub removed from the group,
+  From v1.501.2 three failed passes in a row (the hub removed from the group,
   say) show as Connecting with the last error, until a pass goes through. The
   account also skips messages sent by bots, and its reply cursor starts over
   when the hub comes back from running as the bot, so the bot's posts are
@@ -1748,7 +1748,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
   - Filters: category, warehouse, status, purchaser, age, and the list's
     search box. The warehouse filter, and the *Not recorded* warehouse row,
     can pick the stock with no warehouse on its line or PO (`warehouse=__none__`,
-    v1.501.1).
+    v1.501.2).
   - `GET /api/inventory/data` (manager-only) takes the list's parameters plus
     `purchaser`, `age` and `groupBy`.
   - It replaced the stock snapshot that was Analysis ▸ Inventory, removed in
@@ -2596,7 +2596,7 @@ shown.
   **stock check** (on hand / held for eBay / still sellable, with a warning
   when they don't add up), and the history. Sales to confirm can show the
   dismissed sales instead, and **Restore to confirm** brings one back
-  (v1.490.0). From v1.501.1 a dismissed card says why it was set aside, and
+  (v1.490.0). From v1.501.2 a dismissed card says why it was set aside, and
   restore is refused for an order eBay cancelled or one recorded again on the
   listing since. A possible duplicate can also be dismissed with **Not this
   listing**. A sale that arrives after its listing ended or sold out, or for
@@ -2613,7 +2613,7 @@ shown.
   if it went live as another item, linking is refused and Publish records it;
   if it never went live, the ERP forgets it, so price edits and End don't act on
   it. Linking a Live listing to another item does the same with its offer
-  (v1.501.1).
+  (v1.501.2).
 - **Sold or not sold.** **Mark sold** takes qty, price each and the eBay order
   #, which is required and can't be one already recorded or waiting on that
   listing (v1.490.0). Each confirmed sale creates a sell order to customer **eBay** at Awaiting
@@ -2621,7 +2621,7 @@ shown.
   nothing is left. **End, not sold** takes a reason and returns the units.
   Closing an eBay sale's sell order undoes the sale and puts a sold-out
   listing back to Live, still holding the unit, if it then has a unit left to
-  offer (from v1.501.1 a late sale on a sold-out listing comes from the lot
+  offer (from v1.501.2 a late sale on a sold-out listing comes from the lot
   without growing the listing, so undoing it leaves the listing Sold); a published one is then
   checked against eBay by the next sync and ended if eBay no longer sells it
   (v1.490.0). A closed eBay-sale order can't be reopened: restore the sale on
@@ -4415,7 +4415,11 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     not its last heartbeat. It reads Stopping while the container runs, No
     account with no VNC port after that, and is left out once the container is
     gone. A stopped worker of a deleted host reads Parked, not Free: no
-    agent is left to start it (v1.387.1). A Free worker whose container its
+    agent is left to start it (v1.387.1). Since v1.501.1 (RS-672) a worker
+    whose account another worker has since claimed (a roll moving accounts
+    between hosts) also reads Free, running or silent, and its chip's hint
+    names the worker the account moved to; before, a silent one read Parked
+    with the old account shown as if it were stuck. A Free worker whose container its
     host no longer reports (the agent removed it for being on an old image)
     is left out of the table (v1.388.0); since v1.390.1 so is a Parked one
     above the host's count. Retire on the Account Pool page
@@ -4925,7 +4929,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   - **Photos** (1.500.0). Each product carries up to six photos from its lots:
     the label scan first, then the goods photos added to the PO lines. The list
     shows the first as a thumbnail, with "+n" when there are more. From
-    1.501.1 the catalog serves them itself, at
+    1.501.2 the catalog serves them itself, at
     `/api/public/catalog/:token/photos/<tag>`, and only while their line is
     listed: the stored URL named the PO, the line and the uploaded file. A
     thumbnail asks for `?w=320` or `?w=800`, resized to WebP. Clicking it
@@ -4933,7 +4937,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     photo there magnifies it where it was clicked, so the label can be read;
     moving pans, and a second click or Esc zooms back out.
   - **Filters.** A search box (it matches every part number in a product,
-    not only the label shown, from 1.501.1) plus filters by category and spec
+    not only the label shown, from 1.501.2) plus filters by category and spec
     (`lib/shopFacets.ts`):
     - RAM: generation, capacity, speed, module type, rank, use and brand.
     - SSD and HDD: capacity, interface, form factor and brand.
@@ -4952,14 +4956,14 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     the total at the buyer's prices, and the contact form beside it. The
     browser's Back returns to the list as it was left. Each line has a quantity
     (up to what is free; the box takes what is typed and settles it on leaving
-    the field, from 1.501.1) and an optional target price per unit in USD. Name and email are required; phone,
+    the field, from 1.501.2) and an optional target price per unit in USD. Name and email are required; phone,
     company and a note are optional. Availability is checked again on submit:
     a 409 brings the cart down to what is left and asks the buyer to look again.
     The offer becomes an **Inventory offer** in Leads ▸ Website with an items
     table and the total at the buyer's prices. It also raises the in-app
     notification and Telegram lead alert, and is answered from the
     recycleservers mailbox. It can't become a PO or a sell order from there.
-  - **Buyers and Customers** (1.500.0, changed in 1.501.1). An offer is linked
+  - **Buyers and Customers** (1.500.0, changed in 1.501.2). An offer is linked
     to the customer already on file with its email (case-insensitive), and the
     lead's contact card and the Telegram alert name it. An offer from a new
     email files nobody: anyone can post one. A manager presses **Save as
@@ -5119,7 +5123,7 @@ inventory search, sell-order draft creation, and the WeChat market report.
     as its last four characters; Remove deletes it. Each save is
     pushed to the Reddit tracker, whose workers use it within a minute.
     Saving or removing a key reloads the model settings, so a default the
-    server pinned for it is kept by the next Save (v1.501.1).
+    server pinned for it is kept by the next Save (v1.501.2).
     Since v1.475.1 the key is stored before the push; since v1.493.2 Remove
     deletes the key and records the removal before pushing it; when the tracker can't be reached the row says
     so, the removal is remembered, and **Retry sync** pushes it again

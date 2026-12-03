@@ -1,5 +1,5 @@
 ---
-id: RS-672
+id: RS-673
 title: Fix the v1.501.0 release-review findings
 type: bug
 status: in-progress
@@ -96,6 +96,6 @@ Reddit tracker's health probe.
 
 ## Notes
 
-One PR, one patch release (1.501.1). The ERP backend tests and the Reddit
+One PR, one patch release (1.501.2). The ERP backend tests and the Reddit
 tracker suite could not run locally (no Postgres on the machine); CI runs the
 ERP ones, the tracker suite has no workflow.

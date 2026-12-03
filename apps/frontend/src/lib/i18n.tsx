@@ -5994,6 +5994,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     fleetKindFree: "Free",
     fleetStateFree: "Free",
     fleetStateFreeHint: "This worker's account left the fleet, so it waits for another. Add an account to the fleet on the Account pool tab and its host starts the worker on it.",
+    fleetStateFreeTakenHint: "This worker's account moved to {worker}, so it waits for another. Add an account to the fleet on the Account pool tab and its host starts the worker on it.",
     fleetReleaseParked: "Release parked ({n})",
     fleetReleaseParkedTitle: "Release {n} parked accounts from their workers?",
     fleetReleaseParkedConfirm: "Release {n}",

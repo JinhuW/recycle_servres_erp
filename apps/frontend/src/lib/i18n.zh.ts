@@ -4491,6 +4491,7 @@ const zh: Record<string, string> = {
   fleetKindFree: "空闲",
   fleetStateFree: "空闲",
   fleetStateFreeHint: "这个 worker 的账号已离开 fleet，它在等下一个账号。在账号池页把账号加入 fleet，主机就会用它启动这个 worker。",
+  fleetStateFreeTakenHint: "这个 worker 的账号已转给 {worker}，它在等下一个账号。在账号池页把账号加入 fleet，主机就会用它启动这个 worker。",
   fleetReleaseParked: "释放已停放 ({n})",
   fleetReleaseParkedTitle: "从 worker 上释放 {n} 个已停放的账号？",
   fleetReleaseParkedConfirm: "释放 {n} 个",
