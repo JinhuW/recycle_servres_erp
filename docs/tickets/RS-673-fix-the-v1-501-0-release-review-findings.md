@@ -2,13 +2,13 @@
 id: RS-673
 title: Fix the v1.501.0 release-review findings
 type: bug
-status: in-progress
+status: done
 priority: P1
 created: 2026-12-03
 reporter: jinhu
 branch: fix/release-review-v1501
-pr:
-version:
+pr: "#1316"
+version: 1.501.2
 related: [RS-671]
 ---
 
