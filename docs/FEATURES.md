@@ -4759,8 +4759,8 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   linked directly at `/#/fleet/pool` (v1.261.0). Managers see a status legend
   with counts that filters (since v1.502.0, RS-674, led by a **Healthy** chip: the
   fleet accounts whose worker is healthy now, the same count as the Fleet
-  tab's Healthy, and the tab opens on it; with the fleet unread it is hidden
-  and the table shows every account) (the key-tag rail left the manager's view in
+  tab's Healthy; with the fleet unread it is hidden. Since v1.502.2, RS-676,
+  the tab opens on **Available** instead of Healthy) (the key-tag rail left the manager's view in
   v1.263.0; purchasers still pick from it), a searchable account table, supplier-row
   import with duplicate/credential checks, an editor, retirement/removal,
   cookie freshness and UID checks, and recent activity. Purchasers see the pool

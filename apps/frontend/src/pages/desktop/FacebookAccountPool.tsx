@@ -123,8 +123,9 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
   };
   const audit = (no: number, kind: 'copied' | 'revealed', field: FbPoolSecretField) =>
     void poolApi.event(no, kind, field).catch(() => undefined);
-  // A manager opens on the accounts at work; a purchaser has no table to filter.
-  const [filter, setFilter] = useState<PoolStatus | 'all' | 'healthy'>(manager ? 'healthy' : 'all');
+  // A manager opens on the accounts free to hand out; a purchaser has no table
+  // to filter.
+  const [filter, setFilter] = useState<PoolStatus | 'all' | 'healthy'>(manager ? 'available' : 'all');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<{ col: number; dir: 'asc' | 'desc' }>({ col: 0, dir: 'asc' });
   const sortBy = (col: number) =>
