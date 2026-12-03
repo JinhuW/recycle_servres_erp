@@ -1152,3 +1152,25 @@ button.fleet-bay:focus-visible {
   width: auto;
   max-width: none;
 }
+
+/* Settings tab: one card per section, the save bar pinned under them. */
+.fleet-settings { display: flex; flex-direction: column; gap: 14px; padding-bottom: 64px; }
+.fleet-settings-section .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.fleet-settings-fields { padding: 4px 16px 16px; }
+.fleet-settings-field { display: contents; }
+.fleet-settings-hint { margin: 6px 0 0; max-width: 64ch; font-size: 12px; line-height: 1.45; }
+.fleet-settings-bar {
+  position: sticky; bottom: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+  padding: 10px 16px; border-top: 1px solid var(--border); background: var(--bg-elev);
+}
+.fleet-settings-bar > span { margin-right: auto; font-size: 13px; }
+
+/* IPs tab: accounts used against the per-IP limit. */
+.fleet-ip-used { display: inline-flex; flex-direction: column; gap: 4px; }
+.fleet-ip-meter { display: block; width: 84px; height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.fleet-ip-meter > i { display: block; height: 100%; background: var(--pos); }
+.fleet-ip-meter.is-near > i { background: var(--warn); }
+.fleet-ip-meter.is-usedUp > i { background: var(--neg); }
+.fleet-ip-accounts-row > td { padding-top: 0; }
+.fleet-ip-accounts { margin: 0 0 8px; font-size: 12.5px; }

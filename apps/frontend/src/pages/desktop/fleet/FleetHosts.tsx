@@ -8,6 +8,7 @@ import { fleetApi, type FleetEngineLoss, type FleetEngineLossRow, type FleetHost
 import { handleFetchError, showSuccessToast } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
 import { usePreference } from '../../../lib/preferences';
+import { fleetTabPath, hrefFor, onLinkClick } from '../../../lib/route';
 import { capacityCuts, fleetAttention, hostLag, hostRunning, liveness, releaseSummary, rollProgress } from './fleetBoard';
 import { FLEET_ROW_KINDS, fleetRowCounts, hostBays, type FleetRow, type FleetRowKind } from './fleetRows';
 import { agoLabel, Clock, ConfirmDialogBody, Legend, useFleetMirror, useFleetPoll } from './shared';
@@ -23,8 +24,6 @@ import { agoLabel, Clock, ConfirmDialogBody, Legend, useFleetMirror, useFleetPol
 // open from the rack's head.
 
 const CAPACITY_MAX = 64;
-// The settings route's bound for cloak_max_slots.
-const CLOAK_SEATS_MAX = 100;
 const LOSS_DAYS = 30;
 const ALERT_POLL_MS = 60_000;
 const FLEET_ALERT_KINDS = ['fleet_proxy_exit', 'fleet_licence_outage'];
@@ -527,55 +526,28 @@ export function ReleaseDialog({ current, onClose, onDone }: { current: string | 
 // One row under the hosts: whether accounts may move to CloakBrowser, how
 // many may run it at once (the license's session limit), and the loss rate
 // each engine has had, against the stint ledger's baseline from before the
-// state history. The switch itself is per account, on the table's rows.
+// state history. Both settings are changed on the Settings tab; the switch
+// itself is per account, on the table's rows.
 
-export function EngineCard({ settings, used, onChanged }: { settings: FleetSettings; used: number; onChanged: () => void }) {
+export function EngineCard({ settings, used }: { settings: FleetSettings; used: number; onChanged?: () => void }) {
   const { t } = useT();
-  const mirror = useFleetMirror();
-  const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
   const [loss, setLoss] = useState<FleetEngineLoss | null>(null);
   useEffect(() => {
     let live = true;
     fleetApi.engineLoss(LOSS_DAYS).then(l => { if (live) setLoss(l); }).catch(() => undefined);
     return () => { live = false; };
   }, []);
-  const save = async (patch: Partial<FleetSettings>) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await fleetApi.saveSettings(patch);
-      showSuccessToast(t('fleetEngineSaved'));
-      onChanged();
-    } catch (e) {
-      handleFetchError(e);
-    } finally {
-      setBusy(false);
-    }
-  };
   const on = settings.cloak_enabled;
   const max = settings.cloak_max_slots;
+  const where = fleetTabPath('settings');
   return (
     <section className="fleet-rack-engine" aria-label={t('fleetEngineCard')}>
       <div className="fleet-rack-quiet">
-        <FoldButton open={open} onToggle={() => setOpen(o => !o)} label={t('fleetFoldEngine')} />
         <span className="fleet-rack-quiet-name">{t('fleetEngineCard')}</span>
-        <span className="fleet-rack-quiet-body">{t('fleetEngineSeatsUsed', { used, max })} · <EngineLossLine loss={loss} /></span>
-      </div>
-      <div className="fleet-chassis-fold" hidden={!open}>
-        <span className="fleet-chassis-controls">
-          <button type="button" role="switch" aria-checked={on} className={`fleet-switch${on ? ' on' : ''}`}
-            onClick={() => save({ cloak_enabled: !on })} disabled={busy || mirror} title={t(on ? 'fleetEngineCloakOnHint' : 'fleetEngineCloakOffHint')}>
-            <i /><span>{t(on ? 'fleetEngineCloakOn' : 'fleetEngineCloakOff')}</span>
-          </button>
-          <span className="fleet-stepper" title={t('fleetEngineSeatsHint')}>
-            {!mirror && <button type="button" className="btn ghost icon sm" onClick={() => save({ cloak_max_slots: max - 1 })} disabled={busy || max <= 0}
-              aria-label={t('fleetEngineSeatsLess')}><Icon name="minus" size={12} /></button>}
-            <b className="mono">{max}</b>
-            {!mirror && <button type="button" className="btn ghost icon sm" onClick={() => save({ cloak_max_slots: max + 1 })} disabled={busy || max >= CLOAK_SEATS_MAX}
-              aria-label={t('fleetEngineSeatsMore')}><Icon name="plus" size={12} /></button>}
-            <small>{t('fleetEngineSeats')}</small>
-          </span>
+        <span className="fleet-rack-quiet-body">
+          <span title={t(on ? 'fleetEngineCloakOnHint' : 'fleetEngineCloakOffHint')}>{t(on ? 'fleetEngineCloakOn' : 'fleetEngineCloakOff')}</span>
+          {' · '}{t('fleetEngineSeatsUsed', { used, max })} · <EngineLossLine loss={loss} />
+          {' · '}<a href={hrefFor(where)} onClick={onLinkClick(where)}>{t('fleetEngineChange')}</a>
         </span>
       </div>
     </section>

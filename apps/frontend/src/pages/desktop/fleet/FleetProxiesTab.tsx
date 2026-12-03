@@ -9,6 +9,7 @@ import {
   fleetExitPointText, type FleetProxy, type FleetProxyHealth, type FleetProxyHealthAnswer, type FleetProxyHealthState, type FleetProxySource,
 } from '../../../lib/fleet';
 import { useT } from '../../../lib/i18n';
+import { hrefFor, onLinkClick } from '../../../lib/route';
 import { ProxyExhaustedChip } from '../FleetWorkers';
 import { ProxyDialog, RemoveProxyDialog } from './FleetProxies';
 import { easternClock } from './fleetBoard';
@@ -25,22 +26,30 @@ import { agoLabel, Clock, EmptyRow, Legend, UnavailableCard, useFleetMirror, use
 
 // Exhausted is the pool's mark on a port, not a health check's answer, and a port
 // can be both up and exhausted; the legend filters by either.
-const STATES = ['up', 'degraded', 'down', 'unchecked', 'exhausted'] as const;
+const STATES = ['up', 'degraded', 'down', 'unchecked', 'exhausted', 'ipUsedUp'] as const;
 type Bucket = (typeof STATES)[number];
 export const STATE_CHIP: Record<FleetProxyHealthState, string> = { up: 'chip pos', degraded: 'chip warn', down: 'chip neg', unchecked: 'chip muted' };
 export const STATE_KEY: Record<Bucket | 'all', string> = {
   all: 'fleetSegAll', up: 'fleetProxyUp', degraded: 'fleetProxyDegraded', down: 'fleetProxyDown', unchecked: 'fleetProxyUnchecked', exhausted: 'fbcProxyExhausted',
+  ipUsedUp: 'fleetIpUsedUp',
+};
+// What each filter means, on hover: the states are the health round's, the
+// last two are rules about the exit IP.
+const STATE_HINT: Record<Bucket | 'all', string> = {
+  all: 'fleetProxyHintAll', up: 'fleetProxyHintUp', degraded: 'fleetProxyHintDegraded', down: 'fleetProxyHintDown',
+  unchecked: 'fleetProxyHintUnchecked', exhausted: 'fleetProxyHintExhausted', ipUsedUp: 'fleetProxyHintIpUsedUp',
 };
 const STATE_DOT: Record<Bucket | 'all', string> = {
   all: 'fleet-dot-all', up: 'fleet-dot-pos', degraded: 'fleet-dot-warn', down: 'fleet-dot-neg', unchecked: 'fleet-dot-all', exhausted: 'fleet-dot-neg',
+  ipUsedUp: 'fleet-dot-neg',
 };
 const SOURCE_KEY: Record<FleetProxySource, string> = { erp: 'fleetProxySourceErp', coordinator: 'fleetProxySourceCoordinator' };
 // Down first: the row that needs a hand is the one to see.
 const STATE_ORDER: Record<FleetProxyHealthState, number> = { down: 0, degraded: 1, unchecked: 2, up: 3 };
 
-type Data = { health: FleetProxyHealthAnswer; marks: FbProxyMark[] | null; proxies: FleetProxy[]; limit: number };
+type Data = { health: FleetProxyHealthAnswer; marks: FbProxyMark[] | null; proxies: FleetProxy[]; limit: number; ipLimit: number };
 /** The ERP's proxy list behind the rows, for the Used by load and the edit actions. */
-type Editing = { proxies: readonly FleetProxy[]; limit: number; onEdit?: (p: FleetProxy) => void; onRemove?: (p: FleetProxy) => void };
+type Editing = { proxies: readonly FleetProxy[]; limit: number; ipLimit: number; onEdit?: (p: FleetProxy) => void; onRemove?: (p: FleetProxy) => void };
 const DEFAULT_LIMIT = 2;
 type Filter = { state: Bucket | 'all'; source: FleetProxySource | ''; q: string };
 
@@ -63,8 +72,10 @@ export function FleetProxiesTab() {
     // The failed-account marks are the pool's; the table stands without them.
     poolApi.proxies().then(r => r.proxies).catch(() => null),
     fleetApi.proxies(),
-    fleetApi.settings().then(s => s.max_accounts_per_proxy ?? DEFAULT_LIMIT).catch(() => DEFAULT_LIMIT),
-  ]).then(([health, marks, proxies, limit]) => ({ health, marks, proxies, limit })));
+    fleetApi.settings().catch(() => null),
+  ]).then(([health, marks, proxies, settings]) => ({
+    health, marks, proxies, limit: settings?.max_accounts_per_proxy ?? DEFAULT_LIMIT, ipLimit: settings?.max_accounts_per_ip ?? 0,
+  })));
   const [busy, setBusy] = useState<number | 'all' | null>(null);
   const [filter, setFilter] = useState<Filter>({ state: 'all', source: '', q: '' });
   const [editing, setEditing] = useState<FleetProxy | 'new' | null>(null);
@@ -113,7 +124,7 @@ export function FleetProxiesTab() {
       <section className="card fleet-card" aria-label={t('fleetProxiesTitle')}>
         {data === null ? <TableSkeleton rows={6} cols={8} />
           : <ProxiesHealthTable rows={rows} marks={data.marks} filter={filter} onFilter={setFilter} busy={busy} onCheck={mirror ? undefined : check}
-              editing={{ proxies: data.proxies, limit: data.limit, ...(mirror ? {} : { onEdit: setEditing, onRemove: setRemoving }) }} />}
+              editing={{ proxies: data.proxies, limit: data.limit, ipLimit: data.ipLimit, ...(mirror ? {} : { onEdit: setEditing, onRemove: setRemoving }) }} />}
       </section>
       {editing && (
         <ProxyDialog proxy={editing === 'new' ? null : editing} onClose={() => setEditing(null)}
@@ -133,9 +144,10 @@ export function ProxiesHealthTable({ rows, marks, filter, onFilter, busy, onChec
 }) {
   const { t, locale } = useT();
   const counts = useMemo(() => {
-    const out = { all: rows.length, up: 0, degraded: 0, down: 0, unchecked: 0, exhausted: 0 };
+    const out = { all: rows.length, up: 0, degraded: 0, down: 0, unchecked: 0, exhausted: 0, ipUsedUp: 0 };
     for (const p of rows) {
       out[p.state] += 1;
+      if (p.ip_used_up) out.ipUsedUp += 1;
       if (proxyMarkFor(marks, { proxy: { url: p.exit } })?.exhausted) out.exhausted += 1;
     }
     return out;
@@ -143,7 +155,8 @@ export function ProxiesHealthTable({ rows, marks, filter, onFilter, busy, onChec
   const sources = useMemo(() => [...new Set(rows.map(p => p.source))], [rows]);
   const shown = useMemo(() => rows
     .filter(p => (filter.state === 'all' || p.state === filter.state
-        || (filter.state === 'exhausted' && proxyMarkFor(marks, { proxy: { url: p.exit } })?.exhausted))
+        || (filter.state === 'exhausted' && proxyMarkFor(marks, { proxy: { url: p.exit } })?.exhausted)
+        || (filter.state === 'ipUsedUp' && p.ip_used_up))
       && (!filter.source || p.source === filter.source) && proxyMatches(p, filter.q))
     .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.source.localeCompare(b.source) || a.exit.localeCompare(b.exit)),
   [rows, marks, filter]);
@@ -154,7 +167,8 @@ export function ProxiesHealthTable({ rows, marks, filter, onFilter, busy, onChec
     <>
       <div className="fp-toolbar fleet-toolbar">
         <Legend buckets={STATES} counts={counts} value={filter.state} onChange={state => set({ state })}
-          label={k => t(STATE_KEY[k])} dotClass={k => STATE_DOT[k]} />
+          label={k => t(STATE_KEY[k])} dotClass={k => STATE_DOT[k]}
+          hint={k => t(STATE_HINT[k], { s: FLEET_PROXY_SLOW_MS / 1000, max: FB_PROXY_EXHAUSTED_AFTER, ipMax: editing?.ipLimit ?? 0 })} />
         {sources.length > 1 && (
           <select className="input fleet-select" value={filter.source} aria-label={t('fleetEverySource')}
             onChange={e => set({ source: e.target.value as Filter['source'] })}>
@@ -209,7 +223,14 @@ export function ProxiesHealthTable({ rows, marks, filter, onFilter, busy, onChec
                       <span>
                         <span className={STATE_CHIP[p.state]}>{t(STATE_KEY[p.state])}</span>
                         {mark?.exhausted && <> <ProxyExhaustedChip mark={mark} /></>}
+                        {p.ip_used_up && <> <a className="chip neg" href={hrefFor('/fleet/ips')} onClick={onLinkClick('/fleet/ips')}
+                          title={t('fleetIpUsedUpHint', { ip: p.load_ip ?? '', n: p.ip_used, max: editing?.ipLimit ?? 0 })}>{t('fleetIpUsedUp')}</a></>}
                       </span>
+                      {!p.ip_used_up && p.load_ip && editing && editing.ipLimit > 0 && p.ip_used > 0 && (
+                        <small className={p.ip_used >= editing.ipLimit - 1 ? 'fp-warn' : 'fp-muted'} title={t('fleetIpUsedOfHint', { max: editing.ipLimit })}>
+                          {t('fleetIpUsedOf', { n: p.ip_used, max: editing.ipLimit })}
+                        </small>
+                      )}
                       {mark && !mark.exhausted && <small className="fp-warn" title={t('fbcProxyFailedHint', { max: FB_PROXY_EXHAUSTED_AFTER })}>
                         {t('fleetProxyFailedOf', { n: mark.failed, max: FB_PROXY_EXHAUSTED_AFTER + 1 })}
                       </small>}

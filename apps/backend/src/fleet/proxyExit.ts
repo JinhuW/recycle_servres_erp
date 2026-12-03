@@ -1,6 +1,7 @@
 import { FLEET_EXIT_FRESH_MS, fleetExitPointText, type FleetProxySource } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
 import { notifyManagers } from '../lib/notify';
+import { recordIpUse } from './ipUsage';
 
 // ─── Where a proxy comes out ──────────────────────────────────────────────────
 // A port is not an identity: the provider can move it to another IP or city at
@@ -93,11 +94,13 @@ export const exitUnknown = (sql: SqlLike) => sql`(
 
 /**
  * A slot no worker can be given yet, for the claim and for counting workers alike.
- * `exhausted` is proxyMarks' answer, read once by the caller: a claim is a login,
- * and one through a burned IP waits for the rotation.
+ * `exhausted` is proxyMarks' answer and `ipWaiting` ipWaitingSlots', each read
+ * once by the caller: a claim is a login, and one through a burned or used-up IP
+ * waits for the rotation.
  */
-export const slotWaits = (sql: SqlLike, exhausted: readonly number[]) => sql`(
-  s.proxy_id = ANY(${exhausted as number[]}::int[]) OR ${firstLoginHeld(sql)} OR ${exitUnknown(sql)})`;
+export const slotWaits = (sql: SqlLike, exhausted: readonly number[], ipWaiting: readonly number[]) => sql`(
+  s.proxy_id = ANY(${exhausted as number[]}::int[]) OR s.account_no = ANY(${ipWaiting as number[]}::int[])
+  OR ${firstLoginHeld(sql)} OR ${exitUnknown(sql)})`;
 
 export function hostPort(exit: string): { host: string; port: number } {
   const m = /^[a-z0-9]+:\/\/(.+?)(?::(\d+))?$/i.exec(exit);
@@ -201,12 +204,15 @@ export async function recordExitChanges(tx: SqlLike, rows: ProxyCheckRow[], at: 
   }
   // The account is on whatever its port exits from now, so a later failure
   // counts against that IP. This also fills in a stint the claim couldn't, on a
-  // URL edited and not yet measured.
+  // URL edited and not yet measured. Each account is noted on the IP it leaves
+  // first, since the stint forgets it, then on the one it is on now.
+  await recordIpUse(tx);
   if (readings.length) {
     await tx`
       UPDATE fb_worker_accounts w SET exit_ip = v.ip
       FROM unnest(${tx.array(readings.map((r) => r.exit))}::text[], ${tx.array(readings.map((r) => r.exit_ip!))}::text[]) v(exit, ip)
       WHERE w.proxy_url = v.exit AND w.ended_at IS NULL AND w.exit_ip IS DISTINCT FROM v.ip`;
+    await recordIpUse(tx);
   }
   await alertExitChanges(tx);
 }

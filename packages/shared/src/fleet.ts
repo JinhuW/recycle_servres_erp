@@ -474,6 +474,10 @@ export type FleetProxy = {
    *  port that last exited from `exit_ip`, plus homelab workers there. With no
    *  known exit, its own non-parked slots. */
   exit_load: number;
+  /** Accounts counted against `max_accounts_per_ip` on `exit_ip` (fleet/ipUsage.ts). */
+  ip_used: number;
+  /** `exit_ip` takes no account it hasn't counted already. */
+  ip_used_up: boolean;
 };
 
 export type FleetProxyWrite = { label: string; url: string; timezone: string; note?: string };
@@ -567,12 +571,56 @@ export type FleetProxyHealth = {
    */
   load_ip: string | null;
   exit_load: number;
+  /** Accounts counted against `max_accounts_per_ip` on `load_ip`, and whether it is full. */
+  ip_used: number;
+  ip_used_up: boolean;
   /** Share of the last 24 h's checks that answered, null with none. */
   uptime: number | null;
   checks: number;
   /** Oldest first, FLEET_PROXY_BUCKETS of them ending now: each bucket's worst state, null with no check. */
   buckets: (Exclude<FleetProxyHealthState, 'unchecked'> | null)[];
 };
+
+/** One account counted on an exit IP. */
+export type FleetIpAccount = {
+  account_no: number;
+  uid: string;
+  /** `scheme://host:port` it went out through when last seen there. */
+  proxy_url: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  /** Seen before the IP's last Mark reusable, so it no longer counts. */
+  before_reset: boolean;
+  /** Its stint is open on this IP now. */
+  on_now: boolean;
+};
+
+/** A port that exits from the IP now. */
+export type FleetIpPort = { exit: string; source: FleetProxySource; proxy_id: number | null; label: string | null };
+
+/**
+ * One exit IP as the IPs tab reads it (fleet/ipUsage.ts). `used` counts the
+ * accounts seen there since `reset_at`, plus the non-parked ERP slots on its
+ * ports that haven't signed in yet: those are what Add to fleet goes by.
+ */
+export type FleetIpUsage = {
+  ip: string;
+  city: string | null;
+  region: string | null;
+  country: string | null;
+  org: string | null;
+  ports: FleetIpPort[];
+  used: number;
+  /** Slots waiting to sign in there, included in `used`. */
+  reserved: number[];
+  limit: number;
+  used_up: boolean;
+  reset_at: string | null;
+  reset_by: string | null;
+  accounts: FleetIpAccount[];
+};
+
+export type FleetIpUsageAnswer = { limit: number; ips: FleetIpUsage[] };
 
 /** The states Add to fleet goes by, as POST /slots judges them. A proxy not listed is unchecked. */
 export type FleetProxyStates = { states: { proxy_id: number; state: FleetProxyHealthState }[] };
@@ -780,6 +828,9 @@ export type FleetSettings = {
   retention_days: number;
   /** Non-parked slots one proxy may carry: a static ISP exit is one IP. */
   max_accounts_per_proxy: number;
+  /** Distinct accounts that may ever use one exit IP before it takes no new
+   *  one, until a manager marks it reusable or its port moves; 0 is no limit. */
+  max_accounts_per_ip: number;
   /** Accounts whose number mod 100 is below this spread their budget across the Eastern day; 0 is none. */
   pace_percent: number;
   /** False refuses new switches to CloakBrowser; slots already switched stay. */
@@ -801,6 +852,7 @@ export const FLEET_SETTINGS_DEFAULTS: Omit<FleetSettings, 'search'> = {
   quarantine_probe_hours: 6,
   retention_days: 90,
   max_accounts_per_proxy: 2,
+  max_accounts_per_ip: 3,
   pace_percent: 0,
   cloak_enabled: false,
   cloak_max_slots: 1,
@@ -980,6 +1032,8 @@ export type FleetErrorCode =
   /** The proxy failed its last health checks (proxyHealthState reads `down`). */
   | 'proxy_down'
   | 'proxy_exhausted'
+  /** The proxy's exit IP has been used by `max_accounts_per_ip` accounts, and this is not one of them. */
+  | 'ip_used_up'
   /** Changing a slot's proxy: it is not on the proxy the manager confirmed from any more. */
   | 'proxy_changed'
   /** Removing a proxy a non-parked slot uses. */

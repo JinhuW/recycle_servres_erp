@@ -536,9 +536,10 @@ export function matchWebsiteLead(path: string): { id: string } | null {
 }
 
 // The ERP-owned fleet's tabs under Monitors ▸ Facebook beside the Fleet tab
-// at /fleet itself: the task belt, the city catalog, the analysis and the
-// proxies' health (pages/desktop/fleet/*).
-export const FLEET_TABS = ['tasks', 'cities', 'analysis', 'proxies'] as const;
+// at /fleet itself: the task belt, the city catalog, the analysis, the
+// proxies' health, the accounts each exit IP has carried, and every fleet-wide
+// setting (pages/desktop/fleet/*).
+export const FLEET_TABS = ['tasks', 'cities', 'analysis', 'proxies', 'ips', 'settings'] as const;
 export type FleetTab = (typeof FLEET_TABS)[number];
 
 export function fleetTabPath(tab: FleetTab): string {

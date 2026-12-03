@@ -27,14 +27,14 @@ const UP: FleetProxyHealth = {
   exit: 'http://isp.example.net:10001', source: 'erp', proxy_id: 1, label: 'Decodo NY 1', host: 'isp.example.net', port: 10001,
   slots: [{ account_no: 12, pool_status: 'fleet', parked: false, leased: true, timezone: 'America/New_York', held_exit_ip: null }], workers: [], state: 'up',
   last: { at, ok: true, latency_ms: 640, exit_ip: '203.0.113.9', city: 'Ashburn', region: 'Virginia', country: 'US', org: 'AS64500', timezone: 'America/New_York', error: null },
-  load_ip: '203.0.113.9', exit_load: 1,
+  load_ip: '203.0.113.9', exit_load: 1, ip_used: 1, ip_used_up: false,
   exit_change: null, previous_ip: '198.51.100.4', uptime: 0.979, checks: 288, buckets: [...empty.slice(1), 'up'],
 };
 const DOWN: FleetProxyHealth = {
   exit: 'http://isp.example.com:10003', source: 'coordinator', proxy_id: null, label: null, host: 'isp.example.com', port: 10003,
   slots: [], workers: ['homelab-1', 'wc-1'], state: 'down',
   last: { at, ok: false, latency_ms: 8000, exit_ip: null, city: null, region: null, country: null, org: null, timezone: null, error: 'Timed out' },
-  load_ip: null, exit_load: 0,
+  load_ip: null, exit_load: 0, ip_used: 0, ip_used_up: false,
   exit_change: null, previous_ip: null, uptime: 0, checks: 4, buckets: [...empty.slice(2), 'down', 'down'],
 };
 const UNCHECKED: FleetProxyHealth = { ...UP, proxy_id: 2, label: 'Decodo NY 2', exit: 'NY 2', port: 10002, slots: [], state: 'unchecked', last: null, previous_ip: null, uptime: null, checks: 0, buckets: empty };
@@ -58,6 +58,19 @@ describe('Proxies tab', () => {
     expect(html).toContain('fleetProxyCheckOneHomelab');
   });
 
+  it('says on hover what each state filter means, and flags a used-up IP', () => {
+    const editing = { proxies: PROXIES, limit: 2, ipLimit: 3 };
+    const html = renderToString(<ProxiesHealthTable rows={[{ ...UP, ip_used: 3, ip_used_up: true }, DOWN]} marks={null} filter={filter} onFilter={noop} busy={null} editing={editing} now={NOW} />);
+    for (const k of ['All', 'Up', 'Degraded', 'Down', 'Unchecked', 'Exhausted', 'IpUsedUp']) expect(html).toContain(`title="fleetProxyHint${k}"`);
+    expect(html).toContain('fleetIpUsedUp');
+    expect(html).toContain('href="#/fleet/ips"');
+    const room = renderToString(<ProxiesHealthTable rows={[{ ...UP, ip_used: 2 }]} marks={null} filter={filter} onFilter={noop} busy={null} editing={editing} now={NOW} />);
+    expect(room).toContain('fleetIpUsedOf');
+    const usedUp = renderToString(<ProxiesHealthTable rows={[{ ...UP, ip_used_up: true }, DOWN]} marks={null} filter={{ ...filter, state: 'ipUsedUp' }} onFilter={noop} busy={null} now={NOW} />);
+    expect(usedUp).toContain('Decodo NY 1');
+    expect(usedUp).not.toContain('isp.example.com:10003');
+  });
+
   it('filters by state and by the search box', () => {
     const down = renderToString(<ProxiesHealthTable rows={[UP, DOWN]} marks={null} filter={{ ...filter, state: 'down' }} onFilter={noop} busy={null} onCheck={noop} now={NOW} />);
     expect(down).toContain('isp.example.com:10003');
@@ -71,13 +84,13 @@ describe('Proxies tab', () => {
   });
 
   it("edits the ERP's own rows, with each one's load, and leaves the homelab's ports alone", () => {
-    const editing = { proxies: PROXIES, limit: 2, onEdit: noop, onRemove: noop };
+    const editing = { proxies: PROXIES, limit: 2, ipLimit: 3, onEdit: noop, onRemove: noop };
     const html = renderToString(<ProxiesHealthTable rows={[UP, DOWN]} marks={null} filter={filter} onFilter={noop} busy={null} onCheck={noop} editing={editing} now={NOW} />);
     expect(html.match(/fleetProxyEditTitle/g)).toHaveLength(2);   // aria-label and title, one row
     expect(html.match(/aria-label="fleetProxyRemove"/g)).toHaveLength(1);
     expect(html).toContain('fleetProxyUses');
     expect(html).toContain('fp-warn');                 // proxy 1 is at its limit
-    const readOnly = renderToString(<ProxiesHealthTable rows={[UP]} marks={null} filter={filter} onFilter={noop} busy={null} editing={{ proxies: PROXIES, limit: 2 }} now={NOW} />);
+    const readOnly = renderToString(<ProxiesHealthTable rows={[UP]} marks={null} filter={filter} onFilter={noop} busy={null} editing={{ proxies: PROXIES, limit: 2, ipLimit: 3 }} now={NOW} />);
     expect(readOnly).toContain('fleetProxyUses');
     expect(readOnly).not.toContain('fleetProxyRemove');
   });

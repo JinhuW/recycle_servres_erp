@@ -29,6 +29,7 @@ import { bearerGuard } from '../oauth/guard';
 import type { Env, OAuthCtx, User } from '../types';
 import { dropSlot, sealSessionView, sessionView } from '../fleet/claim';
 import { exitIpForStint } from '../fleet/proxyExit';
+import { ipUsedUpOnExit, recordIpUse } from '../fleet/ipUsage';
 import { proxyMarks, workerIpGroups } from '../fleet/proxyMarks';
 import { ACCOUNT_ID, WORKER_ID, callFacade } from './coordinator';
 
@@ -710,6 +711,9 @@ pool.post('/:no/assign', async (c) => {
     const [mark] = await proxyMarks(sql, checked);
     if (mark?.exhausted)
       return c.json({ error: `${worker}'s proxy ${checked} is exhausted: ${mark.failed} accounts failed on its IP`, code: 'fpProxyExhausted' }, 409);
+    const usedUp = await ipUsedUpOnExit(sql, checked, no);
+    if (usedUp)
+      return c.json({ error: `${worker}'s proxy ${checked} exits from ${usedUp.ip}, which ${usedUp.used} accounts have used (the limit is ${usedUp.limit})`, code: 'fpIpUsedUp' }, 409);
   }
   const cookie = unsealOrEmpty(row.cookie_enc, key);
   // Cookie-first: a cookie that is this account's own (its c_user matches) can
@@ -782,6 +786,7 @@ pool.post('/:no/assign', async (c) => {
       await tx`
         UPDATE fb_worker_accounts SET proxy_url = ${proxy.url}, proxy_known = TRUE, exit_ip = ${exitIp}
         WHERE account_no = ${no} AND ended_at IS NULL`;
+      await recordIpUse(tx, no);
     }
     if (previous === null) return;
     const fate = previous as PreviousFate;

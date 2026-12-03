@@ -184,7 +184,7 @@ export function AddToFleetDialog({ no, proxies, limit, health: given, onClose, o
     } catch (err) {
       // Went down since this read, or the read failed: the next pick must not
       // draw it again.
-      if (fleetErrorCode(err) === 'proxy_down' || fleetErrorCode(err) === 'proxy_exhausted') setHealth((h) => new Map(h).set(proxy.id, 'down'));
+      if (['proxy_down', 'proxy_exhausted', 'ip_used_up'].includes(fleetErrorCode(err) ?? '')) setHealth((h) => new Map(h).set(proxy.id, 'down'));
       warnOrFail(err);
       setBusy(false);
     }
@@ -205,11 +205,12 @@ export function AddToFleetDialog({ no, proxies, limit, health: given, onClose, o
               <select className="input" value={proxyId ?? ''} disabled={busy}
                 onChange={(e) => setProxyId(e.target.value === '' ? null : Number(e.target.value))}>
                 <option value="">{t('fpAddToFleetRandom')}</option>
-                {choices.map(({ proxy, load, full, down, exhausted }) => (
-                  <option key={proxy.id} value={proxy.id} disabled={full || down || exhausted}>
+                {choices.map(({ proxy, load, full, down, exhausted, ipUsedUp }) => (
+                  <option key={proxy.id} value={proxy.id} disabled={full || down || exhausted || ipUsedUp}>
                     {proxy.label}, {t('fleetProxyUses', { n: load, max: limit })}{full && `, ${t('fpAddToFleetFull')}`}
                     {!full && down && `, ${t('fpAddToFleetDown')}`}
                     {!full && !down && exhausted && `, ${t('fpAddToFleetExhausted')}`}
+                    {!full && !down && !exhausted && ipUsedUp && `, ${t('fleetIpUsedUpOption')}`}
                   </option>
                 ))}
               </select>
@@ -305,11 +306,12 @@ export function ChangeProxyDialog({ slot, current, holder, onClose, onDone }: {
                 <select className="input" value={proxyId ?? ''} disabled={busy} autoFocus
                   onChange={(e) => setProxyId(e.target.value === '' ? null : Number(e.target.value))}>
                   <option value="">{t('fleetChangeProxyPick')}</option>
-                  {choices.map(({ proxy, load: n, full, down, exhausted }) => (
-                    <option key={proxy.id} value={proxy.id} disabled={full || down || exhausted}>
+                  {choices.map(({ proxy, load: n, full, down, exhausted, ipUsedUp }) => (
+                    <option key={proxy.id} value={proxy.id} disabled={full || down || exhausted || ipUsedUp}>
                       {proxy.label}, {t('fleetProxyUses', { n, max: list.limit })}{full && `, ${t('fpAddToFleetFull')}`}
                       {!full && down && `, ${t('fpAddToFleetDown')}`}
                       {!full && !down && exhausted && `, ${t('fpAddToFleetExhausted')}`}
+                      {!full && !down && !exhausted && ipUsedUp && `, ${t('fleetIpUsedUpOption')}`}
                     </option>
                   ))}
                 </select>
@@ -340,8 +342,8 @@ export function ChangeProxyDialog({ slot, current, holder, onClose, onDone }: {
       setBusy(false);
       // The page's view of the slot is what was wrong, so it reads again.
       if (fleetErrorCode(err) === 'proxy_changed' || fleetErrorCode(err) === 'exists') { onDone(); return; }
-      // Filled, failed or exhausted since the list was read: back to a fresh pick.
-      if (fleetErrorCode(err) === 'proxy_full' || fleetErrorCode(err) === 'proxy_down' || fleetErrorCode(err) === 'proxy_exhausted') {
+      // Filled, failed, exhausted or used up since the list was read: back to a fresh pick.
+      if (['proxy_full', 'proxy_down', 'proxy_exhausted', 'ip_used_up'].includes(fleetErrorCode(err) ?? '')) {
         setCheck(undefined);
         setProxyId(null);
         load().catch(handleFetchError);

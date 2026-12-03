@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FleetProxyHealth } from '@recycle-erp/shared';
 import { fleetDeviceFor, parseProxyUrl } from '../../../lib/fleet';
 import { NOW, PROXIES, SLOTS } from './fixtures';
-import { deviceSummary, proxyExitFlags, fleetRowAction, proxyChangeVerdict, proxyChoices, proxyCrowding, proxyDraftProblem, proxyPatch, randomOpenProxy } from './proxyRules';
+import { deviceSummary, proxyExitFlags, fleetRowAction, proxyChangeVerdict, proxyChoices, proxyCrowding, proxyDraftProblem, proxyOpen, proxyPatch, randomOpenProxy } from './proxyRules';
 
 const row = (status: string, over: Partial<{ holder: string | null; password: string; totp: string }> = {}) =>
   ({ status, holder: null, password: 'pw', totp: 'KEY', ...over });
@@ -63,6 +63,13 @@ describe('proxyChoices', () => {
     const c = proxyChoices(spent, 2);
     expect(c.map((x) => [x.proxy.id, x.exhausted])).toEqual([[2, false], [3, true], [1, false]]);
     expect(randomOpenProxy(c, () => 0)!.id).toBe(2);
+    expect(randomOpenProxy(c, () => 0.99)!.id).toBe(2);
+  });
+  it('never offers a port whose IP is used up, and lists it with the down ones', () => {
+    const used = PROXIES.map((p) => (p.id === 3 ? { ...p, ip_used: 3, ip_used_up: true } : p));
+    const c = proxyChoices(used, 2);
+    expect(c.map((x) => [x.proxy.id, x.ipUsedUp])).toEqual([[2, false], [3, true], [1, false]]);
+    expect(c.filter(proxyOpen).map((x) => x.proxy.id)).toEqual([2]);
     expect(randomOpenProxy(c, () => 0.99)!.id).toBe(2);
   });
   it('never draws a down proxy, and draws a healthy one while any is', () => {

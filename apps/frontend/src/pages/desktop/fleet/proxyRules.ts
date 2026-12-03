@@ -1,5 +1,5 @@
 import {
-  FLEET_EXIT_FRESH_MS, isFleetTimezone, parseProxyUrl, proxyLoad, type FleetDeviceProfile, type FleetProxy, type FleetProxyExitChange, type FleetProxyHealth, type FleetProxyHealthState, type FleetSlot,
+  FLEET_EXIT_FRESH_MS, isFleetTimezone, parseProxyUrl, proxyLoad, type FleetDeviceProfile, type FleetIpUsage, type FleetProxy, type FleetProxyExitChange, type FleetProxyHealth, type FleetProxyHealthState, type FleetSlot,
 } from '../../../lib/fleet';
 import { leaseLive } from './fleetBoard';
 
@@ -32,11 +32,15 @@ export function fleetRowAction(a: PoolRow, slot: FleetSlot | undefined, now: num
   return a.password && a.totp ? { kind: 'add' } : { kind: 'add-blocked' };
 }
 
-export type ProxyChoice = { proxy: FleetProxy; load: number; full: boolean; state: FleetProxyHealthState; down: boolean; exhausted: boolean };
+export type ProxyChoice = {
+  proxy: FleetProxy; load: number; full: boolean; state: FleetProxyHealthState; down: boolean; exhausted: boolean;
+  /** Its IP has carried max_accounts_per_ip accounts. One it counted already may go back, which the server judges. */
+  ipUsedUp: boolean;
+};
 
 /**
  * Every proxy with how many accounts it carries and how its last checks went:
- * the open ones first, emptiest first, then the down or exhausted ones, then the full ones.
+ * the open ones first, emptiest first, then the down, exhausted or used-up ones, then the full ones.
  * A proxy missing from `health` (or with no health read at all) is unchecked.
  * `moving` is the account a move is for: as the server does, it is left out of
  * the count on the IP it leaves.
@@ -45,7 +49,7 @@ export function proxyChoices(
   proxies: readonly FleetProxy[], limit: number, health: ReadonlyMap<number, FleetProxyHealthState> = new Map(),
   moving: number | null = null,
 ): ProxyChoice[] {
-  const rank = (c: ProxyChoice) => (c.full ? 2 : c.down || c.exhausted ? 1 : 0);
+  const rank = (c: ProxyChoice) => (c.full ? 2 : c.down || c.exhausted || c.ipUsedUp ? 1 : 0);
   const from = moving === null ? undefined
     : proxies.find((p) => p.slots.some((s) => s.account_no === moving && !s.parked));
   const sameExit = (p: FleetProxy) => from !== undefined && (from.exit_ip === null ? p.id === from.id : p.exit_ip === from.exit_ip);
@@ -54,7 +58,7 @@ export function proxyChoices(
       // The limit is per exit IP, and other ports can exit from this one's.
       const load = proxy.exit_load - (sameExit(proxy) ? 1 : 0);
       const state = health.get(proxy.id) ?? 'unchecked';
-      return { proxy, load, full: load >= limit, state, down: state === 'down', exhausted: proxy.exhausted };
+      return { proxy, load, full: load >= limit, state, down: state === 'down', exhausted: proxy.exhausted, ipUsedUp: proxy.ip_used_up };
     })
     .sort((a, b) => rank(a) - rank(b) || a.load - b.load || a.proxy.label.localeCompare(b.proxy.label));
 }
@@ -104,8 +108,8 @@ export function proxyExitFlags(p: Pick<FleetProxyHealth, 'last' | 'slots' | 'exi
   return out;
 }
 
-/** True when a new slot may go on the choice: room left, not failing its checks, IP not exhausted. */
-export const proxyOpen = (c: ProxyChoice): boolean => !c.full && !c.down && !c.exhausted;
+/** True when a new slot may go on the choice: room left, not failing its checks, IP neither exhausted nor used up. */
+export const proxyOpen = (c: ProxyChoice): boolean => !c.full && !c.down && !c.exhausted && !c.ipUsedUp;
 
 /** The dialog's default when the manager does not pick one: an open proxy, a healthy one while any is. */
 export function randomOpenProxy(choices: readonly ProxyChoice[], rand: () => number = Math.random): FleetProxy | null {
@@ -160,4 +164,26 @@ export function proxyPatch(d: ProxyDraft, saved: FleetProxy | null): Record<stri
 export function deviceSummary(d: FleetDeviceProfile): { screen: string; scale: number; timezone: string } {
   const [w, h] = d.screen ?? d.viewport;
   return { screen: `${w}×${h}`, scale: d.device_scale_factor ?? 1, timezone: d.timezone };
+}
+
+export type IpStatus = 'usedUp' | 'near' | 'ok';
+
+/**
+ * Where an exit IP stands against max_accounts_per_ip: used up at the limit,
+ * near with room for one more, else ok. With the limit off every IP is ok.
+ */
+export function ipStatus(u: Pick<FleetIpUsage, 'used' | 'limit' | 'used_up'>): IpStatus {
+  if (u.used_up) return 'usedUp';
+  return u.limit > 0 && u.used > 0 && u.used >= u.limit - 1 ? 'near' : 'ok';
+}
+
+/** Whether an IP row matches the search box: IP, place, ISP, port, `#account` or uid. */
+export function ipMatches(u: FleetIpUsage, q: string): boolean {
+  const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return true;
+  const hay = [
+    u.ip, u.city, u.region, u.country, u.org, ...u.ports.flatMap((p) => [p.label, p.exit]),
+    ...u.accounts.flatMap((a) => [`#${a.account_no}`, a.uid]), ...u.reserved.map((n) => `#${n}`),
+  ].filter(Boolean).join(' ').toLowerCase();
+  return terms.every((term) => hay.includes(term));
 }
