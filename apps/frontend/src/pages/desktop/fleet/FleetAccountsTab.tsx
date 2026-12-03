@@ -203,7 +203,7 @@ export function WorkersTable({ data, filter, onFilter, onChanged, now = Date.now
           <tbody>
             {shown.length === 0 && <EmptyRow cols={11}>{counts.all === 0 ? t('fleetWorkersNone') : t('fleetWorkersNoMatch')}</EmptyRow>}
             {shown.map(r => <WorkerRow key={r.key} row={r} hostVersion={r.host ? versions.get(r.host) ?? null : null}
-              proxy={proxies ? rowProxy(r, proxies) : null} proxyUnlisted={!!proxies && r.source === 'erp' && r.kind !== 'free' && !!r.slot?.has_proxy}
+              proxy={proxies ? rowProxy(r, proxies) : null} proxyUnlisted={!!proxies && r.source === 'erp' && !!r.slot?.has_proxy}
               cityName={slug => queueCityName(data.coordinator, slug)} room={room} onChanged={onChanged} now={now} />)}
           </tbody>
         </table>
@@ -236,9 +236,7 @@ function WorkerRow({ row: r, hostVersion, proxy, proxyUnlisted, cityName, room, 
 
   const since = r.now?.since ? Math.max(0, Math.round((now - Date.parse(r.now.since)) / 1000)) : null;
   const elapsed = since === null ? '' : `${Math.floor(since / 60)}m ${String(since % 60).padStart(2, '0')}s`;
-  const nowCell = r.kind === 'free'
-    ? <em className="fleet-hold">{t(r.running ? 'fleetNowStopping' : 'fleetNowNoAccount')}</em>
-    : r.replacingTo
+  const nowCell = r.replacingTo
     ? <em className="fleet-hold">{t('fleetNowReplacing', { version: r.replacingTo })}</em>
     : r.now
       ? <span className="fleet-task-now">
@@ -250,7 +248,6 @@ function WorkerRow({ row: r, hostVersion, proxy, proxyUnlisted, cityName, room, 
   // A parked worker names why when its account is the reason. One that could
   // not load a page is not dead: its browser waits for Mark healthy.
   const stateChip = r.kind === 'healthy' ? <span className="chip pos">{t('fleetKindHealthy')}</span>
-    : r.kind === 'free' ? <span className="chip" title={r.slot?.worker_id ? t('fleetStateFreeTakenHint', { worker: r.slot.worker_id }) : t('fleetStateFreeHint')}>{t('fleetStateFree')}</span>
     : r.resumable ? <span className="chip warn" title={r.parkError ?? undefined}>{t('fleetStateNoPage')}</span>
     : r.infraPark ? <span className="chip warn" title={t(`fleetParkHint_${r.infraPark}`)}>{t(`fleetPark_${r.infraPark}`)}</span>
     : fleetStateParked(r.state) ? <WorkerStateChip state={r.state!} />
@@ -276,9 +273,7 @@ function WorkerRow({ row: r, hostVersion, proxy, proxyUnlisted, cityName, room, 
         {r.host ? <span className="mono fleet-hostcell">{r.host}</span> : <span className="fp-muted">—</span>}
       </td>
       <td>
-        {r.kind === 'free'
-          ? <span className="fp-holder"><span className="fp-muted">—</span>{r.no !== null && <small>{t('fleetAccountWas', { no: r.no })}</small>}</span>
-          : r.no === null
+        {r.no === null
           ? <span className="fp-holder"><span className="fp-muted">—</span><small className="mono">{maskUid(r.uid)}</small></span>
           : (
             <AccountBriefCell no={r.no} uid={r.uid} pool={r.pool}>

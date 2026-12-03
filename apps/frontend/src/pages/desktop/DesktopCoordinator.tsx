@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react
 import { Icon } from '../../components/Icon';
 import { coordinatorApi, type Challenge, type FleetDoc } from '../../lib/coordinator';
 import { handleFetchError } from '../../lib/errorToast';
-import { fleetApi, type FleetSlot } from '../../lib/fleet';
+import { fleetApi, type FleetSlot, type FleetWorker } from '../../lib/fleet';
 import { useT } from '../../lib/i18n';
 import {
   FLEET_TABS, fleetRedirect, fleetTabPath, hrefFor, matchFleetTab, matchFleetWatch, matchFleetWorker, onLinkClick, replaceRoute, useRoute,
@@ -72,7 +72,13 @@ export function DesktopCoordinator({ showToast }: Props) {
   const [fleet, setFleet] = useState<FleetDoc | null>(null);
   const [challenges, setChallenges] = useState<Challenge[] | null>(null);
   const [slots, setSlots] = useState<FleetSlot[] | null>(null);
-  const loadSlots = useCallback(() => { fleetApi.slots().then(setSlots).catch(() => undefined); }, []);
+  // With the workers, for the Pool tab's Healthy: a worker between leases is
+  // on no slot, and the Fleet tab still counts it.
+  const [fleetWorkers, setFleetWorkers] = useState<FleetWorker[] | null>(null);
+  const loadSlots = useCallback(() => {
+    fleetApi.slots().then(setSlots).catch(() => undefined);
+    fleetApi.workers().then(setFleetWorkers).catch(() => undefined);
+  }, []);
   useEffect(() => {
     if (!manager || !poolOpen) return;
     coordinatorApi.fleet().then(setFleet).catch(() => undefined);
@@ -124,7 +130,8 @@ export function DesktopCoordinator({ showToast }: Props) {
       {tabs}
       {pool
         ? <FacebookAccountPool key={user?.role} snapshot={pool} onSnapshot={setPool} showToast={showToast}
-            fleet={manager ? fleet : null} challenges={challenges} slots={manager ? slots : null} onSlotsChanged={loadSlots} />
+            fleet={manager ? fleet : null} challenges={challenges} slots={manager ? slots : null}
+            fleetWorkers={manager ? fleetWorkers : null} onSlotsChanged={loadSlots} />
         : <FormSkeleton fields={4} />}
     </>;
   }

@@ -19,7 +19,7 @@ import {
   type PoolSnapshot,
   type PoolStatus,
 } from '../../lib/facebookPool';
-import type { FleetSlot } from '../../lib/fleet';
+import type { FleetSlot, FleetWorker } from '../../lib/fleet';
 import { fleetStatus, parkedWorkers, vaultAccountIdFor, whoIs } from '../../lib/fleetView';
 import { relTime } from '../../lib/format';
 import { useT } from '../../lib/i18n';
@@ -29,6 +29,7 @@ import { AccountEditor } from './accountPool/AccountEditor';
 import { AccountImport } from './accountPool/AccountImport';
 import { CookieLabel, PoolCode, STATUS_KEYS, StatusChip } from './accountPool/shared';
 import { isQuarantined, leaseLive } from './fleet/fleetBoard';
+import { fleetRows, healthyAccountNos } from './fleet/fleetRows';
 import { fleetRowAction } from './fleet/proxyRules';
 import { AddToFleetDialog, RemoveFromFleetDialog, useFleetProxies } from './fleet/FleetProxies';
 import { ReleaseQuarantineButton, UnparkDialog, useFleetMirror, workerStateLabel } from './fleet/shared';
@@ -45,6 +46,8 @@ type Props = {
   // Managers only: the ERP fleet's slots, for the Runs on column and its
   // Unpark and Release quarantine.
   slots?: FleetSlot[] | null;
+  // Managers only: the ERP fleet's workers, for the Healthy filter.
+  fleetWorkers?: FleetWorker[] | null;
   onSlotsChanged?: () => void;
 };
 // Refusals the API names with one of the page's own keys read as a warning,
@@ -89,7 +92,7 @@ const compareBy = (sort: (a: PoolAccount) => string | number, dir: 'asc' | 'desc
     return sign * cmp;
   };
 };
-export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = null, challenges = null, slots = null, onSlotsChanged }: Props) {
+export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = null, challenges = null, slots = null, fleetWorkers = null, onSlotsChanged }: Props) {
   const { t, locale } = useT();
   const user = useEffectiveUser()!;
   const manager = user.role === 'manager';
@@ -120,7 +123,8 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
   };
   const audit = (no: number, kind: 'copied' | 'revealed', field: FbPoolSecretField) =>
     void poolApi.event(no, kind, field).catch(() => undefined);
-  const [filter, setFilter] = useState<PoolStatus | 'all'>('all');
+  // A manager opens on the accounts at work; a purchaser has no table to filter.
+  const [filter, setFilter] = useState<PoolStatus | 'all' | 'healthy'>(manager ? 'healthy' : 'all');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<{ col: number; dir: 'asc' | 'desc' }>({ col: 0, dir: 'asc' });
   const sortBy = (col: number) =>
@@ -147,6 +151,13 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
   const workers = useMemo(() => new Map((fleet?.workers ?? []).map((w) => [w.worker_id, w])), [fleet]);
   const slotsByNo = useMemo(() => new Map((slots ?? []).map((s) => [s.account_no, s])), [slots]);
   const parked = useMemo(() => parkedWorkers(challenges), [challenges]);
+  // The Fleet tab's own rows, so the two Healthy counts agree. Null until the
+  // fleet answers: Healthy then shows everything rather than nothing.
+  const healthy = useMemo(() => slots === null || fleetWorkers === null
+    ? null
+    : healthyAccountNos(fleetRows({ slots, workers: fleetWorkers, release: null, coordinator: fleet, challenges, pool: accounts })),
+  [slots, fleetWorkers, fleet, challenges, accounts]);
+  const shown = filter === 'healthy' && !healthy ? 'all' : filter;
   const workerOf = (a: PoolAccount) =>
     a.status === 'fleet' && a.holder ? workers.get(a.holder) : undefined;
   const toggleReveal = (no: number, field: 'password' | 'emailPassword') => {
@@ -219,6 +230,19 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
   const rack = () => (
     <section className="fp-rack" aria-label={t('fpRack')}>
       <div className="fp-legend">
+        {manager && healthy && (
+          <button
+            type="button"
+            className="fp-legend-item fp-healthy"
+            title={t('fpHealthyHint')}
+            aria-pressed={filter === 'healthy'}
+            onClick={() => setFilter((f) => (f === 'healthy' ? 'all' : 'healthy'))}
+          >
+            <i className="fp-dot" />
+            <span>{t('fpHealthy')}</span>
+            <b>{healthy.size}</b>
+          </button>
+        )}
         {POOL_STATUSES.map((status) => (
           <button
             key={status}
@@ -265,7 +289,7 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
   const visible = accounts
     .filter(
       (a) =>
-        (filter === 'all' || a.status === filter) &&
+        (shown === 'all' || (shown === 'healthy' ? !!healthy?.has(a.no) : a.status === shown)) &&
         [a.no, a.uid, a.email, a.recovery, a.note, a.holder, a.batch]
           .join(' ')
           .toLowerCase()
@@ -451,7 +475,7 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
                     onChange={(e) => setQuery(e.target.value)}
                   />
                 </label>
-                {(filter !== 'all' || query) && (
+                {(shown !== 'all' || query) && (
                   <button
                     type="button"
                     className="btn ghost sm"
