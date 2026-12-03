@@ -2,12 +2,12 @@
 id: RS-678
 title: Tie IP usage to the proxy row; fewer proxy states; a Rotate IP label
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-03
 reporter: Jinhu Wang
 branch: JinhuW/ip-usage-on-proxies
-pr:
+pr: 1329
 version: 1.503.1
 related: [RS-677]
 ---
