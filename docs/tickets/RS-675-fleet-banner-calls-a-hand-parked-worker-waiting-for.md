@@ -2,7 +2,7 @@
 id: RS-675
 title: Fleet banner calls a hand-parked worker 'waiting for a person'
 type: bug
-status: in-progress
+status: done
 priority: P3
 created: 2026-12-03
 reporter: jinhu

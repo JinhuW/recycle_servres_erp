@@ -5,7 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-675](./RS-675-fleet-banner-calls-a-hand-parked-worker-waiting-for.md) | in-progress | bug | P3 | Fleet banner calls a hand-parked worker 'waiting for a person' | 1.502.1 |
+| [RS-675](./RS-675-fleet-banner-calls-a-hand-parked-worker-waiting-for.md) | done | bug | P3 | Fleet banner calls a hand-parked worker 'waiting for a person' | 1.502.1 |
 | [RS-674](./RS-674-fleet-status-drops-free-account-pool-opens-on-health.md) | done | story | P2 | Fleet status drops Free; Account pool opens on Healthy | 1.502.0 |
 | [RS-673](./RS-673-fix-the-v1-501-0-release-review-findings.md) | done | bug | P1 | Fix the v1.501.0 release-review findings | 1.501.2 |
 | [RS-672](./RS-672-fleet-table-a-worker-whose-account-another-worker-to.md) | done | bug | P2 | Fleet table: a worker whose account another worker took reads Free, not Parked | 1.501.1 |
