@@ -4,7 +4,8 @@ import {
   type FbChatAccountRow, type FbChatAccountStatus, type FbChatAccountsAnswer, type FbChatConfigPage,
   type FbChatDeviceApproval, type FbChatDeviceRow, type FbChatMediaAnswer, type FbChatMessagesAnswer, type FbChatReplyAnswer,
   type FbChatReplyRequest,
-  type FbChatSummary, type FbChatTelegramStatus, type FbChatThreadsAnswer, type FbChatThreadsQuery,
+  type FbChatSummary, type FbChatTelegramSettingsView, type FbChatTelegramSettingsWrite, type FbChatTelegramStatus,
+  type FbChatTelegramTestAnswer, type FbChatThreadsAnswer, type FbChatThreadsQuery,
 } from '@recycle-erp/shared';
 import { api } from './api';
 import { handleFetchError } from './errorToast';
@@ -59,6 +60,10 @@ export const fbChatApi = {
     api.delete<{ ok: true }>(`${BASE}/config/${key(k)}${accountId === null ? '' : `?accountId=${accountId}`}`),
 
   telegram: () => api.get<FbChatTelegramStatus>(`${BASE}/telegram`),
+  telegramSettings: () => api.get<FbChatTelegramSettingsView>(`${BASE}/telegram/settings`),
+  saveTelegramSettings: (write: FbChatTelegramSettingsWrite) =>
+    api.put<FbChatTelegramSettingsView>(`${BASE}/telegram/settings`, write),
+  testTelegram: () => api.post<FbChatTelegramTestAnswer>(`${BASE}/telegram/test`, {}),
 };
 
 /** The setting every extension reads to stop typing replies. */

@@ -149,11 +149,80 @@ describe('POST /api/public/intake', () => {
     expect(await getTestDb()`SELECT 1 FROM web_submissions`).toHaveLength(0);
   });
 
-  it('swallows a filled honeypot without writing', async () => {
-    const r = await submit({ email: 'bot@example.com', website: 'http://spam', source: 'web', lines: [ramLine] });
-    expect(r.status).toBe(200);
-    expect(r.body.ref).toBeNull();
-    expect(await getTestDb()`SELECT 1 FROM web_submissions`).toHaveLength(0);
+  describe('the hidden trap field', () => {
+    const rows = () => getTestDb()<{ id: string; status: string; honeypot: string | null; email: string }[]>`
+      SELECT id, status, honeypot, email FROM web_submissions ORDER BY created_at`;
+
+    it('keeps a trapped sell lot as spam, with what the field held, and tells nobody', async () => {
+      const r = await submit({ email: 'pat@example.com', website: ' https://acme.example ', source: 'web', lines: [ramLine] });
+      // The answer a kept lot gets: the sender cannot tell it was caught.
+      expect(r.status).toBe(201);
+      expect(r.body).toEqual({ ref: expect.stringMatching(/^WS-\d+$/), lines: 1, units: 24 });
+      expect(await rows()).toEqual([{ id: r.body.ref, status: 'spam', honeypot: 'https://acme.example', email: 'pat@example.com' }]);
+      const sql = getTestDb();
+      expect(await sql`SELECT 1 FROM notifications WHERE kind = 'web_submission'`).toHaveLength(0);
+      expect(await sql`SELECT 1 FROM fb_chat_events WHERE kind = 'web_lead'`).toHaveLength(0);
+
+      const { token } = await loginAs(ALEX);
+      const list = await api<{ items: { id: string; honeypot: string | null }[] }>('GET', '/api/web-submissions?status=spam', { token });
+      expect(list.body.items).toEqual([expect.objectContaining({ id: r.body.ref, honeypot: 'https://acme.example' })]);
+      const fresh = await api<{ items: unknown[] }>('GET', '/api/web-submissions?status=new', { token });
+      expect(fresh.body.items).toEqual([]);
+    });
+
+    it('takes the new field name the same way, and stores the trap outside the payload', async () => {
+      const r = await submit({ email: 'pat@example.com', rs_hp: 'x', source: 'web', lines: [ramLine] });
+      expect(r.status).toBe(201);
+      const [w] = await getTestDb()`SELECT status, honeypot, payload FROM web_submissions`;
+      expect(w).toMatchObject({ status: 'spam', honeypot: 'x' });
+      expect(w.payload).not.toHaveProperty('rs_hp');
+    });
+
+    it('treats an empty or blank trap as not filled', async () => {
+      const r = await submit({ email: 'pat@example.com', rs_hp: '', website: '  ', source: 'web', lines: [ramLine] });
+      expect(r.status).toBe(201);
+      expect(await rows()).toEqual([expect.objectContaining({ status: 'new', honeypot: null })]);
+    });
+
+    it('drops a trapped submission that is not valid, as a caught bot always was', async () => {
+      const r = await submit({ email: 'nope', rs_hp: 'x', lines: [ramLine] });
+      expect(r.status).toBe(200);
+      expect(r.body.ref).toBeNull();
+      expect(await rows()).toHaveLength(0);
+    });
+
+    it('keeps a trapped lot with no photo or part number, and none of its photos', async () => {
+      const r = await multipart('/api/public/intake', {
+        payload: JSON.stringify({ email: 'pat@example.com', rs_hp: 'x', source: 'web', lines: [{ category: 'RAM', qty: 1, fields: {} }] }),
+        'photo-0-0': jpeg(),
+      }, { headers: headers({ 'X-Requested-By': '' }) });
+      expect(r.status).toBe(201);
+      expect(await rows()).toEqual([expect.objectContaining({ status: 'spam', honeypot: 'x' })]);
+      expect(await getTestDb()`SELECT 1 FROM web_submission_photos`).toHaveLength(0);
+    });
+
+    it('stops keeping trapped submissions past the day\'s cap', async () => {
+      const sql = getTestDb();
+      await sql`
+        INSERT INTO web_submissions (id, site, kind, status, email, payload, honeypot)
+        SELECT 'WS-T' || g, 'ram4cash', 'sell_lot', 'spam', 'bot@example.com', '{}'::jsonb, 'x' FROM generate_series(1, 50) g`;
+      const r = await submit({ email: 'pat@example.com', rs_hp: 'x', source: 'web', lines: [ramLine] });
+      expect(r.status).toBe(200);
+      expect(r.body.ref).toBeNull();
+      expect(await rows()).toHaveLength(50);
+      // The forms stay open to everyone else.
+      expect((await submit({ email: 'pat@example.com', source: 'web', lines: [ramLine] })).status).toBe(201);
+    });
+
+    it('does not count trapped rows against the daily budget', async () => {
+      const sql = getTestDb();
+      await sql`
+        INSERT INTO workspace_settings (key, value) VALUES ('public_form_daily_submissions', '1'::jsonb)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      expect((await submit({ email: 'bot@example.com', rs_hp: 'x', source: 'web', lines: [ramLine] })).status).toBe(201);
+      expect((await submit({ email: 'pat@example.com', source: 'web', lines: [ramLine] })).status).toBe(201);
+      expect((await submit({ email: 'sam@example.com', source: 'web', lines: [ramLine] })).status).toBe(429);
+    });
   });
 
   it('429s the sixth submission from one address inside a minute, with Retry-After', async () => {
@@ -190,6 +259,16 @@ describe('POST /api/public/quote', () => {
     });
     expect(w.payload.hardware).toEqual(['Servers', 'Networking']);
     expect(w.payload.origin_zip).toBe('80216');
+  });
+
+  it('keeps a trapped quote as spam', async () => {
+    const r = await submitQuote({ ...quote, website: 'https://acme.example' });
+    expect(r.status).toBe(201);
+    expect(r.body).toEqual({ ref: expect.stringMatching(/^WS-\d+$/) });
+    const [w] = await getTestDb()`SELECT * FROM web_submissions`;
+    expect(w).toMatchObject({ id: r.body.ref, status: 'spam', honeypot: 'https://acme.example', name: 'Dana Ops', kind: 'quote' });
+    expect(await getTestDb()`SELECT 1 FROM notifications WHERE kind = 'web_submission'`).toHaveLength(0);
+    expect((await submitQuote({ ...quote, name: '', rs_hp: 'x' })).body).toEqual({ ref: null });
   });
 
   it('400s on bad input', async () => {

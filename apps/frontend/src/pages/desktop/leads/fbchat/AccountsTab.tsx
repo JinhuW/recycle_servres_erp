@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FbChatAccountRow, FbChatDeviceApproval, FbChatDeviceRow } from '@recycle-erp/shared';
 import { Modal } from '../../../../components/Modal';
+import { ApiError } from '../../../../lib/api';
 import { handleFetchError } from '../../../../lib/errorToast';
 import {
   FB_CHAT_POLL_MS, fbChatAccountName, fbChatApi, fbChatChanged, setFbChatAccountPaused, usePolled,
@@ -57,7 +58,11 @@ export function AccountsTab({ showToast }: FbChatTabProps) {
       await write();
       showToast?.(done, 'success');
     } catch (err) {
-      handleFetchError(err);
+      // The two refusals a manager can act on say what to do next.
+      const refusal = err instanceof ApiError ? (err.body as { error?: string } | undefined)?.error : undefined;
+      if (refusal === 'wrong_code') showToast?.(t('fbca_errWrongCode'), 'error');
+      else if (refusal === 'device_changed' || refusal === 'takeover_required') showToast?.(t('fbca_errChanged'), 'error');
+      else handleFetchError(err);
     } finally {
       await reloadAll();
       fbChatChanged();
@@ -67,14 +72,14 @@ export function AccountsTab({ showToast }: FbChatTabProps) {
 
   const approve = (device: FbChatDeviceRow, approval: FbChatDeviceApproval) => {
     const known = device.matches_account;
-    const name = approval.label || device.label || device.code;
+    const name = approval.label || device.label || device.code || t('fbca_unnamedChrome');
     const done = known
       ? t('fbca_toastReconnected', { no: known.no, name: known.label })
       : t(approval.startPaused ? 'fbca_toastApprovedPaused' : 'fbca_toastApproved', { name });
     return decide(device, () => fbChatApi.approveDevice(device.id, approval), done);
   };
   const deny = (device: FbChatDeviceRow) =>
-    decide(device, () => fbChatApi.rejectDevice(device.id), t('fbca_toastDenied', { code: device.code }));
+    decide(device, () => fbChatApi.rejectDevice(device.id), t('fbca_toastDenied', { code: device.code ?? (device.label || t('fbca_unnamedChrome')) }));
 
   const onAccount = async (account: FbChatAccountRow, write: () => Promise<unknown>, done: string): Promise<boolean> => {
     setAccountBusy(account.id);

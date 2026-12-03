@@ -6,7 +6,7 @@ import { WECHAT_POLL_LATE_MS } from '@recycle-erp/shared';
 import type {
   WechatActivity,
   WechatDay,
-  WechatDaySummary,
+  WechatDaysAnswer,
   WechatEvidence,
   WechatHistoryDay,
   WechatMood,
@@ -15,6 +15,7 @@ import type {
   WechatRerun,
   WechatRow,
   WechatRowKind,
+  WechatRunNowAnswer,
   WechatSettings,
   WechatSide,
   WechatWarningAck,
@@ -25,7 +26,7 @@ import { matchesTerms, queryTerms } from './fleetView';
 const q = encodeURIComponent;
 
 export const wechatApi = {
-  days: () => api.get<{ days: WechatDaySummary[] }>('/api/wechat-market/days').then(r => r.days),
+  days: () => api.get<WechatDaysAnswer>('/api/wechat-market/days'),
   day: (date: string, kind: WechatRowKind) =>
     api.get<{ day: WechatDay; rows: WechatRow[] }>(`/api/wechat-market/days/${q(date)}?kind=${kind}`),
   evidence: (date: string, kind: WechatRowKind, key: string, side?: WechatSide) =>
@@ -38,6 +39,7 @@ export const wechatApi = {
     ).then(r => r.history),
   rerun: (date: string) =>
     api.post<{ rerun: WechatRerun }>(`/api/wechat-market/days/${q(date)}/rerun`, {}).then(r => r.rerun),
+  runNow: () => api.post<WechatRunNowAnswer>('/api/wechat-market/run-now', {}),
   rerunStatus: (date: string) =>
     api.get<{ rerun: WechatRerun | null }>(`/api/wechat-market/days/${q(date)}/rerun`).then(r => r.rerun),
   ackWarning: (date: string, warning: string, acked: boolean) =>

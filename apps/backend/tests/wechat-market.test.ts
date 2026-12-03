@@ -280,6 +280,30 @@ describe('WeChat market (/api/wechat-market)', () => {
       expect((await ack(token, GAP, false)).body.warningAcks).toEqual([]);
     });
 
+    it('takes a warning too long to be an index key', async () => {
+      const { token } = await loginAs(ALEX);
+      const long = '警'.repeat(4000);
+      await push('2026-10-21', dayPush({ warnings: [long] }));
+      const res = await ack(token, long, true);
+      expect(res.status).toBe(200);
+      expect(res.body.warningAcks).toHaveLength(1);
+      expect(res.body.warningAcks[0]!.warning).toHaveLength(4000);
+      const again = await ack(token, long, true);
+      expect(again.status).toBe(200);
+      expect(again.body.warningAcks).toHaveLength(1);
+      expect((await ack(token, long, false)).body.warningAcks).toEqual([]);
+    });
+
+    it('keeps two long warnings apart', async () => {
+      const { token } = await loginAs(ALEX);
+      const a = `${'警'.repeat(2999)}a`;
+      const b = `${'警'.repeat(2999)}b`;
+      await push('2026-10-21', dayPush({ warnings: [a, b] }));
+      expect((await ack(token, a, true)).body.warningAcks.map((w) => w.warning)).toEqual([a]);
+      expect((await ack(token, b, true)).body.warningAcks).toHaveLength(2);
+      expect((await ack(token, a, false)).body.warningAcks.map((w) => w.warning)).toEqual([b]);
+    });
+
     it('survives a re-push that repeats the warning, and hides once it is gone', async () => {
       const { token } = await loginAs(ALEX);
       await ack(token, GAP, true);
@@ -447,6 +471,129 @@ describe('WeChat market (/api/wechat-market)', () => {
       // The full scheduled push is a whole day again.
       await push(pushDate, dayPush({ windowStart: start, windowEnd: end }));
       expect((await api<{ day: WechatDay }>('GET', `/api/wechat-market/days/${today}`, { token })).body.day.partial).toBe(false);
+    });
+
+    describe('a partial push and the full day', () => {
+      const HOUR = 3_600_000;
+      const iso = (ms: number) => new Date(ms).toISOString();
+      const today = () => currentReportDate();
+      const full = (now: number) => dayPush({ windowStart: iso(now - 24 * HOUR), windowEnd: iso(now - HOUR) });
+      const readDay = async (token: string, date: string) =>
+        (await api<{ day: WechatDay }>('GET', `/api/wechat-market/days/${date}`, { token })).body.day;
+      const storedPushId = async () =>
+        (await getTestDb()<{ push_id: string }[]>`
+          SELECT push_id FROM wechat_market_days WHERE report_date = ${today()}`)[0]!.push_id;
+
+      it('refuses a partial push over a complete day', async () => {
+        const { token } = await loginAs(ALEX);
+        const now = Date.now();
+        const pushDate = shiftDate(today(), 1);
+        expect((await push(pushDate, full(now))).status).toBe(200);
+        const before = await storedPushId();
+        const late = await push(pushDate, dayPush({
+          windowStart: iso(now - 24 * HOUR), windowEnd: iso(now - 2 * HOUR), partial: true, degraded: true,
+        }));
+        expect(late.status).toBe(409);
+        expect(late.body).toMatchObject({ error: 'day_complete' });
+        expect(await readDay(token, today())).toMatchObject({ partial: false, degraded: false });
+        expect(await storedPushId()).toBe(before);
+      });
+
+      it('refuses a pre-flag partial push (window still open) over a complete day', async () => {
+        const now = Date.now();
+        const pushDate = shiftDate(today(), 1);
+        await push(pushDate, full(now));
+        const before = await storedPushId();
+        const late = await push(pushDate, dayPush({ windowStart: iso(now - 24 * HOUR), windowEnd: iso(now + 3 * HOUR) }));
+        expect(late.status).toBe(409);
+        expect(await storedPushId()).toBe(before);
+      });
+
+      it('lets a partial push replace a partial day, and a full push replace anything', async () => {
+        const { token } = await loginAs(ALEX);
+        const now = Date.now();
+        const pushDate = shiftDate(today(), 1);
+        const part = (end: number) => dayPush({ windowStart: iso(now - 24 * HOUR), windowEnd: iso(end), partial: true });
+        expect((await push(pushDate, part(now - 3 * HOUR))).status).toBe(200);
+        expect((await push(pushDate, part(now - 2 * HOUR))).status).toBe(200);
+        expect(await readDay(token, today())).toMatchObject({ partial: true, readThrough: iso(now - 2 * HOUR) });
+        expect((await push(pushDate, full(now))).status).toBe(200);
+        expect((await push(pushDate, full(now))).status).toBe(200);
+        expect((await readDay(token, today())).partial).toBe(false);
+      });
+
+      it('closes the Run now when its push is refused', async () => {
+        const { token } = await loginAs(ALEX);
+        const now = Date.now();
+        const pushDate = shiftDate(today(), 1);
+        const { body: { rerun } } = await ask(token, today());
+        await claim();
+        // The scheduled run gets in first.
+        await push(pushDate, full(now));
+        const late = await push(pushDate, dayPush({
+          windowStart: iso(now - 24 * HOUR), windowEnd: iso(now - 2 * HOUR), partial: true,
+        }));
+        expect(late.status).toBe(409);
+        expect((await readDay(token, today())).rerun).toMatchObject({ id: rerun.id, status: 'done', error: null });
+        const fin = await finish(rerun.id, { ok: false, error: 'x' });
+        expect(fin.status).toBe(409);
+        expect(fin.body).toMatchObject({ error: 'not_running' });
+        expect((await readDay(token, today())).rerun).toMatchObject({ status: 'done', error: null });
+      });
+
+      it('leaves a plain re-run of the day open when a partial push is refused', async () => {
+        const { token } = await loginAs(ALEX);
+        // 2026-10-20 is stored complete by the block's beforeEach.
+        const { body: { rerun } } = await ask(token);
+        await claim();
+        expect((await push('2026-10-21', dayPush({ partial: true }))).status).toBe(409);
+        expect(await dayRerun(token)).toMatchObject({ id: rerun.id, status: 'running' });
+      });
+
+      it('hands a Run now whose day has ended to memtrade as a plain re-run', async () => {
+        const { token } = await loginAs(ALEX);
+        const { body: { rerun } } = await ask(token, today());
+        expect(rerun.untilNow).toBe(true);
+        const sql = getTestDb();
+        // Midnight ET passes before memtrade asks.
+        await sql`UPDATE wechat_market_reruns SET report_date = report_date - 1 WHERE id = ${rerun.id}`;
+        const c = await claim();
+        expect(c.status).toBe(200);
+        expect(c.body).toEqual({ id: rerun.id, date: today() });
+        const [row] = await sql<{ until_now: boolean; status: string }[]>`
+          SELECT until_now, status FROM wechat_market_reruns WHERE id = ${rerun.id}`;
+        expect(row).toEqual({ until_now: false, status: 'running' });
+      });
+    });
+
+    describe('run-now', () => {
+      const runNow = (token: string) =>
+        api<{ today: string; rerun: WechatRerun }>('POST', '/api/wechat-market/run-now', { token });
+
+      it('queues the server\'s day, once while open, and names it', async () => {
+        const { token } = await loginAs(ALEX);
+        const first = await runNow(token);
+        expect(first.status).toBe(200);
+        expect(first.body.today).toMatch(/^\d{4}-\d\d-\d\d$/);
+        expect([currentReportDate(), shiftDate(currentReportDate(), -1)]).toContain(first.body.today);
+        expect(first.body.rerun).toMatchObject({ date: first.body.today, status: 'queued', untilNow: true });
+        expect((await runNow(token)).body.rerun.id).toBe(first.body.rerun.id);
+        // A page loaded before /run-now existed joins the same request.
+        expect((await ask(token, first.body.today)).body.rerun.id).toBe(first.body.rerun.id);
+      });
+
+      it('is manager-only', async () => {
+        const { token } = await loginAs(MARCUS);
+        expect((await runNow(token)).status).toBe(403);
+      });
+
+      it('lists the days with the server\'s today', async () => {
+        const { token } = await loginAs(ALEX);
+        const res = await api<{ days: unknown[]; today: string }>('GET', '/api/wechat-market/days', { token });
+        expect(res.status).toBe(200);
+        expect(Array.isArray(res.body.days)).toBe(true);
+        expect([currentReportDate(), shiftDate(currentReportDate(), -1)]).toContain(res.body.today);
+      });
     });
 
     it('refuses a day that is neither stored nor in progress', async () => {

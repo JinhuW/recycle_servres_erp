@@ -30,6 +30,7 @@ import { lineSpecLabel } from '../../lib/lineGroups';
 import type { ProductGroup, ProductLot } from './InventoryProductTable';
 import { loadWarehouses } from '../../lib/warehouses';
 import { rememberSelectedRows, resolveSelectedRows } from '../../lib/inventorySelection';
+import { ShareCatalogButton } from '../../components/ShareCatalogButton';
 
 type InventoryRow = {
   id: string;
@@ -652,6 +653,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
           </div>
         </div>
         <div className="page-actions">
+          {isManager && <ShareCatalogButton showToast={showToast} />}
           {isManager && (
             <button
               className="btn"

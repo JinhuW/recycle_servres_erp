@@ -54,8 +54,9 @@ type Row = {
   cursor_ts?: string;
   name: string | null; company: string | null; email: string; phone: string | null;
   notes: string | null; source: string | null; payload: Record<string, unknown>;
-  order_id: string | null; staff_note: string | null;
+  order_id: string | null; staff_note: string | null; honeypot: string | null;
   handled_by: string | null; handled_by_name: string | null;
+  customer_id: string | null; customer_name: string | null;
   photo_count: number; created_at: Date; updated_at: Date;
 };
 
@@ -74,7 +75,9 @@ function view(r: Row) {
     payload: r.payload,
     orderId: r.order_id,
     staffNote: r.staff_note,
+    honeypot: r.honeypot,
     handledBy: r.handled_by ? { id: r.handled_by, name: r.handled_by_name } : null,
+    customer: r.customer_id ? { id: r.customer_id, name: r.customer_name! } : null,
     photoCount: Number(r.photo_count),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -101,10 +104,11 @@ webSubmissions.get('/', async (c) => {
     : sql`TRUE`;
 
   const rows = await sql<Row[]>`
-    SELECT w.*, u.name AS handled_by_name, ${cursorTsSelect(sql, sql`w.created_at`)} AS cursor_ts,
+    SELECT w.*, u.name AS handled_by_name, cu.name AS customer_name, ${cursorTsSelect(sql, sql`w.created_at`)} AS cursor_ts,
            (SELECT COUNT(*) FROM web_submission_photos p WHERE p.submission_id = w.id)::int AS photo_count
     FROM web_submissions w
     LEFT JOIN users u ON u.id = w.handled_by
+    LEFT JOIN customers cu ON cu.id = w.customer_id
     WHERE ${statusFrag} AND ${siteFrag} AND ${qFrag} AND ${cursorFrag}
     ORDER BY w.created_at DESC, w.id DESC
     LIMIT ${limit + 1}
@@ -130,10 +134,11 @@ webSubmissions.get('/', async (c) => {
 
 async function loadOne(sql: ReturnType<typeof getDb>, id: string) {
   const rows = await sql<Row[]>`
-    SELECT w.*, u.name AS handled_by_name,
+    SELECT w.*, u.name AS handled_by_name, cu.name AS customer_name,
            (SELECT COUNT(*) FROM web_submission_photos p WHERE p.submission_id = w.id)::int AS photo_count
     FROM web_submissions w
     LEFT JOIN users u ON u.id = w.handled_by
+    LEFT JOIN customers cu ON cu.id = w.customer_id
     WHERE w.id = ${id}
   `;
   if (!rows[0]) return null;

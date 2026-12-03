@@ -18,6 +18,7 @@ const OPTIONS = {
   keys: {openrouter: 'test-key'},
   model: 'openai/gpt-4o-mini',
   systemPrompt: 'Decide if this is hardware we buy.',
+  maxTokens: 1234,
 };
 
 const POST = {
@@ -159,6 +160,61 @@ describe('evaluatePost via OpenRouter', () => {
     expect(result.message).toContain('429');
   });
 
+  it('marks an OpenRouter 401 as an auth failure and a 402 as billing', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      jsonResponse({error: {message: 'User not found.', code: 401}}, 401)));
+    expect(await evaluatePost(POST, OPTIONS)).toMatchObject({kind: 'error', fatal: 'auth'});
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      jsonResponse({error: {message: 'Insufficient credits', code: 402}}, 402)));
+    expect(await evaluatePost(POST, OPTIONS)).toMatchObject({kind: 'error', fatal: 'billing'});
+  });
+
+  it('leaves an OpenRouter 403 and a 500 per-post', async () => {
+    for (const status of [403, 500]) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+        jsonResponse({error: {message: 'flagged', code: status}}, status)));
+      const result = await evaluatePost(POST, OPTIONS);
+      expect(result.kind).toBe('error');
+      expect(result).not.toHaveProperty('fatal');
+    }
+  });
+
+  it('sends max_tokens to OpenRouter', async () => {
+    const spy = vi.fn().mockResolvedValue(modelSays(VERDICT));
+    vi.stubGlobal('fetch', spy);
+
+    await evaluatePost(POST, OPTIONS);
+
+    expect(JSON.parse((spy.mock.calls[0]![1] as RequestInit).body as string).max_tokens).toBe(1234);
+  });
+
+  it('reports an OpenRouter verdict cut off at max_tokens', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      choices: [{message: {content: '{"reasoning": "4 target it'}, finish_reason: 'length'}],
+    })));
+
+    const result = await evaluatePost(POST, OPTIONS);
+
+    expect(result.kind).toBe('error');
+    if (result.kind !== 'error') return;
+    expect(result.message).toContain('max_tokens (1234)');
+    expect(result).not.toHaveProperty('fatal');
+  });
+
+  it('keeps the key out of a fatal error\'s message', async () => {
+    const key = 'sk-or-v1-SECRETSECRET-9z9z';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      jsonResponse({error: {message: `No auth credentials found for ${key}`, code: 401}}, 401)));
+
+    const result = await evaluatePost(POST, {...OPTIONS, keys: {openrouter: key}});
+
+    expect(result).toMatchObject({kind: 'error', fatal: 'auth'});
+    if (result.kind !== 'error') return;
+    expect(result.message).not.toContain(key);
+    expect(result.message).toContain('[key …9z9z]');
+  });
+
   it('reports an error object returned with HTTP 200', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
       jsonResponse({error: {message: 'upstream provider failed'}}),
@@ -279,7 +335,7 @@ describe('evaluatePost provider routing', () => {
     expect(body.model).toBe('openai/gpt-4o-mini');
   });
 
-  it('keeps the OpenRouter request exactly as before', async () => {
+  it('pins the OpenRouter request, key order included', async () => {
     const spy = vi.fn().mockResolvedValue(modelSays(VERDICT));
     vi.stubGlobal('fetch', spy);
 
@@ -297,6 +353,7 @@ describe('evaluatePost provider routing', () => {
     expect(init.body).toBe(JSON.stringify({
       model: 'openai/gpt-4o-mini',
       temperature: 0,
+      max_tokens: 1234,
       messages: [
         {role: 'system', content: OPTIONS.systemPrompt},
         {role: 'user', content: buildUserMessage(POST)},
@@ -469,6 +526,38 @@ describe('evaluatePost via Anthropic', () => {
     expect(result.kind).toBe('error');
     if (result.kind !== 'error') return;
     expect(result.message).toMatch(/^Anthropic HTTP 429/);
+    expect(result).not.toHaveProperty('fatal');
+  });
+
+  it('marks an Anthropic 401 and a low credit balance as fatal', async () => {
+    const answers: Array<[unknown, number, string]> = [
+      [{type: 'error', error: {type: 'authentication_error', message: 'invalid x-api-key'}}, 401, 'auth'],
+      [{type: 'error', error: {type: 'permission_error', message: 'key disabled'}}, 403, 'auth'],
+      [{type: 'error', error: {type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.'}}, 400, 'billing'],
+      [{type: 'error', error: {type: 'billing_error', message: 'payment required'}}, 402, 'billing'],
+    ];
+    for (const [body, status, fatal] of answers) {
+      stubAnthropic(() => jsonResponse(body, status));
+      expect(await evaluatePost(POST, ANTHROPIC)).toMatchObject({kind: 'error', fatal});
+    }
+  });
+
+  it('leaves an ordinary Anthropic 400 per-post', async () => {
+    stubAnthropic(() => jsonResponse(
+      {type: 'error', error: {type: 'invalid_request_error', message: 'prompt is too long'}}, 400));
+
+    const result = await evaluatePost(POST, ANTHROPIC);
+
+    expect(result.kind).toBe('error');
+    expect(result).not.toHaveProperty('fatal');
+  });
+
+  it('sends the cap to Anthropic', async () => {
+    const spy = stubAnthropic(() => anthropicSays(VERDICT));
+
+    await evaluatePost(POST, ANTHROPIC);
+
+    expect(JSON.parse(messagesCall(spy)[1].body as string).max_tokens).toBe(1234);
   });
 });
 
@@ -524,6 +613,7 @@ describe('evaluatePost via OpenAI', () => {
       model: 'gpt-6-luna',
       instructions: OPTIONS.systemPrompt,
       input: buildUserMessage(POST),
+      max_output_tokens: 1234,
       text: {
         format: {
           type: 'json_schema',
@@ -543,6 +633,22 @@ describe('evaluatePost via OpenAI', () => {
     const result = await evaluatePost(POST, OPENAI);
 
     expect(result).toEqual({kind: 'error', message: 'OpenAI refused: cannot help'});
+  });
+
+  it('marks an OpenAI 401 and insufficient_quota as fatal, and a plain 429 not', async () => {
+    const answer = (status: number, code: string, type: string) => jsonResponse(
+      {error: {message: `openai says ${code}`, type, code, param: null}}, status);
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(401, 'invalid_api_key', 'invalid_request_error')));
+    expect(await evaluatePost(POST, OPENAI)).toMatchObject({kind: 'error', fatal: 'auth'});
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(429, 'insufficient_quota', 'insufficient_quota')));
+    expect(await evaluatePost(POST, OPENAI)).toMatchObject({kind: 'error', fatal: 'billing'});
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(429, 'rate_limit_exceeded', 'requests')));
+    const limited = await evaluatePost(POST, OPENAI);
+    expect(limited.kind).toBe('error');
+    expect(limited).not.toHaveProperty('fatal');
   });
 
   it('reports an incomplete response as an error', async () => {

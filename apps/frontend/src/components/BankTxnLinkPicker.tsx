@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState } from 'react';
-import { api } from '../lib/api';
-import { showSuccessToast } from '../lib/errorToast';
+import { ApiError, api } from '../lib/api';
+import { showSuccessToast, showWarnToast } from '../lib/errorToast';
 import { fmtMoney } from '../lib/format';
 import { useT } from '../lib/i18n';
 import { useDebouncedValue } from '../lib/useDebouncedValue';
@@ -22,13 +22,15 @@ type Props = {
   orderId: string;
   kind: 'cost' | 'commission';
   onLinked: () => void;
+  /** The PO page's rule: refuse when the PO already has a live payment. */
+  sole?: boolean;
   /** The search runs only while it is shown. */
   active?: boolean;
   disabled?: boolean;
   onBusy?: (busy: boolean) => void;
 };
 
-export function BankTxnLinkPicker({ orderId, kind, onLinked, active = true, disabled = false, onBusy }: Props) {
+export function BankTxnLinkPicker({ orderId, kind, onLinked, sole = false, active = true, disabled = false, onBusy }: Props) {
   const { t, locale } = useT();
   const id = useId();
   const [query, setQuery] = useState('');
@@ -67,14 +69,21 @@ export function BankTxnLinkPicker({ orderId, kind, onLinked, active = true, disa
     setBusy(true);
     setError(null);
     try {
-      await api.post(`/api/bank-transactions/${encodeURIComponent(selected.id)}/link`, { orderId, kind, onlyUnlinked: true });
+      await api.post(`/api/bank-transactions/${encodeURIComponent(selected.id)}/link`,
+        { orderId, kind, onlyUnlinked: true, ...(sole ? { sole: true } : {}) });
       setSelected(null);
       setGeneration(v => v + 1);
       onLinked();
       showSuccessToast(t(kind === 'cost' ? 'payCostLinked' : 'cpPaymentLinked'));
     } catch (e) {
       setSelected(null);
-      setError(e instanceof Error ? e.message : t('saveFailed'));
+      const message = e instanceof Error ? e.message : t('saveFailed');
+      // Someone linked a payment to this PO meanwhile: the reloaded ledger
+      // shows it, and this picker steps aside.
+      if (sole && e instanceof ApiError && e.status === 409) {
+        showWarnToast(message);
+        onLinked();
+      } else setError(message);
     } finally { setBusy(false); }
   };
 

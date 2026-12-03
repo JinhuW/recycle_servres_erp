@@ -70,6 +70,7 @@ import { StageLookback } from './order/StageLookback';
 import { OrderFooter } from './order/OrderFooter';
 import { PoPaymentsLedger } from './order/PoPaymentsLedger';
 import { BankTxnLinkPicker } from '../../components/BankTxnLinkPicker';
+import { hasLiveCostPayment, showCostPicker, type CostLinkState } from '../../lib/poPayments';
 import { AccountingCard } from './accounting/AccountingCard';
 import type { SavedEntry } from '../../lib/useAccountingEntryForm';
 import { StatusChangeDialog, type StatusAttachment } from '../../components/StatusChangeDialog';
@@ -233,8 +234,10 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   const [activityKey, setActivityKey] = useState(0);
   const [costLedgerKey, setCostLedgerKey] = useState(0);
   // A PO's cost is one bank payment: once one is linked the picker steps
-  // aside, and a second goes through the Payments page on purpose.
-  const [costLinked, setCostLinked] = useState(false);
+  // aside, and a second goes through the Payments page on purpose. Unknown
+  // until the ledger answers, which hides the picker too.
+  const [costLink, setCostLink] = useState<CostLinkState>(null);
+  const costLinkKey = `${order.id}:${costLedgerKey}`;
   const [lines, setLines] = useState<EditLine[]>(() => order.lines.map(orderLineToEditLine));
   // Files picked for a line that has no DB id to hang them off yet — one added
   // in this session and not yet confirmed. Keyed by _cid, the only handle such
@@ -1852,8 +1855,8 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                   // the entries voided by the move stay reachable.
                   business: (
                     <>
-                      {canEditOrder && !costLinked && (
-                        <BankTxnLinkPicker orderId={order.id} kind="cost" onLinked={() => {
+                      {showCostPicker(canEditOrder, costLink, costLinkKey) && (
+                        <BankTxnLinkPicker orderId={order.id} kind="cost" sole onLinked={() => {
                           setCostLedgerKey(k => k + 1);
                           setActivityKey(k => k + 1);
                           // A reload remounts the page, which would drop
@@ -1863,7 +1866,9 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                         }} />
                       )}
                       <PoPaymentsLedger key={costLedgerKey} scope={{ orderId: order.id, kind: 'cost' }} locale={locale}
-                        onLoaded={rows => setCostLinked(rows.some(r => r.linkKind === 'payment'))} />
+                        // A ledger that could not be read shows the picker:
+                        // the link itself refuses a second payment.
+                        onLoaded={rows => setCostLink({ key: costLinkKey, linked: rows !== null && hasLiveCostPayment(rows) })} />
                       {order.payment === 'company' && <AccountingCard scope={{ orderId: order.id, kind: 'purchase' }} />}
                     </>
                   ),

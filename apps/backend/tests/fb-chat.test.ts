@@ -15,7 +15,12 @@ import { generateSigningKey, signAccessToken } from '../src/oauth/tokens';
 import { alignWindow } from '../src/services/fbChat';
 import { compareVersions } from '../src/services/fbChatConfig';
 import { fbChatMediaFetchesSettled, setFbChatMediaFetchForTests } from '../src/services/fbChatMediaFetch';
-import { fbChatTelegramConfig, fbChatTelegramConfigured, fbChatUserSession, runFbChatTelegramTick, setFbChatTelegramForTests } from '../src/services/fbChatTelegram';
+import { RPCError } from 'telegram/errors/index.js';
+import {
+  fbChatTelegramConfig, fbChatTelegramConfigured, fbChatUserSession, fbChatUserSessionLoopForTests,
+  resetFbChatTelegramStateForTests, runFbChatTelegramTick, setFbChatTelegramForTests, setFbChatUserConnectForTests,
+} from '../src/services/fbChatTelegram';
+import { NO_TELEGRAM_SETTINGS, invalidateTelegramSettings } from '../src/services/fbChatTelegramSettings';
 import { api, testEnv } from './helpers/app';
 import { ALEX, MARCUS, SOFIA, loginAs } from './helpers/auth';
 import { getTestDb, resetDb } from './helpers/db';
@@ -64,10 +69,16 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
   let fail: ((c: Call) => Error | null) | null;
   let topicSeq: number;
 
-  const env = { ...testEnv, FB_CHAT_TELEGRAM_CHAT_ID: CHAT } as typeof testEnv;
+  const env = testEnv;
+  const settings = { ...NO_TELEGRAM_SETTINGS, chatId: CHAT };
+  /** Saves the group on the page's own table, as a manager would. */
+  const setGroup = async (chatId: string | null) => {
+    await getTestDb()`UPDATE fb_chat_telegram_settings SET chat_id = ${chatId}`;
+    invalidateTelegramSettings();
+  };
   const push = <T>(path: string, body: unknown, token = bearer) =>
     api<T>('POST', `/api/fb-chat/push/${path}`, { body, headers: { authorization: `Bearer ${token}`, 'X-Requested-By': '' } });
-  const tick = () => runFbChatTelegramTick(getTestDb(), fbChatTelegramConfig(env)!);
+  const tick = () => runFbChatTelegramTick(getTestDb(), fbChatTelegramConfig(settings, env)!);
   const sent = (method: string) => calls.filter((c) => c.method === method);
   const texts = () => sent('sendMessage').map((c) => String(c.params.text));
 
@@ -134,6 +145,8 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
 
   afterEach(async () => {
     setFbChatTelegramForTests(null);
+    setFbChatUserConnectForTests(null);
+    resetFbChatTelegramStateForTests();
     await fbChatMediaFetchesSettled();
     setFbChatMediaFetchForTests(null);
   });
@@ -332,7 +345,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
     await seeded();
     topicReply(1, 'from a stranger', { id: 8 });
     topicReply(1, 'from the owner', { id: 7 });
-    const cfg = fbChatTelegramConfig({ ...env, FB_CHAT_TELEGRAM_USER_IDS: '7, 9' } as typeof env)!;
+    const cfg = fbChatTelegramConfig({ ...settings, userIds: ['7', '9'] }, env)!;
     expect((await runFbChatTelegramTick(getTestDb(), cfg)).queued).toBe(1);
   });
 
@@ -393,10 +406,32 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
     expect(sent('sendMessage').every((c) => c.params.message_thread_id === 2)).toBe(true);
   });
 
+  it('says the session is dead on the status routes and the health probe, which stays 200', async () => {
+    const session = { apiId: 123, apiHash: 'abc', session: 's', chatId: CHAT };
+    setFbChatUserConnectForTests((async () => { throw new RPCError('AUTH_KEY_DUPLICATED', undefined as never, 406); }) as never);
+    await setGroup(CHAT);
+    const loop = fbChatUserSessionLoopForTests(env, session, { userIds: new Set(), leadChatId: undefined });
+    try {
+      await loop.tick();
+      const token = (await loginAs(ALEX)).token;
+      const page = await api<FbChatTelegramStatus>('GET', '/api/fb-chat/telegram', { token });
+      expect(page.body).toMatchObject({ configured: true, state: 'dead' });
+      expect(page.body.error).toContain('AUTH_KEY_DUPLICATED');
+      const status = await api('GET', '/api/fb-chat/push/status', { headers: { authorization: `Bearer ${bearer}` } });
+      expect(status.body).toEqual({ ok: true, telegram: false, telegramState: 'dead' });
+      const health = await api<{ providers: Record<string, unknown> }>('GET', '/api/health');
+      expect(health.status).toBe(200);
+      expect(health.body.providers.fbChatTelegram).toBe('dead');
+      expect(typeof health.body.providers.fbChatTelegramDeadForSec).toBe('number');
+    } finally {
+      await loop.stop();
+    }
+  });
+
   it('stores everything and calls nothing when Telegram is not configured', async () => {
-    expect(fbChatTelegramConfig(testEnv)).toBeNull();
+    expect(fbChatTelegramConfig(NO_TELEGRAM_SETTINGS)).toBeNull();
     const status = await api<{ telegram: boolean }>('GET', '/api/fb-chat/push/status', { headers: { authorization: `Bearer ${bearer}` } });
-    expect(status.body).toEqual({ ok: true, telegram: false });
+    expect(status.body).toEqual({ ok: true, telegram: false, telegramState: 'off' });
     expect((await push<FbChatSyncAnswer>('sync', sync([row('in', 'hi')], { full: true }))).body.added).toBe(1);
     expect(calls).toHaveLength(0);
   });
@@ -449,6 +484,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       async renameTopic() {},
       async react() {},
       onActivity() {},
+      async ping() {},
     };
     const cfg = { call: userAccountCaller(client, CHAT), chatId: CHAT, userIds: new Set<string>(), mode: 'user' as const };
     await push('sync', sync([row('in', 'Is this still available?')], { full: true, complete: true }));
@@ -477,13 +513,13 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
   });
 
   it('counts an account session as configured, and needs all of it', () => {
-    const base = { ...testEnv, FB_CHAT_TELEGRAM_CHAT_ID: CHAT } as typeof testEnv;
-    const session = { ...base, FB_CHAT_TELEGRAM_API_ID: '123', FB_CHAT_TELEGRAM_API_HASH: 'abc', FB_CHAT_TELEGRAM_SESSION: 's' } as typeof testEnv;
+    const base = { ...NO_TELEGRAM_SETTINGS, chatId: CHAT };
+    const session = { ...base, apiId: 123, apiHash: 'abc', session: 's' };
     expect(fbChatUserSession(session)).toEqual({ apiId: 123, apiHash: 'abc', session: 's', chatId: CHAT });
-    expect(fbChatUserSession({ ...session, FB_CHAT_TELEGRAM_SESSION: '' } as typeof testEnv)).toBeNull();
-    expect(fbChatUserSession({ ...session, FB_CHAT_TELEGRAM_API_ID: 'x' } as typeof testEnv)).toBeNull();
+    expect(fbChatUserSession({ ...session, session: null })).toBeNull();
+    expect(fbChatUserSession({ ...session, apiId: null })).toBeNull();
     // A plain group's id: Topics is off, or it is the id from before it was turned on.
-    expect(fbChatUserSession({ ...session, FB_CHAT_TELEGRAM_CHAT_ID: '-5324994024' } as typeof testEnv)).toBeNull();
+    expect(fbChatUserSession({ ...session, chatId: '-5324994024' })).toBeNull();
     setFbChatTelegramForTests(null);
     expect(fbChatTelegramConfigured(base)).toBe(false);
     expect(fbChatTelegramConfigured(session)).toBe(true);
@@ -677,7 +713,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       { key: 'configPollSec', label: 'Settings check', type: 'integer', default: 60, min: 30, max: 3600, unit: 's' },
     ];
     let token: string;
-    const get = <T>(path: string) => api<T>('GET', `/api/fb-chat/${path}`, { token, env });
+    const get = <T>(path: string) => api<T>('GET', `/api/fb-chat/${path}`, { token });
     const post = <T>(path: string, body?: unknown) => api<T>('POST', `/api/fb-chat/${path}`, { token, body });
     const threads = async (query = '') => (await get<FbChatThreadsAnswer>(`threads${query}`)).body.threads;
     const thread = async (): Promise<Thread> => (await threads())[0]!;
@@ -701,6 +737,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
 
     beforeEach(async () => {
       token = (await loginAs(ALEX)).token;
+      await setGroup(CHAT);
     });
 
     it('sends a reply typed in the ERP through the same outbox, and names its author in Telegram', async () => {
@@ -1127,7 +1164,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       expect((await accounts()).accounts[0]!.label).toBe('Office 2');
     });
 
-    it('marks a request from a known Facebook user as a reconnect, and moves the account to that Chrome', async () => {
+    it('marks a request from a known Facebook user as a reconnect, and moves the account once the manager confirms with its code', async () => {
       const old = await enroll({ label: 'Old laptop', extVersion: '0.2.0' });
       await post(`devices/${old.deviceId}/approve`);
       const body = sync([row('in', 'Is this still available?')], { full: true, complete: true });
@@ -1141,13 +1178,18 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       const unknown = await enroll({ label: 'No user yet' });
       const listed = (await get<{ devices: FbChatDeviceRow[] }>('devices')).body.devices;
       const matchOf = (id: string) => listed.find((d) => d.id === id)!.matches_account;
-      expect(matchOf(fresh.deviceId)).toEqual({ id: before.id, no: 1, label: 'Denver profile' });
+      expect(matchOf(fresh.deviceId)).toEqual({
+        id: before.id, no: 1, label: 'Denver profile', relayed_by: expect.objectContaining({ id: old.deviceId }),
+      });
       expect(matchOf(stranger.deviceId)).toBeNull();
       expect(matchOf(unknown.deviceId)).toBeNull();
       expect(await summary()).toMatchObject({ pending_devices: 3 });
 
       // A reconnect ignores the name and pause: the account keeps its own.
-      expect((await post(`devices/${fresh.deviceId}/approve`, { label: 'Renamed', startPaused: true })).status).toBe(200);
+      expect((await post(`devices/${fresh.deviceId}/approve`, {
+        label: 'Renamed', startPaused: true,
+        takeOver: { accountId: before.id, fromDeviceId: old.deviceId, fbUid: ACCOUNT.fbUid, code: fresh.code },
+      })).status).toBe(200);
       const after = (await accounts()).accounts;
       expect(after).toHaveLength(1);
       expect(after[0]).toMatchObject({
@@ -1178,7 +1220,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
     it('numbers accounts in the order they appear and counts what the tabs show', async () => {
       expect(await accounts()).toEqual({ accounts: [], next_no: 1, latest_ext_version: null });
       expect(await summary()).toEqual({ unread: 0, pending_devices: 0 });
-      expect((await get<FbChatTelegramStatus>('telegram')).body).toEqual({ configured: true, topics: 0 });
+      expect((await get<FbChatTelegramStatus>('telegram')).body).toMatchObject({ configured: true, state: 'off', error: null, topics: 0 });
 
       await seeded();
       // Every push touches the account; none of them may use up a number or an id.
@@ -1224,6 +1266,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       expect(await summary()).toEqual({ unread: 1, pending_devices: 1 });
       await tick();
       expect((await get<FbChatTelegramStatus>('telegram')).body.topics).toBeGreaterThan(0);
+      await setGroup(null);
       expect((await api<FbChatTelegramStatus>('GET', '/api/fb-chat/telegram', { token })).body.configured).toBe(false);
       // No supergroup id, no link.
       const plain = await api<FbChatThreadsAnswer>('GET', '/api/fb-chat/threads', { token });
@@ -1296,7 +1339,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       expect(cfg.body.values).toEqual({});
       expect((await push('outbox/claim', { account: mine, wait: 0 }, deviceBearer(e))).status).toBe(204);
       const status = await api('GET', '/api/fb-chat/push/status', { headers: { authorization: `Bearer ${deviceBearer(e)}` } });
-      expect(status.body).toEqual({ ok: true, telegram: false });
+      expect(status.body).toEqual({ ok: true, telegram: false, telegramState: 'off' });
       expect((await accounts()).accounts.map((a) => [a.no, a.label, a.device?.label ?? null])).toEqual([
         [1, 'E2E profile', null], [2, 'Buyer 1', 'Buyer 1'],
       ]);

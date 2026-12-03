@@ -19,6 +19,7 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { getDb, type SqlLike } from '../db';
 import { log } from '../lib/log';
 import { isEmail } from '../lib/email';
+import { clipText } from '../lib/clipText';
 import { nextHumanId } from '../lib/id-seq';
 import { createRateLimiter } from '../lib/rate-limit';
 import { clientIp } from '../lib/clientIp';
@@ -29,6 +30,7 @@ import { getUploadLimits, getWorkspaceSetting } from '../lib/settings';
 import { ImageRejectedError, shrinkImageToFit } from '../lib/image-shrink';
 import { deleteAttachments, uploadAttachment } from '../r2';
 import type { Env } from '../types';
+import type { CatalogOfferPayload } from './publicCatalog';
 
 const publicForms = new Hono<{ Bindings: Env }>();
 
@@ -72,7 +74,7 @@ type BudgetReservation = { retryAfter: number } | { release: () => Promise<void>
  * photos holds its place. The caller releases the reservation once the row
  * is stored or the request has failed.
  */
-async function reserveDailyBudget(
+export async function reserveDailyBudget(
   sql: ReturnType<typeof getDb>, incomingBytes: number, address: string | null,
 ): Promise<BudgetReservation> {
   const [maxSubmissions, maxBytes] = await Promise.all([
@@ -84,7 +86,7 @@ async function reserveDailyBudget(
     const [{ n, bytes, mine }] = await tx<{ n: number; bytes: string; mine: number }[]>`
       SELECT
         ((SELECT COUNT(*) FROM web_submissions
-           WHERE created_at >= date_trunc('day', NOW(), 'UTC'))
+           WHERE honeypot IS NULL AND created_at >= date_trunc('day', NOW(), 'UTC'))
          + (SELECT COUNT(*) FROM public_form_reservations
              WHERE created_at > NOW() - INTERVAL '10 minutes'))::int AS n,
         ((SELECT COALESCE(SUM(size_bytes), 0) FROM web_submission_photos
@@ -93,7 +95,7 @@ async function reserveDailyBudget(
              WHERE created_at > NOW() - INTERVAL '10 minutes'))::text AS bytes,
         ((SELECT COUNT(*) FROM web_submissions
            WHERE ${address}::text IS NOT NULL AND COALESCE(ip_key, ip) = ${address}::text
-             AND created_at >= date_trunc('day', NOW(), 'UTC'))
+             AND honeypot IS NULL AND created_at >= date_trunc('day', NOW(), 'UTC'))
          + (SELECT COUNT(*) FROM public_form_reservations
              WHERE ${address}::text IS NOT NULL AND sender = ${address}::text
                AND created_at > NOW() - INTERVAL '10 minutes'))::int AS mine
@@ -159,7 +161,7 @@ export type QuotePayload = {
   notes: string | null;
 };
 
-type Parsed<T> = { ok: T } | { error: string } | { honeypot: true };
+type Parsed<T> = { ok: T; trap: string | null } | { error: string; trap: string | null };
 
 // Postgres refuses a NUL in text and an unpaired surrogate in jsonb; either
 // would be a 500 (and an error-sink record) on an anonymous request.
@@ -182,45 +184,55 @@ export function hasUnstorableText(v: unknown): boolean {
   return false;
 }
 
-const UNSTORABLE_ERROR = 'text contains characters that cannot be stored';
+export const UNSTORABLE_ERROR = 'text contains characters that cannot be stored';
 
-function text(v: unknown, max = MAX_TEXT): string | null {
+export function text(v: unknown, max = MAX_TEXT): string | null {
   if (typeof v !== 'string') return null;
   const t = v.trim();
-  return t ? t.slice(0, max) : null;
+  return t ? clipText(t, max) : null;
 }
 
-function email(v: unknown): string | null {
+export function email(v: unknown): string | null {
   const e = typeof v === 'string' ? v.trim().toLowerCase() : '';
   return e.length <= MAX_TEXT && isEmail(e) ? e : null;
 }
 
-// A filled honeypot is answered 200 and ignored, so a bot can't tell it was
-// caught.
-function isHoneypot(b: Record<string, unknown>): boolean {
-  return typeof b.website === 'string' && b.website.trim() !== '';
+// The forms carry one field no person sees. Filled, it is a bot, or a
+// browser's autofill; the submission is kept as spam with what the field
+// held. `website` is the name older site bundles send.
+const TRAP_FIELDS = ['rs_hp', 'website'] as const;
+const TRAP_MAX = 200;
+// Kept for review, so a flood of them must not fill the table.
+const TRAPPED_DAILY_MAX = 50;
+
+export function trapValue(b: Record<string, unknown>): string | null {
+  for (const k of TRAP_FIELDS) {
+    const v = text(b[k], TRAP_MAX);
+    if (v) return v;
+  }
+  return null;
 }
 
 export function parseSellLot(raw: unknown): Parsed<SellLotPayload> {
-  if (!raw || typeof raw !== 'object') return { error: 'payload must be an object' };
+  if (!raw || typeof raw !== 'object') return { error: 'payload must be an object', trap: null };
   const b = raw as Record<string, unknown>;
-  if (isHoneypot(b)) return { honeypot: true };
+  const trap = trapValue(b);
 
   const mail = email(b.email);
-  if (!mail) return { error: 'a valid PayPal email is required' };
-  if (!Array.isArray(b.lines) || b.lines.length === 0) return { error: 'at least one line is required' };
-  if (b.lines.length > MAX_LINES) return { error: `at most ${MAX_LINES} lines per submission` };
+  if (!mail) return { error: 'a valid PayPal email is required', trap };
+  if (!Array.isArray(b.lines) || b.lines.length === 0) return { error: 'at least one line is required', trap };
+  if (b.lines.length > MAX_LINES) return { error: `at most ${MAX_LINES} lines per submission`, trap };
 
   const lines: SellLine[] = [];
   for (let i = 0; i < b.lines.length; i++) {
     const l = b.lines[i] as Record<string, unknown> | null;
-    if (!l || typeof l !== 'object') return { error: `line ${i + 1}: must be an object` };
+    if (!l || typeof l !== 'object') return { error: `line ${i + 1}: must be an object`, trap };
     if (!SELL_CATEGORIES.includes(l.category as SellCategory)) {
-      return { error: `line ${i + 1}: category must be RAM, SSD, or CPU` };
+      return { error: `line ${i + 1}: category must be RAM, SSD, or CPU`, trap };
     }
     const qty = Number(l.qty);
     if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) {
-      return { error: `line ${i + 1}: qty must be a whole number between 1 and ${MAX_QTY}` };
+      return { error: `line ${i + 1}: qty must be a whole number between 1 and ${MAX_QTY}`, trap };
     }
     const src = (l.fields && typeof l.fields === 'object' ? l.fields : {}) as Record<string, unknown>;
     const fields: Partial<Record<FieldKey, string>> = {};
@@ -235,7 +247,7 @@ export function parseSellLot(raw: unknown): Parsed<SellLotPayload> {
   // the lot changes hands still posts.
   const handoff = HANDOFFS.includes(b.handoff as Handoff) ? (b.handoff as Handoff) : 'ship';
   const pickup = handoff === 'pickup' ? text(b.pickup_location, 40) : null;
-  if (handoff === 'pickup' && !pickup) return { error: 'pick a pickup city' };
+  if (handoff === 'pickup' && !pickup) return { error: 'pick a pickup city', trap };
 
   return {
     ok: {
@@ -246,23 +258,24 @@ export function parseSellLot(raw: unknown): Parsed<SellLotPayload> {
       pickup_location: pickup,
       lines,
     },
+    trap,
   };
 }
 
 export function parseQuote(raw: unknown): Parsed<QuotePayload> {
-  if (!raw || typeof raw !== 'object') return { error: 'body must be an object' };
+  if (!raw || typeof raw !== 'object') return { error: 'body must be an object', trap: null };
   const b = raw as Record<string, unknown>;
-  if (isHoneypot(b)) return { honeypot: true };
+  const trap = trapValue(b);
 
   const name = text(b.name);
-  if (!name) return { error: 'name is required' };
+  if (!name) return { error: 'name is required', trap };
   const mail = email(b.email);
-  if (!mail) return { error: 'a valid email is required' };
+  if (!mail) return { error: 'a valid email is required', trap };
   const customerType = b.customer_type === 'individual' ? 'individual' : 'business';
   const company = text(b.company);
-  if (customerType === 'business' && !company) return { error: 'company is required for a business' };
+  if (customerType === 'business' && !company) return { error: 'company is required for a business', trap };
   const phone = text(b.phone, 40);
-  if (phone && !/^[\d\s()+\-.]{7,}$/.test(phone)) return { error: 'phone number looks invalid' };
+  if (phone && !/^[\d\s()+\-.]{7,}$/.test(phone)) return { error: 'phone number looks invalid', trap };
 
   // The form sends the hardware picks as names; older builds sent one
   // comma-joined string.
@@ -270,7 +283,7 @@ export function parseQuote(raw: unknown): Parsed<QuotePayload> {
     ? b.hardware
     : typeof b.hardware === 'string' ? b.hardware.split(',') : [];
   const hardware = hwRaw.map(h => text(h, 60)).filter((h): h is string => !!h).slice(0, 20);
-  if (hardware.length === 0) return { error: 'pick at least one hardware type' };
+  if (hardware.length === 0) return { error: 'pick at least one hardware type', trap };
 
   return {
     ok: {
@@ -288,6 +301,7 @@ export function parseQuote(raw: unknown): Parsed<QuotePayload> {
       phone,
       notes: text(b.notes, MAX_NOTES),
     },
+    trap,
   };
 }
 
@@ -313,16 +327,16 @@ function unidentified(l: SellLine, photos: File[]): boolean {
   return photos.length === 0 && !l.fields.part_number && !l.fields.capacity && !l.fields.description;
 }
 
-type HeaderReader = { req: { header(name: string): string | undefined } };
+export type HeaderReader = { req: { header(name: string): string | undefined } };
 
 // The sender's limiter key, when the Worker vouched for the address.
-function namedSender(c: HeaderReader): string | null {
+export function namedSender(c: HeaderReader): string | null {
   return c.req.header('x-client-ip') ? clientIp((n) => c.req.header(n)).key : null;
 }
 
 // What a submission row stores: the address as received, and the key the
 // daily share counts by. No address, no key — never the 'unknown' bucket.
-function storedAddress(c: HeaderReader): { ip: string | null; ipKey: string | null } {
+export function storedAddress(c: HeaderReader): { ip: string | null; ipKey: string | null } {
   const ip = clientIp((n) => c.req.header(n));
   return { ip: ip.full, ipKey: ip.full === null ? null : ip.key };
 }
@@ -339,6 +353,46 @@ const limit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
 };
 publicForms.use('/intake', limit);
 publicForms.use('/quote', limit);
+
+// The answer a caught bot has always had. Still given to a trapped
+// submission that is not kept: one that fails validation, or one past the
+// day's cap.
+export const TRAP_DROPPED = { ref: null } as const;
+
+export type TrappedRow = {
+  site: 'ram4cash' | 'recycleservers'; kind: 'sell_lot' | 'quote' | 'catalog_offer';
+  email: string; notes: string | null; source: string | null;
+  name: string | null; company: string | null; phone: string | null;
+  payload: SellLotPayload | QuotePayload | CatalogOfferPayload;
+};
+
+/**
+ * Keeps a trapped submission as spam: no photos, no notification, no
+ * Telegram alert. Answers its ref, or null when today's cap is used up.
+ * Trapped rows stay out of the daily budget, so a bot cannot close the
+ * forms to customers; the cap here is theirs alone, under the budget's lock.
+ */
+export async function storeTrapped(
+  c: HeaderReader & { env: Env }, row: TrappedRow, trap: string,
+): Promise<string | null> {
+  const from = storedAddress(c);
+  return getDb(c.env).begin(async (tx): Promise<string | null> => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('public-form-budget'))`;
+    const [{ n }] = await tx<{ n: number }[]>`
+      SELECT COUNT(*)::int AS n FROM web_submissions
+       WHERE honeypot IS NOT NULL AND created_at >= date_trunc('day', NOW(), 'UTC')`;
+    if (n >= TRAPPED_DAILY_MAX) return null;
+    const id = await nextHumanId(tx, 'WS', 'WS');
+    await tx`
+      INSERT INTO web_submissions
+        (id, site, kind, status, name, company, email, phone, notes, source, payload, honeypot, ip, ip_key, user_agent)
+      VALUES (${id}, ${row.site}, ${row.kind}, 'spam', ${row.name}, ${row.company}, ${row.email}, ${row.phone},
+              ${row.notes}, ${row.source}, ${tx.json(row.payload as never)}, ${trap}, ${from.ip}, ${from.ipKey},
+              ${text(c.req.header('user-agent'), 300)})
+    `;
+    return id;
+  });
+}
 
 publicForms.post('/intake', async (c) => {
   // JSON for a photo-less lot, multipart when photos ride along.
@@ -358,7 +412,19 @@ publicForms.post('/intake', async (c) => {
   if (hasUnstorableText(raw)) return c.json({ error: UNSTORABLE_ERROR }, 400);
 
   const parsed = parseSellLot(raw);
-  if ('honeypot' in parsed) return c.json({ ref: null }, 200);
+  if (parsed.trap !== null) {
+    if ('error' in parsed) return c.json(TRAP_DROPPED, 200);
+    // Its photos are never read from the form, and the photo-or-part-number
+    // rule is skipped: it would only turn a kept row into a dropped one.
+    const trapped = await storeTrapped(c, {
+      site: 'ram4cash', kind: 'sell_lot', email: parsed.ok.email, notes: parsed.ok.notes,
+      source: parsed.ok.source, name: null, company: null, phone: null, payload: parsed.ok,
+    }, parsed.trap);
+    if (!trapped) return c.json(TRAP_DROPPED, 200);
+    // The answer a kept lot gets, so the sender cannot tell it was caught.
+    const trappedUnits = parsed.ok.lines.reduce((n, l) => n + l.qty, 0);
+    return c.json({ ref: trapped, lines: parsed.ok.lines.length, units: trappedUnits }, 201);
+  }
   if ('error' in parsed) return c.json({ error: parsed.error }, 400);
   const payload = parsed.ok;
 
@@ -445,7 +511,7 @@ publicForms.post('/intake', async (c) => {
         await tx`
           INSERT INTO web_submission_photos
             (submission_id, line_index, filename, size_bytes, mime_type, storage_key, delivery_url, position)
-          VALUES (${id}, ${u.line}, ${(u.file.name.replace(/\0/g, '') || 'photo.jpg').slice(0, STORED_FILENAME_MAX)}, ${u.file.size},
+          VALUES (${id}, ${u.line}, ${clipText(u.file.name.replace(/\0/g, '') || 'photo.jpg', STORED_FILENAME_MAX)}, ${u.file.size},
                   ${u.file.type || 'image/jpeg'}, ${u.storageKey}, ${u.deliveryUrl}, ${u.pos})
         `;
       }
@@ -475,7 +541,14 @@ publicForms.post('/quote', async (c) => {
   if (raw === null) return c.json({ error: 'JSON body required' }, 400);
   if (hasUnstorableText(raw)) return c.json({ error: UNSTORABLE_ERROR }, 400);
   const parsed = parseQuote(raw);
-  if ('honeypot' in parsed) return c.json({ ref: null }, 200);
+  if (parsed.trap !== null) {
+    if ('error' in parsed) return c.json(TRAP_DROPPED, 200);
+    const trapped = await storeTrapped(c, {
+      site: 'recycleservers', kind: 'quote', email: parsed.ok.email, notes: parsed.ok.notes, source: null,
+      name: parsed.ok.name, company: parsed.ok.company, phone: parsed.ok.phone, payload: parsed.ok,
+    }, parsed.trap);
+    return trapped ? c.json({ ref: trapped }, 201) : c.json(TRAP_DROPPED, 200);
+  }
   if ('error' in parsed) return c.json({ error: parsed.error }, 400);
   const q = parsed.ok;
 

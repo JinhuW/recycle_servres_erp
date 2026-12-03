@@ -32,11 +32,18 @@ const rateLimited = createRateLimiter(60_000, 20);
 // this file after an R2 outage must not be sent to check the AI keys.
 type ScanStage = 'ocr' | 'upload';
 type ScanCtx = { var: { requestId?: string }; req: { method: string; url: string } };
+
+// The provider turning the picture away, or the phone hanging up mid-upload:
+// nothing here is broken, and the user is already told to try again. Kept
+// out of the error level so that level stays a list of things to fix.
+const NOT_OURS = /not a valid image|invalid image|could not process image|unsupported image|image.*(too large|too small)|Request aborted/i;
+
 function logScanFailure(
   c: ScanCtx, u: User, kind: 'label' | 'payment' | 'serial', stage: ScanStage, e: unknown,
 ): void {
   const what = stage === 'upload' ? 'image upload (R2)' : 'OCR';
-  scanLog.child({ kind, stage }).error('scan failed', e);
+  const level = NOT_OURS.test(e instanceof Error ? e.message : String(e)) ? 'warn' : 'error';
+  scanLog.child({ kind, stage })[level]('scan failed', e);
   const dir = process.env.ERROR_LOG_DIR;
   if (!dir) return;
   const url = new URL(c.req.url);

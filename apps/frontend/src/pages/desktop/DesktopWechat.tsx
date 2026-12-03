@@ -98,6 +98,8 @@ export function DesktopWechat() {
   const routed = matchWechatDay(path)?.date ?? null;
 
   const [days, setDays] = useState<WechatDaySummary[] | null>(null);
+  // The report day in progress, as the server names it.
+  const [serverToday, setServerToday] = useState<string | null>(null);
   const [kind, setKind] = useState<WechatRowKind>('quote');
   const [loaded, setLoaded] = useState<Loaded | 'missing' | null>(null);
   const [specRows, setSpecRows] = useState<WechatRow[] | null>(null);
@@ -140,7 +142,9 @@ export function DesktopWechat() {
 
   useEffect(() => {
     let alive = true;
-    wechatApi.days().then(d => { if (alive) setDays(d); }).catch(handleFetchError);
+    wechatApi.days()
+      .then(r => { if (alive) { setDays(r.days); setServerToday(r.today); } })
+      .catch(handleFetchError);
     return () => { alive = false; };
   }, [reloads]);
 
@@ -194,15 +198,18 @@ export function DesktopWechat() {
   // memtrade's push replaces the day, and the page reloads it on done.
   const [rerun, setRerun] = useState<WechatRerun | null>(null);
   const [asking, setAsking] = useState(false);
+  // Named, as every report day is, by the day its window starts. The
+  // browser's clock only stands in until the server has answered.
+  const today = serverToday ?? currentReportDate();
   useEffect(() => {
     setRerun(day?.rerun ?? null);
     // The day in progress has no report until memtrade sends one, but a Run
     // now for it may already be open.
-    if (loaded !== 'missing' || !date || date !== currentReportDate()) return;
+    if (loaded !== 'missing' || !date || date !== today) return;
     let alive = true;
     wechatApi.rerunStatus(date).then(r => { if (alive) setRerun(r); }).catch(() => {});
     return () => { alive = false; };
-  }, [day, loaded, date]);
+  }, [day, loaded, date, today]);
   const open = rerunOpen(rerun);
   useEffect(() => {
     if (!date || !open) return;
@@ -225,16 +232,16 @@ export function DesktopWechat() {
     wechatApi.rerun(date).then(setRerun).catch(handleFetchError).finally(() => setAsking(false));
   };
   // Run now: the report day still in progress, read up to the minute memtrade
-  // takes the request. Named, as every report day is, by the day its window starts.
-  const today = currentReportDate();
+  // takes the request. The server picks the day and the page follows it.
   const todaySummary = days?.find(d => d.date === today) ?? null;
   const canRunNow = !!days && (!todaySummary || todaySummary.partial) && !(date === today && open);
   const runNow = () => {
     setAsking(true);
-    wechatApi.rerun(today)
+    wechatApi.runNow()
       .then(r => {
-        if (date !== today) navigate(wechatDayPath(today));
-        setRerun(r);
+        setServerToday(r.today);
+        if (date !== r.today) navigate(wechatDayPath(r.today));
+        setRerun(r.rerun);
       })
       .catch(handleFetchError)
       .finally(() => setAsking(false));
@@ -697,11 +704,13 @@ function BoardCard({
             {t('fpClear')}
           </button>
         )}
-        <span className="ff-summary" title={summary && prev ? t('wxSummaryVsPrev', {
-          b: trend(summary.totals.buyers, prev.totals.buyers) ?? '—',
-          s: trend(summary.totals.sellers, prev.totals.sellers) ?? '—',
-          date: fmtDay(prev.date, locale),
-        }) : undefined}>
+        <span className="ff-summary" title={!summary || !prev ? undefined
+          : summary.partial || prev.partial ? t('wxSummarySoFar')
+          : t('wxSummaryVsPrev', {
+            b: trend(summary.totals.buyers, prev.totals.buyers) ?? '—',
+            s: trend(summary.totals.sellers, prev.totals.sellers) ?? '—',
+            date: fmtDay(prev.date, locale),
+          })}>
           {summaryLine ?? <Skeleton width={240} height={11} />}
         </span>
       </div>

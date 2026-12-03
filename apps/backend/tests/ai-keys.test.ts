@@ -3,9 +3,9 @@ import { resetDb } from './helpers/db';
 import { api, testEnv } from './helpers/app';
 import { loginAs, ALEX, MARCUS } from './helpers/auth';
 import { getDb } from '../src/db';
-import { invalidateAiKeys } from '../src/ai/keys';
+import { aiKeys, invalidateAiKeys } from '../src/ai/keys';
 import { _resetForTests } from '../src/ai/catalogue';
-import { aiImageJson } from '../src/ai/llm';
+import { aiImageJson, invalidateAiModelsSetting, resolveModel } from '../src/ai/llm';
 import { describeOcr, featureProvider, NO_KEY_ERROR } from '../src/ai/index';
 import type { Env } from '../src/types';
 import { seedAiKey } from './helpers/aiKeys';
@@ -16,8 +16,16 @@ const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]).buffer;
 
 type Call = { url: string; method: string; headers: Headers; body: string | null };
 
-/** Fakes Anthropic's model list and messages, and the tracker's key route. */
-function stubUpstreams({ anthropic = 200, tracker = 200 } = {}) {
+const TRACKER_SETTINGS = { llm_model: 'openai/gpt-4o-mini', candidate_eval_prompt: '', candidate_llm_model: '' };
+
+/**
+ * Fakes Anthropic's model list and messages, and the tracker's key route and
+ * settings. `trackerSettings: null` fails the settings read with `tracker`'s status.
+ */
+function stubUpstreams({
+  anthropic = 200, tracker = 200,
+  trackerSettings = TRACKER_SETTINGS as Record<string, unknown> | null,
+} = {}) {
   const calls: Call[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
@@ -27,6 +35,9 @@ function stubUpstreams({ anthropic = 200, tracker = 200 } = {}) {
     });
     const json = (status: number, body: unknown) =>
       new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (url === 'http://tracker.test/api/settings' && trackerSettings) {
+      return json(200, { settings: trackerSettings });
+    }
     if (url.startsWith('http://tracker.test')) return json(tracker, tracker === 200 ? { ok: true, last4: '1234' } : {});
     if (url.includes('/v1/models')) {
       if (anthropic !== 200) return json(anthropic, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
@@ -168,7 +179,7 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     invalidateAiKeys();
   });
 
-  type Sync = { ok?: boolean; trackerSynced?: boolean; trackerError?: string; error?: string; usedBy?: string[] };
+  type Sync = { ok?: boolean; trackerSynced?: boolean; trackerError?: string; error?: string; usedBy?: string[]; code?: string };
   const put = (env: Partial<Env> = TRACKER) => api<Sync>('PUT', '/api/ai/keys/anthropic', { token, env, body: { key: KEY } });
   const del = (env: Partial<Env> = TRACKER) => api<Sync>('DELETE', '/api/ai/keys/anthropic', { token, env });
   const sync = (env: Partial<Env> = TRACKER) => api<Sync>('POST', '/api/ai/keys/anthropic/sync', { token, env });
@@ -178,14 +189,17 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
 
   /** Like stubUpstreams, but records whether the key's row existed when the tracker was called. */
   function stubWithRowCheck(trackerStatus: () => number) {
-    const seen: Array<{ method: string; rowExisted: boolean }> = [];
+    const seen: Array<{ method: string; rowExisted: boolean; removalPending?: boolean }> = [];
     const calls = stubUpstreams();
     const inner = globalThis.fetch;
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
+      // The usage check reads settings before a removal; it is not a key push.
+      if (url === 'http://tracker.test/api/settings') return inner(input, init);
       if (url.startsWith('http://tracker.test')) {
         const rows = await db()`SELECT 1 FROM ai_provider_keys WHERE provider = 'anthropic'`;
-        seen.push({ method: init?.method ?? 'GET', rowExisted: rows.length > 0 });
+        const pending = await db()`SELECT 1 FROM ai_provider_key_removals WHERE provider = 'anthropic'`;
+        seen.push({ method: init?.method ?? 'GET', rowExisted: rows.length > 0, removalPending: pending.length > 0 });
         calls.push({ url, method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: typeof init?.body === 'string' ? init.body : null });
         return new Response('{}', { status: trackerStatus() });
       }
@@ -197,11 +211,11 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
   it('stores the key before pushing it, then records the push', async () => {
     const { seen } = stubWithRowCheck(() => 200);
     expect((await put()).body).toMatchObject({ ok: true, trackerSynced: true });
-    expect(seen).toEqual([{ method: 'PUT', rowExisted: true }]);
+    expect(seen).toEqual([{ method: 'PUT', rowExisted: true, removalPending: false }]);
     expect((await db()`SELECT tracker_synced FROM ai_provider_keys`)[0]).toEqual({ tracker_synced: true });
   });
 
-  it('pushes a removal before deleting, and keeps an unconfirmed one for a retry', async () => {
+  it('deletes the key and records the removal before the push, and keeps an unconfirmed one for a retry', async () => {
     let tracker = 200;
     const { seen, calls } = stubWithRowCheck(() => tracker);
     await put();
@@ -209,7 +223,7 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     const r = await del();
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ trackerSynced: false });
-    expect(seen.at(-1)).toEqual({ method: 'DELETE', rowExisted: true });
+    expect(seen.at(-1)).toEqual({ method: 'DELETE', rowExisted: false, removalPending: true });
     expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(0);
     expect(await status()).toMatchObject({ source: null, configured: false, trackerSynced: false });
 
@@ -224,6 +238,15 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     expect(await db()`SELECT 1 FROM ai_provider_key_removals`).toHaveLength(0);
     expect((await status()).trackerSynced).toBeNull();
     expect((await sync()).status).toBe(404);
+  });
+
+  it('clears the removal once the tracker confirms it', async () => {
+    const { seen } = stubWithRowCheck(() => 200);
+    await put();
+    expect((await del()).body).toMatchObject({ ok: true, trackerSynced: true });
+    expect(seen.at(-1)).toEqual({ method: 'DELETE', rowExisted: false, removalPending: true });
+    expect(await db()`SELECT 1 FROM ai_provider_key_removals`).toHaveLength(0);
+    expect((await status()).trackerSynced).toBeNull();
   });
 
   it('a new save supersedes a pending removal', async () => {
@@ -274,6 +297,58 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     expect((await del()).status).toBe(200);
   });
 
+  it("refuses to remove a key the Reddit tracker's live model runs on", async () => {
+    const calls = stubUpstreams({ trackerSettings: { ...TRACKER_SETTINGS, llm_model: 'anthropic:claude-sonnet-5-5' } });
+    await put();
+    const r = await del();
+    expect(r.status).toBe(409);
+    expect(r.body.usedBy).toEqual(['Monitors ▸ Reddit (live model)']);
+    expect(r.body.error).toMatch(/still picked on Monitors ▸ Reddit \(live model\)/);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(1);
+    expect(calls.filter(c => c.method === 'DELETE')).toHaveLength(0);
+    expect(calls.find(c => c.url === 'http://tracker.test/api/settings')!.headers.get('authorization')).toBe('Bearer tracker-token');
+  });
+
+  it('names the candidate model too, but only while a candidate prompt is on trial', async () => {
+    const idle = { ...TRACKER_SETTINGS, candidate_llm_model: 'anthropic:claude-sonnet-5-5' };
+    stubUpstreams({ trackerSettings: { ...idle, llm_model: 'anthropic:claude-haiku-5-5', candidate_eval_prompt: 'Judge it.' } });
+    await put();
+    expect((await del()).body.usedBy).toEqual(['Monitors ▸ Reddit (live model, candidate model)']);
+
+    stubUpstreams({ trackerSettings: idle });
+    expect((await del()).status).toBe(200);
+  });
+
+  it('refuses to remove a key while the tracker cannot be read', async () => {
+    stubUpstreams();
+    await put();
+    const calls = stubUpstreams({ tracker: 500, trackerSettings: null });
+    const r = await del();
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('trackerUnknown');
+    expect(r.body.error).toMatch(/the tracker answered 500/);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(1);
+    expect(calls.filter(c => c.method === 'DELETE')).toHaveLength(0);
+
+    // An answer without the live model is not a "no".
+    stubUpstreams({ trackerSettings: {} });
+    expect((await del()).body).toMatchObject({ code: 'trackerUnknown' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ECONNREFUSED'); }));
+    expect((await del()).body.error).toMatch(/the tracker is unreachable/);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(1);
+  });
+
+  it('skips the tracker check when no tracker is configured', async () => {
+    const calls = stubUpstreams();
+    await put({});
+    calls.length = 0;
+    const r = await del({});
+    expect(r.status).toBe(200);
+    expect(calls.filter(c => c.url.startsWith('http://tracker.test'))).toHaveLength(0);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(0);
+  });
+
   it('shows a saved key it cannot unseal as not configured', async () => {
     await db()`INSERT INTO ai_provider_keys (provider, sealed, last4, tracker_synced) VALUES ('anthropic', 'v1.a.b.c', 'abcd', TRUE)`;
     expect(await status()).toMatchObject({ source: 'ui', configured: false, unreadable: true });
@@ -315,5 +390,151 @@ describe('production with no AI key anywhere', () => {
   });
   it('still uses the stub in dev and CI', async () => {
     expect(await featureProvider({} as Env, 'scan')).toBe('stub');
+  });
+});
+
+describe('a key change never moves a feature to another provider', () => {
+  let token: string;
+  beforeEach(async () => {
+    await resetDb();
+    invalidateAiKeys();
+    invalidateAiModelsSetting();
+    _resetForTests();
+    ({ token } = await loginAs(ALEX));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    invalidateAiKeys();
+    invalidateAiModelsSetting();
+  });
+
+  const db = () => getDb(testEnv);
+  type Saved = { ok?: boolean; defaultModel?: string; modelListUnavailable?: boolean; error?: string };
+  const put = (provider: string, key = KEY) =>
+    api<Saved>('PUT', `/api/ai/keys/${provider}`, { token, env: TRACKER, body: { key } });
+  const savedDefault = async () =>
+    (await db()<{ value: { default?: string | null } }[]>`
+      SELECT value FROM workspace_settings WHERE key = 'ai_models'`)[0]?.value.default;
+
+  /** stubUpstreams, plus OpenRouter's key check and catalogue, and OpenAI's model list. */
+  function stubAll({ openai = 200 } = {}) {
+    stubUpstreams();
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const json = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      if (url.startsWith('https://openrouter.ai/')) return json(200, { data: [] });
+      if (url.startsWith('https://api.openai.com/')) {
+        if (openai !== 200) {
+          return json(openai, { error: { message: 'You have insufficient permissions for this operation.', type: 'invalid_request_error' } });
+        }
+        return json(200, { object: 'list', data: [{ id: 'gpt-6-luna', object: 'model', created: 0, owned_by: 'openai' }] });
+      }
+      return inner(input, init);
+    }));
+  }
+
+  it('adding a second key leaves every unpinned feature on the model it used', async () => {
+    stubAll();
+    await seedAiKey(db(), testEnv, 'anthropic', 'a');
+    const r = await put('openrouter', 'sk-or-second');
+    expect(r.status).toBe(200);
+    expect(r.body.defaultModel).toBe('anthropic:claude-sonnet-5-5');
+    expect(await resolveModel(testEnv, { feature: 'scan' })).toBe('anthropic:claude-sonnet-5-5');
+    expect(await savedDefault()).toBe('anthropic:claude-sonnet-5-5');
+  });
+
+  it('the first key writes no default', async () => {
+    stubAll();
+    const r = await put('anthropic');
+    expect(r.status).toBe(200);
+    expect('defaultModel' in r.body).toBe(false);
+    expect(await db()`SELECT 1 FROM workspace_settings WHERE key = 'ai_models'`).toHaveLength(0);
+    expect(await resolveModel(testEnv, { feature: 'scan' })).toBe('anthropic:claude-sonnet-5-5');
+    // Saved again with no other provider keyed: still nothing to pin.
+    expect('defaultModel' in (await put('anthropic')).body).toBe(false);
+  });
+
+  it('a chosen default is never overwritten by a key save', async () => {
+    stubAll();
+    await seedAiKey(db(), testEnv, 'anthropic', 'a');
+    await db()`INSERT INTO workspace_settings (key, value) VALUES ('ai_models', ${db().json({ default: 'anthropic:claude-haiku-5-5' })})`;
+    const r = await put('openrouter', 'sk-or-second');
+    expect('defaultModel' in r.body).toBe(false);
+    expect(await savedDefault()).toBe('anthropic:claude-haiku-5-5');
+  });
+
+  it('saves an OpenAI key that may not list models, and says so', async () => {
+    stubAll({ openai: 403 });
+    const r = await put('openai', 'sk-proj-restricted');
+    expect(r.status).toBe(200);
+    expect(r.body.modelListUnavailable).toBe(true);
+    expect(await db()`SELECT 1 FROM ai_provider_keys WHERE provider = 'openai'`).toHaveLength(1);
+  });
+
+  it('still refuses an OpenAI key the provider does not know', async () => {
+    stubAll({ openai: 401 });
+    const r = await put('openai', 'sk-wrong');
+    expect(r.status).toBe(400);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(0);
+  });
+
+  it('refuses an Anthropic key on a 403', async () => {
+    stubUpstreams({ anthropic: 403 });
+    expect((await put('anthropic')).status).toBe(400);
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(0);
+  });
+
+  const del = (provider: string) =>
+    api<{ ok?: boolean; error?: string; usedBy?: string[] }>('DELETE', `/api/ai/keys/${provider}`, { token, env: TRACKER });
+
+  it('the first key can be removed again in one step', async () => {
+    stubAll();
+    await put('anthropic');
+    expect((await del('anthropic')).status).toBe(200);
+    expect(await db()`SELECT 1 FROM workspace_settings WHERE key = 'ai_models'`).toHaveLength(0);
+  });
+
+  it('removing the key the unwritten default runs on is refused, and writes the default down', async () => {
+    stubAll();
+    await seedAiKey(db(), testEnv, 'openrouter', 'o');
+    await seedAiKey(db(), testEnv, 'anthropic', 'a');
+    const r = await del('openrouter');
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatch(/Default model/);
+    expect(await savedDefault()).toBe('openai/gpt-6-luna');
+    expect(await db()`SELECT 1 FROM ai_provider_keys WHERE provider = 'openrouter'`).toHaveLength(1);
+    // The other provider's key goes freely: nothing runs on it.
+    expect((await del('anthropic')).status).toBe(200);
+    expect(await resolveModel(testEnv, { feature: 'scan' })).toBe('openai/gpt-6-luna');
+  });
+
+  it('a model saved in the same moment as a key removal loses to it', async () => {
+    stubAll();
+    for (let round = 0; round < 20; round++) {
+      await db()`DELETE FROM workspace_settings WHERE key = 'ai_models'`;
+      await db()`DELETE FROM ai_provider_key_removals`;
+      await seedAiKey(db(), testEnv, 'anthropic', 'a');
+      const [removed, patched] = await Promise.all([
+        del('anthropic'),
+        api('PATCH', '/api/workspace', { token, body: { ai_models: { default: null, scan: 'anthropic:claude-sonnet-5-5' } } }),
+      ]);
+      const keyThere = (await db()`SELECT 1 FROM ai_provider_keys WHERE provider = 'anthropic'`).length > 0;
+      const outcome = [removed.status, patched.status, keyThere];
+      expect([[409, 200, true], [200, 400, false]], `round ${round}`).toContainEqual(outcome);
+    }
+  });
+
+  it('PATCH reads the key table, not a 30 s old cache', async () => {
+    await seedAiKey(db(), testEnv, 'anthropic', 'a');
+    expect((await aiKeys(testEnv)).anthropic).toBe('a');
+    // Removed behind the cache's back, as another instance's DELETE would.
+    await db()`DELETE FROM ai_provider_keys`;
+    const r = await api<{ error: string }>('PATCH', '/api/workspace', {
+      token, body: { ai_models: { default: null, scan: 'anthropic:claude-sonnet-5-5' } },
+    });
+    expect(r.status).toBe(400);
+    expect(await db()`SELECT 1 FROM workspace_settings WHERE key = 'ai_models'`).toHaveLength(0);
   });
 });

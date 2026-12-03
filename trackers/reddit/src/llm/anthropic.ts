@@ -1,8 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import type {CompletionRequest, CompletionResult} from './index.ts';
-
-/** Room for adaptive thinking plus the verdict; the JSON itself is short. */
-const MAX_TOKENS = 4096;
+import type {CompletionRequest, CompletionResult, FatalKind} from './index.ts';
 
 /**
  * Anthropic's structured outputs document `anyOf` but not a `type` array, so
@@ -74,7 +71,7 @@ export async function completeAnthropic(req: CompletionRequest): Promise<Complet
       : {};
     message = await client.messages.create({
       model: req.model,
-      max_tokens: MAX_TOKENS,
+      max_tokens: req.maxTokens,
       system: req.systemPrompt,
       messages: [{role: 'user', content: req.userMessage}],
       // No temperature: current models reject sampling parameters.
@@ -85,7 +82,18 @@ export async function completeAnthropic(req: CompletionRequest): Promise<Complet
     }, {signal: req.signal});
   } catch (e) {
     if (e instanceof Anthropic.APIError && e.status !== undefined) {
-      return {kind: 'error', message: `Anthropic HTTP ${e.status}: ${e.message.slice(0, 300)}`};
+      // An empty balance has come back as a 400 whose only mark is its wording,
+      // and as a billing_error; either way no post can be judged.
+      const fatal: FatalKind | undefined =
+        e.status === 401 || e.status === 403 ? 'auth'
+        : e.status === 402 || e.type === 'billing_error'
+          || (e.status === 400 && /credit balance is too low/i.test(e.message)) ? 'billing'
+        : undefined;
+      return {
+        kind: 'error',
+        message: `Anthropic HTTP ${e.status}: ${e.message.slice(0, 300)}`,
+        ...(fatal ? {fatal} : {}),
+      };
     }
     return {kind: 'error', message: e instanceof Error ? e.message : String(e)};
   }
@@ -95,7 +103,8 @@ export async function completeAnthropic(req: CompletionRequest): Promise<Complet
     return {kind: 'error', message: `Anthropic refused (${category})`};
   }
   if (message.stop_reason === 'max_tokens') {
-    return {kind: 'error', message: 'Anthropic hit max_tokens before finishing the verdict'};
+    return {kind: 'error', message: `Anthropic hit max_tokens (${req.maxTokens}) before finishing the verdict; `
+        + 'raise it on the ERP\'s Reddit page (Workflow ▸ Evaluate)'};
   }
 
   const content = message.content

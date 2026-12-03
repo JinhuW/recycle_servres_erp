@@ -46,3 +46,26 @@ key, and `llm_keys.updated_at` shows when it last changed.
   (`eval_stall_alert_min`, set on the ERP's Reddit page), which fires when
   posts have waited unjudged past the threshold whatever the loop's streak
   says.
+
+## How the dead key got there
+
+`importEnvKeys` ran in every role, before the role branch in `src/index.ts`,
+and kept the first key it saw (`llm_keys_env_imported` is one row per
+provider, first boot wins). The api booted about 10 seconds before the worker.
+Its `OPENROUTER_API_KEY` had never been used for a call, because the api
+judges nothing, and it was dead. It won the import row and became the fleet's
+key; the worker's working variable was then ignored.
+
+Fixed in three places:
+
+- Only the api imports, after it is serving, and it asks the provider first
+  (`probeKey`, `src/llm/keys.ts`). A refused key is logged as an error and
+  not imported; an unanswered check leaves no import row, so the next boot
+  tries again.
+- A refused key or an empty balance no longer burns posts. The adapters mark
+  those errors `fatal`, and the evaluate loop puts the batch back with no
+  attempt counted and claims nothing from that provider for 5 minutes. Posts
+  wait as `new` and are judged once a working key is stored; nothing needs a
+  requeue.
+- The watch asks OpenRouter about the stored key once an hour and pages
+  "OpenRouter refuses the stored key" on a 401, before the next post arrives.

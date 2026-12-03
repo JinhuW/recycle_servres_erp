@@ -3,6 +3,7 @@ import type { TelegramCall } from '../src/lib/telegramBot';
 import { formatWebLead } from '../src/lib/webLeadAlert';
 import { TelegramError } from '../src/lib/telegramBot';
 import { fbChatTelegramConfig, resetLeadRetryForTests, runFbChatTelegramTick, setFbChatTelegramForTests } from '../src/services/fbChatTelegram';
+import { NO_TELEGRAM_SETTINGS } from '../src/services/fbChatTelegramSettings';
 import { api, testEnv } from './helpers/app';
 import { getTestDb, resetDb } from './helpers/db';
 
@@ -31,19 +32,24 @@ type Call = { method: string; params: Record<string, unknown> };
 describe('website lead alerts on Telegram', () => {
   let calls: Call[];
   let refuse: string | null;
+  let fail: ((c: Call) => Error | null) | null;
   const telegram: TelegramCall = async <T>(method: string, params: Record<string, unknown>) => {
     if (refuse && params.chat_id === refuse) throw new TelegramError('CHAT_WRITE_FORBIDDEN', 403, null);
+    const error = fail?.({ method, params });
+    if (error) throw error;
     calls.push({ method, params });
     return (method === 'getUpdates' ? [] : { message_id: calls.length }) as T;
   };
-  const env = { ...testEnv, FB_CHAT_TELEGRAM_CHAT_ID: CHAT } as typeof testEnv;
-  const tick = (over: Partial<typeof env> = {}) => runFbChatTelegramTick(getTestDb(), fbChatTelegramConfig({ ...env, ...over })!);
+  const settings = { ...NO_TELEGRAM_SETTINGS, chatId: CHAT };
+  const tick = (over: Partial<typeof settings> = {}) =>
+    runFbChatTelegramTick(getTestDb(), fbChatTelegramConfig({ ...settings, ...over }, testEnv)!);
   const sentTexts = () => calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.params.text));
 
   beforeEach(async () => {
     await resetDb();
     calls = [];
     refuse = null;
+    fail = null;
     resetLeadRetryForTests();
     setFbChatTelegramForTests(telegram);
   });
@@ -84,11 +90,11 @@ describe('website lead alerts on Telegram', () => {
     const LEADS = '-1005550001';
     const r = await post<{ ref: string }>('quote', quote);
     await getTestDb()`INSERT INTO fb_chat_events (kind, alert) VALUES ('restricted', 'account alert')`;
-    await tick({ WEB_LEAD_TELEGRAM_CHAT_ID: LEADS });
+    await tick({ leadChatId: LEADS });
     const sends = calls.filter((c) => c.method === 'sendMessage');
     expect(sends.map((c) => [c.params.chat_id, String(c.params.text).split('\n')[0]])).toEqual([
-      [LEADS, `🟢 New quote request ${r.body.ref} · recycleservers.com`],
       [CHAT, 'account alert'],
+      [LEADS, `🟢 New quote request ${r.body.ref} · recycleservers.com`],
     ]);
   });
 
@@ -97,21 +103,146 @@ describe('website lead alerts on Telegram', () => {
     refuse = LEADS;
     await post('quote', quote);
     await getTestDb()`INSERT INTO fb_chat_events (kind, alert) VALUES ('restricted', 'account alert')`;
-    await tick({ WEB_LEAD_TELEGRAM_CHAT_ID: LEADS });
+    await tick({ leadChatId: LEADS });
     expect(sentTexts()).toEqual(['account alert']);
     const [lead] = await getTestDb()`SELECT alerted_at FROM fb_chat_events WHERE kind = 'web_lead'`;
     expect(lead.alerted_at).toBeNull();
 
     refuse = null;
     resetLeadRetryForTests();
-    await tick({ WEB_LEAD_TELEGRAM_CHAT_ID: LEADS });
+    await tick({ leadChatId: LEADS });
     expect(calls.at(-1)!.params.chat_id).toBe(LEADS);
   });
 
-  it('queues nothing for a refused or honeypot submission', async () => {
+  it('queues nothing for a refused or trapped submission', async () => {
     expect((await post('quote', { ...quote, email: 'nope' })).status).toBe(400);
-    expect((await post('intake', { email: 'bot@example.com', website: 'x', lines: [ramLine] })).status).toBe(200);
+    expect((await post('intake', { email: 'bot@example.com', website: 'x', lines: [ramLine] })).status).toBe(201);
     expect(await getTestDb()`SELECT 1 FROM fb_chat_events WHERE kind = 'web_lead'`).toHaveLength(0);
+  });
+
+  describe('an alert Telegram refuses', () => {
+    const TOO_LONG = () => new TelegramError('Bad Request: message is too long', 400, null);
+    const refuseText = (text: string) => {
+      fail = (c) => (c.method === 'sendMessage' && c.params.text === text ? TOO_LONG() : null);
+    };
+    const event = async (alert: string) => {
+      const [{ id }] = await getTestDb()<{ id: number }[]>`
+        INSERT INTO fb_chat_events (kind, alert) VALUES ('restricted', ${alert}) RETURNING id::int AS id`;
+      return id;
+    };
+    const state = async (id: number) => (await getTestDb()<{
+      attempts: number; error: string | null; alerted: boolean; failed: boolean; waiting: boolean;
+    }[]>`
+      SELECT alert_attempts AS attempts, alert_error AS error, alerted_at IS NOT NULL AS alerted,
+             alert_failed_at IS NOT NULL AS failed, COALESCE(alert_next_at > NOW(), FALSE) AS waiting
+        FROM fb_chat_events WHERE id = ${id}`)[0]!;
+
+    it('sends alerts with link previews off', async () => {
+      await post('quote', { ...quote, notes: 'see https://evil.example' });
+      await event('account alert');
+      await tick();
+      const sends = calls.filter((c) => c.method === 'sendMessage');
+      expect(sends).toHaveLength(2);
+      for (const c of sends) expect(c.params.link_preview_options).toEqual({ is_disabled: true });
+    });
+
+    it('is skipped for now, and the alerts behind it and the leads still post', async () => {
+      const bad = await event('bad alert');
+      const good = await event('good alert');
+      await post('quote', quote);
+      refuseText('bad alert');
+      await expect(tick()).resolves.toMatchObject({ ran: true });
+      expect(sentTexts()).toEqual(['good alert', expect.stringContaining('New quote request')]);
+      expect(await state(bad)).toEqual({
+        attempts: 1, error: '400 Bad Request: message is too long', alerted: false, failed: false, waiting: true,
+      });
+      expect((await state(good)).alerted).toBe(true);
+      // Not tried again until its wait is over.
+      calls.length = 0;
+      fail = null;
+      await tick();
+      expect(sentTexts()).toEqual([]);
+      await getTestDb()`UPDATE fb_chat_events SET alert_next_at = NOW() WHERE id = ${bad}`;
+      await tick();
+      expect(sentTexts()).toEqual(['bad alert']);
+      expect(await state(bad)).toMatchObject({ alerted: true, failed: false });
+    });
+
+    it('is given up on after five tries, and managers are told', async () => {
+      const bad = await event('bad alert\nsecond line');
+      refuseText('bad alert\nsecond line');
+      const sql = getTestDb();
+      for (let i = 1; i <= 5; i++) {
+        await tick();
+        expect(await state(bad)).toMatchObject({ attempts: i, failed: i === 5 });
+        await sql`UPDATE fb_chat_events SET alert_next_at = NOW() WHERE id = ${bad} AND alert_next_at IS NOT NULL`;
+      }
+      const notes = await sql<{ title: string; body: string }[]>`
+        SELECT title, body FROM notifications WHERE kind = 'fb_chat_alert_failed'`;
+      expect(notes.length).toBeGreaterThan(0);
+      expect(notes[0]).toEqual({
+        title: 'A Telegram alert could not be posted',
+        body: 'bad alert · Telegram answered: 400 Bad Request: message is too long',
+      });
+      // Out of the queue for good.
+      fail = null;
+      await tick();
+      expect(sentTexts()).toEqual([]);
+      expect(await state(bad)).toMatchObject({ attempts: 5, alerted: false, failed: true });
+    });
+
+    it('does not hold the leads behind a refused lead', async () => {
+      const LEADS = '-1005550004';
+      const first = await post<{ ref: string }>('quote', quote);
+      const second = await post<{ ref: string }>('quote', { ...quote, name: 'Sam Second' });
+      fail = (c) => (String(c.params.text).includes(first.body.ref) ? TOO_LONG() : null);
+      await tick({ leadChatId: LEADS });
+      expect(sentTexts()).toEqual([expect.stringContaining(second.body.ref)]);
+      const leads = await getTestDb()<{ attempts: number; alerted: boolean }[]>`
+        SELECT alert_attempts AS attempts, alerted_at IS NOT NULL AS alerted FROM fb_chat_events
+         WHERE kind = 'web_lead' ORDER BY id`;
+      expect(leads).toEqual([{ attempts: 1, alerted: false }, { attempts: 0, alerted: true }]);
+    });
+
+    it('is not counted when it is the chat that refuses the hub', async () => {
+      const LEADS = '-1005550005';
+      refuse = LEADS;
+      await post('quote', quote);
+      await tick({ leadChatId: LEADS });
+      // A 400 that names the chat, as the Bot API words a wrong chat id.
+      refuse = null;
+      resetLeadRetryForTests();
+      fail = (c) => (c.params.chat_id === LEADS ? new TelegramError('Bad Request: chat not found', 400, null) : null);
+      await tick({ leadChatId: LEADS });
+      const [lead] = await getTestDb()<{ attempts: number; failed: boolean }[]>`
+        SELECT alert_attempts AS attempts, alert_failed_at IS NOT NULL AS failed FROM fb_chat_events WHERE kind = 'web_lead'`;
+      expect(lead).toEqual({ attempts: 0, failed: false });
+    });
+
+    it('is not counted when the hub\'s own group refuses, and the tick fails as before', async () => {
+      const id = await event('account alert');
+      fail = (c) => (c.method === 'sendMessage' ? new TelegramError('Forbidden: bot was kicked from the supergroup chat', 403, null) : null);
+      await expect(tick()).rejects.toThrow(/kicked/);
+      expect(await state(id)).toMatchObject({ attempts: 0, failed: false, alerted: false });
+    });
+
+    it('lets a session Telegram ended through, from the lead chat too', async () => {
+      const LEADS = '-1005550006';
+      await post('quote', quote);
+      fail = (c) => (c.params.chat_id === LEADS ? new TelegramError('AUTH_KEY_UNREGISTERED', 401, null) : null);
+      await expect(tick({ leadChatId: LEADS })).rejects.toThrow(/AUTH_KEY_UNREGISTERED/);
+      const [lead] = await getTestDb()<{ attempts: number }[]>`
+        SELECT alert_attempts AS attempts FROM fb_chat_events WHERE kind = 'web_lead'`;
+      expect(lead!.attempts).toBe(0);
+    });
+
+    // Last of the ticking tests: the pause it sets outlives it by a second.
+    it('still pauses the tick on a rate limit, counting nothing', async () => {
+      const id = await event('account alert');
+      fail = (c) => (c.method === 'sendMessage' ? new TelegramError('Too Many Requests', 429, 1) : null);
+      await expect(tick()).resolves.toEqual({ ran: true, queued: 0, posted: 0 });
+      expect(await state(id)).toMatchObject({ attempts: 0, failed: false, alerted: false });
+    });
   });
 
   it('keeps the alert waiting while the hub is unconfigured', async () => {

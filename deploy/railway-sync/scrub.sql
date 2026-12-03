@@ -84,6 +84,17 @@ BEGIN
   END IF;
 END $$;
 
+-- The Reddit tracker's secrets pasted on Monitors ▸ Reddit: prod's
+-- redditapis.com key, sealed under prod's FB_POOL_KEY. The *_enc sweep above
+-- would only blank `value_enc` and leave a row the page reads as a saved key.
+-- Guarded: prod gains the table only when its release reaches main.
+DO $$
+BEGIN
+  IF pg_catalog.to_regclass('public.tracker_secrets') IS NOT NULL THEN
+    TRUNCATE public.tracker_secrets;
+  END IF;
+END $$;
+
 -- Prod's eBay seller account: its refresh token is sealed under prod's
 -- EBAY_KEY, and a dev that could open it would publish to and read orders
 -- from the live account. Dev connects its own (sandbox) account. The consent
@@ -92,5 +103,23 @@ DO $$
 BEGIN
   IF pg_catalog.to_regclass('public.ebay_connection') IS NOT NULL THEN
     TRUNCATE public.ebay_connection, public.ebay_oauth_states;
+  END IF;
+END $$;
+
+-- Prod's Telegram setup for the Facebook chat hub: the account session that
+-- signs in as the owner, or the bot token. Its secrets are *_enc, so the
+-- sweep above has blanked them already; this also clears the group ids and
+-- the import marker, so dev starts as "not set up" rather than pointed at
+-- prod's group. A second sign-in with prod's session gets it revoked for
+-- both ERPs (2026-11-22). Guarded: prod gains the table only when its release
+-- reaches main.
+DO $$
+BEGIN
+  IF pg_catalog.to_regclass('public.fb_chat_telegram_settings') IS NOT NULL THEN
+    UPDATE public.fb_chat_telegram_settings
+       SET chat_id = NULL, lead_chat_id = NULL, user_ids = '', api_id = NULL,
+           api_hash_enc = NULL, session_enc = NULL, session_last4 = NULL,
+           bot_token_enc = NULL, bot_token_last4 = NULL,
+           updated_by = NULL, updated_at = pg_catalog.now(), env_imported_at = NULL;
   END IF;
 END $$;

@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-11-29:** ERP migration `0260`, Reddit tracker migration `0012`,
+**As of 2026-12-02:** ERP migration `0287`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -40,7 +40,7 @@ refresh a section.
 | Database | Owner | Engine | Where it runs | Connection | Schema source | Tables |
 | --- | --- | --- | --- | --- | --- | --- |
 | **ERP** | `apps/backend` | Postgres 18 | Railway project `recycle-erp-experiment`, with one Postgres per environment (production, dev) | `DATABASE_URL` | `apps/backend/migrations/*.sql`, applied by `scripts/migrate.mjs` | 82 |
-| **Reddit tracker** | `trackers/reddit` (`api`, `worker` and the OCI worker VMs) | Postgres | Railway project `reddits-tracker`, with public networking on so the OCI VMs can reach it | `DATABASE_URL` | `trackers/reddit/migrations/*.sql`, applied by `scripts/migrate.ts` | 19 + 1 view |
+| **Reddit tracker** | `trackers/reddit` (`api`, `worker` and the OCI worker VMs) | Postgres | Railway project `reddits-tracker`, with public networking on so the OCI VMs can reach it | `DATABASE_URL` | `trackers/reddit/migrations/*.sql`, applied by `scripts/migrate.ts` | 21 + 1 view |
 | **Facebook coordinator** | `trackers/facebook/rs_coordinator` | Postgres 16 in prod; SQLite locally and in tests | Railway project `facebook-tracker` (Terraform in `trackers/facebook/infra/`), reached by the coordinator on the homelab VM through Railway's TCP proxy | `RS_DATABASE_URL`, else `DATABASE_URL`; with neither set, SQLite at `RS_COORDINATOR_DB` | `SCHEMA` plus the `*_EXTRA_COLUMNS` lists in `rs_coordinator/db.py`, applied at boot | 32 |
 
 **The three share no database and no rows.** The ERP reaches each tracker only
@@ -141,6 +141,8 @@ isolation boundary (`trackers/facebook/infra/README.md`).
     - `wechat_market_days` is keyed by `report_date`.
   - The rest use composite keys: status meta, sign-offs, packs, suggestion
     dismissals, `mail_sync_state` and the other WeChat tables.
+    `wechat_market_warning_acks` has no primary key: a unique index on
+    `(report_date, md5(warning))` stands in for one.
 - **Foreign keys.** There are 125. Each table's *References* line gives the
   delete rule.
   - **Delete rules.** `0041_fk_on_delete.sql` set most rules on purpose.
@@ -851,20 +853,20 @@ A purchaser's "not interested" on a seller suggested from package history, so it
 
 #### `web_submissions`
 
-One submission from a public website form: a ram4cash.com sell lot or a recycleservers.com quote request. Inserted anonymously by routes/publicForms.ts, triaged on the manager-only Web submissions page; a sell lot becomes a Draft PO only when a manager converts it.
+One submission from a public website form: a ram4cash.com sell lot, a recycleservers.com quote request, or a buyer's offer from the public inventory catalog (`/shop/<token>`, site 'recycleservers'). Inserted anonymously by routes/publicForms.ts and routes/publicCatalog.ts, triaged on the manager-only Web submissions page; a sell lot becomes a Draft PO only when a manager converts it.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
 | `id` | `text` | ✓ |  | Human id 'WS-<n>' from `id_counters`; the reference shown to the sender. |
 | `site` | `text` | ✓ |  | 'ram4cash' (sell form) or 'recycleservers' (quote form). |
-| `kind` | `text` | ✓ |  | 'sell_lot' (lines of RAM/SSD/CPU with label photos) or 'quote'. |
+| `kind` | `text` | ✓ |  | 'sell_lot' (lines of RAM/SSD/CPU with label photos), 'quote', or 'catalog_offer' (a catalog cart: `payload.lines` of `{key, label, part_number, category, qty, target_price}`, since 0285). |
 | `status` | `text` | ✓ | `'new'` | 'new', 'contacted' (set by hand, or automatically when a reply is sent to a new one), 'converted' (set only by convert), 'archived', 'spam'. |
-| `name` | `text` |  |  | Sender name; quote form only. |
-| `company` | `text` |  |  | Sender company; quote form only. |
+| `name` | `text` |  |  | Sender name; quote form and catalog offers. |
+| `company` | `text` |  |  | Sender company; quote form and catalog offers. |
 | `email` | `text` | ✓ |  | Sender email; replies go here. |
-| `phone` | `text` |  |  | Sender phone; quote form only. |
+| `phone` | `text` |  |  | Sender phone; quote form and catalog offers. |
 | `notes` | `text` |  |  | Sender's free-text notes. |
-| `source` | `text` |  |  | Sell lot's ?src= channel: 'web', 'facebook', 'reddit'. NULL on quotes. |
+| `source` | `text` |  |  | Sell lot's ?src= channel: 'web', 'facebook', 'reddit'. NULL on quotes and catalog offers. |
 | `payload` | `jsonb` | ✓ |  | The validated form body as JSON; its shape depends on `kind`. |
 | `ip` | `text` |  |  | Sender address as received. |
 | `user_agent` | `text` |  |  | Sender user agent, truncated to 300 chars. |
@@ -875,11 +877,13 @@ One submission from a public website form: a ram4cash.com sell lot or a recycles
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
 | `ip_key` | `text` |  |  | Rate-limit key for the sender (IPv6 /64 prefix, or the IPv4 address); the per-address daily share counts COALESCE(ip_key, ip). |
 | `purge_claimed_at` | `timestamptz` |  |  | Set by the purge before it deletes; triage and convert refuse a claimed row. A claim older than an hour is retaken. |
+| `honeypot` | `text` |  |  | What the form's hidden field held when it was filled; such a row is stored as `spam`. Null for an ordinary submission. |
+| `customer_id` | `uuid` |  |  | → customers. The Customer a catalog offer filed its sender as: the one already on file with that email (case-insensitive), or a new one tagged 'New'. NULL on the other kinds (since 0286). |
 
 - **Primary key:** `id`
-- **References:** `handled_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null)
-- **Checks:** `kind IN ('sell_lot', 'quote')`; `site IN ('ram4cash', 'recycleservers')`; `status IN ('new', 'contacted', 'converted', 'archived', 'spam')`
-- **Indexes:** `web_submissions_created_idx` (created_at DESC, id DESC); `web_submissions_handled_by_idx` (handled_by); `web_submissions_order_idx` (order_id); `web_submissions_status_idx` (status)
+- **References:** `customer_id` → `customers.id` (on delete set null); `handled_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null)
+- **Checks:** `kind IN ('sell_lot', 'quote', 'catalog_offer')`; `site IN ('ram4cash', 'recycleservers')`; `status IN ('new', 'contacted', 'converted', 'archived', 'spam')`
+- **Indexes:** `web_submissions_created_idx` (created_at DESC, id DESC); `web_submissions_customer_id_idx` (customer_id); `web_submissions_handled_by_idx` (handled_by); `web_submissions_order_idx` (order_id); `web_submissions_status_idx` (status)
 
 Spam or archived rows that were never converted are purged 30 days after `updated_at`, photos first (lib/webSubmissionPurge.ts). A converted row is kept, as the PO's record of who sold it.
 
@@ -1143,7 +1147,7 @@ erDiagram
 
 #### `customers`
 
-A buyer we sell to, the counterparty of a sell order. Managers create them in the Customers panel or inline from the sell-order draft form. Archiving sets `active` to false; it does not delete the row.
+A buyer we sell to, the counterparty of a sell order. Managers create them in the Customers panel or inline from the sell-order draft form, and a buyer-catalog offer files its sender as one (matched by email, else created with the tag 'New'; `web_submissions.customer_id`). Archiving sets `active` to false; it does not delete the row.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -1162,7 +1166,7 @@ A buyer we sell to, the counterparty of a sell order. Managers create them in th
 | `country` | `text` |  |  |  |
 
 - **Primary key:** `id`
-- **Indexes:** `customers_name_idx` (name)
+- **Indexes:** `customers_name_idx` (name); `customers_contact_email_lower_idx` (lower(contact_email))
 
 Contact details are structured columns since migration 0018, which dropped the old single `contact` string along with `terms` and `credit_limit`.
 
@@ -1495,7 +1499,7 @@ Part of an inventory lot offered on eBay (migration 0254), numbered EB-n. A mana
 | `notes` | `text` |  |  | The manager's note to the operator. |
 | `status` | `text` | ✓ | `'Queued'` | Queued (to post), Listed (on eBay), Sold (every unit sold) or Ended (taken down; the remainder went back to stock). Final for the desk; closing the sell order of a Sold listing's sale puts it back to Listed. |
 | `ebay_sku` | `text` |  |  | Generated: 'RS-' ‖ id. The SKU the ERP publishes under, so a synced eBay order finds its listing. Unique. |
-| `ebay_offer_id` | `text` |  |  | eBay's offer id, once published through the API. |
+| `ebay_offer_id` | `text` |  |  | eBay's offer id. Saved on the still-Queued row before the offer is published, so a Queued listing that has one may be live on eBay: End, Split and the order sync ask eBay before treating it as not posted. NULL for a listing linked by hand. |
 | `ebay_item_id` | `text` |  |  | eBay's item number. Setting it on a Queued listing makes it Listed. Unique where set. |
 | `ebay_url` | `text` |  |  | The item page; derived from the item number when only that was given. |
 | `end_reason` | `text` |  |  | Set exactly when Ended: no_buyer, damaged, sold_elsewhere, other, or cancelled (a manager took back a Queued listing). |
@@ -1504,13 +1508,14 @@ Part of an inventory lot offered on eBay (migration 0254), numbered EB-n. A mana
 | `listed_at` | `timestamptz` |  |  | When it went Listed; the start of its shelf time. |
 | `ended_at` | `timestamptz` |  |  | Set exactly when Ended. |
 | `sold_out_at` | `timestamptz` |  |  | Set exactly when Sold. |
+| `ebay_recheck` | `boolean` | ✓ | `false` | Set when closing a sale's sell order puts a sold-out, API-published listing back to Listed (migration 0265): eBay may have taken the item down when it sold out. The order sync asks eBay and either clears the flag or ends the listing. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
 
 - **Primary key:** `id`
 - **References:** `created_by` → `users.id` (on delete set null); `inventory_id` → `order_lines.id` (on delete set null)
 - **Checks:** `qty > 0`; `list_price >= 0`; `status IN ('Queued', 'Listed', 'Sold', 'Ended')`; `end_reason IN ('no_buyer', 'damaged', 'sold_elsewhere', 'other', 'cancelled')`; `(status = 'Ended') = (end_reason IS NOT NULL)`; `(status = 'Ended') = (ended_at IS NOT NULL)`; `(status = 'Sold') = (sold_out_at IS NOT NULL)`
-- **Indexes:** `ebay_listings_ebay_sku_key` (ebay_sku) unique; `ebay_listings_item_id_key` (ebay_item_id) unique where `ebay_item_id IS NOT NULL`; `ebay_listings_inventory_id_idx` (inventory_id); `ebay_listings_created_by_idx` (created_by); `ebay_listings_status_created_idx` (status, created_at DESC, id DESC)
+- **Indexes:** `ebay_listings_ebay_sku_key` (ebay_sku) unique; `ebay_listings_item_id_key` (ebay_item_id) unique where `ebay_item_id IS NOT NULL`; `ebay_listings_inventory_id_idx` (inventory_id); `ebay_listings_created_by_idx` (created_by); `ebay_listings_recheck_idx` (id) where `ebay_recheck`; `ebay_listings_status_created_idx` (status, created_at DESC, id DESC)
 
 <a id="erp-ebay-sales"></a>
 
@@ -2256,7 +2261,7 @@ A manager's Re-run on Monitors ▸ WeChat (v1.363.0). The ERP can't reach memtra
 
 #### `wechat_market_warning_acks`
 
-A manager's Acknowledge on one of a report day's warnings (v1.458.0). Keyed by the warning's text, with no foreign key to the day, so a re-run that repeats the warning keeps it acknowledged and a new or reworded one shows again.
+A manager's Acknowledge on one of a report day's warnings (v1.458.0). Keyed by the day and the md5 of the warning's text (0276: a warning runs to 4000 characters, more than a btree entry holds), with no foreign key to the day, so a re-run that repeats the warning keeps it acknowledged and a new or reworded one shows again.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -2265,7 +2270,7 @@ A manager's Acknowledge on one of a report day's warnings (v1.458.0). Keyed by t
 | `acked_by` | `uuid` |  |  | The manager who acknowledged it. |
 | `acked_at` | `timestamptz` | ✓ | `now()` |  |
 
-- **Primary key:** `(report_date, warning)`
+- **Primary key:** none. Unique on `(report_date, md5(warning))` (`wechat_market_warning_acks_key`).
 - **References:** `acked_by` → `users.id` (on delete set null)
 - **Indexes:** `(acked_by)`
 
@@ -2320,7 +2325,8 @@ One row per Facebook Marketplace login in the shared pool. Managers add, import,
 | `email` | `text` | ✓ | `''` | Login e-mail, clear text; empty string when none. |
 | `email_password_enc` | `text` |  |  | Sealed password of the mailbox; NULL = none. |
 | `recovery_email` | `text` | ✓ | `''` | Recovery e-mail, clear text, but sent only to a manager or the holder. |
-| `cookie_enc` | `text` |  |  | Sealed session cookie; NULL = none. |
+| `cookie_enc` | `text` |  |  | Sealed session: a pasted cookie, or the browser's whole storage state once a fleet worker has saved it (megabytes). NULL = none. No page is sent it. |
+| `cookie_view_enc` | `text` |  |  | Sealed JSON `{v, cookies, origins}`: what the pool page shows of `cookie_enc` (a worker's storage state as its cookies only) and what it holds. NULL beside a cookie = not worked out yet; filled on the next pool read. Blanked by trigger `fb_pool_cookie_view_reset` when `cookie_enc` changes without it. |
 | `cookie_uid` | `text` |  |  | The cookie's c_user, parsed at write time; the one part of a cookie every role sees, for the UID check. |
 | `note` | `text` | ✓ | `''` | Free-text note; a purchaser's report can replace it. |
 | `status` | `text` | ✓ | `'available'` | available (a spare), taken (a purchaser holds it), fleet (assigned to a monitor worker), problem (Needs attention: reported or failed the weekly check) or retired. |
@@ -2972,7 +2978,7 @@ Photos in Facebook chats, stored once (0246). Facebook's image links are signed 
 - **Checks:** `source IN ('facebook', 'telegram', 'erp')`
 #### `fb_chat_events`
 
-Append-only record of what is worth counting later and is not a message. `kind` is one of: `thread_seen`, `sync` (new messages in a known thread), `sync_gap` (a window that did not overlap what was stored), `send_sent`, `send_failed`, `send_uncertain`, `buyer_rating` (a rating or count changed; old and new values in `detail`), `topic_created`, `restricted`, `recovered`, `error`, `web_lead` (a new website submission, no account or thread; `detail.submission_id` names it, `alert` carries the Telegram text).
+Append-only record of what is worth counting later and is not a message. `kind` is one of: `thread_seen`, `sync` (new messages in a known thread), `sync_gap` (a window that did not overlap what was stored), `send_sent`, `send_failed`, `send_uncertain`, `buyer_rating` (a rating or count changed; old and new values in `detail`), `topic_created`, `restricted`, `recovered`, `error`, `device_takeover` (a manager replaced the Chrome relaying an account with another; `detail.from_device`, `detail.to_device` and `detail.by` name them, `alert` announces it), `web_lead` (a new website submission, no account or thread; `detail.submission_id` names it, `alert` carries the Telegram text).
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -2984,10 +2990,14 @@ Append-only record of what is worth counting later and is not a message. `kind` 
 | `alert` | `text` |  |  | Text to post in the group's General topic. |
 | `alerted_at` | `timestamptz` |  |  | When that was posted. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
+| `alert_attempts` | `integer` | ✓ | `0` | Times Telegram refused the alert for what it says. A chat that refuses the hub, a rate limit or an outage is not counted. |
+| `alert_error` | `text` |  |  | Telegram's answer to the last refused try. |
+| `alert_next_at` | `timestamptz` |  |  | Not tried again before this (1, 5, 30 and 120 minutes after tries 1 to 4). |
+| `alert_failed_at` | `timestamptz` |  |  | Set at the fifth refusal: the alert leaves the queue and managers get a notification. |
 
 - **Primary key:** `id`
 - **References:** `account_id` → `fb_chat_accounts.id` (on delete cascade); `thread_id` → `fb_chat_threads.id` (on delete cascade)
-- **Indexes:** `fb_chat_events_account_idx` (account_id, created_at); `fb_chat_events_thread_idx` (thread_id); `fb_chat_events_alert_idx` (id) where an alert is waiting
+- **Indexes:** `fb_chat_events_account_idx` (account_id, created_at); `fb_chat_events_thread_idx` (thread_id); `fb_chat_events_alert_idx` (id) where an alert is waiting and not given up on
 #### `fb_chat_config`
 
 Settings the extensions load from the ERP, set on Leads ▸ Facebook ▸ Settings (0238). Pausing an account on the Accounts tab, or approving it to start paused, writes its `paused` row here. Keys are not a fixed list; see `fb_chat_config_fields`.
@@ -3047,16 +3057,45 @@ Chat bridge extensions that enrolled themselves (0240). A row is made by the ope
 - **Indexes:** `fb_chat_devices_decided_by_idx` (decided_by); `fb_chat_devices_ip_key_idx` (ip_key, created_at); `fb_chat_devices_pending_idx` (created_at) where pending
 #### `fb_chat_telegram_state`
 
-One row: the reply cursors. A bot reads updates; an account reads the group's history. Each keeps its own, so switching modes starts clean.
+One row: the reply cursors and the connection's last state. A bot reads updates; an account reads the group's history. Each keeps its own, so switching modes starts clean.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
 | `id` | `boolean` | ✓ | `true` | Always true. |
 | `offset` | `bigint` | ✓ | `0` | Bot mode: the next `update_id` to ask Telegram for. |
 | `user_last_message_id` | `bigint` | ✓ | `0` | Account mode: one past the last group message read (0237). |
+| `session_state` | `text` | ✓ | `'off'` | What the connection last was, written by the instance that holds it: `off`, `connected` or `dead` (0261). `dead`: Telegram ended the session or revoked the bot token, and the hub does not try it again. |
+| `session_error` | `text` |  |  | Why it is `dead`, in words for the Settings page. |
+| `session_changed_at` | `timestamptz` | ✓ | `now()` | When `session_state` last changed. |
+| `session_fingerprint` | `text` |  |  | The first 16 hex characters of the sha256 of the session (or bot token) the state is about. A different session has a different one, and connects. |
+| `cursor_chat_id` | `text` |  |  | The group `user_last_message_id` and the threads' `telegram_topic_*` columns belong to (0287). When the hub starts on another group, the cursor goes to 0 and every thread's topic is cleared. NULL until the hub first runs, which adopts its group without resetting anything. |
+
+- **Primary key:** `id`
+- **Checks:** `id`; `session_state IN ('off', 'connected', 'dead')`
+
+#### `fb_chat_telegram_settings`
+
+One row: the hub's Telegram setup, saved on Leads ▸ Facebook ▸ Settings ▸ Telegram (0262). It is the only place the hub reads it from. The `*_enc` columns are `lib/sealed.ts` output under a key derived from `FB_POOL_KEY` (label `fb-chat-telegram`). The nightly prod→dev scrub blanks them with every other `*_enc` column and resets the rest of the row.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `boolean` | ✓ | `true` | Always true. |
+| `chat_id` | `text` |  |  | The forum supergroup the hub posts to (`-100…`). |
+| `lead_chat_id` | `text` |  |  | Where website lead alerts go. Null: the group's General topic. |
+| `user_ids` | `text` | ✓ | `''` | Telegram user ids allowed to reply, comma-separated. Empty: any member. |
+| `api_id` | `integer` |  |  | Account mode: the app id from my.telegram.org. |
+| `api_hash_enc` | `text` |  |  | Account mode: the app hash, sealed. |
+| `session_enc` | `text` |  |  | Account mode: the session string, sealed. Full access to the account. |
+| `session_last4` | `text` |  |  | The session's last four characters, all a page shows of it. |
+| `bot_token_enc` | `text` |  |  | Bot mode: the token, sealed. A complete account wins over it. |
+| `bot_token_last4` | `text` |  |  | The token's last four characters. |
+| `updated_at` | `timestamptz` | ✓ | `now()` | The last save. |
+| `updated_by` | `uuid` |  |  | Who saved it → `users.id` (`ON DELETE SET NULL`). Null after the env import. |
+| `env_imported_at` | `timestamptz` |  |  | When the old env variables were copied in, or found overtaken by a save on the page. Null: not yet. |
 
 - **Primary key:** `id`
 - **Checks:** `id`
+- **Indexes:** `fb_chat_telegram_settings_updated_by_idx (updated_by)`
 ### Reddit leads
 
 Sellers from the swap subreddits' trade-bot records (u/LabB0T on
@@ -3229,7 +3268,7 @@ A card's timeline, written in the same transaction as the change. Comments are `
 
 Workspace-wide configuration and plumbing: key/value settings (workspace_settings), the counters behind human-readable ids such as PO-1289 (id_counters), and the migration runner's ledger (schema_migrations).
 
-Tables: [`workspace_settings`](#erp-workspace-settings), [`ai_provider_keys`](#erp-ai-provider-keys), [`ai_provider_key_removals`](#erp-ai-provider-key-removals), [`id_counters`](#erp-id-counters), [`schema_migrations`](#erp-schema-migrations)
+Tables: [`workspace_settings`](#erp-workspace-settings), [`ai_provider_keys`](#erp-ai-provider-keys), [`ai_provider_key_removals`](#erp-ai-provider-key-removals), [`tracker_secrets`](#erp-tracker-secrets), [`id_counters`](#erp-id-counters), [`schema_migrations`](#erp-schema-migrations)
 
 <a id="erp-workspace-settings"></a>
 
@@ -3239,7 +3278,7 @@ Workspace-wide settings as key → JSON value; managers read and change them on 
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `key` | `text` | ✓ |  | Setting name. Read by the backend: target_margin (fraction; max buy = basis × (1 − it)), low_margin_floor, category_default_margin, low_health_pct, upload_max_bytes, upload_allowed_mime, public_form_daily_submissions, public_form_daily_bytes, po_ai_review, ai_models (which provider and model each AI read uses: `{default, scan, receipt, paypal, serial}`, each a model ref or null; migration-free, v1.474.0), ai_env_imported (written once by the boot import of the old AI env vars, `{providers, model, at}`; refused by PATCH, v1.479.0), po_company_txn_required_from, po_self_pay_chat_required_from, po_cash_shot_required_from, mcp.sellOrderCustomerId and crm.* (cadenceDays, tierFloorUsd, quietMultiple, lostMultiple). |
+| `key` | `text` | ✓ |  | Setting name. Read by the backend: target_margin (fraction; max buy = basis × (1 − it)), low_margin_floor, category_default_margin, low_health_pct, upload_max_bytes, upload_allowed_mime, public_form_daily_submissions, public_form_daily_bytes, po_ai_review, ai_models (which provider and model each AI read uses: `{default, scan, receipt, paypal, serial}`, each a model ref or null; migration-free, v1.474.0), ai_env_imported (written once by the boot import of the old AI env vars, `{providers, model, at}`; refused by PATCH, v1.479.0), public_catalog (the shareable buyer catalog link, `{enabled, token}`; written only by `/api/catalog-link`, refused by PATCH, v1.499.0), po_company_txn_required_from, po_self_pay_chat_required_from, po_cash_shot_required_from, mcp.sellOrderCustomerId and crm.* (cadenceDays, tierFloorUsd, quietMultiple, lostMultiple). |
 | `value` | `jsonb` | ✓ |  | The value as JSON. The po_*_required_from keys hold the timestamp a PO rule took effect in this environment (older POs exempt; absent = rule off). |
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
 
@@ -3281,6 +3320,26 @@ A key removed on Settings ▸ AI models whose removal the Reddit tracker hasn't 
 - **Primary key:** `provider`
 
 Written by `DELETE /api/ai/keys/:provider` when the push fails, cleared by a successful `POST /api/ai/keys/:provider/sync` or a new save for that provider.
+
+<a id="erp-tracker-secrets"></a>
+
+#### `tracker_secrets`
+
+Secrets the ERP holds for the Reddit tracker and pushes to it, pasted on Monitors ▸ Reddit (migration 0284). One name so far: `redditapis_key`, the redditapis.com key the tracker uses to keep its vendor monitor on the enabled subreddits. The tracker keeps its copy in its own `service_secrets`.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `name` | `text` | ✓ |  | Which secret; CHECK allows only `redditapis_key`. |
+| `value_enc` | `text` | ✓ |  | The secret, AES-256-GCM sealed by lib/sealed.ts under a key derived from FB_POOL_KEY (label `tracker-secrets`). |
+| `last4` | `text` | ✓ |  | Its last four characters: all the page ever shows of it. |
+| `updated_at` | `timestamptz` | ✓ | `now()` |  |
+| `updated_by` | `uuid` |  |  | → `users.id`, ON DELETE SET NULL. |
+| `tracker_synced` | `boolean` | ✓ | `false` | Whether the last save reached the tracker; the page offers a retry when not. |
+
+- **Primary key:** `name`
+- **Indexes:** `tracker_secrets_updated_by_idx` (`updated_by`)
+
+Written only by `PUT`/`DELETE /api/tracker/secrets/redditapis_key` and `POST …/sync` (`routes/tracker.ts`, `lib/trackerSecrets.ts`). A save tests the key against redditapis.com, writes the row, then pushes it to the tracker and records whether that landed. A removal is pushed first and the row deleted only once the tracker took it. No route returns `value_enc`. The nightly prod→dev copy empties the table (`deploy/railway-sync/scrub.sql`): the `*_enc` sweep alone would leave a row that reads as a saved key.
 
 <a id="erp-id-counters"></a>
 
@@ -3355,7 +3414,7 @@ The Reddit tracker's own Postgres. It is the only thing the worker fleet shares.
 
 What the fleet watches and how it judges. `settings` and `rules` change only through the api (the ERP proxies a subset) and reach every worker within a minute through a 60-second cache; `subreddits` is both the watch list and the poll scheduler workers claim from.
 
-Tables: [`settings`](#reddit-settings), [`llm_keys`](#reddit-llm-keys), [`llm_keys_env_imported`](#reddit-llm-keys-env-imported), [`rules`](#reddit-rules), [`subreddits`](#reddit-subreddits)
+Tables: [`settings`](#reddit-settings), [`llm_keys`](#reddit-llm-keys), [`llm_keys_env_imported`](#reddit-llm-keys-env-imported), [`service_secrets`](#reddit-service-secrets), [`rules`](#reddit-rules), [`subreddits`](#reddit-subreddits), [`vendor_sync_state`](#reddit-vendor-sync-state)
 
 <a id="reddit-settings"></a>
 
@@ -3365,7 +3424,7 @@ Runtime business config as key → JSON value, one row per key, seeded by migrat
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `key` | `text` | ✓ |  | eval_prompt (live system prompt), llm_model (model ref: a bare OpenRouter id, `anthropic:<id>` or `openai:<id>`), telegram_chat_ids (buyer chats), max_post_age_hours (older posts are rejected unjudged; 1–720), telegram_dev_chat_ids (review chats), candidate_eval_prompt ('' = no trial), candidate_llm_model ('' = use llm_model), poll_source (`reddit` = workers poll Reddit, `webhook` = the poll loop idles and posts arrive from the redditapis.com monitor; migration 0009), eval_stall_alert_min (minutes a post may wait unjudged behind the newest judged one before the watch pages; 0 = off, 0–1440, seeded 60; migration 0012). |
+| `key` | `text` | ✓ |  | eval_prompt (live system prompt), llm_model (model ref: a bare OpenRouter id, `anthropic:<id>` or `openai:<id>`), telegram_chat_ids (buyer chats), max_post_age_hours (older posts are rejected unjudged; 1–720), telegram_dev_chat_ids (review chats), candidate_eval_prompt ('' = no trial), candidate_llm_model ('' = use llm_model), poll_source (`reddit` = workers poll Reddit, `webhook` = the poll loop idles and posts arrive from the redditapis.com monitor; migration 0009), eval_stall_alert_min (minutes a post may wait unjudged behind the newest judged one before the watch pages; 0 = off, 0–1440, seeded 60; migration 0012), llm_max_tokens (output-token cap sent with every verdict call; 256–32000, seeded 4096; migration 0013), llm_credit_alert_usd (dollars left of the OpenRouter key's credit limit under which the watch pages; 0 = off, 0–10000, seeded 5; migration 0013). |
 | `value` | `jsonb` | ✓ |  | JSON string, number or array of chat ids, depending on the key. |
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
 
@@ -3377,7 +3436,7 @@ Secrets never go here: `GET /api/settings` returns every row. Provider API keys 
 
 #### `llm_keys`
 
-LLM provider API keys the ERP pushes from Settings ▸ AI models (migration 0010). The only place calls read keys from; workers read the table through a 60-second `KeyStore` cache. The old `*_API_KEY` env vars are copied in once at boot (see `llm_keys_env_imported`).
+LLM provider API keys the ERP pushes from Settings ▸ AI models (migration 0010). The only place calls read keys from; workers read the table through a 60-second `KeyStore` cache. The old `*_API_KEY` env vars are copied in once, at the api's boot and only after the provider accepts the key (see `llm_keys_env_imported`).
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -3393,7 +3452,7 @@ Written by `PUT`/`DELETE /api/llm-keys/:provider` (Bearer `API_TOKEN`, called se
 
 #### `llm_keys_env_imported`
 
-Providers whose env key the boot import (`importEnvKeys`, `src/llm/keys.ts`) has handled (migration 0011). A row stops every later import for that provider, so a key the ERP removes from `llm_keys` never comes back from a leftover env var. Written even when a stored key was already there and the env key was left unused.
+Providers whose env key the boot import (`importEnvKeys`, `src/llm/keys.ts`) has handled (migration 0011). A row stops every later import for that provider, so a key the ERP removes from `llm_keys` never comes back from a leftover env var. Only the api imports, and a key its provider refuses or could not be asked about gets no row, so a later boot tries again. Written even when a stored key was already there and the env key was left unused.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -3401,6 +3460,20 @@ Providers whose env key the boot import (`importEnvKeys`, `src/llm/keys.ts`) has
 | `imported_at` | `timestamptz` | ✓ | `now()` |  |
 
 - **Primary key:** `provider`
+
+<a id="reddit-service-secrets"></a>
+
+#### `service_secrets`
+
+Secrets the ERP pushes for the tracker's own calls to other services (migration 0014), through `PUT|DELETE /api/secrets/:name`. The first is `redditapis_key`, the redditapis.com management key the api's vendor sync uses. Plain text, the trust level of `llm_keys`, and kept out of `settings` for the same reason; `GET /api/secrets` shows only `configured` and the last 4 characters.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `name` | `text` | ✓ |  | `redditapis_key`. The api accepts only names in `SECRET_NAMES` (`src/secrets.ts`). |
+| `value` | `text` | ✓ |  | The secret. |
+| `updated_at` | `timestamptz` | ✓ | `now()` | The vendor-drift alert waits until the key is 45 minutes old, so a key just pasted does not page before its first sync. |
+
+- **Primary key:** `name`
 
 <a id="reddit-rules"></a>
 
@@ -3439,12 +3512,33 @@ One watched subreddit, doubling as the poll scheduler: workers claim up to 20 du
 | `last_status` | `text` |  |  | 'ok', or the last failure: http_429, http_<status>, or the error text (up to 200 chars). |
 | `consecutive_errors` | `integer` | ✓ | `0` | Failed polls in a row; the next poll waits interval × 2^(errors+1), capped at 30 min. Reset to 0 on success. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
+| `vendor_status` | `text` |  |  | Where the subreddit stands on the redditapis.com monitor (migration 0014): `synced`, `pending` (changed here, not yet sent), `refused` (the vendor's cap on never-watched subreddits turned it away; retried every pass), or NULL (not checked yet, or disabled). Written by the api's vendor sync and the subreddit routes. |
+| `vendor_error` | `text` |  |  | The vendor's message for a `refused` subreddit. |
+| `vendor_checked_at` | `timestamptz` |  |  | When `vendor_status` last changed, not when it was last read. The watch pages for an enabled subreddit that has not been `synced` for 45 minutes. |
 
 - **Primary key:** `name`
-- **Checks:** `poll_interval_seconds >= 30`
+- **Checks:** `poll_interval_seconds >= 30`; `vendor_status IN ('synced', 'pending', 'refused')`
 - **Indexes:** `CREATE INDEX idx_subreddits_due ON public.subreddits USING btree (next_poll_at) WHERE enabled`
 
 Claims are advisory metadata, not held locks: a claim older than 300 s may be taken by any worker, so a dead worker needs no reaper.
+
+<a id="reddit-vendor-sync-state"></a>
+
+#### `vendor_sync_state`
+
+One row: the state of the api's vendor sync (`src/loops/vendorSync.ts`, migration 0014), which keeps the redditapis.com monitor's subreddit list matching the enabled rows of `subreddits` while `poll_source` is `webhook` and a `redditapis_key` is stored. A pass is due when `requested_at` is later than `last_run_at`, 15 minutes after the last pass, or 5 minutes after a failed one. The `vendor-sync` row of `loop_leases` keeps two api copies from updating the monitor at once.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `boolean` | ✓ | `true` | Always true; the check keeps the table to one row. |
+| `monitor_id` | `text` |  |  | The vendor monitor the last successful pass matched. |
+| `requested_at` | `timestamptz` |  |  | When a sync was last asked for: a subreddit added, switched or deleted, the key stored, or "Sync now". |
+| `last_run_at` | `timestamptz` |  |  | When the last pass began, so a change made during it still counts as waiting. |
+| `last_ok_at` | `timestamptz` |  |  | When a pass last finished without an error. |
+| `last_error` | `text` |  |  | Why the last pass failed; NULL after a good one. The watch pages when it has stood for 45 minutes. |
+
+- **Primary key:** `id`
+- **Checks:** `id`
 
 ### Ingest
 
@@ -3494,7 +3588,7 @@ Every Reddit post any worker fetched that was younger than `max_post_age_hours`,
 - **Primary key:** `reddit_id`
 - **References:** `prompt_version_id` → `prompt_versions.id` (on delete no action); `duplicate_of` → `posts.reddit_id` (on delete no action)
 - **Checks:** `status IN ('new', 'rejected', 'target', 'notified', 'failed', 'duplicate')`
-- **Indexes:** `idx_posts_pending_eval` (next_retry_at) where `status = 'new'`; `idx_posts_pending_notify` (next_retry_at) where `status = 'target'`; `idx_posts_prompt_version` (prompt_version_id) where `prompt_version_id IS NOT NULL`; `CREATE INDEX idx_posts_targets ON public.posts USING btree (discovered_at DESC) WHERE is_target`; `idx_posts_author` (lower(author), posted_at) where `author IS NOT NULL`, for finding a listing's copies; `idx_posts_pending_trace` (posted_at DESC) where `comments_checked_at IS NULL`
+- **Indexes:** `idx_posts_judged_discovered` (discovered_at DESC) where `status IN ('rejected', 'target', 'notified', 'duplicate')` and `idx_posts_waiting_discovered` (discovered_at) where `status IN ('new', 'failed')`, which serve the watch's stall query and repeat its two status lists exactly (migration 0015); `idx_posts_pending_eval` (next_retry_at) where `status = 'new'`; `idx_posts_pending_notify` (next_retry_at) where `status = 'target'`; `idx_posts_prompt_version` (prompt_version_id) where `prompt_version_id IS NOT NULL`; `CREATE INDEX idx_posts_targets ON public.posts USING btree (discovered_at DESC) WHERE is_target`; `idx_posts_author` (lower(author), posted_at) where `author IS NOT NULL`, for finding a listing's copies; `idx_posts_pending_trace` (posted_at DESC) where `comments_checked_at IS NULL`
 
 Posts are never deleted. `rejected` and `duplicate` are terminal; `failed` waits for `POST /api/posts/:id/requeue`, which sends a judged target back to notify and anything else back to evaluation.
 
@@ -3804,7 +3898,7 @@ Alerts the watch has raised and not yet resolved, so a restarted api neither pag
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `key` | `text` | ✓ |  | `down:<worker_id>`, `failing:<worker_id>:<loop>`, `webhook:quiet` (worker_id `fleet`) when `poll_source` is `webhook` and no delivery has arrived for 90 minutes, or `eval:stalled` (worker_id `fleet`) when posts have waited unjudged past `eval_stall_alert_min`. |
+| `key` | `text` | ✓ |  | `down:<worker_id>`, `failing:<worker_id>:<loop>`, `webhook:quiet` (worker_id `fleet`) when `poll_source` is `webhook` and no delivery has arrived for 90 minutes, `eval:stalled` (worker_id `fleet`) when posts have waited unjudged past `eval_stall_alert_min`, `vendor:drift` when the redditapis.com monitor has not matched the enabled subreddits for 45 minutes, `llmkey:openrouter` when OpenRouter refuses the stored key, or `llmcredit:openrouter` when the key's remaining credit limit is under `llm_credit_alert_usd` (both worker_id `fleet`). |
 | `worker_id` | `text` | ✓ |  | The worker it is about. |
 | `raised_at` | `timestamptz` | ✓ | `now()` |  |
 
@@ -3814,7 +3908,7 @@ Alerts the watch has raised and not yet resolved, so a restarted api neither pag
 
 #### `loop_leases`
 
-Jobs exactly one process in the fleet runs at a time (migration 0006). Today the only one is `comment_tracer`, the PM tracer. Its holder renews the row every minute or so; once `expires_at` passes, any worker started without `COMMENT_TRACER=off` may take it over. A worker Reddit blocks gives it up at once, and a clean shutdown deletes it.
+Jobs exactly one process in the fleet runs at a time (migration 0006): `comment_tracer`, the PM tracer, and `vendor-sync`, which the api holds only for the length of one sync pass. Its holder renews the row every minute or so; once `expires_at` passes, any worker started without `COMMENT_TRACER=off` may take it over. A worker Reddit blocks gives it up at once, and a clean shutdown deletes it.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |

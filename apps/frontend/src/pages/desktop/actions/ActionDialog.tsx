@@ -8,7 +8,7 @@ import { Modal } from '../../../components/Modal';
 import { actionsApi, actionsChanged, LINK_TYPE_KEY, PRIORITY_KEY, type ActionDraft } from '../../../lib/actions';
 import { handleFetchError } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
-import { useMembers } from '../../../lib/useManagers';
+import { useBoardMembers } from '../../../lib/useManagers';
 import { useDebouncedValue } from '../../../lib/useDebouncedValue';
 import { useEffectiveUser } from '../../../lib/tweaks';
 import { LinkChip } from './shared';
@@ -28,7 +28,7 @@ type Props = {
 /** Creates or edits a card: what, who, when, and the record it is about. */
 export function ActionDialog({ item, status, link: presetLink, zIndex, onClose, onSaved }: Props) {
   const { t } = useT();
-  const members = useMembers();
+  const members = useBoardMembers();
   const [title, setTitle] = useState(item?.title ?? '');
   const [description, setDescription] = useState(item?.description ?? '');
   const [assigneeId, setAssigneeId] = useState(item?.assignee?.id ?? '');

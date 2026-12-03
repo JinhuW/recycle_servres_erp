@@ -11,7 +11,9 @@ import type { ScanResult } from './types';
 import { getDb } from '../db';
 import { getWorkspaceSetting } from '../lib/settings';
 import { log } from '../lib/log';
-import { PROVIDERS, EmptyAnswerError, RefusalError, type AiUsage, type Turn } from './providers';
+import {
+  PROVIDERS, EmptyAnswerError, IncompleteTurnError, RefusalError, type AiUsage, type Turn,
+} from './providers';
 import { priceFor } from './catalogue';
 import { aiKeys, type AiKeys } from './keys';
 import { PROMPT_BY_CATEGORY, parseModelJson, EXPECTED_FIELD_COUNT, EXPECTED_FIELDS_BY_CATEGORY } from './prompts';
@@ -192,7 +194,7 @@ export async function aiJson(
   const deadline = Date.now() + Math.max(OCR_DEADLINE_MS, attemptMs * 2);
   const remaining = () => Math.min(attemptMs, deadline - Date.now());
 
-  async function askOnce(turns: Turn[]): Promise<string> {
+  async function askOnce(turns: Turn[], webSearch = opts.webSearch): Promise<string> {
     const budget = remaining();
     if (budget <= 0) throw new Error(`${provider.id}: deadline exceeded`);
     let reply: Awaited<ReturnType<typeof provider.complete>>;
@@ -202,13 +204,17 @@ export async function aiJson(
         turns,
         maxTokens: MAX_TOKENS,
         signal: AbortSignal.timeout(budget),
-        webSearch: opts.webSearch,
+        webSearch,
         wantUsage: !!opts.onUsage,
         price,
       });
     } catch (e) {
-      // An empty or refused turn was billed all the same.
-      if ((e instanceof EmptyAnswerError || e instanceof RefusalError) && e.usage) opts.onUsage?.(e.usage);
+      // An empty, refused or cut-short turn was billed all the same.
+      if (
+        (e instanceof EmptyAnswerError || e instanceof RefusalError || e instanceof IncompleteTurnError) && e.usage
+      ) {
+        opts.onUsage?.(e.usage);
+      }
       throw e;
     }
     if (opts.onUsage && reply.usage) opts.onUsage(reply.usage);
@@ -220,13 +226,13 @@ export async function aiJson(
   // back in two seconds. Retry that here instead. A timeout and an empty
   // answer are retried; an HTTP error from the model means the second attempt
   // would fail the same way.
-  async function ask(turns: Turn[]): Promise<string> {
+  async function ask(turns: Turn[], webSearch = opts.webSearch): Promise<string> {
     try {
-      return await askOnce(turns);
+      return await askOnce(turns, webSearch);
     } catch (e) {
       const retryable = isTimeout(e) || e instanceof EmptyAnswerError;
       if (!retryable || remaining() <= 0) throw e;
-      return askOnce(turns);
+      return askOnce(turns, webSearch);
     }
   }
 
@@ -235,11 +241,13 @@ export async function aiJson(
   let json = parseModelJson(first);
   if (!json) {
     // Re-send the image so the model retains visual context on the retry turn.
+    // Without the search tool: the first reply already holds what it found,
+    // and only its shape was wrong.
     const second = await ask([
       base,
       { role: 'assistant', text: first },
       { role: 'user', text: 'Your previous reply was not valid JSON. Reply with ONLY the JSON object — no prose, no code fences.' },
-    ]);
+    ], false);
     json = parseModelJson(second);
   }
   if (!json) throw new Error(`${provider.id}: could not parse JSON from response`);

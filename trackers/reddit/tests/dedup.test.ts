@@ -25,6 +25,33 @@ describe('listingWords', () => {
 });
 
 describe('isSameListing', () => {
+  const BOILERPLATE = 'Shipping from Texas via UPS Ground, PayPal G&S only, no trades. Timestamps in the album. '
+    + 'Comment here before sending a PM. Local pickup welcome in the Austin area. Prices include shipping '
+    + 'to the lower 48, all items tested and pulled from working servers.';
+
+  it('keeps a RAM lot and an SSD lot apart across subreddits despite a template body', () => {
+    expect(isSameListing(
+      listing({title: '[FS][US-TX] 8x 32GB DDR4 RDIMM', selftext: `${BOILERPLATE} 8x 32GB DDR4 RDIMM $400`}),
+      listing({subreddit: 'hardwareswap', title: '[USA-TX] [H] Samsung PM893 3.84TB SSDs [W] PayPal',
+               selftext: `${BOILERPLATE} Samsung PM893 3.84TB $300`}),
+    )).toBe(false);
+  });
+
+  it('keeps two lots apart when their titles share no size or model number', () => {
+    expect(isSameListing(
+      listing({title: '[FS][US-TX] Dell R640 barebones', selftext: `${BOILERPLATE} R640`}),
+      listing({subreddit: 'hardwareswap', title: '[USA-TX] [H] Supermicro X11DPi boards [W] PayPal',
+               selftext: `${BOILERPLATE} X11DPi`}),
+    )).toBe(false);
+  });
+
+  it('still pairs a retitled cross-post whose titles share a size', () => {
+    expect(isSameListing(
+      listing({title: '[FS][US-NY] 16 x 64GB DDR4', selftext: LONG_BODY}),
+      listing({subreddit: 'hardwareswap', title: '[USA-NY] [H] 64GB DDR4 x16 ECC [W] PayPal', selftext: LONG_BODY}),
+    )).toBe(true);
+  });
+
   it('pairs a cross-post between the sale and the swap subreddit', () => {
     expect(isSameListing(
       listing({title: '[FS] [USA-NY] 16 x 64GB DDR4 ECC RAM - Paypal G&S'}),

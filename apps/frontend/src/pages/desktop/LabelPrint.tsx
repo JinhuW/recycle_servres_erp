@@ -4,7 +4,7 @@ import { Icon } from '../../components/Icon';
 import { showWarnToast } from '../../lib/errorToast';
 import { useT } from '../../lib/i18n';
 import {
-  labelJob, labelPrinter, PRINTER_DPI, toRaster, useLabelPrinter, type PrinterLanguage, type PrinterStatus, type TsplStock,
+  labelJob, labelPrinter, PRINTER_DPI, printerReady, toRaster, useLabelPrinter, type PrinterLanguage, type PrinterStatus, type TsplStock,
 } from '../../lib/labelPrinter';
 import { usePreference, type PrefMap } from '../../lib/preferences';
 import { useEscapeKey } from '../../lib/useEscapeKey';
@@ -318,7 +318,7 @@ export function useLabelPrint(autoKey: 'pack.labelAuto' | 'review.labelAuto', on
     // Asked for while the printer connects, it goes to the printer once that
     // is on, or to the dialog if it doesn't come on.
     const now = await labelPrinter.settled();
-    if (now.state !== 'on') return fallback ? viaDialog(texts) : undefined;
+    if (!printerReady(now)) return fallback ? viaDialog(texts) : undefined;
     const lang = language === 'auto' ? now.language : language;
     try {
       // A label sent to a printer out of paper or open is lost.
@@ -410,7 +410,7 @@ export function LabelPrinterBar({ printer, settings, autoTitle, autoHint, summar
     return () => document.removeEventListener('pointerdown', onDoc);
   }, [open]);
 
-  const on = printer.state === 'on' || printer.state === 'printing';
+  const on = printerReady(printer);
   const paperBad = printer.paper !== null && printer.paper !== 'ready' && printer.paper !== 'busy';
   const chipText = printer.state === 'unsupported' ? t('pkPrinterUnsupported')
     : printer.state === 'waiting' ? t('pkPrinterWaiting', { name: printer.name ?? '' })

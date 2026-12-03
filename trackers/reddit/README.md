@@ -221,13 +221,13 @@ through the API — no redeploy, and changes reach every worker within 60 s.
 | --- | --- | --- |
 | `DATABASE_URL` | yes | — |
 | `TELEGRAM_BOT_TOKEN` | unless `ALERT_TRANSPORT=console` | — |
-| `OPENROUTER_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | no; import only, deprecated | — (keys come from the ERP's Settings ▸ AI models, which pushes them to `PUT /api/llm-keys/:provider`. At boot each set variable is copied into `llm_keys` once per provider, unless a key is already stored, and is never read again: delete it once a key shows on that page. `PUT /api/settings/llm_model` and the prompt-candidate routes answer 409 to a model whose provider has no stored key; if a key is removed later, the evaluate loop claims nothing and warns every 15 minutes until one lands) |
+| `OPENROUTER_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | no; import only, deprecated | — (keys come from the ERP's Settings ▸ AI models, which pushes them to `PUT /api/llm-keys/:provider`. When the api boots, each set variable is copied into `llm_keys` once per provider, unless a key is already stored or the provider refuses it, and is never read again; workers do not import. Delete it once a key shows on that page. `PUT /api/settings/llm_model` and the prompt-candidate routes answer 409 to a model whose provider has no stored key; if a key is removed later, the evaluate loop claims nothing and warns every 15 minutes until one lands) |
 | `ALERT_TRANSPORT` | no | `telegram` (`console` prints alerts to stdout instead) |
 | `ROLE` | no | `worker` (`api` runs the HTTP server instead of the loops) |
 | `API_PORT` / `API_TOKEN` | api role | `8080` / — |
 | `WORKER_ID` | no | `hostname-pid-random` |
 | `REDDIT_USER_AGENT` | no | `recycle-servers-tracker/1.0 (contact: …)` |
-| `REDDITAPIS_WEBHOOK_SECRET` | api role, when `poll_source` is `webhook` | — (`/webhooks/redditapis` answers 404) |
+| `REDDITAPIS_WEBHOOK_SECRET` | api role, when `poll_source` is `webhook` | — (`/webhooks/redditapis` answers 503, so the vendor keeps retrying) |
 | `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` | no, both or neither | — (no direct Reddit reads: the poll loop and the PM tracer stay off; posts come only from the webhook) |
 | `REDDIT_MAX_RPM` | no | `1` |
 | `COMMENT_TRACER` | no | `on` (`off` keeps this worker from taking the PM tracer lease; the tracer also needs `REDDIT_CLIENT_ID`) |
@@ -237,18 +237,35 @@ through the API — no redeploy, and changes reach every worker within 60 s.
 
 Database-backed settings: `eval_prompt`, `llm_model`, `telegram_chat_ids`,
 `max_post_age_hours`, `telegram_dev_chat_ids`, `candidate_eval_prompt`,
-`candidate_llm_model` and `poll_source`. The two candidate keys and the dev
+`candidate_llm_model`, `poll_source`, `eval_stall_alert_min`, `llm_max_tokens`
+and `llm_credit_alert_usd`. The two candidate keys and the dev
 chats default to empty, which means off. `poll_source` is `reddit` (workers
 poll Reddit) or `webhook` (the poll loop idles; see *Post source* below).
+`llm_max_tokens` (256–32000, default 4096) caps the output of every verdict
+call, reasoning tokens included; a verdict cut off by it fails with a message
+that says so. `llm_credit_alert_usd` (default 5, 0 is off) is the threshold of
+the low-credit alert under *Ops alerts*. Both are set on the ERP's Reddit page
+(Workflow ▸ Evaluate).
 Watched subreddits live in the `subreddits` table. Named buying rules live in
 `rules`; the enabled ones are appended to `eval_prompt` at evaluation time, so
 each post is still one LLM call (two while a candidate is on trial).
 
 Provider API keys live in `llm_keys`, written by the ERP through
 `/api/llm-keys` and read by workers through a 60 s cache, so a rotated key
-needs no restart. Env keys are imported into it once at boot and then ignored
-(`llm_keys_env_imported` records which, so a key removed from the ERP stays
-removed).
+needs no restart. Env keys are imported into it once, by the api at boot, and
+then ignored (`llm_keys_env_imported` records which, so a key removed from the
+ERP stays removed). The api first asks the provider about the key: a refused
+one is reported and not imported, and an unanswered check is tried again on
+the next boot.
+
+A refused key or an account out of credit fails every post the same way, so
+the evaluate loop does not count it against the posts: it puts the batch back
+for a minute with no attempt counted, claims nothing from that provider for 5
+minutes, and logs one error (`provider key refused` or `provider account out
+of credit`) per 15 minutes. A different stored key ends the wait at once. The
+classes are OpenRouter 401 and 402, Anthropic 401, 403 and a low credit
+balance, and OpenAI 401, 403 and `insufficient_quota`. An OpenRouter 403 is
+moderation of one post's text and stays that post's own failure.
 
 `llm_model` and `candidate_llm_model` are model refs, `<provider>:<model>`:
 `anthropic:claude-sonnet-5-5` calls Anthropic's Messages API,
@@ -273,16 +290,30 @@ deliveries (`type: "test"`) are acknowledged and not stored.
 The PM tracer runs only with `REDDIT_CLIENT_ID` set: comments, like posts,
 can no longer be read logged out.
 
+The api keeps the monitor's subreddit list in step by itself
+(`src/loops/vendorSync.ts`). Once the ERP has pushed the redditapis.com
+management key (`PUT /api/secrets/redditapis_key`, from Monitors ▸ Reddit),
+every subreddit added, switched or deleted reaches the monitor within about a
+minute, and a full comparison runs every 15 minutes. It adds subreddits one
+call at a time; one the vendor's capacity cap turns away is marked `refused`
+and tried again on every pass. It removes what is disabled here, but never
+more than half of the monitor's list in one pass and never down to nothing:
+those need the script's `sync --yes`. Without a stored key, or with
+`poll_source = reddit`, the sync idles. `GET /api/subreddits` shows each
+subreddit's `vendor_status` and the sync's last result, and
+`POST /api/subreddits/vendor-sync` asks for a pass now.
+
 `pnpm redditapis <command>` (`scripts/redditapis-monitor.ts`, needs
-`REDDITAPIS_KEY`) manages the vendor side. It is an ops script against the
-vendor's API, not an admin surface for the tracker:
+`REDDITAPIS_KEY`) is for setup, status, test and redrive, and for a sync by
+hand. It is an ops script against the vendor's API, not an admin surface for
+the tracker:
 
 - `setup --url https://<api host>/webhooks/redditapis --subreddits a,b,c`
   (or `--from-db`) creates the webhook and one monitor, and prints the
   secret once. If the vendor refuses the monitor, it deletes the webhook again.
-- `sync --subreddits a,b,c` (or `--from-db`) matches the monitor to the list,
-  after you add or disable a subreddit. Adding or enabling one through the API
-  or the ERP does **not** reach the vendor by itself: run `sync`. Use
+- `sync --subreddits a,b,c` (or `--from-db`) matches the monitor to the list
+  by hand. The api does this itself once it holds the key; run it for a
+  removal the api refused as too large, or before the key is stored. Use
   `--dry-run` to see the diff first. Removals need `--yes`. `--from-db`
   prints which database it read, so a local one is caught before it overwrites
   production.
@@ -296,7 +327,8 @@ vendor's API, not an admin surface for the tracker:
 
 A delivery whose body the vendor could not verify arrives without text, and
 the post is judged on its title. Subreddits with no new posts keep their old
-`last_status` in `/api/stats` until their next post arrives.
+`last_status` in `/api/stats` until their next post arrives; in webhook mode
+`vendor_status` is the field that says whether a subreddit is watched.
 
 ## HTTP API
 
@@ -306,8 +338,9 @@ Everything except `/health` and `/webhooks/redditapis` needs `Authorization: Bea
 | --- | --- | --- |
 | `GET` | `/health` | Liveness, post counts. No auth — for uptime checks. |
 | `GET` | `/api/matches?limit&since` | **The deliverable**: summary, price and link for every target. |
-| `GET` | `/api/subreddits` | Watched subreddits with polling health. |
-| `POST` | `/api/subreddits` | Add or re-enable one. `{"name": "homelabsales", "pollIntervalSeconds": 90}` |
+| `GET` | `/api/subreddits` | Watched subreddits with polling health and, per subreddit, `vendor_status` (`synced`, `pending`, `refused` or null), `vendor_error` and `vendor_checked_at`. Also `vendor`: `pollSource`, `keyConfigured`, `monitorId`, `lastOkAt`, `lastError` of the vendor sync. |
+| `POST` | `/api/subreddits/vendor-sync` | Ask the vendor sync for a pass now. `202 {"requested": true}`; the api's loop runs it within a minute. |
+| `POST` | `/api/subreddits` | Add or re-enable one. `{"name": "homelabsales", "pollIntervalSeconds": 90}`; the interval is 30 to 86400. |
 | `PATCH` | `/api/subreddits/:name` | Enable/disable, change interval. |
 | `DELETE` | `/api/subreddits/:name` | Stop watching. |
 | `GET` | `/api/workers?status&limit&offset` | Fleet heartbeats, newest first. `status` is `all`, `live`, `stale` (90 s silent) or `dead` (10 min). |
@@ -321,8 +354,11 @@ Everything except `/health` and `/webhooks/redditapis` needs `Authorization: Bea
 | `PUT` | `/api/settings/:key` | Change one. `{"value": …}` |
 | `GET` | `/api/llm-keys` | Per provider (`openrouter`, `anthropic`, `openai`): `configured` and `last4` of the stored key, plus `available` (a key is stored, so models of that provider are accepted) and `source` (`"stored"` or `null`; older trackers also sent `"env"`). Never the key itself. |
 | `PUT` | `/api/llm-keys/:provider` | Store or replace a provider key. `{"key": "…"}` (trimmed, 1–500 chars, no inner whitespace or control characters). Returns `{"ok": true, "last4": "…"}`. |
-| `DELETE` | `/api/llm-keys/:provider` | Remove the stored key. An env var does not bring it back. `{"ok": true}` even when none was stored. |
-| `GET` | `/api/stats?since` | Counts by status (only posts discovered since `since`, when given), per-subreddit health, the oldest pending post, failed posts. |
+| `DELETE` | `/api/llm-keys/:provider` | Remove the stored key. An env var does not bring it back. `{"ok": true}` even when none was stored. 409 with `usedBy` (`llm_model`, `candidate_llm_model`) while the live model, or the candidate on trial, runs on that provider. |
+| `GET` | `/api/secrets` | Per secret (`redditapis_key`): `configured` and `last4`. Never the value. |
+| `PUT` | `/api/secrets/:name` | Store or replace a secret. `{"value": "…"}`, with the shape rules of a provider key. Returns `{"ok": true, "last4": "…"}` and asks for a vendor sync. |
+| `DELETE` | `/api/secrets/:name` | Remove it. The vendor sync idles without its key. |
+| `GET` | `/api/stats?since` | Counts by status (only posts discovered since `since`, when given), per-subreddit health, the oldest pending post, failed posts, and `lastEvaluateError` (`{error, at}` from the last 4 hours, or null). |
 | `POST` | `/api/posts/:id/requeue` | Retry a post that gave up. |
 | `POST` | `/api/telegram/test` | Send a test message to the configured chats. |
 | `GET` | `/api/analytics?window` | The ERP's Analytics tab, over `24h`, `7d` (default) or `30d`. Volume, reactions, time to alert, duplicates, PM demand and the missing list, per subreddit and per prompt version. PM figures cover the same span a day earlier, since posts are traced a day after posting. |
@@ -392,9 +428,30 @@ fleet to the "Homelab Alerts" Telegram group through the ops alert relay
     set on the ERP's Reddit page, Workflow ▸ Evaluate), then "resumed". A
     failing loop misses a dead key while posts trickle in: an iteration
     with nothing to claim is clean, so the streak restarts between posts.
+    A `new` post always counts; `failed` posts count only when two or more
+    are waiting, so one post parked on its own text does not page through a
+    quiet night. A `duplicate` counts as judged.
+  - "vendor monitor out of sync" when, in webhook mode with a vendor key
+    stored, an enabled subreddit has not been on the redditapis.com monitor
+    for 45 minutes or the sync has failed for that long, then "in sync
+    again". The webhook-quiet alert cannot see one missing subreddit while
+    the others still deliver.
+  - "OpenRouter refuses the stored key" when `GET /api/v1/key` answers 401,
+    and "OpenRouter credit low" when the key's `limit_remaining` is under
+    `llm_credit_alert_usd`; each resolves by itself. The watch asks once an
+    hour, and only while the live or candidate model runs on OpenRouter. A
+    key with no credit limit reports no balance (the account's balance is
+    readable only with a management key), so set a limit on the key at
+    openrouter.ai for the low-credit alert to work.
 - **Reddit · Errors**: every warn/error line from every process, as one
   digest per minute grouped by message, with a count and the workers it came
   from.
+
+For a check from outside (a cron or scheduled task on another machine), use
+`scripts/health-probe.sh` with `TRACKER_URL` and `TRACKER_API_TOKEN`. It asks
+`/health`, the webhook route and `/api/stats`, and exits 1 with a reason. It
+never reads the database: a probe that did broke on a schema change and logged
+a Postgres error every four hours.
 
 Each process collects its warn/error lines through the logger's problem hook
 and writes them with its heartbeat (`loop_failures`, `worker_errors`). So the
@@ -461,7 +518,9 @@ a different provider.
 
 ## Verifying a deployment
 
-1. `GET /health` returns `ok: true`.
+1. `GET /health` returns `ok: true`. `POST /webhooks/redditapis` with no
+   signature answers 401; a 503 means `REDDITAPIS_WEBHOOK_SECRET` is missing
+   on the api service.
 2. `GET /api/workers?status=live` lists every VM, the Railway worker and the
    api.
 3. `GET /api/stats` shows every subreddit with `last_status: "ok"` and a
@@ -473,7 +532,9 @@ a different provider.
 7. Two workers running at once produce no duplicate alerts.
 8. Killing a worker mid-poll: its claims free up within 5 minutes.
 9. A reaction on a new alert shows up in `GET /api/prompt-stats` within a
-   minute, and the api log has no `another process is polling` warnings.
+   minute, and the api log has no `another process is polling` warnings. An
+   info line with that text right after an api deploy is expected: the old
+   copy is still polling for a moment. It warns only if it lasts 10 minutes.
 10. `GET /api/analytics` names a `tracer` worker, and `posts.comments_checked_at`
     fills in for posts a day old.
 
@@ -486,6 +547,7 @@ migrations/        raw SQL, applied in order, once each
 scripts/
   migrate.ts       migration runner (advisory-locked, safe from any number of VMs)
   deploy-workers.sh  push env + image to every OCI VM
+  health-probe.sh  health check over HTTP, for a scheduler outside the tracker
 src/
   index.ts         entry point; ROLE picks the worker loops or the API
   config.ts        env parsing, fails fast on a bad boot
@@ -507,7 +569,9 @@ src/
   api.ts           admin/UI HTTP surface
   settings.ts      database-backed runtime config
   logger.ts        leveled logger tagged with the worker id
-  loops/           poll, evaluate, notify, trace, reactions (api only) + the shared ticker
+  redditapis.ts    redditapis.com management client and filter helpers
+  secrets.ts       secrets the ERP pushes (the redditapis.com key)
+  loops/           poll, evaluate, notify, trace, reactions, watch and vendor sync (api only) + the shared ticker
 tests/             vitest against real Postgres, one database per file
 infra/             OCI worker fleet (terraform) — see infra/README.md
 docs/debug-notes/  traps worth not re-hitting

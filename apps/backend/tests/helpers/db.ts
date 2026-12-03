@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { closeSharedDb } from '../../src/db';
 import { invalidateAiKeys } from '../../src/ai/keys';
 import { invalidateAiModelsSetting } from '../../src/ai/llm';
+import { invalidateTelegramSettings } from '../../src/services/fbChatTelegramSettings';
 import { adminUrl } from './pg-urls';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -156,6 +157,7 @@ export async function resetDb(): Promise<void> {
   // Keys and models are cached for 30 s: a test must not see the last one's.
   invalidateAiKeys();
   invalidateAiModelsSetting();
+  invalidateTelegramSettings();
   // getTestDb()/getDb() reconnect lazily to the freshly-cloned working DB.
 }
 

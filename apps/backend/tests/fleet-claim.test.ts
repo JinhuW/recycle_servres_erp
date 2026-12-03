@@ -793,6 +793,37 @@ describe('PUT /api/fleet/worker/session', () => {
     expect((await getTestDb()<{ token_enc: string | null }[]>`SELECT token_enc FROM fb_pool_accounts WHERE no = ${no}`)[0].token_enc).toBeNull();
     expect((await api('PUT', '/api/fleet/worker/session', { headers: bearer(again.worker_token), body: { cookies: 'nope' } })).status).toBe(422);
   });
+
+  it('saves the view of the session beside it', async () => {
+    const no = await seedSlot(1);
+    const w = await claimed('lab-1');
+    const cookies = w.account.cookies;
+    const origins = [{
+      origin: 'https://www.facebook.com', localStorage: [{ name: 'device', value: 'made-up-device' }],
+      indexedDB: [{ name: 'client', version: 1, stores: [] }],
+    }, { origin: 'https://www.fbsbx.com', localStorage: [] }];
+    const put = (body: unknown) => api('PUT', '/api/fleet/worker/session', { headers: bearer(w.worker_token), body });
+    const row = async () => (await getTestDb()<{ cookie_enc: string | null; cookie_view_enc: string | null }[]>`
+      SELECT cookie_enc, cookie_view_enc FROM fb_pool_accounts WHERE no = ${no}`)[0];
+    expect((await put({ cookies, storage_state: { cookies, origins } })).status).toBe(200);
+    const view = JSON.parse(unseal((await row()).cookie_view_enc!, key())) as { v: string; cookies: number; origins: number };
+    expect(JSON.parse(view.v)).toEqual(cookies);
+    expect(view).toMatchObject({ cookies: cookies.length, origins: 2 });
+    expect(view.v).not.toContain('indexedDB');
+    expect(view.v).not.toContain('made-up-device');
+    // What the worker gets back is the whole state, as before.
+    expect(JSON.parse(unseal((await row()).cookie_enc!, key()))).toEqual({ cookies, origins });
+
+    // A save on the cookies-only protocol keeps the stored site storage, and the view says so.
+    const refreshed = cookies.map((c) => c.name === 'xs' ? { ...c, value: 'refreshed-xs' } : c);
+    expect((await put({ cookies: refreshed })).status).toBe(200);
+    const next = JSON.parse(unseal((await row()).cookie_view_enc!, key())) as { v: string; origins: number };
+    expect(JSON.parse(next.v)).toEqual(refreshed);
+    expect(next.origins).toBe(2);
+
+    expect((await put({ cookies: [], clear: true })).status).toBe(200);
+    expect(await row()).toEqual({ cookie_enc: null, cookie_view_enc: null });
+  });
 });
 
 describe('fleet recovery regressions', () => {

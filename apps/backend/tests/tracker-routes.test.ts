@@ -322,6 +322,65 @@ describe('Tracker proxy routes (/api/tracker)', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('reads and writes the token cap and the credit threshold by key, to managers only', async () => {
+    const { token } = await loginAs(ALEX);
+    const calls: Array<[string, string | undefined, string | undefined]> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      calls.push([url, init.method, init.body as string | undefined]);
+      const key = url.split('/').pop()!;
+      return new Response(JSON.stringify({ key, value: key === 'llm_max_tokens' ? 8000 : 2.5 }), { status: 200 });
+    }));
+
+    for (const [key, value] of [['llm_max_tokens', 8000], ['llm_credit_alert_usd', 2.5]] as const) {
+      const read = await api('GET', `/api/tracker/settings/${key}`, { token, env: TRACKER_ENV });
+      const write = await api('PUT', `/api/tracker/settings/${key}`, { token, env: TRACKER_ENV, body: { value } });
+      expect(read.body).toEqual({ key, value });
+      expect(write.body).toEqual({ key, value });
+    }
+    expect(calls.map(c => [c[0], c[1]])).toEqual([
+      ['http://tracker.internal:8080/api/settings/llm_max_tokens', 'GET'],
+      ['http://tracker.internal:8080/api/settings/llm_max_tokens', 'PUT'],
+      ['http://tracker.internal:8080/api/settings/llm_credit_alert_usd', 'GET'],
+      ['http://tracker.internal:8080/api/settings/llm_credit_alert_usd', 'PUT'],
+    ]);
+    expect(JSON.parse(calls[1]![2]!)).toEqual({ value: 8000 });
+    expect(JSON.parse(calls[3]![2]!)).toEqual({ value: 2.5 });
+
+    const { token: pur } = await loginAs(MARCUS);
+    for (const key of ['llm_max_tokens', 'llm_credit_alert_usd']) {
+      expect((await api('GET', `/api/tracker/settings/${key}`, { token: pur, env: TRACKER_ENV })).status).toBe(403);
+      expect((await api('PUT', `/api/tracker/settings/${key}`, {
+        token: pur, env: TRACKER_ENV, body: { value: 0 },
+      })).status).toBe(403);
+    }
+    expect(calls).toHaveLength(4);
+  });
+
+  it('passes on the 400 of a tracker that predates the two settings', async () => {
+    const { token } = await loginAs(ALEX);
+    stubTracker(400, { error: 'unknown setting' });
+    const r = await api('GET', '/api/tracker/settings/llm_max_tokens', { token, env: TRACKER_ENV });
+    expect(r.status).toBe(400);
+  });
+
+  it('forwards the vendor sync request, to managers only', async () => {
+    const { token } = await loginAs(ALEX);
+    const spy = stubTracker(202, { requested: true });
+
+    const r = await api('POST', '/api/tracker/subreddits/vendor-sync', { token, env: TRACKER_ENV });
+
+    expect(r.status).toBe(202);
+    expect(r.body).toEqual({ requested: true });
+    expect(spy).toHaveBeenCalledTimes(1);
+    const [url, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://tracker.internal:8080/api/subreddits/vendor-sync');
+    expect(init.method).toBe('POST');
+
+    const { token: pur } = await loginAs(MARCUS);
+    expect((await api('POST', '/api/tracker/subreddits/vendor-sync', { token: pur, env: TRACKER_ENV })).status).toBe(403);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the live model setting manager-only', async () => {
     const { token } = await loginAs(MARCUS);
     const spy = stubTracker(200, {});

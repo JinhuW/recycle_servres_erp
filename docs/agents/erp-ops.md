@@ -99,6 +99,13 @@ from env.
 - **Without `FB_POOL_KEY` in production** the import logs
   `AI keys in env were not imported` and writes no marker, so it runs on the
   first boot after the key is set. Boot never fails over it.
+- **`AI_MODEL` in env is ignored after the import.** A malformed value is
+  logged (`AI_MODEL in env is not a model ref`), never fatal. The boot waits
+  for the import's database half, so no loop reads an empty key table; the
+  tracker push runs behind the listener.
+- **A key change never moves a feature to another provider.** With more than
+  one provider keyed, saving or removing a key first writes the model in use into
+  *Default model* if none was chosen (`pinDefaultModel`, `src/ai/keys.ts`).
 - **No key saved** means production refuses AI reads (`/api/health` reports
   `ocr: none`) and dev and CI use the stub.
 
@@ -135,6 +142,78 @@ The sync runs every 10 minutes while a connection exists (`ebay/sync.ts`,
 advisory-locked, so instances and *Sync now* never overlap). The nightly
 prod→dev copy empties `ebay_connection`, so dev connects its own sandbox
 account. Rotating `EBAY_KEY` makes the stored token unreadable: reconnect.
+
+## Facebook chat hub on Telegram
+
+The Facebook chat hub (`services/fbChatTelegram.ts`) posts to one Telegram
+forum group as one account or one bot. **One ERP runs it: production.**
+
+- **The guard.** `services/fbChatTelegramGuard.ts` keeps the hub off when
+  `RAILWAY_ENVIRONMENT_NAME` is anything but `production`, and when the
+  database carries `env_marker` (a copy made by the prod→dev sync). Dev logs
+  `fb chat telegram: not started on this ERP` once and its Settings page says
+  "Off" with the reason. That is the intended state.
+  `FB_CHAT_TELEGRAM_ALLOW_NONPROD=1` lifts the guard. Set it only on a test
+  ERP whose Telegram account **and** group are its own; never paste prod's
+  session into another ERP. Two sign-ins with one
+  session get it revoked for both
+  ([debug note](../debug-notes/2026-11-29-telegram-session-shared-by-prod-and-dev.md)).
+- **States** (Leads ▸ Facebook ▸ Settings ▸ Telegram, `GET /api/fb-chat/telegram`,
+  `telegramState` in `/push/status`, `providers.fbChatTelegram` in
+  `/api/health`): `connected`; `connecting` (signing in, or backing off after
+  a failure that may pass; the page shows the last error); `standby` (another
+  instance holds the session lock, as during a deploy); `off` (not set up, or
+  refused by the guard); `dead`.
+- **`dead`** means Telegram ended the session (`AUTH_KEY_DUPLICATED`,
+  `AUTH_KEY_UNREGISTERED`, `SESSION_REVOKED`, any 401…) or refused the bot
+  token. The loop stops and makes no further connection with that session,
+  after a restart too: `fb_chat_telegram_state` keeps `session_state = 'dead'`
+  and the session's fingerprint. Managers get one in-app notification. The
+  health answer stays 200 and adds `fbChatTelegramDeadForSec`, which
+  `deploy/railway-uptime/check.sh` reads: it posts to ERP · Uptime in the
+  first five minutes and once in each day after.
+- **Recovering from `dead`.** Run `node scripts/telegram-session.ts` in
+  `apps/backend` (a phone login as the hub's account), paste the printed
+  string into *Session* on Leads ▸ Facebook ▸ Settings ▸ Telegram on prod, and
+  end the old session under Telegram ▸ Settings ▸ Devices. A different session
+  has a different fingerprint and connects within 15 seconds; no deploy, no
+  Railway step. If the death was misread and the same session is known to be
+  good: `UPDATE fb_chat_telegram_state SET session_state = 'off',
+  session_fingerprint = NULL`, then restart the backend.
+- **Before reconnecting after a long outage,** decide what happens to replies
+  typed in topics meanwhile. They are still after the cursor
+  (`fb_chat_telegram_state.user_last_message_id`), and every one from an
+  account other than the hub's own is sent to its buyer on reconnect, however
+  late. `UPDATE fb_chat_telegram_state SET user_last_message_id = 0` discards
+  them: the first read then only places the cursor. Unmirrored buyer messages
+  and queued lead alerts go out oldest first, as a burst.
+- **Where the setup lives.** `fb_chat_telegram_settings`, written by the
+  Settings card (`GET`/`PUT /api/fb-chat/telegram/settings`,
+  `POST /api/fb-chat/telegram/test`; `services/fbChatTelegramSettings.ts`).
+  The session, api hash and bot token are sealed under a key derived from
+  `FB_POOL_KEY` (label `fb-chat-telegram`); production cannot store one
+  without it. No route returns a secret and nothing logs one. The hub looks at
+  the row every 15 seconds: a change to the group, api id/hash, session or bot
+  token reconnects; the lead chat and the reply list apply to the running
+  connection. A pasted session is never tested by signing in, only connected
+  once by the hub. `PUT` answers 409 on an ERP the guard refuses.
+- **The old env vars are import-only.** `FB_CHAT_TELEGRAM_CHAT_ID`,
+  `_BOT_TOKEN`, `_API_ID`, `_API_HASH`, `_SESSION`, `_USER_IDS` and
+  `WEB_LEAD_TELEGRAM_CHAT_ID` are read once, at boot, before the hub starts
+  (`importEnvTelegramSettings`), on production only, and never if the page
+  was saved first; `env_imported_at` marks it done. Nothing reads them after
+  that. Once the card on prod shows the right group and the session's last
+  four, and **Send a test message** works, delete them from the prod backend
+  on Railway. Keep the session string in a password manager until then: it
+  cannot be read back out of the database by hand.
+- **Rotating `FB_POOL_KEY`** makes the stored secrets unreadable. The card
+  says so, the hub reads the setup as not set (Off), and pasting them again
+  fixes it.
+- **The nightly prod→dev copy** blanks the secrets and resets the row
+  (`deploy/railway-sync/scrub.sql`), so dev never holds prod's setup.
+- The uptime monitor is its own Railway service. A change to `check.sh` ships
+  only when that service rebuilds; check its latest deployment after a
+  release.
 
 ## Cloudflare Worker deploys
 
@@ -254,6 +333,32 @@ them and recreate only `rs-coordinator`.
   and Railway documents only the deployment shape. So the Worker lists
   whatever monitor and volume fields arrive, and logs each payload to the
   Worker's observability logs.
+
+## Reading Railway logs
+
+- **`railway logs --since 14d` returns the current deployment only.** For a
+  real window, list deployments (`railway deployment list --limit 100 --json`)
+  and pull each non-SKIPPED one.
+- **Railway files all stderr as `error`.** That is a property of the stream,
+  not of the message:
+  - **Postgres:** every pgBackRest INFO line and every `LOG: checkpoint` line
+    is tagged `error`. Don't alert on, or count, Postgres `@level:error`.
+    Filter to what Postgres itself calls a problem:
+    `railway logs -s Postgres --filter '"ERROR:" OR "FATAL:" OR "PANIC:"'`.
+    The hourly `pgbackrest-watcher: stanza-create: exited rc=50 … unable to
+    acquire lock` is the image's watcher losing a race to `archive-push`;
+    backups are fine while `backup command end: completed successfully`
+    appears daily.
+  - **Our crons** (`pg-r2-backup`, dev `db-sync`) print nothing on stderr on a
+    good run. A line at `error` there is a failed run.
+- **Expected warns on the backend:** `fleet proxies failed their check`
+  (1–4 of 30 is ordinary proxy churn; the history is in `fleet_proxy_checks`),
+  `inbox poll failed` (once per IMAP outage), `tracking refresh failed`.
+  `scan failed` at warn is a bad picture or a dropped upload; at error it is
+  ours.
+- **A failed database login** reads
+  `FATAL: password authentication failed for user "postgres"`. One is a stale
+  password somewhere; see `docs/railway-postgres-credentials-runbook.md`.
 
 ## Performance evidence
 

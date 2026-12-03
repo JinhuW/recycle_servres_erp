@@ -27,6 +27,7 @@ import { startProxyHealthLoop } from './fleet/proxyHealth';
 import { startFleetRelayLease } from './fleet/vnc';
 import { setPollsDraining } from './fleet/claim';
 import { kickFbChatTelegram, startFbChatTelegramLoop } from './services/fbChatTelegram';
+import { importEnvTelegramSettings } from './services/fbChatTelegramSettings';
 import { startFbChatPhotoSweepLoop } from './services/fbChatMediaFetch';
 
 const env = buildEnv();
@@ -38,9 +39,15 @@ const port = Number(process.env.PORT ?? 8787);
 const frozen = await freezeLegacySellNumbers(getDb(env));
 if (frozen) log.info('sell-order numbers frozen', { orders: frozen });
 
-// The old AI env vars, moved into the database once; it never throws, and
-// the tracker push it makes must not hold up the listener.
-void importEnvAiSettings(env);
+// The old AI env vars, moved into the database once. Awaited, so no loop or
+// request reads an empty key table and caches it; the tracker push it makes
+// runs behind the listener. It never throws.
+await importEnvAiSettings(env, { awaitPush: false });
+
+// The old Telegram env vars, moved into the database once. Awaited: the hub's
+// loop below reads only the database, and must not start before this has
+// written it. Database only, so it holds the listener up for milliseconds.
+await importEnvTelegramSettings(env);
 
 const loops = [
   startFxRefreshLoop(getDb(env)),

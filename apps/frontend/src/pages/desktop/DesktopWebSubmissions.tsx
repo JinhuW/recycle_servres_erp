@@ -25,10 +25,15 @@ type QuotePayload = {
   timeline: string | null;
 };
 
+// A buyer's cart from the public inventory catalog (/shop).
+type OfferPayload = {
+  lines: { key: string; label: string; part_number: string | null; category: string; qty: number; target_price: number | null }[];
+};
+
 export type WebSubmission = {
   id: string;
   site: Site;
-  kind: 'sell_lot' | 'quote';
+  kind: 'sell_lot' | 'quote' | 'catalog_offer';
   status: Status;
   name: string | null;
   company: string | null;
@@ -36,10 +41,14 @@ export type WebSubmission = {
   phone: string | null;
   notes: string | null;
   source: string | null;
-  payload: SellPayload | QuotePayload;
+  payload: SellPayload | QuotePayload | OfferPayload;
   orderId: string | null;
   staffNote: string | null;
+  // What the form's hidden trap field held; set only on a row filed as spam for it.
+  honeypot: string | null;
   handledBy: { id: string; name: string | null } | null;
+  // The Customer a buyer-catalog offer filed its sender as; on the detail read only.
+  customer?: { id: string; name: string } | null;
   photoCount: number;
   createdAt: string;
   updatedAt: string;
@@ -67,9 +76,20 @@ export function summarize(s: WebSubmission): string {
     const cats = [...new Set(p.lines.map(l => l.category))].join(' / ');
     return `${cats} · ${p.lines.length} line${p.lines.length === 1 ? '' : 's'} · ${units} unit${units === 1 ? '' : 's'}`;
   }
+  if (s.kind === 'catalog_offer') {
+    const p = s.payload as OfferPayload;
+    const units = p.lines.reduce((n, l) => n + l.qty, 0);
+    const first = p.lines[0]?.label ?? '';
+    return `Offer · ${p.lines.length} item${p.lines.length === 1 ? '' : 's'} · ${units} unit${units === 1 ? '' : 's'}${first ? ` · ${first}${p.lines.length > 1 ? '…' : ''}` : ''}`;
+  }
   const p = s.payload as QuotePayload;
   return [p.hardware.join(', '), p.quantity].filter(Boolean).join(' · ');
 }
+
+// What the lead's own email subject calls it (mail/index.ts baseSubject).
+const KIND_SUBJECT: Record<WebSubmission['kind'], string> = {
+  sell_lot: 'sell request', quote: 'quote request', catalog_offer: 'offer',
+};
 
 function lineLabel(l: SellLine): string {
   const f = l.fields;
@@ -321,7 +341,10 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
 
   const sell = s.kind === 'sell_lot' ? (s.payload as SellPayload) : null;
   const quote = s.kind === 'quote' ? (s.payload as QuotePayload) : null;
-  const replySubject = encodeURIComponent(`Re: your ${s.kind === 'sell_lot' ? 'sell request' : 'quote request'} ${s.id}`);
+  const offer = s.kind === 'catalog_offer' ? (s.payload as OfferPayload) : null;
+  const offerTotal = offer?.lines.some(l => l.target_price !== null)
+    ? offer.lines.reduce((n, l) => n + (l.target_price ?? 0) * l.qty, 0) : null;
+  const replySubject = encodeURIComponent(`Re: your ${KIND_SUBJECT[s.kind]} ${s.id}`);
 
   return (
     <>
@@ -335,7 +358,7 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
             </span>
           </h1>
           <div className="page-sub">
-            {t(s.kind === 'sell_lot' ? 'webSubKind_sell_lot' : 'webSubKind_quote')} · {SITE_LABEL[s.site]} · {new Date(s.createdAt).toLocaleString()}
+            {t(`webSubKind_${s.kind}`)} · {SITE_LABEL[s.site]} · {new Date(s.createdAt).toLocaleString()}
           </div>
         </div>
         <div className="page-actions">
@@ -374,6 +397,10 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
             <Field label={t('webSubCompany')} value={s.company} />
             <Field label={t('webSubEmail')} value={<a href={`mailto:${s.email}`}>{s.email}</a>} />
             <Field label={t('webSubPhone')} value={s.phone ? <a href={`tel:${s.phone}`}>{s.phone}</a> : null} />
+            {s.customer && (
+              <Field label={t('webSubCustomer')}
+                     value={<a href="#/settings?section=customers">{s.customer.name}</a>} />
+            )}
             {sell && (
               <>
                 <Field label={t('webSubHandoff')}
@@ -437,6 +464,43 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
             </div>
           )}
 
+          {offer && (
+            <div className="card" style={{ padding: 16, flexShrink: 0 }}>
+              <div className="card-title" style={{ fontWeight: 600, marginBottom: 8 }}>{t('webSubOfferLines')}</div>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>{t('webSubColCategory')}</th>
+                    <th>{t('webSubColItem')}</th>
+                    <th>{t('webSubColPart')}</th>
+                    <th style={{ textAlign: 'right' }}>{t('webSubColQty')}</th>
+                    <th style={{ textAlign: 'right' }}>{t('webSubColTargetPrice')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {offer.lines.map((l, i) => (
+                    <tr key={i}>
+                      <td className="mono">{i + 1}</td>
+                      <td>{l.category}</td>
+                      <td>{l.label}</td>
+                      <td className="mono">{l.part_number ?? ''}</td>
+                      <td style={{ textAlign: 'right' }}>{l.qty}</td>
+                      <td style={{ textAlign: 'right' }} className="mono">
+                        {l.target_price === null ? '—' : `$${l.target_price.toFixed(2)}`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {offerTotal !== null && (
+                <div style={{ textAlign: 'right', fontWeight: 600, marginTop: 8 }}>
+                  {t('webSubOfferTotal', { total: offerTotal.toFixed(2) })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Keyed: moving to another submission must not carry a half-written
               draft or open rows across. */}
           <SubmissionThread key={s.id} submission={s} composerRef={composerRef} onMode={setMailMode} onSent={setS} onToast={onToast} />
@@ -444,6 +508,11 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
 
         <div className="card" style={{ padding: 16, flexShrink: 0 }}>
           <div className="card-title" style={{ fontWeight: 600, marginBottom: 8 }}>{t('webSubTriage')}</div>
+          {s.honeypot && (
+            <p style={{ fontSize: 13, color: 'var(--fg-subtle)', marginBottom: 12 }}>
+              {t('webSubTrapped', { value: s.honeypot })}
+            </p>
+          )}
           <label style={{ display: 'block', fontSize: 13, color: 'var(--fg-subtle)', marginBottom: 4 }}>
             {t('webSubColStatus')}
           </label>

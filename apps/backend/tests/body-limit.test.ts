@@ -45,6 +45,18 @@ describe('global JSON body-size limit', () => {
     expect(res.status).toBe(413);
   });
 
+  it('keeps the account pool on the 1 MiB cap: an edit never carries a session', async () => {
+    const res = await app.fetch(
+      new Request('http://test/api/facebook-pool/1', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-By': 'recycle-erp' },
+        body: JSON.stringify({ draft: { cookie: 'x'.repeat(OVER_1MIB_SIZE) } }),
+      }),
+      testEnv,
+    );
+    expect(res.status).toBe(413);
+  });
+
   it('exempts only the Market price-import preview, not its JSON apply', async () => {
     const big = 'x'.repeat(OVER_1MIB_SIZE);
     const post = (path: string, body: string, contentType: string) => app.fetch(

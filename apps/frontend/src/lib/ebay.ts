@@ -84,6 +84,17 @@ export function stockShortfall(stock: EbayLotStock): number {
   return stock.sellable < 0 ? -stock.sellable : 0;
 }
 
+/**
+ * Where a sale waiting to be confirmed takes its units from: the listing
+ * still holds them, or the lot has to supply them (the listing ended, sold
+ * out, or has too few left).
+ */
+export function saleDrawsFrom(
+  s: { qty: number; listing: { status: EbayListingStatus; remaining: number } },
+): 'listing' | 'lot' {
+  return s.listing.status === 'Listed' && s.listing.remaining >= s.qty ? 'listing' : 'lot';
+}
+
 /** "2567…0987": an eBay item number short enough for a table cell. */
 export function shortItemId(id: string): string {
   return id.length > 9 ? `${id.slice(0, 4)}…${id.slice(-4)}` : id;

@@ -7,9 +7,10 @@ import { nextHumanId } from '../lib/id-seq';
 import { canonPartCol, canonPartArg } from '../lib/part-number';
 import { invLabel } from '../lib/inventoryLabel';
 import {
-  committedClaimsByLine, committedQtySql, isSellableLineStatus, openSellStatuses, proposalSellStatuses,
+  committedClaimsByLine, committedQtySql, committedSellStatuses, isSellableLineStatus, openSellStatuses, proposalSellStatuses,
   sellableLineStatuses,
 } from '../lib/sellCommitment';
+import { allLimited } from '../lib/concurrency';
 import { log } from '../lib/log';
 import { lockOrdersForLinesTx } from '../services/orderLocks';
 import { mergedSpec, specVal, validateLineInput } from '../lib/orderInput';
@@ -18,8 +19,8 @@ import {
   CATEGORY_ORDER, SPEC_COLS_BY_CATEGORY, exportCategory, lineSpecFields, categoryTabSheets,
   sortSheetRows, type ExportCategory,
 } from '../lib/categoryColumns';
-import { UNTYPED_ITEM, chipMarkingCanon, ddr5SpecKey, isInventorySortCol, normSellPrice, ramFamily, ramFamilyLabel, ramShortCode, ramShortCodes, sortProductGroups, SPEC_FIELD_TO_DB_COL, specConflicts } from '@recycle-erp/shared';
-import type { Ddr5SpecRow } from '@recycle-erp/shared';
+import { UNTYPED_ITEM, chipMarkingCanon, isInventorySortCol, normSellPrice, ramShortCode, ramShortCodes, sortProductGroups, SPEC_FIELD_TO_DB_COL, specConflicts } from '@recycle-erp/shared';
+import { groupPartLabel, groupPartNumbers, productGroupKey, type GroupKeyRow } from '../lib/productGroup';
 import { goodsTotalIsMirror, syncOrderGoodsTotal } from '../services/orderGoodsTotal';
 import { diff, writeOrderEvent } from '../services/orderAudit';
 import { poLineNo } from '../lib/poLineNo';
@@ -629,165 +630,179 @@ inventory.get('/events/all', async (c) => {
   return c.json({ events: rows });
 });
 
-// ───────────────────────────────────────────────────────────────────────────
-// Inventory Analysis snapshot — powers the Inventory ▸ Analysis tab. Manager-
-// only and whole-workspace (inventory is never role-preview scoped — see
-// role_preview_scope).
+// Inventory ▸ Data: what the stock on hand cost, as one figure and along the
+// cuts a manager reviews it by: where it is in the pipeline, how long it has
+// sat, one chosen axis, and the lots holding the most money. It takes the
+// list's own filters through inventoryWhereFrag. Cost is the lines' own
+// (units on hand × unit cost); a negotiated lot price lives on the PO and is
+// not spread over its lines.
 //
-// Filter-aware: `?category=RAM` and/or `?warehouse=<id>` scope the metrics so
-// every section reflects the active selection (the page re-queries on change).
-// The control lists (`categories`, `warehouses`) are always returned UNFILTERED
-// so the dropdowns stay stable. The two comparison breakdowns each ignore their
-// "own" axis — `byCategory` (the composition chart) is scoped by warehouse
-// only, `byWarehouse` (the location table) by category only — otherwise each
-// would collapse to a single row under its matching filter.
-//
-// Per-type "sub-analysis" dimensions differ by category (RAM ranks & speeds,
-// HDD spindle RPM & SMART health, …). The backend emits dimension KEYS + unit
-// counts; the frontend owns the labels (i18n) and the chart choice.
-const SUBTYPE_DIMS: Record<string, string[]> = {
-  RAM:   ['generation', 'classification', 'capacity', 'type', 'rank', 'speed'],
-  HDD:   ['capacity', 'interface', 'rpm', 'health', 'brand'],
-  SSD:   ['capacity', 'interface', 'brand', 'health'],
-  Other: [],
-};
+// "On hand" is narrower than the list's qty. A sell order that is Shipped or
+// Awaiting payment has sold its units, but order_lines.qty only drops when the
+// order reaches Done, so until then the list still counts goods that have
+// left. Here they come off every figure and are reported once, as `sold_*`.
+// An eBay listing is an offer, not a sale: its units stay on hand.
+const DATA_GROUPS = ['category', 'warehouse', 'status', 'brand', 'condition', 'purchaser', 'po'] as const;
+type DataGroup = typeof DATA_GROUPS[number];
+// A PO breakdown of the whole book runs to hundreds of rows; the totals are
+// read separately, so capping the rows never changes them.
+const DATA_GROUP_MAX = 200;
+const DATA_TOP_LOTS = 8;
+// Days since the PO was placed, oldest bucket open-ended.
+const DATA_AGES = [
+  { key: '0-30', min: 0, max: 30 },
+  { key: '31-60', min: 31, max: 60 },
+  { key: '61-90', min: 61, max: 90 },
+  { key: '91-180', min: 91, max: 180 },
+  { key: '181+', min: 181, max: null },
+] as const;
+// Bought and not yet received: paid for, but not on a shelf to sell from.
+const INBOUND_LINE_STATUSES = ['Draft', 'In Transit'];
 
-inventory.get('/analysis', async (c) => {
-  if (c.var.user.role !== 'manager') return c.json({ error: 'forbidden' }, 403);
+inventory.get('/data', async (c) => {
+  const u = c.var.user;
+  if (u.role !== 'manager') return c.json({ error: 'forbidden' }, 403);
   const sql = getDb(c.env);
 
-  const category = c.req.query('category')?.trim() || null;
-  const warehouse = c.req.query('warehouse')?.trim() || null;
-
-  // Effective warehouse = line override else the parent order's. Mirrors list.
-  const effWh = sql`COALESCE(l.warehouse_id, o.warehouse_id)`;
-  // Composable scope conditions — `TRUE` when an axis isn't filtered, so each
-  // section drops in only the axes it honours (see the header note).
-  const catCond = category  ? sql`l.category = ${category}` : sql`TRUE`;
-  const whCond  = warehouse ? sql`${effWh} = ${warehouse}`  : sql`TRUE`;
-  // An archived PO's goods are out of stock; every aggregate below drops them
-  // the way the list does. Sold lines still count here, as they always have —
-  // they are the sales record, and archiving the PO afterwards does not undo
-  // the sale — so the archive flag exempts them exactly as archivedOrderFrag.
-  // A 0-qty line never arrived, so it is no lot in any count below.
-  const liveCond = sql`l.status <> ${ARCHIVED_LINE_STATUS} AND (o.archived_at IS NULL OR l.status = 'Sold') AND ${hasUnitsFrag(sql)}`;
-
-  // Grouped unit-count over a whitelisted column for one category, honouring
-  // the warehouse scope. The column set is the fixed SUBTYPE_DIMS whitelist, and
-  // identifiers go through sql(col) so they're escaped. `health` buckets a
-  // numeric; `rpm` is an int.
-  const dimQuery = (cat: string, col: string) => {
-    if (col === 'health') {
-      return sql<{ k: string; u: number }[]>`
-        SELECT CASE
-                 WHEN l.health IS NULL THEN '?'
-                 WHEN l.health >= 95   THEN '95-100%'
-                 WHEN l.health >= 85   THEN '85-94%'
-                 WHEN l.health >= 70   THEN '70-84%'
-                 ELSE '<70%'
-               END AS k,
-               COALESCE(SUM(l.qty), 0)::int AS u
-        FROM order_lines l JOIN orders o ON o.id = l.order_id
-        WHERE l.category = ${cat} AND ${whCond} AND ${liveCond}
-        GROUP BY 1 ORDER BY 1`;
-    }
-    const colFrag = col === 'rpm' ? sql`l.rpm::text` : sql`l.${sql(col)}::text`;
-    return sql<{ k: string; u: number }[]>`
-      SELECT COALESCE(NULLIF(${colFrag}, ''), '?') AS k,
-             COALESCE(SUM(l.qty), 0)::int AS u
-      FROM order_lines l JOIN orders o ON o.id = l.order_id
-      WHERE l.category = ${cat} AND ${whCond} AND ${liveCond}
-      GROUP BY 1 ORDER BY u DESC, k LIMIT 16`;
+  const rawGroup = c.req.query('groupBy');
+  const groupBy: DataGroup = (DATA_GROUPS as readonly string[]).includes(rawGroup ?? '')
+    ? rawGroup as DataGroup : 'category';
+  const purchaser = c.req.query('purchaser');
+  // o.user_id is uuid-typed, so anything else would make Postgres throw.
+  const purchaserFrag = purchaser && UUID_RE.test(purchaser) ? sql`o.user_id = ${purchaser}` : sql`TRUE`;
+  // This page is stock only: the list's ways of reaching sold and archived
+  // lots (Show sold, or naming the status) are not passed through.
+  const stockOnly = {
+    req: {
+      query: (k: string) => {
+        const v = c.req.query(k);
+        if (k === 'includeSold') return undefined;
+        if (k === 'status' && (v === 'Sold' || v === ARCHIVED_LINE_STATUS)) return undefined;
+        return v;
+      },
+    },
   };
+  // Aged from the PO's date: a line added to an old PO later is still that
+  // purchase, and it is the purchase the money has been out since.
+  const ageDays = sql`(CURRENT_DATE - o.created_at::date)`;
+  const age = DATA_AGES.find(a => a.key === c.req.query('age'));
+  const ageFrag = !age ? sql`TRUE`
+    : age.max === null ? sql`${ageDays} >= ${age.min}`
+    : sql`${ageDays} BETWEEN ${age.min} AND ${age.max}`;
+  const baseFrag = sql`${inventoryWhereFrag(stockOnly, sql, u)} AND ${purchaserFrag}`;
+  // `h.n` is the line's units on hand: qty less what committed sell orders took.
+  const fromFrag = (where: ReturnType<typeof inventoryWhereFrag>) => sql`
+    FROM order_lines l
+    JOIN orders o ON o.id = l.order_id
+    JOIN users  u ON u.id = o.user_id
+    LEFT JOIN warehouses w ON w.id = COALESCE(l.warehouse_id, o.warehouse_id)
+    CROSS JOIN LATERAL (
+      SELECT GREATEST(l.qty - COALESCE((
+        SELECT SUM(d_sol.qty) FROM sell_order_lines d_sol
+        JOIN sell_orders d_so ON d_so.id = d_sol.sell_order_id
+        WHERE d_sol.inventory_id = l.id AND d_so.status = ANY(${committedSellStatuses()}::text[])
+      ), 0), 0)::int AS n
+    ) h
+    WHERE ${where}`;
+  const from = fromFrag(sql`${baseFrag} AND ${ageFrag}`);
+  const cost = sql`(h.n * l.unit_cost)`;
 
-  const [overall, allCategories, byCategory, byStatus, allWarehouses, byWarehouse, brands] =
-    await Promise.all([
-      // KPI roll-up — scoped by both axes.
-      sql<{ lines: number; units: number; cost: number; sell: number }[]>`
-        SELECT COUNT(*)::int AS lines, COALESCE(SUM(l.qty),0)::int AS units,
-               COALESCE(ROUND(SUM(l.qty*l.unit_cost)),0)::float AS cost,
-               COALESCE(ROUND(SUM(l.qty*l.sell_price)),0)::float AS sell
-        FROM order_lines l JOIN orders o ON o.id = l.order_id
-        WHERE ${catCond} AND ${whCond} AND ${liveCond}`,
-      // Control list: every category, unfiltered, busiest first.
-      sql<{ category: string }[]>`
-        SELECT category FROM order_lines
-        GROUP BY category ORDER BY COALESCE(SUM(qty),0) DESC`,
-      // Composition — all categories, scoped by warehouse only.
-      sql<{ category: string; lines: number; units: number; cost: number; sell: number }[]>`
-        SELECT l.category, COUNT(*)::int AS lines, COALESCE(SUM(l.qty),0)::int AS units,
-               COALESCE(ROUND(SUM(l.qty*l.unit_cost)),0)::float AS cost,
-               COALESCE(ROUND(SUM(l.qty*l.sell_price)),0)::float AS sell
-        FROM order_lines l JOIN orders o ON o.id = l.order_id
-        WHERE ${whCond} AND ${liveCond}
-        GROUP BY l.category ORDER BY units DESC`,
-      // Status pipeline — scoped by both axes.
-      sql<{ status: string; units: number }[]>`
-        SELECT l.status, COALESCE(SUM(l.qty),0)::int AS units
-        FROM order_lines l JOIN orders o ON o.id = l.order_id
-        WHERE ${catCond} AND ${whCond} AND ${liveCond}
-        GROUP BY l.status ORDER BY units DESC`,
-      // Control list: every warehouse, unfiltered.
-      sql<{ id: string; short: string; region: string }[]>`
-        SELECT id, short, region FROM warehouses ORDER BY short`,
-      // Location table — all warehouses, scoped by category only.
-      sql<{ id: string; short: string; region: string; units: number; value: number }[]>`
-        SELECT w.id, w.short, w.region,
-               COALESCE(SUM(l.qty),0)::int AS units,
-               COALESCE(ROUND(SUM(l.qty*l.unit_cost)),0)::float AS value
-        FROM order_lines l
-        JOIN orders o     ON o.id = l.order_id
-        JOIN warehouses w ON w.id = ${effWh}
-        WHERE ${catCond} AND ${liveCond}
-        GROUP BY w.id, w.short, w.region ORDER BY units DESC`,
-      // Top brands — scoped by both axes.
-      sql<{ k: string; u: number }[]>`
-        SELECT COALESCE(NULLIF(l.brand,''),'?') AS k, COALESCE(SUM(l.qty),0)::int AS u
-        FROM order_lines l JOIN orders o ON o.id = l.order_id
-        WHERE l.brand IS NOT NULL AND l.brand <> '' AND l.brand <> '?'
-          AND ${catCond} AND ${whCond} AND ${liveCond}
-        GROUP BY 1 ORDER BY u DESC, k LIMIT 10`,
-    ]);
+  // A blank key is "not recorded"; the page words it.
+  const keyFrag = {
+    category:  sql`l.category`,
+    warehouse: sql`COALESCE(COALESCE(l.warehouse_id, o.warehouse_id)::text, '')`,
+    status:    sql`l.status`,
+    brand:     sql`COALESCE(NULLIF(BTRIM(l.brand), ''), '')`,
+    condition: sql`COALESCE(NULLIF(BTRIM(l.condition), ''), '')`,
+    purchaser: sql`o.user_id::text`,
+    po:        sql`o.id`,
+  }[groupBy];
+  const labelFrag = groupBy === 'warehouse' ? sql`COALESCE(MAX(w.short), '')`
+    : groupBy === 'purchaser' ? sql`MAX(u.name)`
+    : sql`MAX(${keyFrag})`;
+  // Days sat, weighted by the money sitting: one old expensive lot outweighs
+  // a hundred fresh cheap ones, which is what a reviewer is asking about.
+  const avgAge = sql`COALESCE(SUM(${cost} * ${ageDays}) / NULLIF(SUM(${cost}), 0), 0)::float`;
 
-  // Detail only the focused category, or all of them. The per-type roll-up
-  // (units/cost/sell/lines) reuses byCategory, which is already warehouse-scoped
-  // and holds every category, so no extra round trip is needed.
-  const subtypeCats = category
-    ? (SUBTYPE_DIMS[category] ? [category] : [])
-    : Object.keys(SUBTYPE_DIMS);
-
-  const subtypes: Record<string, unknown> = {};
-  for (const cat of subtypeCats) {
-    const dims = SUBTYPE_DIMS[cat]!;
-    const catRow = byCategory.find(r => r.category === cat);
-    const [dimResults, conditionRows] = await Promise.all([
-      Promise.all(dims.map(col =>
-        dimQuery(cat, col).then(rows => ({ key: col, data: rows.map(r => [r.k, r.u] as [string, number]) })))),
-      sql<{ k: string; u: number }[]>`
-        SELECT COALESCE(NULLIF(l.condition,''),'?') AS k, COALESCE(SUM(l.qty),0)::int AS u
-        FROM order_lines l JOIN orders o ON o.id = l.order_id
-        WHERE l.category = ${cat} AND ${whCond} AND ${liveCond}
-        GROUP BY 1 ORDER BY u DESC, k`,
-    ]);
-    subtypes[cat] = {
-      units: catRow?.units ?? 0, cost: catRow?.cost ?? 0, sell: catRow?.sell ?? 0, lines: catRow?.lines ?? 0,
-      dims: dimResults,
-      condition: conditionRows.map(r => [r.k, r.u] as [string, number]),
-      sparse: dims.length === 0,
-    };
-  }
+  const [totals, ages, groups, topLots, purchasers] = await allLimited([
+    () => sql<{
+      lots: number; units: number; pos: number; cost: number; sell: number;
+      priced_cost: number; unpriced_units: number; uncosted_units: number; age_days: number;
+      inbound_units: number; inbound_cost: number;
+      sold_units: number; sold_cost: number;
+    }[]>`
+      SELECT COUNT(*) FILTER (WHERE h.n > 0)::int AS lots,
+             COALESCE(SUM(h.n), 0)::int AS units,
+             COUNT(DISTINCT o.id) FILTER (WHERE h.n > 0)::int AS pos,
+             COALESCE(SUM(${cost}), 0)::float AS cost,
+             COALESCE(SUM(h.n * l.sell_price), 0)::float AS sell,
+             COALESCE(SUM(${cost}) FILTER (WHERE l.sell_price IS NOT NULL), 0)::float AS priced_cost,
+             COALESCE(SUM(h.n) FILTER (WHERE l.sell_price IS NULL), 0)::int AS unpriced_units,
+             COALESCE(SUM(h.n) FILTER (WHERE l.unit_cost = 0), 0)::int AS uncosted_units,
+             ${avgAge} AS age_days,
+             COALESCE(SUM(h.n) FILTER (WHERE l.status = ANY(${INBOUND_LINE_STATUSES}::text[])), 0)::int AS inbound_units,
+             COALESCE(SUM(${cost}) FILTER (WHERE l.status = ANY(${INBOUND_LINE_STATUSES}::text[])), 0)::float AS inbound_cost,
+             COALESCE(SUM(l.qty - h.n), 0)::int AS sold_units,
+             COALESCE(SUM((l.qty - h.n) * l.unit_cost), 0)::float AS sold_cost
+      ${from}`,
+    // Every bucket whatever the age filter, so the chart keeps its shape and
+    // the chosen bar can be read against the others.
+    () => sql<{ min: number; lots: number; units: number; cost: number }[]>`
+      SELECT CASE WHEN ${ageDays} <= 30 THEN 0 WHEN ${ageDays} <= 60 THEN 31
+                  WHEN ${ageDays} <= 90 THEN 61 WHEN ${ageDays} <= 180 THEN 91 ELSE 181 END AS min,
+             COUNT(*) FILTER (WHERE h.n > 0)::int AS lots,
+             COALESCE(SUM(h.n), 0)::int AS units,
+             COALESCE(SUM(${cost}), 0)::float AS cost
+      ${fromFrag(baseFrag)}
+      GROUP BY 1`,
+    () => sql<{
+      key: string; label: string; lots: number; units: number; cost: number; sell: number;
+      priced_cost: number; unpriced_units: number; age_days: number; group_count: number;
+    }[]>`
+      SELECT ${keyFrag} AS key, ${labelFrag} AS label,
+             COUNT(*) FILTER (WHERE h.n > 0)::int AS lots,
+             COALESCE(SUM(h.n), 0)::int AS units,
+             COALESCE(SUM(${cost}), 0)::float AS cost,
+             COALESCE(SUM(h.n * l.sell_price), 0)::float AS sell,
+             COALESCE(SUM(${cost}) FILTER (WHERE l.sell_price IS NOT NULL), 0)::float AS priced_cost,
+             COALESCE(SUM(h.n) FILTER (WHERE l.sell_price IS NULL), 0)::int AS unpriced_units,
+             ${avgAge} AS age_days,
+             (COUNT(*) OVER ())::int AS group_count
+      ${from}
+      GROUP BY 1
+      HAVING SUM(h.n) > 0
+      ORDER BY cost DESC, units DESC, key
+      LIMIT ${DATA_GROUP_MAX}`,
+    () => sql<Record<string, unknown>[]>`
+      SELECT l.id, l.category, l.brand, l.capacity, l.generation, l.description, l.part_number,
+             l.status, o.id AS order_id, ${poLineNo(sql, 'l')} AS po_line_no,
+             COALESCE(w.short, '') AS warehouse,
+             h.n AS units, l.unit_cost::float AS unit_cost, ${cost}::float AS cost,
+             l.sell_price::float AS sell_price, ${ageDays}::int AS age_days
+      ${from} AND h.n > 0
+      ORDER BY ${cost} DESC, o.created_at, l.id
+      LIMIT ${DATA_TOP_LOTS}`,
+    // Control list: everyone with a PO, whatever the filters, so the picker
+    // keeps its options.
+    () => sql<{ id: string; name: string }[]>`
+      SELECT u.id, u.name FROM users u
+      WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)
+      ORDER BY u.name`,
+  ]);
 
   return c.json({
-    scope: { category, warehouse },
-    totals: { lines: overall[0]!.lines, units: overall[0]!.units },
-    value: { cost: overall[0]!.cost, sell: overall[0]!.sell },
-    categories: allCategories.map(r => r.category),
-    warehouses: allWarehouses,
-    byCategory,
-    byStatus,
-    byWarehouse,
-    brands: brands.map(r => [r.k, r.u] as [string, number]),
-    subtypes,
+    groupBy,
+    totals: totals[0]!,
+    ages: DATA_AGES.map(a => {
+      const row = ages.find(r => r.min === a.min);
+      return { key: a.key, lots: row?.lots ?? 0, units: row?.units ?? 0, cost: row?.cost ?? 0 };
+    }),
+    groups: groups.map(({ group_count: _n, ...g }) => g),
+    groupCount: groups[0]?.group_count ?? 0,
+    topLots: topLots.map(({ brand: _b, capacity: _c, generation: _g, description: _d, ...r }, i) => ({
+      ...r, label: invLabel(topLots[i]!),
+    })),
+    purchasers,
   });
 });
 
@@ -924,48 +939,6 @@ inventory.get('/transfer-orders', async (c) => {
     nextCursor,
   });
 });
-
-type GroupKeyRow = Ddr5SpecRow & { id: unknown; category: unknown; part_number: unknown; canon: unknown };
-
-// DDR5 groups by spec — buyers take any stick of the same brand, type,
-// capacity, rank, speed and form — so its part number never splits a product
-// and a lot without one still joins. Other RAM groups by module family, so
-// packaging suffixes (-CTD, -CTD7Q, -CTDQ) stop splitting one stick into
-// several products; everything else, and RAM no scheme reads, by canonical
-// part number.
-function productGroupKey(r: GroupKeyRow): string {
-  const spec = ddr5SpecKey(r);
-  if (spec) return spec;
-  if (r.category === 'RAM' && typeof r.part_number === 'string') {
-    const fam = ramFamily(r.part_number);
-    if (fam) return fam.key;
-  }
-  return typeof r.canon === 'string' && r.canon.length > 0 ? r.canon : `line:${r.id}`;
-}
-
-const isSpecGroup = (key: string): boolean => key.startsWith('ddr5:');
-
-function groupPartNumbers(lots: GroupKeyRow[]): string[] {
-  const seen = new Map<string, string>();
-  for (const l of lots) {
-    if (typeof l.part_number !== 'string' || typeof l.canon !== 'string' || !l.canon) continue;
-    if (!seen.has(l.canon)) seen.set(l.canon, l.part_number);
-  }
-  return [...seen.values()];
-}
-
-/**
- * One part number as written, or the family's `M393A2K43BB1-CTD*` when lots
- * differ. A spec group's members share no family, so differing part numbers
- * give it none: the row shows its count and the lots table names each one.
- */
-function groupPartLabel(key: string, repPn: string, lots: GroupKeyRow[]): string | null {
-  const pns = groupPartNumbers(lots);
-  if (pns.length < 2) return repPn;
-  if (isSpecGroup(key)) return null;
-  const fam = ramFamily(repPn);
-  return fam ? ramFamilyLabel(repPn, fam) : repPn;
-}
 
 // Product-grouped inventory (PRD §5.10 follow-up). Same scoping/filters/cost-
 // stripping as the flat list, but collapses lines that share a canonical part

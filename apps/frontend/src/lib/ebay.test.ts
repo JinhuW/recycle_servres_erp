@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  firstTabWithWork, partInputs, partTotals, shelfBar, shortItemId, splitLineHolders, stockShortfall, tabForStatus,
+  firstTabWithWork, partInputs, partTotals, saleDrawsFrom, shelfBar, shortItemId, splitLineHolders, stockShortfall,
+  tabForStatus,
   type PartRow,
 } from './ebay';
 
@@ -96,5 +97,18 @@ describe('splitLineHolders', () => {
   it('tells eBay listings from sell orders', () => {
     expect(splitLineHolders(['SO-4080', 'EB-12', 'SO-4081'])).toEqual({ sellOrders: ['SO-4080', 'SO-4081'], ebay: ['EB-12'] });
     expect(splitLineHolders([])).toEqual({ sellOrders: [], ebay: [] });
+  });
+});
+
+describe('saleDrawsFrom', () => {
+  const sale = (qty: number, status: 'Listed' | 'Sold' | 'Ended', remaining: number) => ({ qty, listing: { status, remaining } });
+  it('a live listing with enough left covers the sale itself', () => {
+    expect(saleDrawsFrom(sale(2, 'Listed', 2))).toBe('listing');
+    expect(saleDrawsFrom(sale(1, 'Listed', 3))).toBe('listing');
+  });
+  it('a short, sold-out or ended listing leaves it to the lot', () => {
+    expect(saleDrawsFrom(sale(3, 'Listed', 2))).toBe('lot');
+    expect(saleDrawsFrom(sale(1, 'Sold', 0))).toBe('lot');
+    expect(saleDrawsFrom(sale(1, 'Ended', 2))).toBe('lot');
   });
 });

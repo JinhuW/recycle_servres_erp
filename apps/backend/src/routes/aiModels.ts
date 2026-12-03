@@ -11,9 +11,12 @@ import { unseal } from '../lib/sealed';
 import { getWorkspaceSetting } from '../lib/settings';
 import { poAiReviewSetting } from '../services/poAiReview';
 import { catalogue, dropCatalogue } from '../ai/catalogue';
-import { fallbackModel } from '../ai/llm';
-import { aiKeys, aiKeysKey, invalidateAiKeys, pushKeyToTracker, recordSync, sealKey } from '../ai/keys';
+import { fallbackModel, invalidateAiModelsSetting } from '../ai/llm';
+import {
+  aiKeys, aiKeysKey, invalidateAiKeys, lockAiConfig, pinDefaultModel, pushKeyToTracker, recordSync, sealKey,
+} from '../ai/keys';
 import { PROVIDERS } from '../ai/providers';
+import { trackerSettingsUsing } from '../ai/trackerUsage';
 import type { Env, User } from '../types';
 
 export { _resetForTests } from '../ai/catalogue';
@@ -109,13 +112,20 @@ aiModels.put('/keys/:provider', async (c) => {
   if (!key || key.length > MAX_KEY_LENGTH || /\s/.test(key)) return c.json({ error: 'key required' }, 400);
 
   // Tested before it is stored: listing models spends nothing and fails on a
-  // bad key, so a typo is caught here instead of at the next scan.
+  // bad key, so a typo is caught here instead of at the next scan. A wrong
+  // key is a 401; an OpenAI project key limited to model calls is a 403 on
+  // the list alone, and serves every call the ERP makes.
+  let modelListUnavailable = false;
   try {
     await PROVIDERS[provider].listModels(key);
   } catch (e) {
-    rlog.info('AI key test failed', { provider });
-    const why = e instanceof Error ? e.message.slice(0, 200) : 'the provider refused it';
-    return c.json({ error: `${AI_PROVIDER_LABELS[provider]} rejected this key: ${why}` }, 400);
+    if (provider === 'openai' && (e as { status?: unknown } | null)?.status === 403) {
+      modelListUnavailable = true;
+    } else {
+      rlog.info('AI key test failed', { provider });
+      const why = e instanceof Error ? e.message.slice(0, 200) : 'the provider refused it';
+      return c.json({ error: `${AI_PROVIDER_LABELS[provider]} rejected this key: ${why}` }, 400);
+    }
   }
 
   // Stored before the push, so a tracker that is down can't lose the save,
@@ -123,7 +133,11 @@ aiModels.put('/keys/:provider', async (c) => {
   const last4 = key.slice(-4);
   const sealed = sealKey(c.env, key);
   const sql = getDb(c.env);
-  await sql.begin(async (tx) => {
+  const pinned = await sql.begin(async (tx) => {
+    await lockAiConfig(tx);
+    // Before the insert: what runs today stays what runs after it. The very
+    // first key pins nothing; the fallback already names its provider's model.
+    const written = await pinDefaultModel(tx, c.env, provider);
     await tx`
       INSERT INTO ai_provider_keys (provider, sealed, last4, updated_by, tracker_synced)
       VALUES (${provider}, ${sealed}, ${last4}, ${c.var.user.id}, FALSE)
@@ -132,50 +146,93 @@ aiModels.put('/keys/:provider', async (c) => {
         tracker_synced = FALSE, updated_at = NOW()`;
     // The push below replaces whatever the tracker holds, removal or not.
     await tx`DELETE FROM ai_provider_key_removals WHERE provider = ${provider}`;
+    return written;
   });
   invalidateAiKeys();
+  if (pinned) invalidateAiModelsSetting();
   dropCatalogue(provider);
   const sync = await pushKeyToTracker(c.env, provider, key);
   await recordSync(sql, provider, sealed, sync.trackerSynced);
   rlog.info('AI key saved', { provider, trackerSynced: sync.trackerSynced });
-  return c.json({ ok: true, last4, ...sync });
+  return c.json({
+    ok: true, last4, ...sync,
+    ...(pinned ? { defaultModel: pinned } : {}),
+    ...(modelListUnavailable ? { modelListUnavailable: true } : {}),
+  });
 });
 
 aiModels.delete('/keys/:provider', async (c) => {
   const provider = providerParam(c.req.param('provider'));
   if (!provider) return c.json({ error: 'unknown provider' }, 400);
   const sql = getDb(c.env);
-  const [row] = await sql<{ provider: string }[]>`
+  // The Reddit tracker holds a copy of this key and judges posts with it.
+  // Asked before the transaction: an HTTP call inside it would hold the
+  // lock for as long as the tracker takes to answer.
+  const trackerUsers: string[] = [];
+  const [saved] = await sql<{ provider: string }[]>`
     SELECT provider FROM ai_provider_keys WHERE provider = ${provider}`;
-  // Without a key every call those settings make would fail (a scan 502s, a
-  // PO review runs without AI), so they are moved first.
-  if (row) {
-    const users = await settingsUsing(sql, provider);
-    if (users.length > 0) {
+  if (saved) {
+    const tracker = await trackerSettingsUsing(c.env, provider);
+    if (tracker.state === 'unknown') {
       return c.json({
-        error: `${AI_PROVIDER_LABELS[provider]} is still picked on ${users.join(' and ')}. `
-          + 'Choose a model from another provider there before removing this key.',
-        usedBy: users,
+        error: `Can’t confirm the Reddit tracker isn’t using this key: ${tracker.why}. Try again in a minute.`,
+        code: 'trackerUnknown',
       }, 409);
+    }
+    if (tracker.state === 'ok' && tracker.settings.length > 0) {
+      trackerUsers.push(`Monitors ▸ Reddit (${tracker.settings
+        .map((s) => (s === 'llm_model' ? 'live model' : 'candidate model')).join(', ')})`);
     }
   }
 
-  // Pushed first: once the row is gone, a failed push would leave nothing
-  // saying the tracker still holds the key. A failure is recorded instead,
-  // and the page offers a retry.
-  const sync = await pushKeyToTracker(c.env, provider, null);
-  await sql.begin(async (tx) => {
-    await tx`DELETE FROM ai_provider_keys WHERE provider = ${provider}`;
-    if (sync.trackerSynced) {
-      await tx`DELETE FROM ai_provider_key_removals WHERE provider = ${provider}`;
-    } else {
-      await tx`
-        INSERT INTO ai_provider_key_removals (provider) VALUES (${provider})
-        ON CONFLICT (provider) DO UPDATE SET requested_at = NOW()`;
+  // The guard and the delete are one transaction under the lock PATCH
+  // /api/workspace takes, so a model can't be pointed at this provider
+  // between the two. The removal is recorded with the delete: until the
+  // tracker confirms, that row is what says it still holds the key.
+  const usedBy = await sql.begin(async (tx) => {
+    await lockAiConfig(tx);
+    const [row] = await tx<{ provider: string }[]>`
+      SELECT provider FROM ai_provider_keys WHERE provider = ${provider}`;
+    if (row) {
+      // Without a key every call those settings make would fail (a scan
+      // 502s, a PO review runs without AI), so they are moved first. An
+      // unwritten default counts when another key would quietly take over:
+      // it is written down here, then checked like a chosen one.
+      await pinDefaultModel(tx, c.env, provider);
+      const users = [...await settingsUsing(tx, provider), ...trackerUsers];
+      if (users.length > 0) return users;
     }
+    await tx`DELETE FROM ai_provider_keys WHERE provider = ${provider}`;
+    await tx`
+      INSERT INTO ai_provider_key_removals (provider) VALUES (${provider})
+      ON CONFLICT (provider) DO UPDATE SET requested_at = NOW()`;
+    return [];
   });
+  // A default written down above stays, on the 409 path too: it is what the
+  // message points at.
+  invalidateAiModelsSetting();
+  if (usedBy.length > 0) {
+    return c.json({
+      error: `${AI_PROVIDER_LABELS[provider]} is still picked on ${usedBy.join(' and ')}. `
+        + 'Choose a model from another provider there before removing this key.',
+      usedBy,
+    }, 409);
+  }
   invalidateAiKeys();
   dropCatalogue(provider);
+
+  const sync = await pushKeyToTracker(c.env, provider, null);
+  if (sync.trackerSynced) {
+    // A key saved again while the push was out owns the tracker's state now:
+    // keep its row, and have the page offer its push again.
+    await sql.begin(async (tx) => {
+      await lockAiConfig(tx);
+      const removed = await tx`DELETE FROM ai_provider_key_removals WHERE provider = ${provider} RETURNING provider`;
+      if (removed.length === 0) {
+        await tx`UPDATE ai_provider_keys SET tracker_synced = FALSE WHERE provider = ${provider}`;
+      }
+    });
+  }
   rlog.info('AI key removed', { provider, trackerSynced: sync.trackerSynced });
   return c.json({ ok: true, ...sync });
 });

@@ -45,15 +45,21 @@ describe('Home and Analysis routes', () => {
     expect(knownDesktopView('/no-such-page')).toBeNull();
   });
 
-  it('serves the money dashboard and the stock analysis as Analysis tabs', () => {
+  it('serves the money dashboard as Analysis', () => {
     expect(pathToDesktopView('/analysis')).toBe('analysis');
-    expect(pathToDesktopView('/analysis/inventory')).toBe('stock');
     expect(pathToMobileView('/analysis')).toBe('analysis');
   });
 
-  it('keeps the old Dashboard and Inventory ▸ Analysis paths working', () => {
+  it('serves Inventory ▸ Data as a tab, not as a lot id', () => {
+    expect(pathToDesktopView('/inventory/data')).toBe('inventorydata');
+    expect(pathToDesktopView('/inventory')).toBe('inventory');
+    expect(pathToDesktopView('/inventory/3f6bc6ca-a01f-4bd3-af5a-f94cc3591215')).toBe('inventory');
+  });
+
+  it('keeps the old Dashboard path working, and sends the removed stock analysis to Inventory ▸ Data', () => {
     expect(pathToDesktopView('/dashboard')).toBe('analysis');
-    expect(pathToDesktopView('/inventory/analysis')).toBe('stock');
+    expect(pathToDesktopView('/inventory/analysis')).toBe('inventorydata');
+    expect(pathToDesktopView('/analysis/inventory')).toBe('inventorydata');
     expect(pathToMobileView('/dashboard')).toBe('analysis');
   });
 });

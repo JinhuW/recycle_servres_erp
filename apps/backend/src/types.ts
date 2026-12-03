@@ -18,10 +18,14 @@ export type Env = {
   ANTHROPIC_API_KEY?: string;
   OPENAI_API_KEY?: string;
   AI_MODEL?: string;
-  // Facebook chat hub (services/fbChatTelegram.ts): the bot that mirrors the
-  // owner's Marketplace chats into forum topics, and the supergroup it posts
-  // to. Either unset: chats are stored, Telegram is never called. The token
-  // must be this hub's alone, because getUpdates is exclusive per bot.
+  // The Facebook chat hub's Telegram setup as it was before it moved to
+  // Leads ▸ Facebook ▸ Settings. These seven are read once, at boot, by
+  // importEnvTelegramSettings (services/fbChatTelegramSettings.ts) and by
+  // nothing else: the hub reads fb_chat_telegram_settings.
+  //
+  // The bot that mirrors the owner's Marketplace chats into forum topics, and
+  // the supergroup it posts to. The token must be this hub's alone, because
+  // getUpdates is exclusive per bot.
   FB_CHAT_TELEGRAM_BOT_TOKEN?: string;
   FB_CHAT_TELEGRAM_CHAT_ID?: string;
   // Or post as an ordinary Telegram account instead of a bot: the app's
@@ -31,6 +35,9 @@ export type Env = {
   FB_CHAT_TELEGRAM_API_ID?: string;
   FB_CHAT_TELEGRAM_API_HASH?: string;
   FB_CHAT_TELEGRAM_SESSION?: string;
+  // '1' lets the hub run outside production (services/fbChatTelegramGuard.ts).
+  // Only for a test ERP whose Telegram account and group are its own.
+  FB_CHAT_TELEGRAM_ALLOW_NONPROD?: string;
   // Comma-separated Telegram user ids allowed to reply. Unset: any member.
   FB_CHAT_TELEGRAM_USER_IDS?: string;
   // Where the hub posts website lead alerts (lib/webLeadAlert.ts), as the same

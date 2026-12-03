@@ -195,7 +195,7 @@ A purchaser can drag only their own Draft.
     may arrive alone, so it is named by what it is ("new product
     (SSDSC2KB960G8): …", v1.236.0).
   - The `#` is the same on the PO page, the phone's Products screen, Review
-    mode, the PO list's drawer, the PO workbook (a leading `#` column on every
+    mode, the PO workbook (a leading `#` column on every
     sheet, v1.234.0), each sell order's "From PO-1432 #3", Inventory and the
     sellable picker. Products that existed before v1.234.0 kept the number
     they showed.
@@ -477,6 +477,8 @@ A purchaser can drag only their own Draft.
   desktop only; called *Box check* until v1.189.2). **Review mode** in the PO
   page header, primary at Reviewing and present at every stage, opens `#/purchase-orders/<id>/check`: a full-width
   page with no sidebar.
+  - A click on a row of the desktop PO list opens that PO. Until v1.495.2
+    (RS-664) it unfolded a drawer of the PO's lines under the row instead.
   - Each row of the desktop PO list has its own Review mode button (package
     icon, left of the download button), for managers only. It's hidden in
     purchaser preview (v1.201.0).
@@ -987,11 +989,19 @@ A purchaser can drag only their own Draft.
     corrected or cleared, and screenshots on file show read-only. The phone
     page has no search and keeps the full panel. Once a payment is linked the search hides
     and only *Bank payments* shows. A second link goes through the Payments
-    page.
+    page. Since v1.489.15 the search waits for the bank ledger to answer before
+    it shows, and shows when the ledger could not be read. A linked payment
+    that failed or was reversed stays listed but no longer hides the search;
+    a pending one does. The page's link carries `sole: true`, and the link
+    route then refuses with a 409 when the PO already has a live payment,
+    under the PO's row lock, so two tabs cannot each link one. The Payments
+    page sends no flag and still links more than one.
   - **A link counts as the transaction.** A linked cost payment answers the
     transaction-ID rule, so a Mercury-paid PO leaves Draft with no id typed,
     and `txnRequired` reads false. A linked PayPal row also fills the PO's id
-    when it is empty, as before.
+    when it is empty, as before. Since v1.489.15 only a live payment counts: a
+    link that failed or was reversed no longer answers the rule, and a
+    PayPal+Mercury pair is read by its PayPal leg, as the ledger reads it.
 - **`payment` is `company` or `self`, at every door** (v1.191.0): create, draft,
   PATCH and hand-off refuse anything else with a 400, and a CHECK constraint
   backs it. Every proof rule above keys on one of the two values, so a third
@@ -1284,9 +1294,8 @@ A purchaser can drag only their own Draft.
   than landing at a stock status behind the flag (v1.138.4). An
   archived PO is frozen — edits, stage moves, delete and inventory line edits
   (Sold lines included) all refuse until it is unarchived — and both edit
-  shells render it locked and say so. Analysis ▸ Inventory leaves archived goods
-  out of every aggregate (v1.137.1), Sold lines excepted — they are the sales
-  record and keep counting (v1.138.4).
+  shells render it locked and say so. Inventory ▸ Data leaves archived goods
+  out of every figure.
 - **Removing a PO line is refused while an open, non-archived sell order
   names it** (v1.145.2), and the refusal names the sell orders. Open means
   Draft, Packing, Shipped or Awaiting payment — the same set the archive dialog
@@ -1322,7 +1331,9 @@ A purchaser can drag only their own Draft.
 
 **Actions** (`#/actions`, v1.468.0, RS-596) is the team's shared kanban of
 things to do, for both roles. Everyone sees every card and can create one,
-move it, comment on it and assign it to any active employee. Only the card's
+move it, comment on it and assign it to any active employee who can open the
+board: not the eBay operator, who is kept to the eBay desk (v1.492.3, RS-654;
+a card that already names one keeps them and stays editable). Only the card's
 creator or a manager can remove it; removal hides the card and keeps its
 history.
 
@@ -1347,6 +1358,9 @@ history.
 - **Filters:** everyone, mine, unassigned or one person (remembered per user),
   and a search over title, number and linked record. The board re-reads every
   minute and when the tab comes back, without undoing a drag in progress.
+  A move the server refuses puts back only that card and re-reads the board,
+  and a card created for or reassigned to someone outside the filter leaves
+  the view (v1.492.3, RS-654).
 - **On the records themselves** (v1.470.0). A purchase order has an
   **Actions** tab, counting its open cards; a sell order, an after-sales case,
   a website lead, a client and an inventory lot each have an Actions panel.
@@ -1468,8 +1482,18 @@ The sidebar row shows the number of unread chats.
   pairing code, Chrome profile, Facebook user, browser, address and version.
   Approve takes a name and an optional "start with sending paused"; Deny
   refuses it. When the request's Facebook user is already an account the card
-  offers Reconnect, which moves the account to the new Chrome, revokes the
-  old one and keeps the chats. Below is one row per Facebook account with a
+  offers Reconnect, which moves the account to the new Chrome and keeps the
+  chats. When another approved Chrome is relaying that account, approving
+  would disconnect it, and anyone can send a request that names a Facebook
+  user. So since v1.491.3 such a card hides the pairing code, names the Chrome
+  it would replace, and its button reads **Replace**: the manager ticks the
+  box and types the code shown on the options page of the Chrome being
+  connected. The server refuses the approval without it
+  (`409 takeover_required`), with a wrong code (`400 wrong_code`), or when
+  the request no longer says what the manager saw (`409 device_changed`).
+  Each replacement is recorded as a `device_takeover` event and announced in
+  the hub's Telegram group. An account nobody approved is relaying still
+  reconnects with one click. Below is one row per Facebook account with a
   number, its status (running, paused, needs login, checkpoint, limited by
   Facebook (v1.465.0), or not
   checking in after three missed settings checks and at least five minutes),
@@ -1533,7 +1557,7 @@ The sidebar row shows the number of unread chats.
   when the extension reports it sent, and says so in the topic when it failed
   or could not be confirmed. A reply never reported is marked uncertain after
   five minutes and is not sent again. A line starting with `/` is a note and
-  goes nowhere. `FB_CHAT_TELEGRAM_USER_IDS` limits who may reply. In account
+  goes nowhere. *Who may reply* on Settings ▸ Telegram limits who may reply. In account
   mode a reply may also be typed from the hub's own Telegram account, on a phone
   signed in to it (v1.453.3): the hub tells its own posts apart by the ids and
   texts it sent. A message from that account dated before the hub's session
@@ -1567,15 +1591,43 @@ The sidebar row shows the number of unread chats.
   Paused, Time between replies, Typing pace, Quiet thread wait, Buyer profile
   refresh, the inbox reload window and the Settings check interval itself.
   Paused stops claiming and typing replies; queued replies wait in the ERP.
-- **Setup.** `FB_CHAT_TELEGRAM_CHAT_ID` on the backend, plus either a bot
-  (`FB_CHAT_TELEGRAM_BOT_TOKEN`) or, from v1.452.0, an ordinary Telegram
-  account (`FB_CHAT_TELEGRAM_API_ID`, `FB_CHAT_TELEGRAM_API_HASH` and
-  `FB_CHAT_TELEGRAM_SESSION`, made with `apps/backend/scripts/telegram-session.ts`).
-  The account wins when both are set. Either must be an admin of the group with
+- **Setup.** From v1.492.0 (RS-660) a manager sets it on Leads ▸ Facebook ▸
+  Settings ▸ Telegram: the group id, where website lead alerts go, who may
+  reply, and either a bot token or, from v1.452.0, an ordinary Telegram
+  account (api_id, api_hash and a session made with
+  `apps/backend/scripts/telegram-session.ts`). Secrets are stored sealed and
+  the page shows only their last four characters. A save applies within 15
+  seconds with no deploy: a new group, account or token reconnects, and a new
+  lead chat or reply list applies to the running connection. On a new group,
+  replies are read from its newest message and each thread opens a new topic
+  there (v1.501.0). **Send a test
+  message** posts to the group and the lead chat and says which worked. A bot
+  token is checked with Telegram before it is stored; a session is not, since
+  checking it is a second sign-in. The old `FB_CHAT_TELEGRAM_*` and
+  `WEB_LEAD_TELEGRAM_CHAT_ID` variables are copied in once on production and
+  not read after that, and the nightly prod→dev copy empties the setup. The
+  account wins when both are set. Either must be an admin of the group with
   *Manage topics*, and the group must have Topics on. An account must be one
   nobody types in, since its own messages are taken for the hub's posts, and
-  only one backend instance signs it in at a time. Without any of them the
+  only one backend instance signs it in at a time. With nothing set the
   chats are stored and Telegram is not called.
+- **One ERP, and a state that is true.** From v1.489.16 (RS-628) the hub refuses
+  to start outside the production environment, or on a copy of prod's
+  database, unless `FB_CHAT_TELEGRAM_ALLOW_NONPROD=1` is set on that backend: two ERPs signed in with
+  one session get it revoked for both. When Telegram ends the session the hub
+  stops instead of retrying, tells managers once in the app, and the uptime
+  monitor posts to ERP · Uptime once a day. Settings ▸ Telegram shows
+  Connected, Connecting, Standby, Signed out (with the reason and what to do)
+  or Off; `/api/health` carries the same state as `providers.fbChatTelegram`.
+- **Alerts.** Account alerts (an account needs login, was limited, a Chrome
+  was replaced) go to the group's General topic, and website lead alerts to
+  the lead chat when one is set. Since v1.494.1 the two are queued separately
+  and sent without link previews. An alert Telegram refuses for what it says
+  (too long, say) is tried again after 1, 5, 30 and 120 minutes, then set
+  aside with an in-app notification to managers, so it holds up neither the
+  chat mirror nor the alerts behind it. A chat that refuses the hub, a rate
+  limit or an outage is not counted against an alert: the queue waits, as
+  before.
 
 **Leads ▸ Reddit** (`#/leads/reddit`, v1.392.0, RS-477) is a pool of sellers to
 buy from. They are found in the swap subreddits' public trade records: u/LabB0T
@@ -1618,7 +1670,9 @@ saying what the tab is for.
     mark at most 15 first messages sent per day, counted from the ledger. The
     writer shows "7 of 15 first messages sent today", and the 16th answers
     429 `rlDailyCap`. Follow-ups are not counted. A burst of identical cold
-    DMs is what gets a Reddit account flagged;
+    DMs is what gets a Reddit account flagged. Since v1.495.0 (RS-631) the
+    cap holds when two tabs send at once: one purchaser's sends are taken
+    one at a time;
   - logging the seller's reply, which clears the follow-up;
   - setting the next follow-up (Tomorrow, In 3 days, Next week or a date);
   - closing the lead (Deal made; No stock now, which comes back in 30 days;
@@ -1626,7 +1680,9 @@ saying what the tab is for.
     the seller. **Asked not to be contacted** (v1.473.0, RS-602) sticks to
     the seller through release and re-import. Nobody can claim, message or
     re-stage them, and only a manager can claim one and lift it, which the
-    history records;
+    history records. Since v1.495.0 (RS-631) a manager's claim leaves the
+    seller closed as *Asked not to be contacted* and off the sidebar badge
+    until the manager reopens them; before, the claim alone read as open;
   - the lead's history, read from an append-only ledger.
 - **Buyer network** lists the top 50 buyers. Picking one, say u/Frank202312,
   shows a tree of every seller they bought from, biggest sellers first. Each
@@ -1648,11 +1704,47 @@ saying what the tab is for.
 
 There is **no inventory table**. Stock is `order_lines` whose PO is Done or In
 Transit. A line counted down to 0 stays on its PO but is never stock: the list,
-the export, the grouped view and Analysis ▸ Inventory leave it out (v1.213.0). A PO whose every line has sold carries
+the export, the grouped view and Inventory ▸ Data leave it out (v1.213.0). A PO whose every line has sold carries
 the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Lines of an archived PO sit at the
 `Archived` status and are out of every stock view until the PO is unarchived
 (v1.137.0); like Sold, they are reachable through an explicit status filter.
 
+- **Inventory ▸ Data states what the stock on hand cost** (v1.496.0, RS-665).
+  On desktop the sidebar's Inventory entry folds out, for managers, into
+  **Stock**, the list, and **Data** (`/inventory/data`) (a sidebar subpage
+  since v1.497.0, RS-666; a tab before).
+  - The headline is the cost of the stock on hand to the cent: units on hand ×
+    unit cost. A PO's negotiated lot price is not spread over its lines.
+  - On hand is narrower than the Stock page's quantity. Units on a sell order
+    that is Shipped or Awaiting payment have been sold, but the lot's quantity
+    only drops at Done; this page takes them off every figure and states them
+    once as *Sold, not closed out*. Units on an eBay listing are still stock.
+    Sold and archived lots cannot be reached from the page.
+  - Beside the total: cost and units on the shelf (Reviewing, Done) and on the
+    way in (Draft, In Transit), and the average age in days since the PO,
+    weighted by cost.
+  - *Where the cost sits*: one bar of the whole total cut by category,
+    warehouse, status, brand, condition, purchaser or PO (five named, the rest
+    folded into one segment), over a table with each group's lots, units, cost,
+    share, average unit cost, average age, expected sell and margin. It lists
+    the top 200 rows and says when there are more; the total row is always the
+    whole. A category, warehouse, status or purchaser row narrows the page to
+    it, and a PO row opens the PO.
+  - *How long it has sat*: cost by days since the PO (0–30, 31–60, 61–90,
+    91–180, over 180). A row filters the page to its bucket; the chart keeps
+    every bucket while one is chosen.
+  - *What it should fetch*: cost against expected sell over the priced units
+    only, with projected profit and margin (profit ÷ sell). It says how much
+    cost has no sell price, and how many units have a $0 unit cost.
+  - *Largest lots*: the eight lots holding the most money, with their share
+    and age, linked to the lot and its PO.
+  - Filters: category, warehouse, status, purchaser, age, and the list's
+    search box.
+  - `GET /api/inventory/data` (manager-only) takes the list's parameters plus
+    `purchaser`, `age` and `groupBy`.
+  - It replaced the stock snapshot that was Analysis ▸ Inventory, removed in
+    v1.498.0 (RS-667) with `GET /api/inventory/analysis`. That page's two old
+    addresses, `/analysis/inventory` and `/inventory/analysis`, open Data.
 - Flat and grouped views. Grouped is what goes outward to vendors and buyers,
   so it carries no cost, sell price or submitter (v1.51.0); flat keeps them for
   internal use.
@@ -2417,6 +2509,16 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
       any tab forgets it in all of them, and Connect in a tab takes it over
       from a tab still waiting for it. Until then a second tab sat on
       *Waiting for <name>*, because a connected printer stops advertising.
+      A label asked for in one tab while another tab's label prints waits
+      its turn on the owner instead of being skipped or sent to the dialog,
+      and a following tab drops an owner that is gone (v1.489.2, RS-627):
+      it waits on the lock with or without `getDevices()`, so a closed or
+      crashed owner shows as off at once, and while a request is out it
+      asks the owner how it is every 10 s, giving up on one that holds the
+      lock but has not answered by the next look (10–20 s). Its waiting
+      labels then fail with the *print failed* toast and Connect takes the
+      printer over. The owner refuses a request that reaches it more than
+      10 s late, so a label reported as failed is not printed afterwards.
     - A label asked for while the printer is *Connecting…* waits for the
       connect. It goes over Bluetooth once the printer is on, or through the
       dialog if the connect fails (v1.332.2, RS-389); until then it was
@@ -2483,16 +2585,32 @@ shown.
   Ended — open on the first with work. Live rows show a time-on-eBay bar that
   turns amber after 30 days. The side panel shows the lot's other listings, a
   **stock check** (on hand / held for eBay / still sellable, with a warning
-  when they don't add up), and the history.
+  when they don't add up), and the history. Sales to confirm can show the
+  dismissed sales instead, and **Restore to confirm** brings one back
+  (v1.490.0). A sale that arrives after its listing ended or sold out, or for
+  more than the listing has left, confirms from the lot's free stock; when the
+  lot can't supply it the refusal names who holds the units (v1.490.0). A
+  reported sale that looks like one recorded by hand asks first: **Same sale**
+  links the two, **Another sale** confirms it (v1.490.0). From v1.501.0 that
+  includes a hand record whose order # was mistyped, and **Same sale** gives
+  it eBay's number.
 - **Linking** a listing posted by hand: paste the eBay listing link (or the
   item number) and it moves to **Live**. The link is stored as
-  `https://www.ebay.com/itm/<id>`; one eBay item can't be linked twice.
+  `https://www.ebay.com/itm/<id>`; one eBay item can't be linked twice. After a
+  Publish that failed part-way, eBay is asked about the offer it left (v1.501.0):
+  if it went live as another item, linking is refused and Publish records it;
+  if it never went live, the ERP forgets it, so price edits and End don't act on
+  it.
 - **Sold or not sold.** **Mark sold** takes qty, price each and the eBay order
-  #. Each confirmed sale creates a sell order to customer **eBay** at Awaiting
+  #, which is required and can't be one already recorded or waiting on that
+  listing (v1.490.0). Each confirmed sale creates a sell order to customer **eBay** at Awaiting
   payment, which a manager finishes as usual; the listing is **Sold** when
   nothing is left. **End, not sold** takes a reason and returns the units.
   Closing an eBay sale's sell order undoes the sale and puts a sold-out
-  listing back to Live.
+  listing back to Live, still holding the unit; a published one is then
+  checked against eBay by the next sync and ended if eBay no longer sells it
+  (v1.490.0). A closed eBay-sale order can't be reopened: restore the sale on
+  the desk and confirm it again, which raises a new sell order (v1.491.4).
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
   opens the item on eBay), with an All / On eBay / Not on eBay filter. A PO
   line held by a listing reads "On eBay · EB-n".
@@ -2501,15 +2619,31 @@ shown.
   (`EBAY_KEY`) and never returned. Listings use the account's default
   shipping, payment and return policies and its first enabled location, so
   the ERP has no policy settings. The card shows the account, when it must be
-  reconnected, and the last sync or eBay's error word for word.
+  reconnected, and the last sync or eBay's error word for word. It shows
+  **Reconnect needed** when the stored sign-in can't be opened because
+  `EBAY_KEY` changed (v1.490.0). A reconnect keeps the order history only
+  when eBay names the same account both times; otherwise the sync reads the
+  last 30 days again. Disconnect says how many published listings it leaves
+  behind (v1.491.4).
 - **Publish** (manager or eBay role) posts a To post listing to eBay and makes
   it Live; a retry after a partial failure reuses the offer eBay already has.
+  The offer's id is saved before the offer is published, so a publish that
+  reached eBay without being recorded shows "may be live": Publish again
+  records it without touching eBay's quantity, Cancel takes it down on eBay
+  first, Split is refused while it is live, and an order for it makes the
+  sync mark it Live (v1.490.0).
   A price change on a published listing, and ending it, go to eBay first, and
-  eBay's refusal stops the ERP change.
+  eBay's refusal stops the ERP change. When eBay can't be asked (disconnected,
+  or the connected account has no such offer), a manager can end the listing
+  in the ERP only, with a note saying how it came down on eBay; the history
+  records that it was not withdrawn there (v1.491.4).
 - **Sync** every 10 minutes (and **Sync now** for managers) reads eBay orders
   and adds each matching line as a sale under **Sales to confirm**. It never
   creates a sell order: a person confirms each one. A cancelled order drops
-  its unconfirmed sale; a confirmed one is only flagged for a manager.
+  its unconfirmed sale; a confirmed one is only flagged for a manager. An
+  order line that can't be recorded is skipped, shown on the card and retried
+  for a week, and managers are notified after an hour of failed runs
+  (v1.490.0).
 - The prod → dev copy empties the connection, so dev can't act on the live
   eBay account.
 
@@ -3331,10 +3465,9 @@ every two minutes.
 ## Analysis
 
 The money dashboard, at `/analysis` (it was `/dashboard`, the home page,
-until v1.350.0, and that path still resolves). Managers get a second tab,
-**Inventory** (`/analysis/inventory`), the stock snapshot that was Inventory ▸
-Analysis; a purchaser sent there lands on the first tab. On the phone it is
-the Numbers screen, opened from Home.
+until v1.350.0, and that path still resolves). It is one page: the managers'
+second tab, the stock snapshot, was removed in v1.498.0 (RS-667) in favour of
+Inventory ▸ Data. On the phone it is the Numbers screen, opened from Home.
 
 Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
 
@@ -3441,6 +3574,29 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   trial on Prompts. Since v1.481.0 (RS-614), Evaluate also has an editable
   **Stall alert**: the minutes posts may wait unjudged before ops are paged
   (default 60, 0 is off).
+  Since v1.493.0 (RS-630), it has two more: the **Output cap**, the most
+  output tokens one verdict may use (default 4096, 256 to 32000), and the
+  **Low-credit alert**, the OpenRouter balance in dollars under which ops are
+  paged before evaluation stops (default 5, 0 is off). Against a tracker too
+  old to know them, both read "—" and can't be edited.
+
+  Since v1.495.0 (RS-631), while posts arrive by the redditapis.com webhook,
+  the tracker keeps that vendor's monitor on the enabled subreddits itself:
+  adding, enabling, disabling or deleting a subreddit under Poll reaches the
+  monitor within a minute, where an operator ran `pnpm redditapis sync`
+  before. The subreddit table then shows each one's subscription
+  (*Subscribed*, *Subscription pending*, or *Subscription refused* with the
+  vendor's reason on hover) in place of the poll status, its second column
+  reads **Last post**, and the Poll stage's *erroring* count is the refused
+  ones. A bar above the table says whether the monitor is in step and when
+  it was last checked, or the tracker's last error, with **Sync now**
+  (`POST /api/tracker/subreddits/vendor-sync`) and **Set key**. The
+  redditapis.com key is pasted there (`/api/tracker/secrets/redditapis_key`):
+  it is tested against the vendor, stored encrypted in `tracker_secrets`,
+  pushed to the tracker, and shown again only as its last four characters,
+  with Remove and Retry sync as on Settings ▸ AI models. Without a key the
+  tracker's sync idles and the bar says so. A tracker older than the sync
+  shows the page as before. The nightly prod→dev copy empties the key.
   Fleet shows the worker legend, workers table and recent matches.
   The workers toolbar matches
   the Facebook one. A search box on the left finds a worker by id or role,
@@ -3635,6 +3791,16 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     progress. memtrade reads to the cut-off once it adopts the claim's
     `untilNow` (`docs/handoffs/memtrade-run-until-now.md`). Until then, a day
     whose window ends after its push still reads as partial.
+    Since v1.489.13 the button posts no date: `POST /api/wechat-market/run-now`
+    runs the day the server says is in progress, and the page goes to it
+    (`GET /days` also answers `today`). A partial push never replaces a day
+    stored in full: it is refused with `409 day_complete` and its Run now is
+    closed as done. A Run now memtrade claims after its day ended is handed
+    over as a plain re-run of the whole day. On a day read so far, the
+    *Buyers & sellers* card and the board summary show no changes in counts
+    against the day before, and the MCP tools add a `note` saying a partial
+    day's counts are not comparable; price changes stay. A warning of any
+    length can be acknowledged.
   - **Activity** (v1.459.0, `?view=activity`) shows the groups' history up to
     the selected day. *Messages per day* covers 14, 30 or 60 report days,
     marks days memtrade flagged, and opens a day on click. Above it, the
@@ -4097,7 +4263,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   proxy whose last health checks read down is disabled with "down", the
   random pick prefers one that is up and never takes a down one, and the
   backend refuses a down proxy with `proxy_down`; since v1.414.1, RS-517, both go by the last 24 hours of checks only, and a proxy's new URL starts unchecked; two accounts per proxy by default, the
-  `Accounts per proxy` rule in Cities ▸ Rules, counted per exit IP since v1.457.0, RS-584: the non-parked accounts on every port that last exited from the proxy's IP, plus the homelab workers there, and a proxy with no known exit counts its own; there are no home cities to
+  `Accounts per proxy` rule in Cities ▸ Rules, counted per exit IP since v1.457.0, RS-584: the non-parked accounts on every port that last exited from the proxy's IP, plus the homelab workers there, and a proxy with no known exit counts its own; Unpark is held to the same limit since v1.492.3, RS-654, so a parked account whose seat was taken stays parked with `proxy_full`; there are no home cities to
   pick since v1.374.0, RS-439), and the ERP makes the slot with a desktop browser made
   for the account (Chromium's own user agent, a common screen and scale
   picked from the account number, the proxy's timezone). The account turns
@@ -4601,7 +4767,14 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   ago the session was saved ("Saved 12 min. ago"), with the exact time and
   who saved it (the fleet worker that uploaded it, or the manager who pasted
   it) on hover. The editor adds what the stored session holds: cookies and
-  the site storages a worker's upload carries. The import maps a pasted
+  the site storages a worker's upload carries. Since v1.495.1 the page is
+  sent a stored session as its cookies and those counts, never the site
+  storage a worker saved, so the pool loads and saves whatever size the
+  sessions reach. An edit leaves the saved session untouched unless a new
+  cookie is pasted, and the access token unless it changed. Pasting over a
+  session a worker saved shows a warning first, and a replace from a page
+  older than the session's last save is refused (`fpCookieStale`) with
+  nothing saved (RS-656). The import maps a pasted
   header row by column name. Since v1.310.1 a second Password column after the e-mail is the
   mailbox's, and any other repeated column refuses the rows that fill it.
   Every row splits on the header's delimiter. Without a header, columns are
@@ -4697,8 +4870,8 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   recycleservers.com quote form (`POST /api/public/quote`) each store a
   `WS-nnnn` row and notify managers, in the app and, since v1.462.0, with a
   lead alert on Telegram (form, reference, contact, lines or hardware, notes),
-  posted by the Facebook chat hub's account to the group named by
-  `WEB_LEAD_TELEGRAM_CHAT_ID` (v1.464.0), or else to the hub group's General topic; nothing anonymous touches orders. The page
+  posted by the Facebook chat hub's account to the lead-alert chat set on
+  Leads ▸ Facebook ▸ Settings ▸ Telegram (v1.464.0), or else to the hub group's General topic; nothing anonymous touches orders. The page
   lists them by status (new / contacted / converted / archived / spam) with
   counts, a site filter and search; a submission opens with its details, line
   photos, a status + staff-note triage panel and its email conversation. **Create
@@ -4706,10 +4879,80 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   manager (lines at cost 0, photos copied, seller filed as a house-account
   supplier with source `web`; a pickup per the seller's choice, paid by PayPal —
   a pickup converted as cash until v1.403.0).
-  Both endpoints allow 5 submissions a minute per IP and drop a filled honeypot
-  silently. The sidebar item carries a badge with the number still `new`
+  Both endpoints allow 5 submissions a minute per IP. Each form carries a
+  hidden trap field (`rs_hp`; `website` from older site bundles) that bots fill
+  and a browser's autofill sometimes does. A submission with it filled was
+  dropped silently until v1.491.1; now it is stored as **Spam** with what the
+  field held, shown on its triage panel, and answered with its reference like
+  any other. It keeps no photos, raises no notification or Telegram alert, and
+  stays out of the daily ceiling; at most 50 are kept per UTC day, and one that
+  fails validation or comes past that cap is still dropped. The sidebar item carries a badge with the number still `new`
   (v1.405.0). It polls each minute while the tab is visible, re-reads when the
   tab returns, and follows a triage, conversion or reply at once.
+- **Public buyer catalog** (v1.499.0, RS-668). A manager shares one link and
+  anyone who opens it can browse what we have and send an offer, with no
+  account and no questions asked of the manager first.
+  - **Sharing.** Desktop Inventory ▸ **Share catalog** copies
+    `https://<erp>/shop/<token>`, creating the link on first use. The caret
+    beside it opens the catalog, turns the link off or on, or replaces it with
+    a **New link** (with a confirm). A switched-off or replaced link shows
+    "This link is no longer active". The link is the workspace setting
+    `public_catalog`, managed only by `/api/catalog-link` (manager-only).
+  - **What a buyer sees** (`GET /api/public/catalog/:token`). Only stock that
+    is in hand and free: lines in Reviewing or Done on a PO that isn't
+    archived, less what a committed sell order (Shipped, Awaiting payment) or
+    an active eBay listing holds. Draft and Packing orders reserve nothing, as
+    everywhere else in the ERP (1.499.1).
+    Products fold the way the grouped Inventory view folds them. Each card
+    shows category, specs, part number, conditions, a photo and the free
+    quantity, in a dense list sorted by stock or part number. The page follows
+    the device's language.
+  - **Photos** (1.500.0). Each product carries up to six photos from its lots:
+    the label scan first, then the goods photos added to the PO lines. The list
+    shows the first as a thumbnail resized by Cloudflare on
+    `static.recycleservers.com`, with "+n" when there are more. Clicking it
+    opens a full-screen viewer with arrows and the arrow keys. Clicking the
+    photo there magnifies it where it was clicked, so the label can be read;
+    moving pans, and a second click or Esc zooms back out.
+  - **Filters.** A search box plus filters by category and spec
+    (`lib/shopFacets.ts`):
+    - RAM: generation, capacity, speed, module type, rank, use and brand.
+    - SSD and HDD: capacity, interface, form factor and brand.
+    - Everything else: brand.
+    - Every category: condition.
+
+    Values in one filter widen the results (DDR4 or DDR5); filters together
+    narrow them. Each value shows how many parts it would match given the other
+    picks. A filter with a single value is hidden, and sizes sort by magnitude.
+    Picks show as removable pills with Clear filters. On a phone the filters
+    open in a sheet. Cost, sell price, PO, warehouse, people and line ids are
+    never sent.
+  - **The offer** (`POST /api/public/catalog/:token/offer`). The cart is kept
+    in the buyer's browser and has a page of its own, `/shop/<token>/cart`
+    (1.500.0): every item with its photo, stock, quantity, price and subtotal,
+    the total at the buyer's prices, and the contact form beside it. The
+    browser's Back returns to the list as it was left. Each line has a quantity
+    (up to what is free) and an optional target price per unit in USD. Name and email are required; phone,
+    company and a note are optional. Availability is checked again on submit:
+    a 409 brings the cart down to what is left and asks the buyer to look again.
+    The offer becomes an **Inventory offer** in Leads ▸ Website with an items
+    table and the total at the buyer's prices. It also raises the in-app
+    notification and Telegram lead alert, and is answered from the
+    recycleservers mailbox. It can't become a PO or a sell order from there.
+  - **Buyers become Customers** (1.500.0). Each offer files its sender in
+    Settings ▸ Customers: the customer already on file with that email
+    (case-insensitive) is linked as it is, otherwise one is created, named by
+    the company or else the person, tagged New. The lead's contact card and
+    the Telegram alert name the customer, the alert with "new" or "existing".
+    A spam-trapped offer files nobody.
+  - **Limits.** Same as the website forms: the hidden trap field, 5 offers a
+    minute per address, and the shared daily ceiling. Browsing allows 60 reads a
+    minute per address. The catalog endpoints also answer the marketing-site
+    origins without credentials, for a future home-page section on
+    recycleservers.com.
+  - The tokenised vendor bid portal this replaces was removed in v1.191.0
+    (RS-130): no bid was ever placed, and its shared link showed every vendor
+    the others' bids. There is no "my offers" view here for that reason.
 - **The public forms have a daily ceiling and their own CORS** (v1.195.0).
   Together they accept 300 submissions or 2 GB of photos per UTC day
   (workspace settings `public_form_daily_submissions` and
@@ -4853,18 +5096,30 @@ inventory search, sell-order draft creation, and the WeChat market report.
     the provider before it is saved, stored encrypted, and shown again only
     as its last four characters; Remove deletes it. Each save is
     pushed to the Reddit tracker, whose workers use it within a minute.
-    Since v1.475.1 the key is stored before the push, and Remove pushes the
-    removal before deleting; when the tracker can't be reached the row says
+    Since v1.475.1 the key is stored before the push; since v1.493.2 Remove
+    deletes the key and records the removal before pushing it; when the tracker can't be reached the row says
     so, the removal is remembered, and **Retry sync** pushes it again
     (`POST /api/ai/keys/:provider/sync`). Remove is refused while a model
     picked on this page or for the PO AI review still needs that provider,
-    and the message names those settings. A saved
+    and the message names those settings. Since v1.493.0 (RS-630) it is also
+    refused while the Reddit tracker's live model, or the candidate model of
+    a prompt on trial, runs on that provider (the message names Monitors ▸
+    Reddit), and while a configured tracker can't be asked: the tracker
+    holds a copy of the key and judges posts with it. A saved
     key the server can't unseal (FB_POOL_KEY changed) shows as unreadable and
     counts as no key. Saving a model, the PO review's included, is refused
     when its provider has no key. Choosing a provider preselects only a model
     the row can use (one that reads images, or the evaluator's strict JSON),
     else leaves the model empty; OpenRouter's `~…-latest` aliases are not
     listed. The nightly prod→dev copy empties the pasted keys.
+    Saving or removing a key never changes which model runs (saving
+    v1.490.5, removing v1.493.2): when another provider also has a key and no
+    default model is chosen, the model in use is written into *Default model*
+    first, and on a save the row says so. The removal's check and its delete
+    are one step, so a model can't be saved onto a key that is being removed.
+    An OpenAI key that may not list models (a restricted project key) is
+    saved with a note; the pickers then offer no OpenAI model, and the
+    default still works.
   - **Keys and the default model are set only on this page** (v1.479.0,
     RS-612). The server's old `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`,
     `OPENAI_API_KEY` and `AI_MODEL` / `OPENROUTER_OCR_MODEL` are imported

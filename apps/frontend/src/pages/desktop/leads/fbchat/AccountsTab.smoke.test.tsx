@@ -12,7 +12,7 @@ vi.mock('../../../../lib/fbChat', async () => {
 });
 vi.mock('../../../../lib/errorToast', () => ({ handleFetchError: vi.fn() }));
 
-const { AccountRequests, fbChatBrowser } = await import('./AccountRequests');
+const { AccountRequests, fbChatBrowser, fbChatRequestApproval } = await import('./AccountRequests');
 const { AccountDetail, AccountsTable } = await import('./AccountsTable');
 const { AccountsTab, fbChatWaitingDevices } = await import('./AccountsTab');
 const { LoadState } = await import('./shared');
@@ -60,13 +60,39 @@ describe('Accounts tab', () => {
   });
 
   it('offers Reconnect, with no name to choose, when the Facebook user is already an account', () => {
-    const known = { ...DEVICE, matches_account: { id: 9, no: 7, label: 'Westside Parts' } };
+    const known = { ...DEVICE, matches_account: { id: 9, no: 7, label: 'Westside Parts', relayed_by: null } };
     const html = renderToString(<AccountRequests requests={[known]} nextNo={11} busy={null} onApprove={noop} onDeny={noop} />);
     expect(html).toContain('fbca_reconnectLead');
     expect(html).toContain('Westside Parts');
     expect(html).toContain('>fbca_reconnect<');
     expect(html).not.toContain('fbca_nameIt');
     expect(html).not.toContain('fbca_startPaused');
+  });
+
+  it('asks for the pairing code before replacing a connected Chrome', () => {
+    const taking: FbChatDeviceRow = {
+      ...DEVICE, code: null,
+      matches_account: { id: 9, no: 7, label: 'Westside Parts', relayed_by: { id: 'dev1', label: 'Buyer 1', last_seen_at: ago(30) } },
+    };
+    const html = renderToString(<AccountRequests requests={[taking]} nextNo={11} busy={null} onApprove={noop} onDeny={noop} />);
+    // The code is read off the Chrome being connected, never off this page.
+    expect(html).not.toContain('fbca_codeLead');
+    expect(html).toContain('fbca_takeoverWarn');
+    expect(html).toContain('fbca_takeoverTick');
+    expect(html).toContain('fbca_takeoverCode');
+    expect(html).toMatch(/<button class="btn accent" disabled="">fbca_replace</);
+    expect(html).not.toContain('>fbca_reconnect<');
+
+    const form = { name: 'ignored', startPaused: true, replace: false, code: '' };
+    expect(fbChatRequestApproval(taking, form)).toBeNull();
+    expect(fbChatRequestApproval(taking, { ...form, replace: true, code: 'ABCD-234' })).toBeNull();
+    expect(fbChatRequestApproval(taking, { ...form, code: 'ABCD-2345' })).toBeNull();
+    expect(fbChatRequestApproval(taking, { ...form, replace: true, code: 'ABCD-2345' })).toEqual({
+      takeOver: { accountId: 9, fromDeviceId: 'dev1', fbUid: '100095512087', code: 'ABCD-2345' },
+    });
+    // Nobody to disconnect: one click, as before. A new account: its name and pause.
+    expect(fbChatRequestApproval({ ...taking, matches_account: { ...taking.matches_account!, relayed_by: null } }, form)).toEqual({});
+    expect(fbChatRequestApproval(DEVICE, { ...form, name: ' Buyer 11 ' })).toEqual({ label: 'Buyer 11', startPaused: true });
   });
 
   it('says so when a request has no Facebook user, and when nobody is waiting', () => {

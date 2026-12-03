@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, it, expect, beforeEach, vi } from 'vitest';
 import { resetDb, getTestDb } from './helpers/db';
 import { api, testEnv } from './helpers/app';
-import { poolKey, seal } from '../src/lib/sealed';
+import { poolKey, seal, unseal } from '../src/lib/sealed';
 import { loginAs, ALEX, MARCUS, PRIYA } from './helpers/auth';
 import { createOAuthClient } from '../src/oauth/clients';
 import { generateSigningKey, signAccessToken } from '../src/oauth/tokens';
@@ -10,6 +10,7 @@ type Account = {
   no: number; uid: string; password: string; totp: string; email: string; emailPassword: string;
   recovery: string; cookie: string; token: string; note: string; status: string; holder: string | null;
   holderId: string | null; since: number | null; addedAt: number; cookieAt: number | null; cookieBy: string | null; batch: string;
+  session: { cookies: number; origins: number } | null;
 };
 type Activity = { at: number; who: string; action: string; accountNo?: number; detail?: string; status: string };
 type Snapshot = { accounts: Account[]; activity: Activity[] };
@@ -39,6 +40,32 @@ async function seedPool(token: string, count: number, batch = 'Batch T') {
   expect(r.status).toBe(201);
   return r.body;
 }
+// A manager's replace: the new cookie travels with the cookieAt the page loaded.
+async function replaceCookie(token: string, n: number, cookie: string, over: Record<string, unknown> = {}) {
+  const loaded = (await api<Snapshot>('GET', BASE, { token })).body.accounts.find((a) => a.no === n)!;
+  const r = await api<Snapshot>('PUT', `${BASE}/${n}`, { token, body: { draft: draft(n, { cookie, ...over }), cookieAt: loaded.cookieAt } });
+  expect(r.status).toBe(200);
+  return r;
+}
+// A worker's save: the browser's whole storage state, most of it site storage.
+const workerSession = (n: number, bytes: number, mark = 'v') => JSON.stringify({
+  cookies: [
+    { name: 'c_user', value: uid(n), domain: '.facebook.com', path: '/' },
+    { name: 'xs', value: `xs-${mark}`, domain: '.facebook.com', path: '/' },
+  ],
+  origins: [{ origin: 'https://www.facebook.com', localStorage: [{ name: 'k', value: mark.repeat(bytes) }] }],
+});
+// Written the way a backend from before the view writes: the trigger blanks the view.
+const storeSession = (no: number, text: string, at: string, by = 'lab-1') => getTestDb()`
+  UPDATE fb_pool_accounts SET cookie_enc = ${seal(text, poolKey(testEnv)!)}, cookie_at = ${at}, cookie_by = ${by} WHERE no = ${no}`;
+const sessionRow = async (no: number) => (await getTestDb()<{
+  sum: string | null; cookie_at: Date | null; cookie_by: string | null; cookie_uid: string | null; view: string | null;
+}[]>`
+  SELECT md5(cookie_enc) AS sum, cookie_at, cookie_by, cookie_uid, cookie_view_enc AS view FROM fb_pool_accounts WHERE no = ${no}`)[0];
+const storedText = async (no: number) => {
+  const [r] = await getTestDb()<{ cookie_enc: string }[]>`SELECT cookie_enc FROM fb_pool_accounts WHERE no = ${no}`;
+  return unseal(r.cookie_enc, poolKey(testEnv)!);
+};
 
 describe('facebook account pool', () => {
   beforeEach(async () => { await resetDb(); });
@@ -141,7 +168,7 @@ describe('facebook account pool', () => {
 
     // Same holder spelled the same way keeps its clock; a new cookie is fresh today.
     const r2 = await api<Snapshot>('PUT', `${BASE}/1`, {
-      token, body: { draft: draft(1, { status: 'taken', holder: 'Marcus Wright', cookie: `c_user=${uid(1)}; xs=new` }) },
+      token, body: { draft: draft(1, { status: 'taken', holder: 'Marcus Wright', cookie: `c_user=${uid(1)}; xs=new` }), cookieAt: a.cookieAt },
     });
     const b = r2.body.accounts[0];
     expect(b.since).toBe(a.since);
@@ -150,9 +177,9 @@ describe('facebook account pool', () => {
     expect(b.cookieBy).toBe('Alex Chen');
 
     // A worker id is a holder with no member behind it; dropping the holder status clears both.
-    const r3 = await api<Snapshot>('PUT', `${BASE}/1`, { token, body: { draft: draft(1, { status: 'fleet', holder: 'denver-1' }) } });
+    const r3 = await api<Snapshot>('PUT', `${BASE}/1`, { token, body: { draft: draft(1, { status: 'fleet', holder: 'denver-1' }), cookieKept: true } });
     expect(r3.body.accounts[0]).toMatchObject({ status: 'fleet', holder: 'denver-1', holderId: null });
-    const r4 = await api<Snapshot>('PUT', `${BASE}/1`, { token, body: { draft: draft(1, { status: 'available', holder: 'denver-1' }) } });
+    const r4 = await api<Snapshot>('PUT', `${BASE}/1`, { token, body: { draft: draft(1, { status: 'available', holder: 'denver-1' }), cookieKept: true } });
     expect(r4.body.accounts[0]).toMatchObject({ status: 'available', holder: null, holderId: null, since: null });
     expect((await api('PUT', `${BASE}/99`, { token, body: { draft: draft(9) } })).status).toBe(404);
 
@@ -186,16 +213,201 @@ describe('facebook account pool', () => {
       cookie_at = '2026-10-01T00:00:00Z', cookie_by = 'homelab-9' WHERE no = 1`;
     const saved = await api<Snapshot>('PUT', `${BASE}/1`, { token, body: { draft: draft(1, { cookie: session, status: 'problem', holder: 'homelab-9' }) } });
     expect(saved.status).toBe(200);
-    expect(saved.body.accounts[0]).toMatchObject({ status: 'problem', cookie: session, cookieBy: 'homelab-9', cookieAt: Date.parse('2026-10-01T00:00:00Z') });
-    const changed = await api<{ code: string }>('PUT', `${BASE}/1`, { token, body: { draft: draft(1, { cookie: session.replace('"v', '"w') }) } });
+    // The page is shown the session's cookies, never its site storage.
+    expect(saved.body.accounts[0]).toMatchObject({
+      status: 'problem', cookieBy: 'homelab-9', cookieAt: Date.parse('2026-10-01T00:00:00Z'), session: { cookies: 2, origins: 1 },
+    });
+    expect(JSON.parse(saved.body.accounts[0].cookie)).toHaveLength(2);
+    expect(await storedText(1)).toBe(session);
+    const changed = await api<{ code: string }>('PUT', `${BASE}/1`, {
+      token, body: { draft: draft(1, { cookie: session.replace('"v', '"w') }), cookieAt: Date.parse('2026-10-01T00:00:00Z') },
+    });
     expect(changed.status).toBe(400);
     expect(changed.body.code).toBe('fpTooLong');
+    expect(await storedText(1)).toBe(session);
+  });
+
+  it('shows a worker-saved session as its cookies only, and stays small', async () => {
+    const token = await manager();
+    await seedPool(token, 2);
+    await storeSession(1, workerSession(1, 2 * 1024 * 1024), '2026-11-01T00:00:00Z');
+    const before = await sessionRow(1);
+    expect(before.view).toBeNull();
+    const [{ updated_at: touched }] = await getTestDb()<{ updated_at: Date }[]>`SELECT updated_at FROM fb_pool_accounts WHERE no = 1`;
+
+    const r = await api<Snapshot>('GET', BASE, { token });
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(r.body).length).toBeLessThan(100_000);
+    const [one, two] = r.body.accounts;
+    expect(one.cookie).not.toContain('origins');
+    expect(one.cookie).not.toContain('localStorage');
+    const shown = JSON.parse(one.cookie) as { name: string; value: string }[];
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toMatchObject({ name: 'c_user', value: uid(1) });
+    expect(one).toMatchObject({ session: { cookies: 2, origins: 1 }, cookieBy: 'lab-1', cookieAt: Date.parse('2026-11-01T00:00:00Z') });
+    expect(two.cookie).toBe(draft(2).cookie);
+    expect(two.session).toEqual({ cookies: 3, origins: 0 });
+
+    // Filling the view reads the session and writes nothing else.
+    const after = await sessionRow(1);
+    expect(after.view).not.toBeNull();
+    expect(after).toMatchObject({ sum: before.sum, cookie_at: before.cookie_at, cookie_by: 'lab-1', cookie_uid: before.cookie_uid });
+    const [{ updated_at: now }] = await getTestDb()<{ updated_at: Date }[]>`SELECT updated_at FROM fb_pool_accounts WHERE no = 1`;
+    expect(now).toEqual(touched);
+    expect(await storedText(1)).toBe(workerSession(1, 2 * 1024 * 1024));
+  });
+
+  it('an edit that keeps the cookie leaves the stored session byte-identical', async () => {
+    const token = await manager();
+    await seedPool(token, 1);
+    const whole = workerSession(1, 9000);
+    await storeSession(1, whole, '2026-11-01T00:00:00Z');
+    const shown = (await api<Snapshot>('GET', BASE, { token })).body.accounts[0];
+    const before = await sessionRow(1);
+    const absent: Record<string, unknown> = draft(1, { note: 'cookie absent' });
+    delete absent.cookie;
+    const bodies: [string, Record<string, unknown>][] = [
+      // The page: the view it was shown, marked kept.
+      ['kept', { edit: draft(1, { cookie: shown.cookie, note: 'kept' }), cookieKept: true }],
+      // The same page before it was shown a view (it loaded from a backend that sent the session whole).
+      ['kept whole', { draft: draft(1, { cookie: whole, note: 'kept whole' }), cookieKept: true }],
+      // Marked kept wins over whatever text rides along, even none.
+      ['kept blank', { draft: draft(1, { cookie: '', note: 'kept blank' }), cookieKept: true }],
+      ['cookie absent', { draft: absent }],
+      // A tab on the bundle from before the flag, holding the new snapshot…
+      ['old tab, view', { draft: draft(1, { cookie: shown.cookie, note: 'old tab, view' }) }],
+      // …or the snapshot from before the view: the whole session, sent back.
+      ['old tab, whole', { draft: draft(1, { cookie: whole, note: 'old tab, whole' }) }],
+      // A stale cookieAt is no reason to refuse an edit that replaces nothing.
+      ['kept, old cookieAt', { edit: draft(1, { cookie: shown.cookie, note: 'kept, old cookieAt' }), cookieKept: true, cookieAt: 1 }],
+    ];
+    for (const [note, body] of bodies) {
+      const r = await api<Snapshot>('PUT', `${BASE}/1`, { token, body });
+      expect(r.status, note).toBe(200);
+      expect(r.body.accounts[0], note).toMatchObject({
+        note, cookie: shown.cookie, session: { cookies: 2, origins: 1 }, cookieBy: 'lab-1', cookieAt: shown.cookieAt,
+      });
+      // The sealed text itself, not just what it opens to: nothing rewrote it.
+      expect(await sessionRow(1), note).toEqual(before);
+    }
+    expect(await storedText(1)).toBe(whole);
+  });
+
+  it('a worker’s newer session survives a save from a page loaded before it', async () => {
+    const token = await manager();
+    await seedPool(token, 1);
+    const loaded = (await api<Snapshot>('GET', BASE, { token })).body.accounts[0];
+    const newer = workerSession(1, 5000, 'w');
+    await storeSession(1, newer, new Date().toISOString());
+    const saved = await sessionRow(1);
+
+    const late = await api<Snapshot>('PUT', `${BASE}/1`, {
+      token, body: { edit: draft(1, { cookie: loaded.cookie, note: 'late' }), cookieKept: true },
+    });
+    expect(late.status).toBe(200);
+    expect(late.body.accounts[0]).toMatchObject({ note: 'late', cookieBy: 'lab-1', session: { cookies: 2, origins: 1 } });
+    const after = await sessionRow(1);
+    expect(after).toMatchObject({ sum: saved.sum, cookie_at: saved.cookie_at, cookie_by: 'lab-1' });
+
+    // Each of these would have put an older or emptier session over the worker's.
+    const refused: Record<string, unknown>[] = [
+      // The bundle from before the flag: the cookie it loaded, no word on it.
+      { draft: draft(1, { cookie: loaded.cookie, note: 'old bundle' }) },
+      // The same bundle on an account that had no cookie when it loaded.
+      { draft: draft(1, { cookie: '', note: 'old bundle, empty' }) },
+      // A paste from a page older than the worker's save, and one that names no load at all.
+      { edit: draft(1, { cookie: `c_user=${uid(1)}; xs=pasted`, note: 'stale paste' }), cookieAt: loaded.cookieAt },
+      { edit: draft(1, { cookie: `c_user=${uid(1)}; xs=pasted`, note: 'no load' }) },
+      { edit: draft(1, { cookie: `c_user=${uid(1)}; xs=pasted`, note: 'null load' }), cookieAt: null },
+      { edit: draft(1, { cookie: '', note: 'stale clear' }), cookieAt: loaded.cookieAt },
+    ];
+    for (const body of refused) {
+      const r = await api<{ code: string; codes: string[] }>('PUT', `${BASE}/1`, { token, body });
+      expect(r.status, JSON.stringify(body).slice(0, 200)).toBe(409);
+      expect(r.body).toMatchObject({ code: 'fpCookieStale', codes: ['fpCookieStale'] });
+      expect(await sessionRow(1)).toEqual(after);
+    }
+    // A refusal saves nothing else either.
+    expect((await api<Snapshot>('GET', BASE, { token })).body.accounts[0].note).toBe('late');
+    expect(await storedText(1)).toBe(newer);
+  });
+
+  it('replaces the session only with the cookieAt the page loaded', async () => {
+    const token = await manager();
+    await seedPool(token, 1);
+    const a = (await api<Snapshot>('GET', BASE, { token })).body.accounts[0];
+    const pasted = `c_user=${uid(1)}; xs=new`;
+    const r = await api<Snapshot>('PUT', `${BASE}/1`, { token, body: { edit: draft(1, { cookie: pasted }), cookieAt: a.cookieAt } });
+    expect(r.status).toBe(200);
+    const b = r.body.accounts[0];
+    expect(b).toMatchObject({ cookie: pasted, cookieBy: 'Alex Chen', session: { cookies: 2, origins: 0 } });
+    expect(Date.now() - b.cookieAt!).toBeLessThan(60_000);
+    expect(await storedText(1)).toBe(pasted);
+    expect((await sessionRow(1)).view).not.toBeNull();
+
+    // Emptying the box on purpose still clears the session.
+    const cleared = await api<Snapshot>('PUT', `${BASE}/1`, { token, body: { edit: draft(1, { cookie: '' }), cookieAt: b.cookieAt } });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.accounts[0]).toMatchObject({ cookie: '', cookieAt: null, cookieBy: null, session: null });
+    expect(await sessionRow(1)).toEqual({ sum: null, cookie_at: null, cookie_by: null, cookie_uid: null, view: null });
+
+    // Nothing stored means nothing to lose: a paste needs no cookieAt.
+    const again = await api<Snapshot>('PUT', `${BASE}/1`, { token, body: { draft: draft(1, { cookie: pasted }) } });
+    expect(again.status).toBe(200);
+    expect(again.body.accounts[0]).toMatchObject({ cookie: pasted, cookieBy: 'Alex Chen' });
+  });
+
+  it('gives a purchaser the cookies of an account they hold, and only the c_user of the rest', async () => {
+    const token = await manager();
+    await seedPool(token, 2);
+    await storeSession(1, workerSession(1, 5000), '2026-11-01T00:00:00Z');
+    await storeSession(2, workerSession(2, 5000), '2026-11-01T00:00:00Z');
+    const marcus = (await loginAs(MARCUS)).token;
+    const took = await api<Snapshot>('POST', `${BASE}/1/take`, { token: marcus });
+    expect(took.status).toBe(200);
+    const [mine, other] = took.body.accounts;
+    expect(mine.session).toEqual({ cookies: 2, origins: 1 });
+    expect(mine.cookie).not.toContain('origins');
+    expect(JSON.parse(mine.cookie)).toHaveLength(2);
+    const cut = (u: string) => u.slice(0, 4) + u.slice(-4);
+    expect(other).toMatchObject({ cookie: `c_user=${cut(uid(2))}`, session: null });
+  });
+
+  it('blanks the view when a session is written without it, and works it out again', async () => {
+    const token = await manager();
+    await seedPool(token, 1);
+    expect((await sessionRow(1)).view).not.toBeNull();
+    const db = getTestDb();
+    await db`UPDATE fb_pool_accounts SET note = 'x' WHERE no = 1`;
+    expect((await sessionRow(1)).view).not.toBeNull();
+    await db`UPDATE fb_pool_accounts SET cookie_enc = ${seal(workerSession(1, 100, 'z'), poolKey(testEnv)!)} WHERE no = 1`;
+    expect((await sessionRow(1)).view).toBeNull();
+    const r = await api<Snapshot>('GET', BASE, { token });
+    expect(r.body.accounts[0].cookie).toContain('xs-z');
+    expect(r.body.accounts[0].session).toEqual({ cookies: 2, origins: 1 });
+    expect((await sessionRow(1)).view).not.toBeNull();
+    // A writer that brings its own view keeps it.
+    await db`UPDATE fb_pool_accounts SET cookie_enc = ${seal('c_user=1; xs=q', poolKey(testEnv)!)}, cookie_view_enc = 'mine' WHERE no = 1`;
+    expect((await sessionRow(1)).view).toBe('mine');
+  });
+
+  it('a session it cannot open fails only the pages that may read it, and is left as it is', async () => {
+    const token = await manager();
+    await seedPool(token, 2);
+    const foreign = seal(workerSession(1, 100), Buffer.alloc(32, 7));
+    await getTestDb()`UPDATE fb_pool_accounts SET cookie_enc = ${foreign} WHERE no = 1`;
+    const before = await sessionRow(1);
+    const purchaser = await api<Snapshot>('GET', BASE, { token: (await loginAs(MARCUS)).token });
+    expect(purchaser.status).toBe(200);
+    expect(purchaser.body.accounts[0].session).toBeNull();
+    expect((await api('GET', BASE, { token })).status).toBe(500);
+    expect(await sessionRow(1)).toEqual(before);
   });
 
   it('shows a purchaser the rack but only the logins they hold', async () => {
     const token = await manager();
     await seedPool(token, 3);
-    await api('PUT', `${BASE}/3`, { token, body: { draft: draft(3, { cookie: 'xs=only; datr=d' }) } });
+    await replaceCookie(token, 3, 'xs=only; datr=d');
     const marcus = await loginAs(MARCUS);
 
     const before = await api<Snapshot>('GET', BASE, { token: marcus.token });
@@ -422,7 +634,7 @@ describe('facebook account pool', () => {
       await seedPool(token, 1);
       // No cookie to restore (a mismatched one is dropped the same way), so the
       // worker signs in with the vault password instead.
-      await api('PUT', `${BASE}/1`, { token, body: { draft: draft(1, { cookie: '' }) } });
+      await replaceCookie(token, 1, '');
       const spy = stubFacade([200, {}], [202, { queued: true }]);
 
       const r = await api<Snapshot>('POST', `${BASE}/1/assign`, { token, env: ENV, body: { worker: 'nyc-1' } });
@@ -726,8 +938,8 @@ describe('facebook account pool', () => {
       const token = await manager();
       await seedPool(token, 2);
       // A cookie pasted for the wrong account must not lend it a device.
-      await api('PUT', `${BASE}/1`, { token, body: { draft: draft(1, { cookie: `c_user=${uid(9)}; datr=other` }) } });
-      await api('PUT', `${BASE}/2`, { token, body: { draft: draft(2, { cookie: `c_user=${uid(2)}; xs=s` }) } });
+      await replaceCookie(token, 1, `c_user=${uid(9)}; datr=other`);
+      await replaceCookie(token, 2, `c_user=${uid(2)}; xs=s`);
       const spy = stubFacade([200, {}], [202, {}], [200, {}], [202, {}]);
       expect((await api('POST', `${BASE}/1/assign`, { token, env: ENV, body: { worker: 'nyc-1' } })).status).toBe(200);
       expect((await api('POST', `${BASE}/2/assign`, { token, env: ENV, body: { worker: 'va-1' } })).status).toBe(200);

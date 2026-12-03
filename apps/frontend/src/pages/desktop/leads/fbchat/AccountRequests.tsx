@@ -6,7 +6,9 @@ import { AccountBadge, BuyerAvatar, fbcHueStyle } from './shared';
 
 // Extensions enroll themselves and do nothing until approved here. The enroll
 // route is open, so a stranger can ask too: the pairing code the extension
-// shows in its Chrome is how a manager tells theirs apart.
+// shows in its Chrome is how a manager tells theirs apart. A request that
+// would disconnect a connected Chrome comes without its code, and the manager
+// types it from the Chrome being set up: a code printed here proves nothing.
 
 /**
  * "Chrome 131 on macOS" from a user agent, as two parts for the page to word.
@@ -23,6 +25,23 @@ export function fbChatBrowser(userAgent: string): { browser: string; os: string 
   if (!m || !os) return null;
   const name = m[1] === 'Edg' ? 'Edge' : m[1] === 'OPR' ? 'Opera' : 'Chrome';
   return { browser: `${name} ${m[2]}`, os };
+}
+
+/**
+ * What Approve sends for a request, or null while it must not be sent: a
+ * request that would disconnect a connected Chrome needs the box ticked and
+ * the eight characters of the pairing code typed.
+ */
+export function fbChatRequestApproval(
+  d: FbChatDeviceRow, form: { name: string; startPaused: boolean; replace: boolean; code: string },
+): FbChatDeviceApproval | null {
+  const known = d.matches_account;
+  // A reconnect keeps the account's name and pause as they are; the server ignores both.
+  if (!known) return { label: form.name.trim(), startPaused: form.startPaused };
+  const holder = known.relayed_by;
+  if (!holder) return {};
+  if (!d.fb_uid || !form.replace || form.code.replace(/[^0-9a-z]/gi, '').length !== 8) return null;
+  return { takeOver: { accountId: known.id, fromDeviceId: holder.id, fbUid: d.fb_uid, code: form.code.trim() } };
 }
 
 // The code and the name in the explainer are examples, not data.
@@ -87,6 +106,11 @@ function AccountRequestCard({ device: d, nextNo, busy, onApprove, onDeny }: {
   // On by default: a new account reads first, and types once someone has looked at it.
   const [startPaused, setStartPaused] = useState(true);
   const known = d.matches_account;
+  const holder = known?.relayed_by ?? null;
+  const [replace, setReplace] = useState(false);
+  const [code, setCode] = useState('');
+  const codeId = useId();
+  const approval = fbChatRequestApproval(d, { name, startPaused, replace, code });
   const browser = d.user_agent ? fbChatBrowser(d.user_agent) : null;
 
   return (
@@ -99,7 +123,7 @@ function AccountRequestCard({ device: d, nextNo, busy, onApprove, onDeny }: {
             <small>{d.fb_uid ? t('fbca_fbUser', { uid: d.fb_uid }) : t('fbca_notSignedIn')}</small>
           </div>
         </div>
-        <div className="fbca-req-code">{t('fbca_codeLead')} <b>{d.code}</b> {t('fbca_codeTail')}</div>
+        {d.code && <div className="fbca-req-code">{t('fbca_codeLead')} <b>{d.code}</b> {t('fbca_codeTail')}</div>}
         <dl className="fbca-kv">
           <dt>{t('fbca_browser')}</dt>
           <dd title={d.user_agent ?? undefined}>
@@ -111,7 +135,12 @@ function AccountRequestCard({ device: d, nextNo, busy, onApprove, onDeny }: {
         </dl>
         {known && (
           <div className="fbca-req-note">
-            {t('fbca_reconnectLead')} <b>#{known.no} {known.label}</b>{t('fbca_reconnectTail')}
+            {holder
+              ? t('fbca_takeoverWarn', {
+                no: known.no, name: known.label, chrome: holder.label || t('fbca_unnamedChrome'),
+                when: relTime(holder.last_seen_at, locale),
+              })
+              : <>{t('fbca_reconnectLead')} <b>#{known.no} {known.label}</b>{t('fbca_reconnectTail')}</>}
           </div>
         )}
       </div>
@@ -123,6 +152,20 @@ function AccountRequestCard({ device: d, nextNo, busy, onApprove, onDeny }: {
               <AccountBadge no={known.no} label={known.label} />
               <b>{known.label}</b>
             </div>
+            {holder && (
+              <>
+                <label className="fbca-chk">
+                  <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />
+                  <span>{t('fbca_takeoverTick', { chrome: holder.label || t('fbca_unnamedChrome') })}</span>
+                </label>
+                <label className="fbca-lbl" htmlFor={codeId}>{t('fbca_takeoverCode')}</label>
+                <input
+                  className="input mono" id={codeId} value={code} maxLength={12} autoComplete="off"
+                  placeholder="XXXX-XXXX" onChange={e => setCode(e.target.value)}
+                />
+                <span className="fbca-hint">{t('fbca_takeoverCodeHint')}</span>
+              </>
+            )}
           </>
         ) : (
           <>
@@ -145,11 +188,10 @@ function AccountRequestCard({ device: d, nextNo, busy, onApprove, onDeny }: {
           <button className="btn" disabled={busy} onClick={() => onDeny(d)}>{t('fbca_deny')}</button>
           <button
             className="btn accent"
-            disabled={busy}
-            // A reconnect keeps the account's name and pause as they are; the server ignores both.
-            onClick={() => onApprove(d, known ? {} : { label: name.trim(), startPaused })}
+            disabled={busy || !approval}
+            onClick={() => approval && onApprove(d, approval)}
           >
-            {known ? t('fbca_reconnect') : t('fbca_approve')}
+            {holder ? t('fbca_replace') : known ? t('fbca_reconnect') : t('fbca_approve')}
           </button>
         </div>
       </div>

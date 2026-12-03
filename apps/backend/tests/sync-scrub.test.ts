@@ -131,6 +131,21 @@ describe('prod→dev sync scrub', () => {
     await run();
   });
 
+  it('empties the Reddit tracker’s secrets, and runs where prod has no such table yet', async () => {
+    const sql = getTestDb();
+    await sql`INSERT INTO tracker_secrets (name, value_enc, last4, tracker_synced) VALUES ('redditapis_key', 'v1.a.b.c', 'abcd', TRUE)`;
+    const run = () => sql.begin(async (tx) => {
+      await tx`SELECT pg_catalog.set_config('search_path', '', true)`;
+      await tx.unsafe(scrub);
+    });
+    await run();
+    expect(await sql`SELECT 1 FROM tracker_secrets`).toHaveLength(0);
+
+    await sql`DROP TABLE env_marker`;
+    await sql`DROP TABLE tracker_secrets`;
+    await run();
+  });
+
   it('forgets prod’s eBay account, and runs where prod has no eBay tables yet', async () => {
     const sql = getTestDb();
     const [{ id: userId }] = await sql<{ id: string }[]>`SELECT id FROM users LIMIT 1`;
@@ -149,6 +164,32 @@ describe('prod→dev sync scrub', () => {
     await sql`DROP TABLE env_marker`;
     await sql`DROP TABLE ebay_connection`;
     await sql`DROP TABLE ebay_oauth_states`;
+    await run();
+  });
+
+  it('resets the chat hub’s Telegram setup, and runs where prod has no such table yet', async () => {
+    const sql = getTestDb();
+    await sql`
+      UPDATE fb_chat_telegram_settings SET
+        chat_id = '-1001234567', lead_chat_id = '-1007654321', user_ids = '7,9', api_id = 123,
+        api_hash_enc = 'v1.a.b.c', session_enc = 'v1.a.b.c', session_last4 = 'wxyz',
+        bot_token_enc = 'v1.a.b.c', bot_token_last4 = 'abcd', env_imported_at = NOW()`;
+    const run = () => sql.begin(async (tx) => {
+      await tx`SELECT pg_catalog.set_config('search_path', '', true)`;
+      await tx.unsafe(scrub);
+    });
+    await run();
+    const [row] = await sql`
+      SELECT chat_id, lead_chat_id, user_ids, api_id, api_hash_enc, session_enc, session_last4,
+             bot_token_enc, bot_token_last4, env_imported_at
+        FROM fb_chat_telegram_settings`;
+    expect(row).toEqual({
+      chat_id: null, lead_chat_id: null, user_ids: '', api_id: null, api_hash_enc: null, session_enc: null,
+      session_last4: null, bot_token_enc: null, bot_token_last4: null, env_imported_at: null,
+    });
+
+    await sql`DROP TABLE env_marker`;
+    await sql`DROP TABLE fb_chat_telegram_settings`;
     await run();
   });
 });

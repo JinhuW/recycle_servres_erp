@@ -485,18 +485,43 @@ export function fbChatAccountStatus(
   return a.paused ? 'paused' : 'running';
 }
 
-/** Body of `POST /devices/:id/approve`. Both ignored when the device reconnects a known account. */
+/** Body of `POST /devices/:id/approve`. `label` and `startPaused` are ignored when the device reconnects a known account. */
 export type FbChatDeviceApproval = {
   /** The account's name. Without one the Chrome profile's own name is used. */
   label?: string;
   /** The account reads its inbox but types nothing until sending is turned on. */
   startPaused?: boolean;
+  /**
+   * Required when approving would disconnect an approved extension. It echoes
+   * what the manager saw, so a request that changed since is refused, and
+   * carries the pairing code read off the new Chrome.
+   */
+  takeOver?: FbChatDeviceTakeOver;
 };
 
+export type FbChatDeviceTakeOver = {
+  accountId: number;
+  /** The extension being replaced. */
+  fromDeviceId: string;
+  /** The Facebook user the request reported when the manager looked. */
+  fbUid: string;
+  /** `XXXX-XXXX` from the new Chrome's options page; dash and case are ignored. */
+  code: string;
+};
+
+/** Why `POST /devices/:id/approve` answered 409 or 400. */
+export type FbChatApproveRefusal = 'conflict' | 'takeover_required' | 'device_changed' | 'wrong_code';
+
 /** One row of `GET /devices`. */
-export type FbChatDeviceRow = FbChatDevice & {
+export type FbChatDeviceRow = Omit<FbChatDevice, 'code'> & {
+  /** Null when approving needs it typed: it is then read off the Chrome, not off this list. */
+  code: string | null;
   /** The account this device's Facebook user already is. Approving it reconnects that account. */
-  matches_account: { id: number; no: number; label: string } | null;
+  matches_account: {
+    id: number; no: number; label: string;
+    /** The approved extension relaying it now, which approving would disconnect. */
+    relayed_by: { id: string; label: string; last_seen_at: string } | null;
+  } | null;
 };
 
 /** `GET /summary`: the counts on the sidebar and the page's tabs. */
@@ -507,12 +532,52 @@ export type FbChatSummary = {
   pending_devices: number;
 };
 
+export const FB_CHAT_TELEGRAM_STATES = ['off', 'connecting', 'connected', 'standby', 'dead'] as const;
+/**
+ * `off`: not set up, or not allowed to run on this ERP. `standby`: another
+ * instance holds the session. `dead`: Telegram ended the session, and it
+ * stays down until a new one is set.
+ */
+export type FbChatTelegramState = (typeof FB_CHAT_TELEGRAM_STATES)[number];
+
 /** `GET /telegram`. */
 export type FbChatTelegramStatus = {
   configured: boolean;
+  state: FbChatTelegramState;
+  /** Why it is `dead`, `off` or still `connecting`, in words for the page. */
+  error: string | null;
+  /** When it entered `state`, ISO-8601. */
+  since: string;
   /** Chats that have a topic. */
   topics: number;
 };
+
+/** `GET`/`PUT /telegram/settings`. No secret is ever in it. */
+export type FbChatTelegramSettingsView = {
+  chatId: string | null;
+  leadChatId: string | null;
+  userIds: string[];
+  apiId: number | null;
+  apiHashSet: boolean;
+  sessionLast4: string | null;
+  botTokenLast4: string | null;
+  /** What the saved values add up to. */
+  mode: 'account' | 'bot' | null;
+  /** A saved secret was sealed under a key this server no longer has. */
+  unreadable: boolean;
+  /** False when the server has no key to seal a secret with. */
+  canStore: boolean;
+  /** Why this ERP will not run the hub whatever is saved, or null. */
+  refusal: 'non_production' | 'copy' | null;
+  updatedAt: string;
+};
+/** `PUT /telegram/settings`: a field left out keeps what is stored; null clears it. */
+export type FbChatTelegramSettingsWrite = Partial<{
+  chatId: string | null; leadChatId: string | null; userIds: string[]; apiId: number | null;
+  apiHash: string | null; session: string | null; botToken: string | null;
+}>;
+/** `POST /telegram/test`: null is sent; a string is why not; `leads` is absent with no lead chat. */
+export type FbChatTelegramTestAnswer = { group: string | null; leads?: string | null };
 
 /** `GET /config`: what Settings draws its form from. */
 export type FbChatKnownConfigField = FbChatConfigField & {

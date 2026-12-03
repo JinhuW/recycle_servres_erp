@@ -432,6 +432,8 @@ export type EbayListingDetail = Omit<EbayListing, 'lot'> & {
 };
 export type EbaySaleWithListing = EbaySale & {
   listing: { id: string; status: EbayListingStatus; title: string | null; spec: string | null; remaining: number };
+  /** A sale recorded by hand that this reported one looks like a copy of. */
+  possibleDuplicateOf: { saleId: string; sellOrderId: string | null } | null;
 };
 export type EbaySaleOutcome = {
   ok: true; saleId: string; sellOrderId: string; listingStatus: EbayListingStatus; remaining: number;
@@ -467,14 +469,16 @@ export const patchEbayListing = (id: string, body: {
 export const publishEbayListing = (id: string) =>
   api.post<{ ok: true; status: 'Listed'; offerId: string; itemId: string; url: string; reusedOffer: boolean }>(
     ebayPath(id) + '/publish', {});
-export const endEbayListing = (id: string, reason: EbayEndReason, note?: string) =>
-  api.post<{ ok: true; status: 'Ended'; returnedQty: number }>(ebayPath(id) + '/end', { reason, note });
-export const recordEbaySale = (id: string, body: { qty: number; unitPrice: number; ebayOrderId?: string | null }) =>
+export const endEbayListing = (id: string, reason: EbayEndReason, note?: string, forceLocal = false) =>
+  api.post<{ ok: true; status: 'Ended'; returnedQty: number }>(ebayPath(id) + '/end', { reason, note, forceLocal });
+export const recordEbaySale = (id: string, body: { qty: number; unitPrice: number; ebayOrderId: string }) =>
   api.post<EbaySaleOutcome>(ebayPath(id) + '/sales', body);
-export const confirmEbaySale = (saleId: string) =>
-  api.post<EbaySaleOutcome>(`/api/ebay/sales/${encodeURIComponent(saleId)}/confirm`, {});
-export const dismissEbaySale = (saleId: string, note?: string) =>
-  api.post<{ ok: true }>(`/api/ebay/sales/${encodeURIComponent(saleId)}/dismiss`, { note });
+export const confirmEbaySale = (saleId: string, notDuplicate = false) =>
+  api.post<EbaySaleOutcome>(`/api/ebay/sales/${encodeURIComponent(saleId)}/confirm`, { notDuplicate });
+export const dismissEbaySale = (saleId: string, opts: { note?: string; sameAs?: string } = {}) =>
+  api.post<{ ok: true }>(`/api/ebay/sales/${encodeURIComponent(saleId)}/dismiss`, opts);
+export const restoreEbaySale = (saleId: string) =>
+  api.post<{ ok: true }>(`/api/ebay/sales/${encodeURIComponent(saleId)}/restore`, {});
 export const lotEbayListings = (inventoryId: string) =>
   api.get<{ items: LotEbayListing[] }>(`/api/inventory/${encodeURIComponent(inventoryId)}/ebay-listings`);
 

@@ -145,6 +145,24 @@ export async function moveSellOrderStatusTx(
   // bricked — any manager may reopen them. Checked before the note gate so
   // a non-creator gets 403, not a misleading "note required" 400.
   const reopening = cur.status === 'Closed' && body.to === 'Draft';
+  // An eBay sale's order was closed by undoing the sale: its units went back
+  // to the listing or the lot, and its ebay_sales row was dismissed. Reopened
+  // here it would claim units with no sale behind it; the desk raises a new
+  // order from the restored sale instead. Before the creator check, so the
+  // answer is the same for whoever confirmed the sale.
+  if (reopening) {
+    const [fromEbay] = await tx<{ one: number }[]>`
+      SELECT 1 AS one FROM sell_order_events
+      WHERE sell_order_id = ${id} AND kind = 'created' AND detail->>'source' = 'ebay' LIMIT 1
+    `;
+    if (fromEbay) {
+      return {
+        kind: 'conflict',
+        msg: 'this order came from an eBay sale, and closing it undid the sale — on the eBay desk, '
+          + 'show dismissed sales, restore the sale and confirm it again; that creates a new sell order',
+      };
+    }
+  }
   if (reopening && cur.created_by !== null && cur.created_by !== actorId) {
     return { kind: 'notCreator' };
   }

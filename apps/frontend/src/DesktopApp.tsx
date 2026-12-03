@@ -33,7 +33,7 @@ const DesktopEditOrder = lazy(() => import('./pages/desktop/DesktopEditOrder').t
 const DesktopInventory = lazy(() => import('./pages/desktop/DesktopInventory').then(m => ({ default: m.DesktopInventory })));
 const DesktopInventoryEdit = lazy(() => import('./pages/desktop/DesktopInventoryEdit').then(m => ({ default: m.DesktopInventoryEdit })));
 const DesktopDashboard = lazy(() => import('./pages/desktop/DesktopDashboard').then(m => ({ default: m.DesktopDashboard })));
-const DesktopAnalysis = lazy(() => import('./pages/desktop/DesktopAnalysis').then(m => ({ default: m.DesktopAnalysis })));
+const DesktopInventoryData = lazy(() => import('./pages/desktop/DesktopInventoryData').then(m => ({ default: m.DesktopInventoryData })));
 const DesktopMarket = lazy(() => import('./pages/desktop/DesktopMarket').then(m => ({ default: m.DesktopMarket })));
 const DesktopSellOrders = lazy(() => import('./pages/desktop/DesktopSellOrders').then(m => ({ default: m.DesktopSellOrders })));
 const DesktopEbay = lazy(() => import('./pages/desktop/DesktopEbay').then(m => ({ default: m.DesktopEbay })));
@@ -81,7 +81,6 @@ export function DesktopApp() {
   const { path } = useRoute();
   const view: DesktopView = pathToDesktopView(path);
   // /inventory/:id opens the edit page; otherwise no item is being edited.
-  // /inventory/analysis is the old path of Analysis ▸ Inventory, not an item id.
   const editingItemId = view === 'inventory' ? (match('/inventory/:id', path)?.id ?? null) : null;
   // Dashboard / add-label — the parser owns the shapes.
   const shippingRoute = parseShippingRoute(path);
@@ -215,8 +214,8 @@ export function DesktopApp() {
     return <Suspense fallback={<FormSkeleton fields={4} />}><Authorize /></Suspense>;
   }
 
-  // A view the role may not open lands on the role's home: Home, the Analysis
-  // tab beside a purchaser's stock tab, or the eBay desk for the eBay role.
+  // A view the role may not open lands on the role's home: Home, or the eBay
+  // desk for the eBay role.
   const view2: DesktopView = desktopViewFor(user.role, view);
   // Review mode and Pack mode take over the whole window — no sidebar, no top
   // bar. Pack mode only once the view stands: a bounced purchaser lands on
@@ -283,27 +282,10 @@ export function DesktopApp() {
           + (view2 === 'market' ? ' page-market' : '')
           + (view2 === 'inventory' && !editingItemId ? ' page-inventory' : '')
           + (view2 === 'home' ? ' page-home' : '')
-          + (view2 === 'stock' ? ' page-analysis' : '')
           + (view2 === 'analysis' ? ' page-dashboard' : '')
           + (view2 === 'shipping' && shippingRoute?.kind === 'dashboard' ? ' page-shipping' : '')
           + (view2 === 'activity' ? ' page-activity' : '')
           + (view2 === 'leadsFacebook' ? ' page-fbchat' : '')}>
-          {/* Analysis: the money dashboard, and for managers the stock
-              snapshot beside it. */}
-          {(view2 === 'analysis' || view2 === 'stock') && user.role === 'manager' && (
-            <div className="seg page-tabs" role="tablist" aria-label={t('nav_analysis')}>
-              <a
-                role="tab" aria-selected={view2 === 'analysis'}
-                className={view2 === 'analysis' ? 'active' : ''}
-                href={hrefFor('/analysis')} onClick={onLinkClick('/analysis')}
-              >{t('analysisTabSales')}</a>
-              <a
-                role="tab" aria-selected={view2 === 'stock'}
-                className={view2 === 'stock' ? 'active' : ''}
-                href={hrefFor('/analysis/inventory')} onClick={onLinkClick('/analysis/inventory')}
-              >{t('analysisTabInventory')}</a>
-            </div>
-          )}
           {/* One boundary for the whole page area: every view below except the
               Home is a lazy chunk, and they are mutually exclusive. */}
           <Suspense fallback={<FormSkeleton fields={8} />}>
@@ -323,7 +305,7 @@ export function DesktopApp() {
             {view2 === 'clients'    && <DesktopClients showToast={showToast} />}
             {view2 === 'market'     && <DesktopMarket />}
             {view2 === 'inventory'  && inventoryOrEdit}
-            {view2 === 'stock'      && <DesktopAnalysis />}
+            {view2 === 'inventorydata' && <DesktopInventoryData />}
             {view2 === 'sellorders' && (
               <DesktopSellOrders onNewFromInventory={() => navigate('/inventory')} onToast={showToast} />
             )}

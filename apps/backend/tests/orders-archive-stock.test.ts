@@ -606,17 +606,17 @@ describe('an archived PO is out of stock whatever its lines say', () => {
     expect(sellable.body.items).toEqual([]);
   });
 
-  it('drops it from Analysis', async () => {
+  it('drops it from Inventory ▸ Data', async () => {
     const { token: pur } = await loginAs(MARCUS);
     const { token: mgr } = await loginAs(ALEX);
     const { id } = await createReviewing(pur, mgr);
-    type Totals = { totals: { lines: number; units: number } };
+    type Totals = { totals: { lots: number; units: number } };
 
-    const before = await api<Totals>('GET', '/api/inventory/analysis', { token: mgr });
+    const before = await api<Totals>('GET', '/api/inventory/data', { token: mgr });
     await getTestDb()`UPDATE orders SET archived_at = NOW() WHERE id = ${id}`;
-    const after = await api<Totals>('GET', '/api/inventory/analysis', { token: mgr });
+    const after = await api<Totals>('GET', '/api/inventory/data', { token: mgr });
 
-    expect(after.body.totals.lines).toBe(before.body.totals.lines - 2);
+    expect(after.body.totals.lots).toBe(before.body.totals.lots - 2);
     expect(after.body.totals.units).toBe(before.body.totals.units - 6);
   });
 

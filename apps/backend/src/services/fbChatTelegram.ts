@@ -1,16 +1,23 @@
+import { createHash } from 'node:crypto';
 import type postgres from 'postgres';
-import { FB_CHAT_MEDIA_MAX_UPLOAD_BYTES, FB_CHAT_MEDIA_MIMES, FB_CHAT_REPLY_MEDIA_MAX } from '@recycle-erp/shared';
-import { getDb } from '../db';
+import {
+  FB_CHAT_MEDIA_MAX_UPLOAD_BYTES, FB_CHAT_MEDIA_MIMES, FB_CHAT_REPLY_MEDIA_MAX, type FbChatTelegramState,
+} from '@recycle-erp/shared';
+import { getDb, type SqlLike } from '../db';
 import { chunkForTelegram, FB_CHAT_REPLY_MAX, fbChatTopicName } from '../lib/fbChat';
 import { FbChatMediaTooLargeError, ImageRejectedError, fbChatMediaFile, storeFbChatMedia } from '../lib/fbChatMedia';
 import { log } from '../lib/log';
+import { notifyManagers } from '../lib/notify';
 import {
   DOWNLOAD_FILE, TelegramError, TelegramUpload, telegramCaller, type TelegramCall, type TelegramDownload,
 } from '../lib/telegramBot';
-import { connectUserClient, userAccountCaller, type UserSessionConfig } from '../lib/telegramUser';
+import { connectUserClient, terminalTelegramAuthError, userAccountCaller, type UserSessionConfig } from '../lib/telegramUser';
 import { StorageUnavailableError } from '../r2';
 import type { Env } from '../types';
 import { notifyOutbox } from './fbChat';
+import { postAlerts } from './fbChatAlerts';
+import { FB_CHAT_TELEGRAM_REFUSAL_TEXT, fbChatTelegramRefusal } from './fbChatTelegramGuard';
+import { readTelegramSettings, type TelegramSettings } from './fbChatTelegramSettings';
 
 // The Telegram half of the Facebook chat hub. One pass:
 //   1. reads the bot's updates and queues the replies typed in topics, text
@@ -25,10 +32,11 @@ import { notifyOutbox } from './fbChat';
 // backend instances from both consuming updates, and the token must not be one
 // another program polls.
 //
-// It speaks to Telegram as a bot (FB_CHAT_TELEGRAM_BOT_TOKEN) or as an ordinary
-// account (FB_CHAT_TELEGRAM_SESSION, lib/telegramUser.ts). An account's
-// session must be connected from one place at a time, or Telegram ends it, so
-// that mode holds a session advisory lock for as long as it is connected.
+// It speaks to Telegram as a bot or as an ordinary account
+// (lib/telegramUser.ts), whichever Leads ▸ Facebook ▸ Settings holds
+// (fbChatTelegramSettings.ts); nothing here reads env. An account's session must be connected from one place at a time, or Telegram ends it for
+// good. The session advisory lock keeps two instances on one database apart;
+// two ERPs with a database each are kept apart by fbChatTelegramGuard.ts.
 
 const flog = log.child({ module: 'fbChat' });
 
@@ -71,42 +79,116 @@ export function setFbChatTelegramForTests(call: TelegramCall | null): void {
   testCall = call;
 }
 
-/** The account to sign in as, when the env names one completely. */
-export function fbChatUserSession(env: Env): UserSessionConfig | null {
-  const chatId = env.FB_CHAT_TELEGRAM_CHAT_ID?.trim();
-  const session = env.FB_CHAT_TELEGRAM_SESSION?.trim();
-  const apiId = Number(env.FB_CHAT_TELEGRAM_API_ID);
-  const apiHash = env.FB_CHAT_TELEGRAM_API_HASH?.trim();
-  if (!chatId || !session || !Number.isInteger(apiId) || apiId <= 0 || !apiHash) return null;
+/** The account to sign in as, when the settings name one completely. */
+export function fbChatUserSession(s: TelegramSettings): UserSessionConfig | null {
+  if (!s.chatId || !s.session || !s.apiId || !s.apiHash) return null;
   // Topics exist only in a supergroup, whose id starts -100. A plain group's
-  // id (what a group has before Topics is turned on) can never work, so it is
-  // refused here rather than signing the account in to find that out.
-  if (!/^-100\d{5,}$/.test(chatId)) {
-    flog.error('FB_CHAT_TELEGRAM_CHAT_ID is not a supergroup id (-100…); turn Topics on in the group and use its new id');
+  // id (what a group has before Topics is turned on) can never work. The page
+  // refuses one; one that arrived another way is refused here too, rather
+  // than signing the account in to find that out.
+  if (!/^-100\d{5,}$/.test(s.chatId)) {
+    flog.error('the Telegram group id is not a supergroup id (-100…); turn Topics on in the group and use its new id');
     return null;
   }
-  return { apiId, apiHash, session, chatId };
+  return { apiId: s.apiId, apiHash: s.apiHash, session: s.session, chatId: s.chatId };
 }
-
-const leadChatOf = (env: Env) => env.WEB_LEAD_TELEGRAM_CHAT_ID?.trim() || undefined;
-
-const userIdsOf = (env: Env) =>
-  new Set((env.FB_CHAT_TELEGRAM_USER_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean));
 
 /**
  * The bot's config, or null. An account is configured through
  * `fbChatUserSession` and connected by the loop, so it has no `call` until
  * then; `fbChatTelegramConfigured` answers "is Telegram set up at all".
  */
-export function fbChatTelegramConfig(env: Env): FbChatTelegramConfig | null {
-  const chatId = env.FB_CHAT_TELEGRAM_CHAT_ID?.trim();
-  const token = env.FB_CHAT_TELEGRAM_BOT_TOKEN?.trim();
-  if (!chatId || !(token || testCall)) return null;
-  return { call: testCall ?? telegramCaller(token!), chatId, userIds: userIdsOf(env), mode: 'bot', env, leadChatId: leadChatOf(env) };
+export function fbChatTelegramConfig(s: TelegramSettings, env?: Env): FbChatTelegramConfig | null {
+  if (!s.chatId || !(s.botToken || testCall)) return null;
+  return {
+    call: testCall ?? telegramCaller(s.botToken!), chatId: s.chatId, userIds: new Set(s.userIds), mode: 'bot', env,
+    leadChatId: s.leadChatId ?? undefined,
+  };
 }
 
-export function fbChatTelegramConfigured(env: Env): boolean {
-  return fbChatTelegramConfig(env) !== null || fbChatUserSession(env) !== null;
+export function fbChatTelegramConfigured(s: TelegramSettings): boolean {
+  return fbChatTelegramConfig(s) !== null || fbChatUserSession(s) !== null;
+}
+
+// How long a connected account goes between checks that Telegram still
+// accepts the session, and how many may fail before it reconnects.
+const HEALTH_MS = 5 * 60_000;
+const HEALTH_FAILURES_MAX = 3;
+
+type HubState = { state: FbChatTelegramState; error: string | null; since: Date };
+let hub: HubState = { state: 'off', error: null, since: new Date() };
+
+function setHub(state: FbChatTelegramState, error: string | null = null, since = new Date()): void {
+  if (hub.state === state && hub.error === error) return;
+  hub = { state, error, since };
+}
+
+/** Tests: start from a hub that has done nothing. */
+export function resetFbChatTelegramStateForTests(): void {
+  hub = { state: 'off', error: null, since: new Date() };
+  adoptedChat = null;
+}
+
+/** This instance's view of the connection. */
+export function fbChatTelegramState(): HubState {
+  return hub;
+}
+
+/** For /api/health: the state, and for a dead session how long it has been dead. */
+export function fbChatTelegramHealth(): { fbChatTelegram: FbChatTelegramState; fbChatTelegramDeadForSec?: number } {
+  return hub.state === 'dead'
+    ? { fbChatTelegram: 'dead', fbChatTelegramDeadForSec: Math.max(0, Math.floor((Date.now() - hub.since.getTime()) / 1000)) }
+    : { fbChatTelegram: hub.state };
+}
+
+type StateRow = { session_state: 'off' | 'connected' | 'dead'; session_error: string | null; session_changed_at: Date };
+
+/** What the pages show. A standby instance answers with what the instance holding the session last recorded. */
+export async function fbChatTelegramStatus(sql: SqlLike): Promise<{ state: FbChatTelegramState; error: string | null; since: string }> {
+  const mine = { state: hub.state, error: hub.error, since: hub.since.toISOString() };
+  if (hub.state !== 'standby') return mine;
+  const [row] = await sql<StateRow[]>`SELECT session_state, session_error, session_changed_at FROM fb_chat_telegram_state`;
+  if (!row || row.session_state === 'off') return mine;
+  return { state: row.session_state, error: row.session_error, since: row.session_changed_at.toISOString() };
+}
+
+/** Names a session or token without holding it. */
+export const telegramFingerprint = (secret: string): string =>
+  createHash('sha256').update(secret).digest('hex').slice(0, 16);
+
+const deadText = (reason: string): string =>
+  `Telegram ended this session (${reason}). Create a new one with apps/backend/scripts/telegram-session.ts and paste it on Leads ▸ Facebook ▸ Settings ▸ Telegram, on this ERP only.`;
+
+async function recordConnected(sql: postgres.Sql, fingerprint: string): Promise<void> {
+  await sql`
+    UPDATE fb_chat_telegram_state
+       SET session_state = 'connected', session_error = NULL, session_changed_at = NOW(), session_fingerprint = ${fingerprint}`;
+}
+
+/** Records the session as dead, and tells the managers the first time it is. */
+async function recordDead(sql: postgres.Sql, fingerprint: string, error: string): Promise<void> {
+  await sql.begin(async (tx) => {
+    const news = await tx`
+      UPDATE fb_chat_telegram_state
+         SET session_state = 'dead', session_error = ${error}, session_changed_at = NOW(), session_fingerprint = ${fingerprint}
+       WHERE NOT (session_state = 'dead' AND session_fingerprint IS NOT DISTINCT FROM ${fingerprint})
+      RETURNING 1`;
+    if (!news.length) return;
+    // Telegram can't carry this one: it is the thing that is down.
+    await notifyManagers(tx, {
+      kind: 'fb_chat_telegram_dead', tone: 'warn', icon: 'alert',
+      title: 'Facebook chats are not reaching Telegram',
+      body: `${error} Buyer messages and website lead alerts wait until then. Leads ▸ Facebook ▸ Settings shows the state.`,
+    });
+  });
+}
+
+/** The recorded death of this very session, if any. */
+async function recordedDead(sql: postgres.Sql, fingerprint: string): Promise<{ error: string; since: Date } | null> {
+  const [row] = await sql<{ session_error: string | null; session_changed_at: Date }[]>`
+    SELECT session_error, session_changed_at FROM fb_chat_telegram_state
+     WHERE session_state = 'dead' AND session_fingerprint = ${fingerprint}`;
+  return row ? { error: row.session_error ?? deadText('unknown'), since: row.session_changed_at } : null;
 }
 
 type PhotoSize = { file_id: string; width: number; height: number; file_size?: number };
@@ -128,7 +210,7 @@ type Message = {
 
 type Update = { update_id: number; message?: Message };
 
-class Budget {
+export class Budget {
   private left = SENDS_PER_TICK;
   /**
    * Takes `n` sends, all or none. A fresh budget lets one step overdraw it, so
@@ -339,37 +421,7 @@ async function handleUnit(sql: postgres.Sql, cfg: FbChatTelegramConfig, unit: Up
   return rows.length;
 }
 
-// A lead chat the hub can't post to (not a member, wrong id) is retried this
-// often, and meanwhile holds up no other alert.
-const LEAD_RETRY_MS = 60_000;
-let leadRetryAt = 0;
-
-async function postAlerts(sql: postgres.Sql, cfg: FbChatTelegramConfig, budget: Budget): Promise<void> {
-  const leadsDue = !cfg.leadChatId || Date.now() >= leadRetryAt;
-  const alerts = await sql<{ id: number; kind: string; alert: string }[]>`
-    SELECT id::int AS id, kind, alert FROM fb_chat_events
-     WHERE alert IS NOT NULL AND alerted_at IS NULL AND (kind <> 'web_lead' OR ${leadsDue})
-     ORDER BY id LIMIT 5`;
-  for (const a of alerts) {
-    if (!budget.take()) return;
-    const leadChat = a.kind === 'web_lead' ? cfg.leadChatId : undefined;
-    if (leadChat && Date.now() < leadRetryAt) continue;
-    try {
-      await cfg.call('sendMessage', { chat_id: leadChat ?? cfg.chatId, text: a.alert });
-    } catch (e) {
-      if (!leadChat || (e instanceof TelegramError && e.retryAfterSec)) throw e;
-      leadRetryAt = Date.now() + LEAD_RETRY_MS;
-      flog.warn('web lead alert: could not post to WEB_LEAD_TELEGRAM_CHAT_ID', { error: e instanceof Error ? e.message : String(e) });
-      continue;
-    }
-    await sql`UPDATE fb_chat_events SET alerted_at = NOW() WHERE id = ${a.id}`;
-  }
-}
-
-/** Tests: forget a lead chat failure. */
-export function resetLeadRetryForTests(): void {
-  leadRetryAt = 0;
-}
+export { resetLeadRetryForTests } from './fbChatAlerts';
 
 type Unmirrored = {
   id: number; thread_id: number; direction: 'in' | 'out'; body: string; images: string[]; backfill: boolean;
@@ -794,8 +846,62 @@ let pausedUntil = 0;
 
 export type FbChatTickResult = { ran: boolean; queued: number; posted: number };
 
+let adoptedChat: string | null = null;
+
+/**
+ * Message and topic ids belong to one group. When the hub starts on another,
+ * the account cursor would ask the new group for messages after the old one's
+ * last id, and threads would post to the old group's topic ids: both start
+ * over.
+ */
+async function adoptGroup(sql: postgres.Sql, chatId: string): Promise<void> {
+  if (adoptedChat === chatId) return;
+  // One statement, so it is atomic without holding a transaction open (an
+  // account's pass runs without one). NULL is the first run: adopt, reset nothing.
+  const [r] = await sql<{ was: string | null }[]>`
+    WITH s AS (SELECT cursor_chat_id AS was FROM fb_chat_telegram_state),
+    t AS (
+      UPDATE fb_chat_threads SET telegram_topic_id = NULL, telegram_topic_name = NULL, header_sent_at = NULL
+       WHERE (SELECT was FROM s) IS NOT NULL AND (SELECT was FROM s) <> ${chatId}
+         AND (telegram_topic_id IS NOT NULL OR header_sent_at IS NOT NULL)
+    ),
+    u AS (
+      UPDATE fb_chat_telegram_state
+         SET cursor_chat_id = ${chatId},
+             user_last_message_id = CASE WHEN cursor_chat_id IS NULL THEN user_last_message_id ELSE 0 END
+       WHERE cursor_chat_id IS DISTINCT FROM ${chatId}
+    )
+    SELECT was FROM s`;
+  if (r?.was != null && r.was !== chatId) flog.info('fb chat telegram group changed; reply cursor and topics start over');
+  adoptedChat = chatId;
+}
+
+async function pass(sql: postgres.Sql, cfg: FbChatTelegramConfig): Promise<FbChatTickResult> {
+  const budget = new Budget();
+  await adoptGroup(sql, cfg.chatId);
+  try {
+    const queued = await pollUpdates(sql, cfg);
+    await postAlerts(sql, cfg, budget);
+    const posted = await mirror(sql, cfg, budget);
+    await renameTopics(sql, cfg, budget);
+    await ackReplies(sql, cfg, budget);
+    return { ran: true, queued, posted };
+  } catch (e) {
+    if (e instanceof TelegramError && e.retryAfterSec) {
+      pausedUntil = Date.now() + e.retryAfterSec * 1000;
+      flog.warn('telegram rate limit', { retryAfterSec: e.retryAfterSec });
+      return { ran: true, queued: 0, posted: 0 };
+    }
+    throw e;
+  }
+}
+
 export async function runFbChatTelegramTick(sql: postgres.Sql, cfg: FbChatTelegramConfig): Promise<FbChatTickResult> {
   if (Date.now() < pausedUntil) return { ran: false, queued: 0, posted: 0 };
+  // An account's pass runs only on the instance that holds the session lock,
+  // so it is alone already; a transaction here would sit idle on one of the
+  // pool's ten connections for as long as an album takes to upload.
+  if (cfg.mode === 'user') return pass(sql, cfg);
   return sql.begin(async (tx) => {
     // The transaction only holds the lock; the work commits row by row.
     const [lock] = await tx<{ ok: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtextextended('fb-chat-telegram', 0)) AS ok`;
@@ -803,22 +909,7 @@ export async function runFbChatTelegramTick(sql: postgres.Sql, cfg: FbChatTelegr
     // It sits idle while photos move to and from Telegram, which can outlast
     // the pool's 60 s idle-in-transaction limit on an album.
     await tx`SET LOCAL idle_in_transaction_session_timeout = '10min'`;
-    const budget = new Budget();
-    try {
-      const queued = await pollUpdates(sql, cfg);
-      await postAlerts(sql, cfg, budget);
-      const posted = await mirror(sql, cfg, budget);
-      await renameTopics(sql, cfg, budget);
-      await ackReplies(sql, cfg, budget);
-      return { ran: true, queued, posted };
-    } catch (e) {
-      if (e instanceof TelegramError && e.retryAfterSec) {
-        pausedUntil = Date.now() + e.retryAfterSec * 1000;
-        flog.warn('telegram rate limit', { retryAfterSec: e.retryAfterSec });
-        return { ran: true, queued: 0, posted: 0 };
-      }
-      throw e;
-    }
+    return pass(sql, cfg);
   }) as Promise<FbChatTickResult>;
 }
 
@@ -828,47 +919,122 @@ export function kickFbChatTelegram(): void {
   kick?.();
 }
 
-function runLoop(sql: postgres.Sql, cfg: FbChatTelegramConfig): { stop: () => void } {
+type LoopHooks = {
+  /** A pass ran. */
+  onRan?: () => void;
+  /** Telegram no longer accepts the session or token. The loop has stopped itself. */
+  onFatal?: (reason: string) => void;
+};
+
+function runLoop(sql: postgres.Sql, cfg: FbChatTelegramConfig, hooks: LoopHooks = {}): { stop: () => void } {
   let stopped = false;
   let busy = false;
   let again = false;
+  const stop = () => {
+    stopped = true;
+    // A loop stopped late must not take a newer loop's kick with it.
+    if (kick === wake) kick = null;
+    clearTimeout(first);
+    clearInterval(handle);
+  };
   const tick = async () => {
     if (stopped) return;
     if (busy) { again = true; return; }
     busy = true;
     try {
       const r = await runFbChatTelegramTick(sql, cfg);
+      if (r.ran) hooks.onRan?.();
       if (r.queued || r.posted) flog.info('fb chat telegram tick', r);
     } catch (e) {
+      const reason = terminalTelegramAuthError(e);
+      if (reason && hooks.onFatal) {
+        // Every later pass would fail the same way, one error line each.
+        stop();
+        hooks.onFatal(reason);
+        return;
+      }
       flog.error('fb chat telegram tick failed', e);
     } finally {
       busy = false;
       if (again) { again = false; setImmediate(() => void tick()); }
     }
   };
-  kick = () => void tick();
+  const wake = () => void tick();
+  kick = wake;
   const first = setTimeout(() => void tick(), FIRST_RUN_MS);
   const handle = setInterval(() => void tick(), TICK_MS);
   first.unref?.();
   handle.unref?.();
-  return { stop: () => { stopped = true; kick = null; clearTimeout(first); clearInterval(handle); } };
+  return { stop };
 }
+
+// What a save may change on a running connection without a new one: who may
+// reply, and where lead alerts go.
+type Live = { userIds: Set<string>; leadChatId: string | undefined };
+
+// The connection a test message goes out on; null while nothing is connected.
+let liveCall: { call: TelegramCall; chatId: string; live: Live } | null = null;
+
+export type FbChatTelegramTestResult = { group: string | null; leads?: string | null };
+
+/**
+ * Posts a line to the group's General topic and to the lead chat. Each answers
+ * null for sent, or why not; `leads` is absent with no lead chat. Null when
+ * nothing is connected.
+ */
+export async function sendFbChatTelegramTest(by: string): Promise<FbChatTelegramTestResult | null> {
+  const at = liveCall;
+  if (!at) return null;
+  const text = `✅ Test message from the ERP (${by}).`;
+  const send = async (chatId: string): Promise<string | null> => {
+    try {
+      await at.call('sendMessage', { chat_id: chatId, text });
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message.slice(0, 200) : 'Telegram refused it';
+    }
+  };
+  const group = await send(at.chatId);
+  const leadChatId = at.live.leadChatId;
+  return leadChatId && leadChatId !== at.chatId ? { group, leads: await send(leadChatId) } : { group };
+}
+
+let connectUser = connectUserClient;
+/** Tests sign in to nothing. Null puts the real client back. */
+export function setFbChatUserConnectForTests(fn: typeof connectUserClient | null): void {
+  connectUser = fn ?? connectUserClient;
+}
+
+type SessionLoop = { tick: () => Promise<void>; stop: () => Promise<void> };
 
 /**
  * Signs the account in only while this instance holds the session lock, so a
- * deploy's old and new instances never connect the same session at once.
+ * deploy's old and new instances never connect the same session at once. One
+ * `tick` is one step: the timer in `startUserSessionLoop` calls it, and so do
+ * the tests.
  */
-function startUserSessionLoop(env: Env, session: UserSessionConfig): { stop: () => void } {
+function userSessionLoop(env: Env, session: UserSessionConfig, live: Live): SessionLoop {
   const sql = getDb(env);
+  const fingerprint = telegramFingerprint(session.session);
+  // Reserved only while it holds the lock: a standby instance keeps none.
   let conn: postgres.ReservedSql | null = null;
-  let held: { stop: () => void; disconnect: () => Promise<void> } | null = null;
+  let held: { stop: () => void; disconnect: () => Promise<void>; ping: () => Promise<void> } | null = null;
   let stopped = false;
-  let busy = false;
+  let inflight: Promise<void> | null = null;
   let failures = 0;
   let retryAt = 0;
+  let dead = false;
+  let askedRecord = false;
+  let fatal: string | null = null;
+  let pingAt = 0;
+  let pingFailures = 0;
+  let mine: typeof liveCall = null;
+
+  // The client goes first: the lock must never be free while it is connected.
   const release = async () => {
     const was = held;
     held = null;
+    if (liveCall === mine) liveCall = null;
     was?.stop();
     await was?.disconnect().catch((e) => flog.warn('telegram session disconnect failed', e));
     const c = conn;
@@ -878,49 +1044,269 @@ function startUserSessionLoop(env: Env, session: UserSessionConfig): { stop: () 
       c.release();
     }
   };
-  const tick = async () => {
-    if (stopped || busy) return;
-    busy = true;
+
+  const acquire = async (): Promise<boolean> => {
+    const c = await sql.reserve();
     try {
-      if (held) {
-        await conn!`SELECT 1`;
+      const [r] = await c<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(hashtextextended(${USER_LOCK}, 0)) AS ok`;
+      if (r?.ok) {
+        conn = c;
+        return true;
+      }
+    } catch (e) {
+      c.release();
+      throw e;
+    }
+    c.release();
+    return false;
+  };
+
+  const die = async (reason: string) => {
+    dead = true;
+    await release();
+    const error = deadText(reason);
+    setHub('dead', error);
+    flog.error('fb chat telegram session is dead; not retrying until it is replaced', { reason });
+    await recordDead(sql, fingerprint, error).catch((e) => flog.warn('could not record the dead telegram session', e));
+  };
+
+  const step = async () => {
+    if (dead) return;
+    if (fatal) {
+      const reason = fatal;
+      fatal = null;
+      await die(reason);
+      return;
+    }
+    if (held) {
+      await conn!`SELECT 1`;
+      if (Date.now() < pingAt) return;
+      pingAt = Date.now() + HEALTH_MS;
+      try {
+        await held.ping();
+        pingFailures = 0;
+      } catch (e) {
+        const reason = terminalTelegramAuthError(e);
+        if (reason) {
+          await die(reason);
+          return;
+        }
+        pingFailures += 1;
+        if (pingFailures >= HEALTH_FAILURES_MAX) throw e;
+        flog.warn('fb chat telegram health check failed', { error: e instanceof Error ? e.message : String(e), failures: pingFailures });
+      }
+      return;
+    }
+    if (Date.now() < retryAt) return;
+    if (!askedRecord) {
+      const was = await recordedDead(sql, fingerprint);
+      askedRecord = true;
+      if (was) {
+        dead = true;
+        setHub('dead', was.error, was.since);
+        flog.warn('fb chat telegram session was recorded dead; not connecting until it is replaced');
         return;
       }
-      if (Date.now() < retryAt) return;
-      conn ??= await sql.reserve();
-      const [r] = await conn<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(hashtextextended(${USER_LOCK}, 0)) AS ok`;
-      if (!r?.ok || stopped) return;
-      const { client, disconnect } = await connectUserClient(session);
-      const cfg: FbChatTelegramConfig = {
-        call: userAccountCaller(client, session.chatId), chatId: session.chatId, userIds: userIdsOf(env), mode: 'user', env,
-        leadChatId: leadChatOf(env),
-      };
-      held = { ...runLoop(sql, cfg), disconnect };
-      failures = 0;
-      flog.info('fb chat telegram session connected');
-    } catch (e) {
-      const waitMs = USER_FAIL_BACKOFF_MS[Math.min(failures, USER_FAIL_BACKOFF_MS.length - 1)]!;
-      failures += 1;
-      retryAt = Date.now() + waitMs;
-      flog.error('fb chat telegram session failed', { error: e instanceof Error ? e.message : String(e), retryInSec: waitMs / 1000 });
-      await release();
-    } finally {
-      busy = false;
     }
+    if (!(await acquire())) {
+      setHub('standby');
+      return;
+    }
+    if (stopped) {
+      await release();
+      return;
+    }
+    setHub('connecting', hub.state === 'connecting' ? hub.error : null);
+    const { client, disconnect } = await connectUser(session);
+    // A shutdown that began while Telegram was answering: this client must
+    // not outlive the lock, which stop() frees as soon as this step ends.
+    if (stopped) {
+      await disconnect().catch(() => {});
+      await release();
+      return;
+    }
+    const cfg: FbChatTelegramConfig = {
+      call: userAccountCaller(client, session.chatId), chatId: session.chatId, mode: 'user', env,
+      get userIds() { return live.userIds; },
+      get leadChatId() { return live.leadChatId; },
+    };
+    const loop = runLoop(sql, cfg, { onFatal: (reason) => { fatal = reason; void tick(); } });
+    held = { ...loop, disconnect, ping: () => client.ping() };
+    failures = 0;
+    pingFailures = 0;
+    pingAt = Date.now() + HEALTH_MS;
+    setHub('connected');
+    mine = { call: cfg.call, chatId: session.chatId, live };
+    liveCall = mine;
+    await recordConnected(sql, fingerprint).catch((e) => flog.warn('could not record the telegram session state', e));
+    flog.info('fb chat telegram session connected');
   };
-  void tick();
-  const timer = setInterval(() => void tick(), USER_RETRY_MS);
-  timer.unref?.();
-  return { stop: () => { stopped = true; clearInterval(timer); void release(); } };
+
+  const failed = async (e: unknown) => {
+    const reason = terminalTelegramAuthError(e);
+    if (reason) {
+      await die(reason);
+      return;
+    }
+    const waitMs = USER_FAIL_BACKOFF_MS[Math.min(failures, USER_FAIL_BACKOFF_MS.length - 1)]!;
+    failures += 1;
+    retryAt = Date.now() + waitMs;
+    const error = e instanceof Error ? e.message : String(e);
+    setHub('connecting', `Last attempt failed: ${error}`);
+    flog.error('fb chat telegram session failed', { error, retryInSec: waitMs / 1000 });
+    await release();
+  };
+
+  const tick = (): Promise<void> => {
+    if (inflight) return inflight;
+    if (stopped) return Promise.resolve();
+    inflight = step()
+      .catch(failed)
+      .catch((e) => flog.error('fb chat telegram session step failed', e))
+      .finally(() => { inflight = null; });
+    return inflight;
+  };
+
+  return {
+    tick,
+    stop: async () => {
+      stopped = true;
+      await inflight;
+      await release();
+      if (!dead) setHub('off');
+    },
+  };
 }
 
-export function startFbChatTelegramLoop(env: Env): { stop: () => void } {
-  // Not gated on FLEET_ROLE: that says where the fleet runs. The chat tables
-  // belong to whichever ERP the extensions push to, and setting the Telegram
-  // variables on an instance is what opts it in. Set them on one ERP only.
-  const session = fbChatUserSession(env);
-  if (session) return startUserSessionLoop(env, session);
-  const cfg = fbChatTelegramConfig(env);
-  if (!cfg) return { stop: () => {} };
-  return runLoop(getDb(env), cfg);
+/** Tests drive the steps themselves. */
+export const fbChatUserSessionLoopForTests = userSessionLoop;
+
+function startUserSessionLoop(env: Env, session: UserSessionConfig, live: Live): { stop: () => Promise<void> } {
+  const loop = userSessionLoop(env, session, live);
+  void loop.tick();
+  const timer = setInterval(() => void loop.tick(), USER_RETRY_MS);
+  timer.unref?.();
+  return { stop: async () => { clearInterval(timer); await loop.stop(); } };
+}
+
+/** A bot has no session to lose; a revoked token is its one terminal error. */
+function startBotLoop(env: Env, cfg: FbChatTelegramConfig, live: Live, fingerprint: string): { stop: () => void } {
+  const sql = getDb(env);
+  setHub('connecting');
+  const mine = { call: cfg.call, chatId: cfg.chatId, live };
+  liveCall = mine;
+  const loop = runLoop(sql, cfg, {
+    onRan: () => setHub('connected'),
+    onFatal: (reason) => {
+      const error = `Telegram refused the bot token (${reason}). Set a working bot token on Leads ▸ Facebook ▸ Settings.`;
+      setHub('dead', error);
+      if (liveCall === mine) liveCall = null;
+      flog.error('fb chat telegram bot token is dead; the loop has stopped', { reason });
+      void recordDead(sql, fingerprint, error).catch((e) => flog.warn('could not record the dead telegram bot', e));
+    },
+  });
+  return {
+    stop: () => {
+      loop.stop();
+      if (liveCall === mine) liveCall = null;
+      if (hub.state !== 'dead') setHub('off');
+    },
+  };
+}
+
+let reconcileNow: (() => void) | null = null;
+/** A setting was saved: apply it now rather than at the next look. */
+export function kickFbChatTelegramSettings(): void {
+  reconcileNow?.();
+}
+
+/**
+ * Runs the hub against the saved settings and follows them: a new session,
+ * token or group restarts the connection; a new lead chat or allowed-user
+ * list applies to the running one.
+ */
+export function startFbChatTelegramLoop(env: Env): { stop: () => Promise<void> } {
+  // Not gated on FLEET_ROLE: that says where the fleet runs, and it has moved
+  // between environments. What must hold is that one ERP runs the hub.
+  let running: { key: string; live: Live; stop: () => void | Promise<void> } | null = null;
+  let stopped = false;
+  let inflight: Promise<void> | null = null;
+  let again = false;
+  let refused: string | null = null;
+
+  const reconcile = async () => {
+    const s = await readTelegramSettings(env);
+    const session = fbChatUserSession(s);
+    const bot = session ? null : fbChatTelegramConfig(s, env);
+    const botPrint = telegramFingerprint(s.botToken ?? 'test');
+    // What the connection is made of. A change to it is a new connection.
+    const key = session ? `user:${session.chatId}:${session.apiId}:${telegramFingerprint(`${session.apiHash}:${session.session}`)}`
+      : bot ? `bot:${bot.chatId}:${botPrint}`
+        : '';
+    if (running && running.key !== key) {
+      const was = running;
+      running = null;
+      await was.stop();
+    }
+    if (!key) {
+      refused = null;
+      setHub('off');
+      return;
+    }
+    if (running) {
+      running.live.userIds = new Set(s.userIds);
+      running.live.leadChatId = s.leadChatId ?? undefined;
+      return;
+    }
+    // Checked before anything connects: a second ERP on the same session gets
+    // it revoked for both.
+    const refusal = await fbChatTelegramRefusal(env, getDb(env));
+    if (stopped) return;
+    if (refusal) {
+      if (refused !== refusal) flog.warn('fb chat telegram: not started on this ERP', { reason: refusal });
+      refused = refusal;
+      setHub('off', FB_CHAT_TELEGRAM_REFUSAL_TEXT[refusal]);
+      return;
+    }
+    refused = null;
+    const live: Live = { userIds: new Set(s.userIds), leadChatId: s.leadChatId ?? undefined };
+    if (session) {
+      running = { key, live, ...startUserSessionLoop(env, session, live) };
+      return;
+    }
+    const cfg: FbChatTelegramConfig = {
+      call: bot!.call, chatId: bot!.chatId, mode: 'bot', env,
+      get userIds() { return live.userIds; },
+      get leadChatId() { return live.leadChatId; },
+    };
+    running = { key, live, ...startBotLoop(env, cfg, live, botPrint) };
+  };
+
+  const tick = (): Promise<void> => {
+    // A save that lands while a look is under way is looked at right after it.
+    if (inflight) { again = true; return inflight; }
+    if (stopped) return Promise.resolve();
+    inflight = reconcile()
+      .catch((e) => flog.warn('fb chat telegram: could not apply the settings; trying again', e))
+      .finally(() => {
+        inflight = null;
+        if (again) { again = false; void tick(); }
+      });
+    return inflight;
+  };
+  const wake = () => void tick();
+  reconcileNow = wake;
+  void tick();
+  const timer = setInterval(wake, USER_RETRY_MS);
+  timer.unref?.();
+  return {
+    stop: async () => {
+      stopped = true;
+      if (reconcileNow === wake) reconcileNow = null;
+      clearInterval(timer);
+      await inflight;
+      await running?.stop();
+      running = null;
+    },
+  };
 }

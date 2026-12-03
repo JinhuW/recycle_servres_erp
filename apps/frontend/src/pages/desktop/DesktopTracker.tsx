@@ -15,10 +15,16 @@ import {
   EVALUATOR_MODEL,
   evaluatorModelProblem,
   funnelCounts,
+  MAX_CREDIT_ALERT_USD,
+  MAX_LLM_MAX_TOKENS,
   MAX_STALL_ALERT_MIN,
+  MIN_LLM_MAX_TOKENS,
   MIN_POLL_INTERVAL_S,
   normalizeSubredditName,
+  parseNumberSetting,
+  subredditsErroring,
   trackerApi,
+  vendorFed,
   workerHaystack,
   WORKERS_PAGE_SIZE,
   WORKERS_SEARCH_LIMIT,
@@ -29,7 +35,10 @@ import {
   type TrackerRule,
   type TrackerStats,
   type TrackerSubreddit,
+  type TrackerVendor,
   type TrackerWorker,
+  type VendorKeyStatus,
+  type VendorStatus,
   type TrackerWorkerRole,
 } from '../../lib/tracker';
 import { liveness, type Liveness } from '../../lib/workerLiveness';
@@ -45,6 +54,13 @@ import '../../styles/facebookPool.css';
 const REFRESH_MS = 30_000;
 const MATCHES_SHOWN = 30;
 const STATS_WINDOW_MS = 24 * 3600_000;
+// How long after "Sync now" the list is read again: the tracker's sync loop
+// wakes once a minute, and a pass over a dozen subreddits takes seconds.
+const VENDOR_RELOAD_MS = 75_000;
+const VENDOR_PENDING_RELOAD_MS = 15_000;
+const VENDOR_STATUS_KEY: Record<VendorStatus, string> = {
+  synced: 'trkSubSynced', pending: 'trkSubPending', refused: 'trkSubRefused',
+};
 
 const LIVENESS: readonly Liveness[] = ['live', 'stale', 'dead'];
 const LIVENESS_KEY: Record<Liveness, string> = { live: 'trkLive', stale: 'trkStale', dead: 'trkDead' };
@@ -71,6 +87,8 @@ export function DesktopTracker({ showToast }: Props) {
 
   const [rules, setRules] = useState<TrackerRule[] | null>(null);
   const [subs, setSubs] = useState<TrackerSubreddit[] | null>(null);
+  // Null too for a tracker older than the vendor sync.
+  const [vendor, setVendor] = useState<TrackerVendor | null>(null);
   const [counts, setCounts] = useState<Record<Liveness, number> | Unavailable | null>(null);
   const [matches, setMatches] = useState<TrackerMatch[] | Unavailable | null>(null);
   const [stats, setStats] = useState<TrackerStats | Unavailable | null>(null);
@@ -82,10 +100,14 @@ export function DesktopTracker({ showToast }: Props) {
   const [live, setLive] = useState<ConfiguredPrompt | null>(null);
 
   const [modelDialog, setModelDialog] = useState(false);
-  // Null until read, and while a tracker too old to know the setting answers 400.
+  // Each is null until read, and stays null while a tracker too old to know
+  // the setting answers 400.
   const [stallMin, setStallMin] = useState<number | null>(null);
-  const [stallDialog, setStallDialog] = useState(false);
+  const [maxTokens, setMaxTokens] = useState<number | null>(null);
+  const [creditUsd, setCreditUsd] = useState<number | null>(null);
+  const [numberDialog, setNumberDialog] = useState<NumberSettingName | null>(null);
   const [deletingSub, setDeletingSub] = useState<TrackerSubreddit | null>(null);
+  const [vendorKeyDialog, setVendorKeyDialog] = useState(false);
 
   const fail = useCallback((err: unknown) => {
     if (err instanceof ApiError && err.status === 501) {
@@ -101,14 +123,29 @@ export function DesktopTracker({ showToast }: Props) {
     trackerApi.promptStats(new Date(Date.now() - STATS_WINDOW_MS)).then(s => setLive(s.config.live)),
   []);
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const loadSubs = useCallback(() => {
+    trackerApi.listSubreddits().then(r => {
+      if (!mounted.current) return;
+      setSubs(r.subreddits);
+      setVendor(r.vendor);
+    }).catch(err => { if (mounted.current) fail(err); });
+  }, [fail]);
+
   useEffect(() => {
     let alive = true;
     trackerApi.listRules().then(r => { if (alive) setRules(r); }).catch(err => { if (alive) fail(err); });
-    trackerApi.listSubreddits().then(s => { if (alive) setSubs(s); }).catch(err => { if (alive) fail(err); });
+    loadSubs();
     loadLivePrompt().catch(err => { if (alive) fail(err); });
     trackerApi.stallAlertMinutes().then(m => { if (alive) setStallMin(m); }).catch(() => {});
+    trackerApi.maxTokens().then(n => { if (alive && typeof n === 'number') setMaxTokens(n); }).catch(() => {});
+    trackerApi.creditAlertUsd().then(n => { if (alive && typeof n === 'number') setCreditUsd(n); }).catch(() => {});
     return () => { alive = false; };
-  }, [fail, loadLivePrompt]);
+  }, [fail, loadLivePrompt, loadSubs]);
 
   const loadLive = useCallback(() => {
     // A failed refresh keeps the last counts; a first one that fails reads "—".
@@ -193,10 +230,11 @@ export function DesktopTracker({ showToast }: Props) {
         ) : seenOpen ? (
           <SeenCard locale={locale} />
         ) : workflowOpen ? (
-          <FlowCard stats={stats} subs={subs} rules={rules} live={live} locale={locale}
-            onSubsChanged={setSubs} onDeleteSub={setDeletingSub}
+          <FlowCard stats={stats} subs={subs} vendor={vendor} rules={rules} live={live} locale={locale}
+            onSubsChanged={setSubs} onDeleteSub={setDeletingSub} onReloadSubs={loadSubs}
+            onSetVendorKey={() => setVendorKeyDialog(true)}
             onEditModel={() => setModelDialog(true)}
-            stallMin={stallMin} onEditStall={() => setStallDialog(true)}
+            stallMin={stallMin} maxTokens={maxTokens} creditUsd={creditUsd} onEditNumber={setNumberDialog}
             onError={fail} showToast={showToast} />
         ) : <>
           <WorkerLegend counts={counts} filter={filter} onFilter={setFilter} />
@@ -223,18 +261,55 @@ export function DesktopTracker({ showToast }: Props) {
         />
       )}
 
-      {stallDialog && stallMin !== null && (
-        <StallAlertModal
-          minutes={stallMin}
-          onClose={() => setStallDialog(false)}
+      {numberDialog === 'stall' && stallMin !== null && (
+        <NumberSettingModal
+          title={t('trkEditStall')} label={t('trkStallLabel')} help={t('trkStallHelp')}
+          invalidText={t('trkStallInvalid')}
+          value={stallMin} min={0} max={MAX_STALL_ALERT_MIN} step={1}
+          onSave={trackerApi.setStallAlertMinutes}
+          onClose={() => setNumberDialog(null)}
           onSaved={saved => {
             setStallMin(saved);
-            setStallDialog(false);
+            setNumberDialog(null);
             showToast?.(t('trkStallSaved'));
           }}
           onError={fail}
         />
       )}
+
+      {numberDialog === 'tokens' && maxTokens !== null && (
+        <NumberSettingModal
+          title={t('trkEditMaxTokens')} label={t('trkMaxTokensLabel')} help={t('trkMaxTokensHelp')}
+          invalidText={t('trkMaxTokensInvalid')}
+          value={maxTokens} min={MIN_LLM_MAX_TOKENS} max={MAX_LLM_MAX_TOKENS} step={1}
+          onSave={trackerApi.setMaxTokens}
+          onClose={() => setNumberDialog(null)}
+          onSaved={saved => {
+            setMaxTokens(saved);
+            setNumberDialog(null);
+            showToast?.(t('trkMaxTokensSaved'));
+          }}
+          onError={fail}
+        />
+      )}
+
+      {numberDialog === 'credit' && creditUsd !== null && (
+        <NumberSettingModal
+          title={t('trkEditCredit')} label={t('trkCreditLabel')} help={t('trkCreditHelp')}
+          invalidText={t('trkCreditInvalid')}
+          value={creditUsd} min={0} max={MAX_CREDIT_ALERT_USD} step={0.5}
+          onSave={trackerApi.setCreditAlertUsd}
+          onClose={() => setNumberDialog(null)}
+          onSaved={saved => {
+            setCreditUsd(saved);
+            setNumberDialog(null);
+            showToast?.(t('trkCreditSaved'));
+          }}
+          onError={fail}
+        />
+      )}
+
+      {vendorKeyDialog && <VendorKeyModal onClose={() => setVendorKeyDialog(false)} onChanged={loadSubs} />}
 
       {deletingSub && (
         <ConfirmDialog
@@ -587,17 +662,25 @@ function MatchesAside({ matches, locale }: { matches: TrackerMatch[] | Unavailab
 
 type Setting = { label: string; value: string; fixed?: boolean; onEdit?: () => void; editLabel?: string };
 
-function FlowCard({ stats, subs, rules, live, locale, onSubsChanged, onDeleteSub, onEditModel, stallMin, onEditStall, onError, showToast }: {
+// The Evaluate settings that are one number each, edited in one dialog.
+type NumberSettingName = 'stall' | 'tokens' | 'credit';
+
+function FlowCard({ stats, subs, vendor, rules, live, locale, onSubsChanged, onDeleteSub, onReloadSubs, onSetVendorKey, onEditModel, stallMin, maxTokens, creditUsd, onEditNumber, onError, showToast }: {
   stats: TrackerStats | Unavailable | null;
   subs: TrackerSubreddit[] | null;
+  vendor: TrackerVendor | null;
   rules: TrackerRule[] | null;
   live: ConfiguredPrompt | null;
   locale: string;
   onSubsChanged: (update: (prev: TrackerSubreddit[] | null) => TrackerSubreddit[] | null) => void;
   onDeleteSub: (sub: TrackerSubreddit) => void;
+  onReloadSubs: () => void;
+  onSetVendorKey: () => void;
   onEditModel: () => void;
   stallMin: number | null;
-  onEditStall: () => void;
+  maxTokens: number | null;
+  creditUsd: number | null;
+  onEditNumber: (which: NumberSettingName) => void;
   onError: (err: unknown) => void;
   showToast?: (msg: string, kind?: 'success' | 'error') => void;
 }) {
@@ -617,7 +700,7 @@ function FlowCard({ stats, subs, rules, live, locale, onSubsChanged, onDeleteSub
         return [
           { label: t('trkSetWatched'), value: subs ? `${on.length} / ${subs.length}` : '—' },
           { label: t('trkSetFastest'), value: fastest === null ? '—' : `${fastest} s` },
-          { label: t('trkSetErroring'), value: subs ? String(on.filter(s => s.consecutive_errors > 0).length) : '—' },
+          { label: t('trkSetErroring'), value: subs ? String(subredditsErroring(subs, vendor)) : '—' },
           { label: t('trkSetFloor'), value: `${MIN_POLL_INTERVAL_S} s`, fixed: true },
         ];
       }
@@ -628,7 +711,12 @@ function FlowCard({ stats, subs, rules, live, locale, onSubsChanged, onDeleteSub
             onEdit: live === null ? undefined : onEditModel, editLabel: t('trkEditModel') },
           { label: t('trkSetStall'),
             value: stallMin === null ? '—' : stallMin === 0 ? t('trkStallOff') : t('trkStallValue', { n: stallMin }),
-            onEdit: stallMin === null ? undefined : onEditStall, editLabel: t('trkEditStall') },
+            onEdit: stallMin === null ? undefined : () => onEditNumber('stall'), editLabel: t('trkEditStall') },
+          { label: t('trkSetMaxTokens'), value: maxTokens === null ? '—' : fmt.format(maxTokens),
+            onEdit: maxTokens === null ? undefined : () => onEditNumber('tokens'), editLabel: t('trkEditMaxTokens') },
+          { label: t('trkSetCredit'),
+            value: creditUsd === null ? '—' : creditUsd === 0 ? t('trkCreditOff') : t('trkCreditValue', { n: fmt.format(creditUsd) }),
+            onEdit: creditUsd === null ? undefined : () => onEditNumber('credit'), editLabel: t('trkEditCredit') },
           { label: t('trkSetRules'), value: rules ? `${rules.filter(r => r.enabled).length} / ${rules.length}` : '—' },
           { label: t('trkSetPending'), value: v(n('new')) },
           { label: t('trkSetRejected'), value: v(n('rejected')) },
@@ -698,7 +786,8 @@ function FlowCard({ stats, subs, rules, live, locale, onSubsChanged, onDeleteSub
               </div>
               <div className="ff-flow-extra">
                 {k === 'poll' && (
-                  <SubredditsPanel subs={subs} locale={locale} onChanged={onSubsChanged} onDelete={onDeleteSub}
+                  <SubredditsPanel subs={subs} vendor={vendor} locale={locale} onChanged={onSubsChanged}
+                    onDelete={onDeleteSub} onReload={onReloadSubs} onSetVendorKey={onSetVendorKey}
                     onError={onError} showToast={showToast} />
                 )}
                 {k === 'evaluate' && (
@@ -750,11 +839,14 @@ function LivePromptPanel({ prompt }: { prompt: string | null }) {
   );
 }
 
-function SubredditsPanel({ subs, locale, onChanged, onDelete, onError, showToast }: {
+function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, onSetVendorKey, onError, showToast }: {
   subs: TrackerSubreddit[] | null;
+  vendor: TrackerVendor | null;
   locale: string;
   onChanged: (update: (prev: TrackerSubreddit[] | null) => TrackerSubreddit[] | null) => void;
   onDelete: (sub: TrackerSubreddit) => void;
+  onReload: () => void;
+  onSetVendorKey: () => void;
   onError: (err: unknown) => void;
   showToast?: (msg: string, kind?: 'success' | 'error') => void;
 }) {
@@ -763,6 +855,16 @@ function SubredditsPanel({ subs, locale, onChanged, onDelete, onError, showToast
   const [interval, setIntervalStr] = useState('90');
   const [formError, setFormError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+
+  // A change here reaches the vendor on the tracker's next pass; the list is
+  // read again until none is left waiting, so "pending" doesn't outlive it.
+  const waiting = vendorFed(vendor) && vendor?.keyConfigured === true
+    && (subs ?? []).some(s => s.enabled && s.vendor_status === 'pending');
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(onReload, VENDOR_PENDING_RELOAD_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, subs, onReload]);
 
   function add() {
     const normalized = normalizeSubredditName(name);
@@ -795,6 +897,10 @@ function SubredditsPanel({ subs, locale, onChanged, onDelete, onError, showToast
     <>
       <div className="fp-section-label">{t('trkSubsTitle')}</div>
       <div className="rt-panel">
+        {vendor && vendorFed(vendor) && (
+          <VendorBar vendor={vendor} locale={locale} onReload={onReload} onSetKey={onSetVendorKey}
+            onError={onError} showToast={showToast} />
+        )}
         <div className="rt-add">
           <label className="rt-add-name">
             <span className="rt-prefix" aria-hidden>r/</span>
@@ -820,14 +926,14 @@ function SubredditsPanel({ subs, locale, onChanged, onDelete, onError, showToast
             <thead>
               <tr>
                 <th>{t('trkSubName')}</th>
-                <th>{t('trkColLastPolled')}</th>
+                <th>{vendorFed(vendor) ? t('trkLastPost') : t('trkColLastPolled')}</th>
                 <th>{t('trkColClaimedBy')}</th>
                 <th>{t('trkColEnabled')}</th>
                 <th aria-label={t('trkDeleteSub')} />
               </tr>
             </thead>
             <tbody>
-              {(subs ?? []).map(sub => <SubredditRow key={sub.name} sub={sub} locale={locale}
+              {(subs ?? []).map(sub => <SubredditRow key={sub.name} sub={sub} webhook={vendorFed(vendor)} locale={locale}
                 onChanged={onChanged} onDelete={onDelete} onError={onError} />)}
               {!subs && [0, 1, 2].map(i => (
                 <tr key={i} aria-hidden>
@@ -848,16 +954,152 @@ function SubredditsPanel({ subs, locale, onChanged, onDelete, onError, showToast
   );
 }
 
-function SubredditRow({ sub, locale, onChanged, onDelete, onError }: {
+// The redditapis.com subscription, shown while posts arrive by its webhook:
+// whether the tracker's own sync is working, and the key it runs on.
+function VendorBar({ vendor, locale, onReload, onSetKey, onError, showToast }: {
+  vendor: TrackerVendor;
+  locale: string;
+  onReload: () => void;
+  onSetKey: () => void;
+  onError: (err: unknown) => void;
+  showToast?: (msg: string, kind?: 'success' | 'error') => void;
+}) {
+  const { t } = useT();
+  const [asking, setAsking] = useState(false);
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
+
+  function syncNow() {
+    setAsking(true);
+    trackerApi.syncVendor()
+      .then(() => {
+        showToast?.(t('trkVendorSyncAsked'));
+        // The tracker syncs on its next pass, up to a minute on.
+        if (reloadTimer.current) clearTimeout(reloadTimer.current);
+        reloadTimer.current = setTimeout(onReload, VENDOR_RELOAD_MS);
+      })
+      .catch(onError)
+      .finally(() => setAsking(false));
+  }
+
+  const bad = !vendor.keyConfigured || vendor.lastError !== null;
+  return (
+    <div className="rt-add" role="status">
+      <span className={bad ? 'fp-warn' : 'fp-muted'} style={{ flex: '1 1 240px', fontSize: 12 }}
+        title={vendor.lastError ?? undefined}>
+        {!vendor.keyConfigured ? t('trkVendorNoKey')
+          : vendor.lastError !== null ? t('trkVendorError', { error: vendor.lastError })
+          : vendor.lastOkAt ? t('trkVendorOk', { when: relTime(vendor.lastOkAt, locale) })
+          : t('trkVendorWaiting')}
+      </span>
+      <button className="btn sm" onClick={onSetKey}>{t('trkVendorSetKey')}</button>
+      <button className="btn sm" onClick={syncNow} disabled={asking || !vendor.keyConfigured}>
+        {t('trkVendorSyncNow')}
+      </button>
+    </div>
+  );
+}
+
+// The key is never pre-filled: the page only ever knows its last four.
+function VendorKeyModal({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
+  const { t } = useT();
+  const [status, setStatus] = useState<VendorKeyStatus | null>(null);
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState<'save' | 'remove' | 'sync' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [trackerError, setTrackerError] = useState<string | null>(null);
+
+  const load = useCallback(() =>
+    trackerApi.vendorKey().then(setStatus).catch(e => setError(e instanceof Error ? e.message : String(e))),
+  []);
+  useEffect(() => { void load(); }, [load]);
+
+  async function run(kind: 'save' | 'remove' | 'sync') {
+    setBusy(kind);
+    setError(null);
+    try {
+      if (kind === 'remove') {
+        await trackerApi.removeVendorKey();
+        setTrackerError(null);
+      } else {
+        const r = kind === 'save' ? await trackerApi.setVendorKey(value.trim()) : await trackerApi.resyncVendorKey();
+        setTrackerError(r.trackerSynced ? null : (r.trackerError ?? ''));
+      }
+      if (kind !== 'sync') setValue('');
+      await load();
+      onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const canStore = status?.canStore ?? false;
+  const unsynced = status?.configured === true && (trackerError !== null || status.trackerSynced === false);
+  return (
+    <Modal onClose={onClose} ariaLabel={t('trkVendorKeyLabel')} shellStyle={{ width: 520 }}>
+      <div className="modal-head">
+        <div className="modal-title">{t('trkVendorKeyLabel')}</div>
+      </div>
+      <div className="modal-body">
+        <div className="field">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+            <label className="label" htmlFor="trk-vendor-key" style={{ margin: 0 }}>{t('trkVendorKeyLabel')}</label>
+            {status && (
+              <span className={`chip ${status.configured && !status.unreadable ? 'pos' : 'muted'}`}>
+                {status.configured ? t('aiKeySetHere', { last4: status.last4 ?? '' }) : t('aiProviderNoKey')}
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input id="trk-vendor-key" className="input mono" type="password" autoComplete="off" style={{ flex: 1 }}
+              placeholder={status?.configured ? t('aiKeyReplace') : t('aiKeyPaste')}
+              value={value} disabled={!canStore || busy !== null}
+              onChange={e => setValue(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && value.trim()) void run('save'); }} autoFocus />
+            <button className="btn primary" disabled={!canStore || !value.trim() || busy !== null} onClick={() => run('save')}>
+              {busy === 'save' ? t('aiKeyTesting') : t('save')}
+            </button>
+            {status?.configured && (
+              <button className="btn" disabled={busy !== null} onClick={() => run('remove')}>{t('aiKeyRemove')}</button>
+            )}
+          </div>
+          <span className="help">{t('trkVendorKeyHelp')}</span>
+          {error && <div className="help rt-help-invalid" role="alert">{error}</div>}
+          {status && !status.canStore && <div className="help rt-help-invalid">{t('aiKeyCantStore')}</div>}
+          {status?.unreadable && <div className="help rt-help-invalid">{t('aiKeyUnreadable')}</div>}
+          {unsynced && (
+            <div className="help rt-help-invalid" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span>{trackerError || t('aiKeyTrackerUnsynced')}</span>
+              <button className="btn sm" disabled={busy !== null} onClick={() => run('sync')}>
+                {busy === 'sync' ? t('aiKeyRetrying') : t('aiKeyRetrySync')}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="modal-foot">
+        <button className="btn" onClick={onClose}>{t('close')}</button>
+      </div>
+    </Modal>
+  );
+}
+
+function SubredditRow({ sub, webhook, locale, onChanged, onDelete, onError }: {
   sub: TrackerSubreddit;
+  // Posts arrive by the vendor's webhook: the row shows its subscription.
+  webhook: boolean;
   locale: string;
   onChanged: (update: (prev: TrackerSubreddit[] | null) => TrackerSubreddit[] | null) => void;
   onDelete: (sub: TrackerSubreddit) => void;
   onError: (err: unknown) => void;
 }) {
   const { t } = useT();
-  const erroring = sub.enabled && sub.consecutive_errors > 0;
+  const refused = webhook && sub.vendor_status === 'refused';
+  const erroring = sub.enabled && (webhook ? refused : sub.consecutive_errors > 0);
   const status = !sub.enabled ? null
+    : webhook ? (sub.vendor_status ? t(VENDOR_STATUS_KEY[sub.vendor_status]) : null)
     : erroring ? t('trkSubErrors', { n: sub.consecutive_errors, status: sub.last_status ?? '—' })
     : sub.last_status;
   return (
@@ -873,7 +1115,11 @@ function SubredditRow({ sub, locale, onChanged, onDelete, onError }: {
           <span className={sub.last_polled_at ? undefined : 'fp-muted'}>
             {sub.last_polled_at ? relTime(sub.last_polled_at, locale) : t('trkNever')}
           </span>
-          {status && <small className={erroring ? 'fp-warn' : undefined}>{status}</small>}
+          {status && (
+            <small className={erroring ? 'fp-warn' : undefined} title={refused ? sub.vendor_error ?? undefined : undefined}>
+              {status}
+            </small>
+          )}
         </span>
       </td>
       <td className={sub.claimed_by ? 'mono' : 'fp-muted'}>{sub.claimed_by ?? '—'}</td>
@@ -952,38 +1198,47 @@ function ModelModal({ model, onClose, onSaved, onError }: {
   );
 }
 
-function StallAlertModal({ minutes, onClose, onSaved, onError }: {
-  minutes: number;
+// One number, checked as the tracker checks it. A whole `step` takes digits only.
+function NumberSettingModal({ title, label, help, invalidText, value, min, max, step, onSave, onClose, onSaved, onError }: {
+  title: string;
+  label: string;
+  help: string;
+  invalidText: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onSave: (n: number) => Promise<number>;
   onClose: () => void;
-  onSaved: (minutes: number) => void;
+  onSaved: (n: number) => void;
   onError: (err: unknown) => void;
 }) {
   const { t } = useT();
-  const [value, setValue] = useState(String(minutes));
+  const [text, setText] = useState(String(value));
   const [saving, setSaving] = useState(false);
-  const next = /^\d+$/.test(value.trim()) ? Number(value.trim()) : null;
-  const invalid = next === null || next > MAX_STALL_ALERT_MIN;
-  const canSave = !invalid && next !== minutes;
+  const next = parseNumberSetting(text, { min, max, whole: Number.isInteger(step) });
+  const invalid = next === null;
+  const canSave = !invalid && next !== value;
 
   function save() {
     if (!canSave || saving || next === null) return;
     setSaving(true);
-    trackerApi.setStallAlertMinutes(next).then(onSaved).catch(onError).finally(() => setSaving(false));
+    onSave(next).then(onSaved).catch(onError).finally(() => setSaving(false));
   }
 
   return (
-    <Modal onClose={onClose} ariaLabel={t('trkEditStall')} shellStyle={{ width: 480 }}>
+    <Modal onClose={onClose} ariaLabel={title} shellStyle={{ width: 480 }}>
       <div className="modal-head">
-        <div className="modal-title">{t('trkEditStall')}</div>
+        <div className="modal-title">{title}</div>
       </div>
       <div className="modal-body">
         <div className="field">
-          <label className="label" htmlFor="trk-stall">{t('trkStallLabel')}</label>
-          <input id="trk-stall" className="input" type="number" min={0} max={MAX_STALL_ALERT_MIN} step={1}
-            value={value} onChange={e => setValue(e.target.value)} aria-invalid={invalid || undefined}
+          <label className="label" htmlFor="trk-number-setting">{label}</label>
+          <input id="trk-number-setting" className="input" type="number" min={min} max={max} step={step}
+            value={text} onChange={e => setText(e.target.value)} aria-invalid={invalid || undefined}
             onKeyDown={e => { if (e.key === 'Enter') save(); }} autoFocus />
           <span className={`help${invalid ? ' rt-help-invalid' : ''}`}>
-            {invalid ? t('trkStallInvalid') : t('trkStallHelp')}
+            {invalid ? invalidText : help}
           </span>
         </div>
       </div>

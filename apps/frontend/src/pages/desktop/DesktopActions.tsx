@@ -3,7 +3,7 @@ import { ACTION_STATUSES, actionIsOverdue, type ActionItem, type ActionStatus } 
 import { Icon } from '../../components/Icon';
 import { TableSkeleton } from '../../components/Skeleton';
 import {
-  actionsApi, actionsChanged, applyOrder, moveCard, pollIsFresh, STATUS_KEY, toColumns,
+  actionsApi, actionsChanged, applyOrder, moveCard, pollIsFresh, STATUS_KEY, toColumns, undoMove, upsertCard,
 } from '../../lib/actions';
 import { useBoardDrag } from '../../lib/boardDrag';
 import { ApiError } from '../../lib/api';
@@ -13,7 +13,7 @@ import { usePreference } from '../../lib/preferences';
 import {
   ACTIONS_ARCHIVE_PATH, ACTIONS_PATH, actionPath, hrefFor, matchActionCard, navigate, onLinkClick, useRoute,
 } from '../../lib/route';
-import { useMembers } from '../../lib/useManagers';
+import { useBoardMembers } from '../../lib/useManagers';
 import { useEffectiveUser } from '../../lib/tweaks';
 import { ActionDialog } from './actions/ActionDialog';
 import { ActionDrawer } from './actions/ActionDrawer';
@@ -35,7 +35,7 @@ export function DesktopActions({ showToast }: Props) {
   const { path } = useRoute();
   const { t } = useT();
   const user = useEffectiveUser();
-  const members = useMembers();
+  const members = useBoardMembers();
   const [assignee, setAssignee] = usePreference('actions.assignee', 'all');
   const archive = path === ACTIONS_ARCHIVE_PATH;
   const openId = archive ? null : matchActionCard(path);
@@ -66,12 +66,12 @@ export function DesktopActions({ showToast }: Props) {
   const touched = () => { lastChange.current = Date.now(); };
   const patch = (next: ActionItem) => {
     touched();
-    setItems(cur => cur && (cur.some(i => i.id === next.id) ? cur.map(i => (i.id === next.id ? next : i)) : [next, ...cur]));
+    setItems(cur => cur && upsertCard(cur, next, assignee, user?.id ?? null));
   };
 
   const doMove = async (id: string, to: ActionStatus, beforeId: string | null) => {
-    if (!items) return;
-    const before = items;
+    const was = items?.find(i => i.id === id);
+    if (!was) return;
     touched();
     setItems(cur => cur && moveCard(cur, id, to, beforeId));
     try {
@@ -80,11 +80,14 @@ export function DesktopActions({ showToast }: Props) {
       setItems(cur => cur && applyOrder(cur, r.order));
       actionsChanged();
     } catch (err) {
-      setItems(before);
-      if (err instanceof ApiError && err.status === 404) {
-        showWarnToast(t('actGoneToast'));
-        load();
-      } else handleFetchError(err);
+      // Only this card goes back: the board as it was drawn when the drag
+      // began would also undo a move that has landed since.
+      setItems(cur => cur && undoMove(cur, was));
+      if (err instanceof ApiError && err.status === 404) showWarnToast(t('actGoneToast'));
+      else handleFetchError(err);
+      // The server knows which other moves landed. Quiet: the failure has its
+      // toast already, and a read that a newer change overtakes is dropped.
+      load(true);
     }
   };
 

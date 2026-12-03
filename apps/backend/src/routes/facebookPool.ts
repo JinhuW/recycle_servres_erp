@@ -24,10 +24,10 @@ import { getDb, type SqlLike } from '../db';
 import { allLimited } from '../lib/concurrency';
 import { log } from '../lib/log';
 import { effectiveRole, requireManager } from '../lib/role';
-import { poolKey, sealOrNull, unsealOrEmpty } from '../lib/sealed';
+import { poolKey, sealOrNull, unseal, unsealOrEmpty } from '../lib/sealed';
 import { bearerGuard } from '../oauth/guard';
 import type { Env, OAuthCtx, User } from '../types';
-import { dropSlot } from '../fleet/claim';
+import { dropSlot, sealSessionView, sessionView } from '../fleet/claim';
 import { exitIpForStint } from '../fleet/proxyExit';
 import { proxyMarks, workerIpGroups } from '../fleet/proxyMarks';
 import { ACCOUNT_ID, WORKER_ID, callFacade } from './coordinator';
@@ -88,6 +88,10 @@ type SummaryRow = Pick<
   | 'added_at' | 'cookie_at' | 'alive_checked_at' | 'batch' | 'cookie_uid'
 > & { has_cookie: boolean };
 
+// The snapshot's row: everything but the session itself, which no page shows.
+type SnapshotRow = Omit<Row, 'cookie_enc'> & { has_cookie: boolean; cookie_view_enc: string | null };
+type SessionView = ReturnType<typeof sessionView>;
+
 // A login a purchaser doesn't hold, cut to what the rack shows: the UID's
 // first and last four digits, the email's first two letters and domain. The
 // cut UID stays digits, so the c_user built from it still matches the UID
@@ -147,21 +151,63 @@ export async function retireAccount(tx: Tx, user: User, no: number, detail: stri
   return true;
 }
 
+/** Gives every stored session its view. Sessions saved before the view
+ *  existed, or written without one, have none. The session itself is only
+ *  read here, and a save that lands meanwhile wins. */
+async function fillSessionViews(sql: SqlLike, key: Buffer): Promise<void> {
+  const missing = await sql<{ no: number }[]>`
+    SELECT no FROM fb_pool_accounts WHERE cookie_enc IS NOT NULL AND cookie_view_enc IS NULL ORDER BY no`;
+  // One at a time: a session can be megabytes.
+  for (const { no } of missing) {
+    try {
+      const [row] = await sql<{ cookie_enc: string; sum: string }[]>`
+        SELECT cookie_enc, md5(cookie_enc) AS sum FROM fb_pool_accounts
+        WHERE no = ${no} AND cookie_enc IS NOT NULL AND cookie_view_enc IS NULL`;
+      if (!row) continue;
+      await sql`
+        UPDATE fb_pool_accounts SET cookie_view_enc = ${sealSessionView(unseal(row.cookie_enc, key), key)}
+        WHERE no = ${no} AND cookie_view_enc IS NULL AND md5(cookie_enc) = ${row.sum}`;
+    } catch (err) {
+      // A session this key cannot open stays unfilled; whoever may read it
+      // gets the error from the snapshot, and nobody else's page fails on it.
+      log.warn('pool session view not filled', { accountNo: no, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+}
+
 /**
  * The page's view of the pool. A manager reads everything; a purchaser reads
  * the login of the accounts they hold and, for the rest, only what the rack
  * shows: status, holder, age, and the cookie's c_user so the UID check still
  * renders. A redacted cookie without a c_user keeps a placeholder so the page
- * says "No c_user" rather than "No cookie".
+ * says "No c_user" rather than "No cookie". A stored session is shown as its
+ * view: a worker's storage state as its cookies, never its site storage.
  */
 async function snapshot(sql: SqlLike, key: Buffer, user: User) {
   const manager = effectiveRole(user) === 'manager';
-  const rows = await sql<Row[]>`SELECT * FROM fb_pool_accounts ORDER BY no`;
+  await fillSessionViews(sql, key);
+  const rows = await sql<SnapshotRow[]>`
+    SELECT no, uid, password_enc, totp_enc, email, email_password_enc, recovery_email,
+           cookie_enc IS NOT NULL AS has_cookie, cookie_view_enc, cookie_uid, token_enc, note, status,
+           holder_user_id, holder_name, held_since, added_at, cookie_at, cookie_by, alive_checked_at, batch
+    FROM fb_pool_accounts ORDER BY no`;
+  const isFull = (r: SnapshotRow) => manager || (r.holder_user_id === user.id && r.status === 'taken');
+  // A session saved since the fill by a writer that leaves the view out (an
+  // instance from before the view) is worked out here, so the page never
+  // reads a held session as "no cookie".
+  const late = new Map<number, SessionView>();
+  for (const r of rows) {
+    if (!isFull(r) || !r.has_cookie || r.cookie_view_enc) continue;
+    const [held] = await sql<{ cookie_enc: string | null }[]>`SELECT cookie_enc FROM fb_pool_accounts WHERE no = ${r.no}`;
+    if (held?.cookie_enc) late.set(r.no, sessionView(unseal(held.cookie_enc, key)));
+  }
   const accounts = rows.map((r) => {
-    const full = manager || (r.holder_user_id === user.id && r.status === 'taken');
+    const full = isFull(r);
+    const view = !full ? null
+      : r.cookie_view_enc ? (JSON.parse(unseal(r.cookie_view_enc, key)) as SessionView) : late.get(r.no) ?? null;
     let cookie = '';
-    if (full) cookie = unsealOrEmpty(r.cookie_enc, key);
-    else if (r.cookie_enc) cookie = r.cookie_uid ? `c_user=${cutUid(r.cookie_uid)}` : 'xs=redacted';
+    if (view) cookie = view.v;
+    else if (!full && r.has_cookie) cookie = r.cookie_uid ? `c_user=${cutUid(r.cookie_uid)}` : 'xs=redacted';
     return {
       no: r.no,
       uid: full ? r.uid : cutUid(r.uid),
@@ -171,6 +217,8 @@ async function snapshot(sql: SqlLike, key: Buffer, user: User) {
       emailPassword: full ? unsealOrEmpty(r.email_password_enc, key) : '',
       recovery: full ? r.recovery_email : '',
       cookie,
+      // What the stored session holds; the text above is its cookies only.
+      session: view ? { cookies: view.cookies, origins: view.origins } : null,
       token: full ? unsealOrEmpty(r.token_enc, key) : '',
       note: r.note,
       status: r.status,
@@ -412,6 +460,7 @@ type Sealed = {
   totp_enc: string | null;
   email_password_enc: string | null;
   cookie_enc: string | null;
+  cookie_view_enc: string | null;
   cookie_uid: string | null;
   token_enc: string | null;
 };
@@ -422,6 +471,7 @@ function sealDraft(d: FbPoolDraft, key: Buffer): Sealed {
     totp_enc: sealOrNull(d.totp, key),
     email_password_enc: sealOrNull(d.emailPassword, key),
     cookie_enc: sealOrNull(d.cookie, key),
+    cookie_view_enc: sealSessionView(d.cookie, key),
     cookie_uid: d.cookie ? cookieUid(d.cookie) : null,
     token_enc: sealOrNull(d.token, key),
   };
@@ -433,11 +483,11 @@ async function insertAccount(tx: Tx, d: FbPoolDraft, key: Buffer, batch: string,
   const [row] = await tx<{ no: number }[]>`
     INSERT INTO fb_pool_accounts (
       uid, password_enc, totp_enc, email, email_password_enc, recovery_email,
-      cookie_enc, cookie_uid, token_enc, note, status, holder_user_id, holder_name, held_since,
+      cookie_enc, cookie_view_enc, cookie_uid, token_enc, note, status, holder_user_id, holder_name, held_since,
       cookie_at, cookie_by, batch, created_by
     ) VALUES (
       ${d.uid}, ${s.password_enc}, ${s.totp_enc}, ${d.email}, ${s.email_password_enc}, ${d.recovery},
-      ${s.cookie_enc}, ${s.cookie_uid}, ${s.token_enc}, ${d.note}, ${d.status}, ${holderId}, ${d.holder},
+      ${s.cookie_enc}, ${s.cookie_view_enc}, ${s.cookie_uid}, ${s.token_enc}, ${d.note}, ${d.status}, ${holderId}, ${d.holder},
       ${d.holder ? tx`NOW()` : null}, ${d.cookie ? tx`NOW()` : null}, ${d.cookie ? user.name : null}, ${batch}, ${user.id}
     ) RETURNING no`;
   return row.no;
@@ -468,21 +518,56 @@ pool.post('/', async (c) => {
 pool.put('/:no', async (c) => {
   const no = parseNo(c.req.param('no'));
   if (no === null) return c.json({ error: 'Not found' }, 404);
-  const body = (await c.req.json().catch(() => null)) as { draft?: unknown } | null;
-  const draft = readDraft(body?.draft);
+  const body = (await c.req.json().catch(() => null)) as
+    { draft?: unknown; edit?: unknown; cookieKept?: unknown; cookieAt?: unknown } | null;
+  // A page that was shown a session's view sends its edit as `edit`. A backend
+  // from before the view finds no draft there and refuses, where it would
+  // have stored the view it was sent back as the whole session.
+  const input = body?.edit ?? body?.draft;
+  const draft = readDraft(input);
   if (!draft) return c.json({ error: 'Invalid account' }, 400);
+  const raw = input as Record<string, unknown>;
   // A bundle built before the token field sends none; that keeps the stored
   // token instead of erasing it. An empty string still clears it.
-  const tokenSent = typeof (body?.draft as Record<string, unknown>).token === 'string';
+  const tokenSent = typeof raw.token === 'string';
+  // The session is the worker's to keep fresh. The page sends back the cookie
+  // it was shown and says it kept it; one that sends no cookie keeps it too.
+  const cookieKept = body?.cookieKept === true || typeof raw.cookie !== 'string';
   const sql = getDb(c.env);
   const user = c.var.user;
   const key = c.var.key;
   const result = await sql.begin(async (tx) => {
-    const [cur] = await tx<Row[]>`SELECT * FROM fb_pool_accounts WHERE no = ${no} FOR NO KEY UPDATE`;
+    const [cur] = await tx<(Omit<Row, 'cookie_enc'> & { has_cookie: boolean })[]>`
+      SELECT no, uid, password_enc, totp_enc, email, email_password_enc, recovery_email,
+             cookie_enc IS NOT NULL AS has_cookie, cookie_uid, token_enc, note, status,
+             holder_user_id, holder_name, held_since, added_at, cookie_at, cookie_by, alive_checked_at, batch
+      FROM fb_pool_accounts WHERE no = ${no} FOR NO KEY UPDATE`;
     if (!cur) return { status: 404, body: { error: 'Not found' } } as const;
-    const storedCookie = unsealOrEmpty(cur.cookie_enc, key);
-    const codes = validateFbPoolDraft(draft, await existingUids(tx), cur.uid, storedCookie);
+    // An older bundle sends the cookie it loaded with no word on whether it
+    // changed: unchanged is the stored session, or the view of it the page
+    // was given. Only then is the session itself read.
+    let replace = false;
+    if (!cookieKept) {
+      const [held] = await tx<{ cookie_enc: string | null }[]>`
+        SELECT cookie_enc FROM fb_pool_accounts WHERE no = ${no}`;
+      const stored = unsealOrEmpty(held.cookie_enc, key).trim();
+      replace = draft.cookie !== stored && draft.cookie !== (stored ? sessionView(stored).v : '');
+    }
+    // A kept session is not the draft's to be measured: its view can run past the paste limit.
+    const codes = validateFbPoolDraft(replace ? draft : { ...draft, cookie: '' }, await existingUids(tx), cur.uid);
     if (codes.length) return refusal(codes);
+    // A page loaded before the worker's last save would put the older session
+    // back, and the next start would sign in from it.
+    if (replace && cur.has_cookie
+        && (body?.cookieAt === undefined || (body.cookieAt ?? null) !== ms(cur.cookie_at))) {
+      return {
+        status: 409,
+        body: {
+          error: 'The saved session changed since this page loaded. Reload the page, open the account again, then paste the cookie.',
+          code: 'fpCookieStale', codes: ['fpCookieStale'],
+        },
+      } as const;
+    }
     // The profile and any pilot record belong to the Facebook account, and a
     // new uid under them would give another account its machine.
     if (draft.uid !== cur.uid) {
@@ -492,8 +577,11 @@ pool.put('/:no', async (c) => {
       if (profiled) return { status: 409, body: { error: 'Invalid account', code: 'fpUidPinned', codes: ['fpUidPinned'] } } as const;
     }
     const s = sealDraft(draft, key);
-    // A cookie that reads the same keeps its age; a new one is fresh today.
-    const cookieUnchanged = draft.cookie === storedCookie;
+    // A kept session is left out of the statement: nothing rewrites it.
+    const session = replace
+      ? tx`cookie_enc = ${s.cookie_enc}, cookie_view_enc = ${s.cookie_view_enc}, cookie_uid = ${s.cookie_uid},
+           cookie_at = ${draft.cookie ? tx`NOW()` : null}, cookie_by = ${draft.cookie ? user.name : null},`
+      : tx``;
     const sameHolder =
       !!draft.holder && !!cur.holder_name && draft.holder.toLowerCase() === cur.holder_name.toLowerCase();
     const holderId = sameHolder ? cur.holder_user_id : await resolveHolder(tx, draft.holder);
@@ -501,10 +589,8 @@ pool.put('/:no', async (c) => {
       UPDATE fb_pool_accounts SET
         uid = ${draft.uid}, password_enc = ${s.password_enc}, totp_enc = ${s.totp_enc},
         email = ${draft.email}, email_password_enc = ${s.email_password_enc},
-        recovery_email = ${draft.recovery}, cookie_enc = ${s.cookie_enc}, cookie_uid = ${s.cookie_uid},
+        recovery_email = ${draft.recovery}, ${session}
         token_enc = ${tokenSent ? s.token_enc : cur.token_enc},
-        cookie_at = ${cookieUnchanged ? cur.cookie_at : draft.cookie ? tx`NOW()` : null},
-        cookie_by = ${cookieUnchanged ? cur.cookie_by : draft.cookie ? user.name : null},
         note = ${draft.note}, status = ${draft.status},
         holder_user_id = ${holderId}, holder_name = ${draft.holder},
         held_since = ${draft.holder ? (sameHolder && cur.held_since ? cur.held_since : tx`NOW()`) : null},

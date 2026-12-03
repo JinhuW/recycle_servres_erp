@@ -32,7 +32,7 @@ export const DESKTOP_NAV: readonly NavGroup[] = [
     tKey: 'workspace',
     items: [
       { id: 'home',       tKey: 'nav_home',       icon: 'dashboard',  roles: ['manager', 'purchaser'] },
-      { id: 'analysis',   tKey: 'nav_analysis',   icon: 'analytics',  roles: ['manager', 'purchaser'], alsoActiveOn: ['stock'] },
+      { id: 'analysis',   tKey: 'nav_analysis',   icon: 'analytics',  roles: ['manager', 'purchaser'] },
       { id: 'actions',    tKey: 'nav_actions',    icon: 'check2',     roles: ['manager', 'purchaser'] },
       { id: 'submit',     tKey: 'nav_submit',     icon: 'submit',     roles: ['manager', 'purchaser'], badge: '+' },
       { id: 'history',    tKey: 'nav_history',    icon: 'history',    roles: ['manager', 'purchaser'] },
@@ -52,7 +52,15 @@ export const DESKTOP_NAV: readonly NavGroup[] = [
         ],
       },
       { id: 'market',     tKey: 'nav_market',     icon: 'tag',        roles: ['manager', 'purchaser'] },
-      { id: 'inventory',  tKey: 'nav_inventory',  icon: 'inventory',  roles: ['manager'] },
+      // The stock list, and what that stock cost.
+      {
+        tKey: 'nav_inventory',
+        icon: 'inventory',
+        children: [
+          { id: 'inventory',     tKey: 'nav_inventory_stock', icon: 'inventory', roles: ['manager'] },
+          { id: 'inventorydata', tKey: 'nav_inventory_data',  icon: 'analytics', roles: ['manager'] },
+        ],
+      },
       { id: 'sellorders', tKey: 'nav_sellorders', icon: 'tag',        roles: ['manager'] },
       { id: 'aftersales', tKey: 'nav_aftersales', icon: 'refresh',    roles: ['manager'] },
       // The eBay operator's whole app: this page and nothing else.
@@ -142,7 +150,6 @@ export function shownNav(role: Role, view: DesktopViewId): ShownGroup[] {
 // Views no sidebar entry names, reached through a tab or a link: who may open
 // each. Everything else is open to exactly the roles its entry lists.
 const UNLISTED_VIEW_ROLES: Partial<Record<DesktopViewId, readonly Role[]>> = {
-  stock: ['manager'],
   internaltx: ['manager'],
   shipping: ['manager', 'purchaser'],
 };
@@ -159,12 +166,10 @@ export function roleMayOpen(role: Role, view: DesktopViewId): boolean {
 /**
  * The view a role actually lands on when it asks for `view`: the view itself
  * when its role may open it, else the role's home. The eBay operator's home
- * is the eBay desk; a purchaser sent away from the stock tab gets the
- * Analysis tab beside it.
+ * is the eBay desk.
  */
 export function desktopViewFor(role: Role, view: DesktopViewId): DesktopViewId {
   if (roleMayOpen(role, view)) return view;
   if (role === 'ebay') return 'ebay';
-  if (view === 'stock' && roleMayOpen(role, 'analysis')) return 'analysis';
   return 'home';
 }

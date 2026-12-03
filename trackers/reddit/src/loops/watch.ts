@@ -7,10 +7,12 @@
 // `watch_alerts`, and nothing is recorded as sent until the relay has taken it,
 // so a relay or Telegram outage delays alerts rather than losing them.
 
+import {createHash} from 'node:crypto';
 import type {Sql} from '../db.ts';
 import {DEAD_AFTER_S, problemText, type LoopFailures, type LoopName} from '../heartbeat.ts';
+import {parseModelRef} from '../llm/ref.ts';
 import type {Logger} from '../logger.ts';
-import {parseEvalStallMin, parsePollSource} from '../settings.ts';
+import {parseEvalStallMin, parseLlmCreditAlertUsd, parsePollSource} from '../settings.ts';
 
 /** A loop is failing after this many bad iterations in a row. */
 export const FAILING_AFTER = 3;
@@ -62,6 +64,30 @@ interface ErrorRow {
   fields: Record<string, unknown>;
 }
 
+/** What to say when a fleet-wide alert clears, by the part of its key before the colon. */
+const FLEET_RESOLUTIONS: Record<string, Pick<RelayAlert, 'title' | 'lines'>> = {
+  webhook: {
+    title: 'Reddit webhook back',
+    lines: ['Deliveries resumed, or poll_source is no longer webhook.'],
+  },
+  eval: {
+    title: 'Reddit evaluation resumed',
+    lines: ['Posts are being judged again, none is waiting, or the stall alert is off.'],
+  },
+  vendor: {
+    title: 'Reddit vendor monitor in sync again',
+    lines: ['Every enabled subreddit is on the redditapis.com monitor, or poll_source is no longer webhook.'],
+  },
+  llmkey: {
+    title: 'Reddit: OpenRouter key accepted again',
+    lines: ['The stored key answers, was replaced, or no model uses OpenRouter any more.'],
+  },
+  llmcredit: {
+    title: 'Reddit: OpenRouter credit back above the threshold',
+    lines: ['The balance is above the threshold, the check is off, or no model uses OpenRouter any more.'],
+  },
+};
+
 /** One pass. True when error lines are still queued, so the loop comes straight back. */
 export async function watchOnce(deps: WatchDeps): Promise<boolean> {
   await checkFleet(deps);
@@ -83,6 +109,7 @@ async function checkFleet(deps: WatchDeps): Promise<void> {
      WHERE worker_id <> ${deps.selfId}`;
   const raised = await sql<Array<{key: string; worker_id: string}>>`
     SELECT key, worker_id FROM watch_alerts`;
+  const raisedKeys = new Set(raised.map((r) => r.key));
 
   const byId = new Map(workers.map((w) => [w.worker_id, w]));
   const down = new Set(workers.filter((w) => w.silent_s >= DEAD_AFTER_S).map((w) => w.worker_id));
@@ -92,6 +119,11 @@ async function checkFleet(deps: WatchDeps): Promise<void> {
   if (quiet) wanted.set(WEBHOOK_QUIET_KEY, {workerId: FLEET_ID, ...quiet});
   const stalled = await evalStalled(sql);
   if (stalled) wanted.set(EVAL_STALLED_KEY, {workerId: FLEET_ID, ...stalled});
+  const drift = await vendorDrift(sql);
+  if (drift) wanted.set(VENDOR_DRIFT_KEY, {workerId: FLEET_ID, ...drift});
+  for (const [key, alert] of await llmAlerts(sql, raisedKeys)) {
+    wanted.set(key, {workerId: FLEET_ID, ...alert});
+  }
   for (const w of workers) {
     if (down.has(w.worker_id)) {
       wanted.set(`down:${w.worker_id}`, {
@@ -115,7 +147,6 @@ async function checkFleet(deps: WatchDeps): Promise<void> {
     }
   }
 
-  const raisedKeys = new Set(raised.map((r) => r.key));
   for (const [key, alert] of wanted) {
     if (raisedKeys.has(key)) continue;
     if (await post(deps, {topic: 'reddit_workers', status: 'firing', title: alert.title, lines: alert.lines})) {
@@ -128,22 +159,9 @@ async function checkFleet(deps: WatchDeps): Promise<void> {
   for (const r of raised) {
     if (wanted.has(r.key)) continue;
     const kind = r.key.slice(0, r.key.indexOf(':'));
-    if (kind === 'webhook') {
-      const resolution = {
-        title: 'Reddit webhook back',
-        lines: ['Deliveries resumed, or poll_source is no longer webhook.'],
-      };
-      if (await post(deps, {topic: 'reddit_workers', status: 'resolved', ...resolution})) {
-        await sql`DELETE FROM watch_alerts WHERE key = ${r.key}`;
-      }
-      continue;
-    }
-    if (kind === 'eval') {
-      const resolution = {
-        title: 'Reddit evaluation resumed',
-        lines: ['Posts are being judged again, none is waiting, or the stall alert is off.'],
-      };
-      if (await post(deps, {topic: 'reddit_workers', status: 'resolved', ...resolution})) {
+    const fleet = FLEET_RESOLUTIONS[kind];
+    if (fleet) {
+      if (await post(deps, {topic: 'reddit_workers', status: 'resolved', ...fleet})) {
         await sql`DELETE FROM watch_alerts WHERE key = ${r.key}`;
       }
       continue;
@@ -189,36 +207,48 @@ async function webhookQuiet(sql: Sql): Promise<{title: string; lines: string[]} 
         ? 'The redditapis webhook has never delivered a new post, and poll_source is webhook.'
         : `No new post has arrived through the redditapis webhook for ${minutes(quietS)}.`,
       'The poll loop is idle, so no new posts are coming in.',
-      'Run `pnpm redditapis status` for the vendor monitor\'s health, and the api log for "webhook" lines.',
+      'Check the subscription status on the ERP\'s Reddit page, then `pnpm redditapis status` for the vendor monitor\'s health and the api log for "webhook" lines.',
       'Setting poll_source back to reddit helps only with REDDIT_CLIENT_ID set: anonymous Reddit feeds are gone.',
     ],
   };
 }
 
 /**
- * The stall alert: a post discovered after the newest judged one has waited
+ * The stall alert: posts discovered after the newest judged one have waited
  * longer than eval_stall_alert_min. The failing-loop alert misses a dead
  * provider key, because an iteration with nothing to claim is clean and the
  * streak restarts between posts; this one watches outcomes. Posts have no
  * evaluated-at, so discovery order stands in for it, which also lets the next
  * judged post outrun one post that always errors.
+ *
+ * A `new` post always counts. `failed` posts count only when two or more are
+ * waiting: one post can fail on its own text (a refusal, a verdict that will
+ * not parse) and stay parked through a quiet night with nothing wrong, while
+ * two in a row with nothing judged between them is the pipeline. A
+ * `duplicate` was judged: it is where a cross-post's verdict ends.
  */
 async function evalStalled(sql: Sql): Promise<{title: string; lines: string[]} | null> {
   const [setting] = await sql<Array<{value: unknown}>>`
     SELECT value FROM settings WHERE key = 'eval_stall_alert_min'`;
   const limitMin = parseEvalStallMin(setting?.value);
   if (limitMin === 0) return null;
-  const [row] = await sql<Array<{waiting: number; stalled_s: number | null}>>`
-    SELECT COUNT(*)::int AS waiting,
-           EXTRACT(EPOCH FROM NOW() - MIN(discovered_at))::float8 AS stalled_s
+  // Migration 0015's partial indexes repeat these two status lists.
+  const [row] = await sql<Array<{
+    waiting: number; failed: number; new_s: number | null; failed_s: number | null;
+  }>>`
+    SELECT COUNT(*) FILTER (WHERE status = 'new')::int AS waiting,
+           COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
+           EXTRACT(EPOCH FROM NOW() - MIN(discovered_at) FILTER (WHERE status = 'new'))::float8 AS new_s,
+           EXTRACT(EPOCH FROM NOW() - MIN(discovered_at) FILTER (WHERE status = 'failed'))::float8 AS failed_s
       FROM posts
      WHERE status IN ('new', 'failed')
        AND discovered_at > COALESCE(
              (SELECT MAX(discovered_at) FROM posts
-               WHERE status IN ('rejected', 'target', 'notified')),
+               WHERE status IN ('rejected', 'target', 'notified', 'duplicate')),
              '-infinity')`;
-  const stalledS = row?.stalled_s ?? null;
-  if (stalledS === null || stalledS < limitMin * 60) return null;
+  const failedS = (row?.failed ?? 0) >= 2 ? row!.failed_s : null;
+  const stalledS = Math.max(row?.new_s ?? -1, failedS ?? -1);
+  if (stalledS < limitMin * 60) return null;
   const [last] = await sql<Array<{error: string | null}>>`
     SELECT loop_failures->'evaluate'->>'lastError' AS error
       FROM workers
@@ -228,12 +258,169 @@ async function evalStalled(sql: Sql): Promise<{title: string; lines: string[]} |
   return {
     title: 'Reddit evaluation stalled',
     lines: [
-      `No post has been judged for ${minutes(stalledS)}; ${row!.waiting} waiting or failed since.`,
+      `No post has been judged for ${minutes(stalledS)}; ${row!.waiting} waiting and ${row!.failed} failed since.`,
       `Last evaluate error: ${last?.error ?? 'none recorded'}`,
       'The usual cause is a provider key that is refused or out of credit: check ERP Settings ▸ AI models.',
       `Threshold ${limitMin} min, set on the ERP's Reddit page (Workflow ▸ Evaluate).`,
     ],
   };
+}
+
+const VENDOR_DRIFT_KEY = 'vendor:drift';
+/** Three reconcile passes: a blip at the vendor is over by then. */
+export const VENDOR_DRIFT_AFTER_MIN = 45;
+
+/**
+ * The subscription alert: with poll_source 'webhook' and a vendor key stored,
+ * the monitor has not matched the enabled subreddits for
+ * VENDOR_DRIFT_AFTER_MIN. Those subreddits deliver nothing, and the quiet
+ * alert cannot see it while any other subreddit still does. Silent without a
+ * key: the ERP page says that the sync is off. A key stored a moment ago has
+ * not had its first pass, so nothing is behind until the key is that old too.
+ */
+async function vendorDrift(sql: Sql): Promise<{title: string; lines: string[]} | null> {
+  const [row] = await sql<Array<{
+    source: unknown; key_old: boolean | null; last_error: string | null;
+    stale_s: number | null; behind: string[] | null;
+  }>>`
+    SELECT (SELECT value FROM settings WHERE key = 'poll_source') AS source,
+           (SELECT updated_at < NOW() - make_interval(mins => ${VENDOR_DRIFT_AFTER_MIN})
+              FROM service_secrets WHERE name = 'redditapis_key') AS key_old,
+           s.last_error,
+           EXTRACT(EPOCH FROM NOW() - COALESCE(s.last_ok_at, s.requested_at, s.last_run_at))::float8 AS stale_s,
+           (SELECT array_agg(name ORDER BY name) FROM subreddits
+             WHERE enabled AND vendor_status IS DISTINCT FROM 'synced'
+               AND COALESCE(vendor_checked_at, created_at)
+                   < NOW() - make_interval(mins => ${VENDOR_DRIFT_AFTER_MIN})) AS behind
+      FROM vendor_sync_state s`;
+  // key_old is null without a key.
+  if (!row || parsePollSource(row.source) !== 'webhook' || row.key_old === null) return null;
+  const failing = row.last_error !== null && (row.stale_s ?? 0) >= VENDOR_DRIFT_AFTER_MIN * 60;
+  const behind = row.key_old ? row.behind ?? [] : [];
+  if (!failing && behind.length === 0) return null;
+  return {
+    title: 'Reddit vendor monitor out of sync',
+    lines: [
+      ...(behind.length > 0 ? [`Not on the redditapis.com monitor: ${behind.join(', ')}. No post arrives from them.`] : []),
+      ...(failing ? [`Last sync error: ${row.last_error}`] : []),
+      'See the subreddit list on the ERP\'s Reddit page; `pnpm redditapis status` shows the vendor side.',
+    ],
+  };
+}
+
+const LLM_KEY_REFUSED_KEY = 'llmkey:openrouter';
+const LLM_CREDIT_LOW_KEY = 'llmcredit:openrouter';
+const LLM_CHECK_EVERY_MS = 60 * 60_000;
+/** An unanswered check is asked again this soon rather than an hour later. */
+const LLM_RECHECK_MS = 5 * 60_000;
+const OPENROUTER_KEY_URL = 'https://openrouter.ai/api/v1/key';
+
+interface LlmHealth {
+  /** When to ask OpenRouter again. */
+  nextAt: number;
+  /** Which key this is about. Never the key. */
+  keyId: string;
+  /** Null until OpenRouter has answered for this key. */
+  answer: {refused: boolean; remainingUsd: number | null} | null;
+}
+
+let llmHealth: LlmHealth | null = null;
+
+/** Forgets the last OpenRouter answer, so tests start from a clean slate. */
+export function resetLlmHealth(): void {
+  llmHealth = null;
+}
+
+/**
+ * What OpenRouter says about a key: refused, or how many dollars are left.
+ * Null when it did not answer. Only a key with a credit limit reports what
+ * is left (`limit_remaining`); the account's balance (/credits) is open to
+ * management keys alone, which cannot judge posts.
+ */
+async function readOpenRouter(apiKey: string): Promise<LlmHealth['answer']> {
+  try {
+    const res = await fetch(OPENROUTER_KEY_URL, {
+      headers: {Authorization: `Bearer ${apiKey}`},
+      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
+    });
+    if (res.status === 401) return {refused: true, remainingUsd: null};
+    if (!res.ok) return null;
+    const left = (await res.json() as {data?: {limit_remaining?: unknown}}).data?.limit_remaining;
+    return {refused: false, remainingUsd: typeof left === 'number' ? left : null};
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The OpenRouter alerts: the stored key is refused, or what is left of its
+ * credit limit is under llm_credit_alert_usd. Asked hourly, and only while
+ * the live or candidate model runs on OpenRouter. The last answer stands
+ * between checks, so an alert neither repeats nor resolves on the passes in
+ * between; with no answer yet, whatever is raised stays raised.
+ */
+async function llmAlerts(
+  sql: Sql,
+  raised: ReadonlySet<string>,
+): Promise<Map<string, {title: string; lines: string[]}>> {
+  const out = new Map<string, {title: string; lines: string[]}>();
+  const [row] = await sql<Array<{
+    api_key: string | null; threshold: unknown; live: unknown; trial: unknown; candidate: unknown;
+  }>>`
+    SELECT (SELECT api_key FROM llm_keys WHERE provider = 'openrouter') AS api_key,
+           (SELECT value FROM settings WHERE key = 'llm_credit_alert_usd') AS threshold,
+           (SELECT value FROM settings WHERE key = 'llm_model') AS live,
+           (SELECT value FROM settings WHERE key = 'candidate_eval_prompt') AS trial,
+           (SELECT value FROM settings WHERE key = 'candidate_llm_model') AS candidate`;
+  const onOpenRouter = (m: unknown) =>
+    typeof m === 'string' && m !== '' && parseModelRef(m).provider === 'openrouter';
+  // The candidate model runs only while a prompt is on trial.
+  const trialOn = typeof row?.trial === 'string' && row.trial.trim() !== '';
+  if (!row?.api_key || !(onOpenRouter(row.live) || (trialOn && onOpenRouter(row.candidate)))) {
+    llmHealth = null;
+    return out;
+  }
+
+  const keyId = createHash('sha256').update(row.api_key).digest('hex').slice(0, 12);
+  const now = Date.now();
+  if (!llmHealth || llmHealth.keyId !== keyId || now >= llmHealth.nextAt) {
+    const answer = await readOpenRouter(row.api_key);
+    llmHealth = {
+      nextAt: now + (answer ? LLM_CHECK_EVERY_MS : LLM_RECHECK_MS),
+      keyId,
+      answer: answer ?? (llmHealth?.keyId === keyId ? llmHealth.answer : null),
+    };
+  }
+  const answer = llmHealth.answer;
+  if (!answer) {
+    // Already-raised keys are skipped by the caller, so the text is never sent.
+    for (const key of [LLM_KEY_REFUSED_KEY, LLM_CREDIT_LOW_KEY]) {
+      if (raised.has(key)) out.set(key, {title: '', lines: []});
+    }
+    return out;
+  }
+
+  if (answer.refused) {
+    out.set(LLM_KEY_REFUSED_KEY, {
+      title: 'Reddit: OpenRouter refuses the stored key',
+      lines: [
+        'OpenRouter answered 401 to the tracker\'s key, so no post can be judged.',
+        'Posts wait unjudged and count no attempt. Paste a working key on ERP Settings ▸ AI models.',
+      ],
+    });
+  }
+  const limitUsd = parseLlmCreditAlertUsd(row.threshold);
+  if (limitUsd > 0 && answer.remainingUsd !== null && answer.remainingUsd < limitUsd) {
+    out.set(LLM_CREDIT_LOW_KEY, {
+      title: 'Reddit: OpenRouter credit low',
+      lines: [
+        `$${answer.remainingUsd.toFixed(2)} left of the key's credit limit, under the $${limitUsd} threshold.`,
+        'At zero every evaluation is refused. Raise the limit or add credit at https://openrouter.ai/settings/keys.',
+        'Threshold set on the ERP\'s Reddit page (Workflow ▸ Evaluate); 0 turns this off.',
+      ],
+    });
+  }
+  return out;
 }
 
 /** Every warn/error line since the last digest, grouped by what it says. */

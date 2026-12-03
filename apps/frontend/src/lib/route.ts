@@ -365,13 +365,13 @@ export const DESKTOP_VIEW_TO_PATH = {
   home:       '/',
   analysis:   '/analysis',
   actions:    '/actions',
-  stock:      '/analysis/inventory',
   submit:     '/submit',
   history:    '/purchase-orders',
   shipping:   '/shipping',
   clients:    '/clients',
   market:     '/market',
   inventory:  '/inventory',
+  inventorydata: '/inventory/data',
   sellorders: '/sell-orders',
   aftersales: '/after-sales',
   ebay:       '/ebay',
@@ -398,16 +398,20 @@ export function pathToDesktopView(path: string): DesktopViewId {
 /** The view a path names, or null for one no view claims, which the shell lands on Home. */
 export function knownDesktopView(path: string): DesktopViewId | null {
   if (path === '/' || path === '/home') return 'home';
-  // The money dashboard and the stock analysis became Analysis's two tabs;
-  // their old paths keep resolving for bookmarks and old links.
+  // /dashboard is Analysis's old path, kept for bookmarks and old links.
   if (path === '/analysis' || path === '/dashboard') return 'analysis';
-  if (path === '/analysis/inventory' || path === '/inventory/analysis') return 'stock';
+  // The stock analysis page is gone; its two old paths open Inventory ▸ Data,
+  // which replaced it. Checked before /inventory/:id, which would read
+  // "analysis" as a lot id.
+  if (path === '/analysis/inventory' || path === '/inventory/analysis') return 'inventorydata';
   if (path === '/submit') return 'submit';
   if (path === ACTIONS_PATH || path === ACTIONS_ARCHIVE_PATH || matchActionCard(path)) return 'actions';
   if (path === '/purchase-orders' || matchPurchaseOrder(path) || matchPoCheck(path)) return 'history';
   if (parseShippingRoute(path)) return 'shipping';
   if (path === '/clients' || match('/clients/:id', path)) return 'clients';
   if (path === '/market') return 'market';
+  // A tab under Inventory; checked first, or `data` would read as a lot's id.
+  if (path === '/inventory/data') return 'inventorydata';
   if (path === '/inventory' || match('/inventory/:id', path)) return 'inventory';
   if (path === '/sell-orders' || match('/sell-orders/:id', path) || match('/sell-orders/:id/edit', path)
     || matchSellOrderPack(path)) return 'sellorders';

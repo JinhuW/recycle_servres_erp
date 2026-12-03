@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { ebayItemUrl, parseEbayListingRef } from '@recycle-erp/shared';
+import { ebayItemUrl, normalizeEbayOrderId, parseEbayListingRef } from '@recycle-erp/shared';
 import type postgres from 'postgres';
 import { getDb, type SqlLike } from '../db';
 import { allLimited } from '../lib/concurrency';
@@ -12,9 +12,13 @@ import { committedClaimsByLine, ebayRemainingSql, isSellableLineStatus } from '.
 import {
   clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, UUID_RE,
 } from '../lib/pagination';
-import { ebayFailure, pickAccountDefaults, missingDefaults, requireEbay, saveAccountDefaults } from '../ebay/connection';
-import { PublishRefusal, publishListingTx, revisePriceTx, withdrawTx } from '../ebay/publish';
-import { lotStock, markListedTx } from '../services/ebayListings';
+import {
+  allowSlowEbayTx, ebayFailure, isUnavailable, openEbay, pickAccountDefaults, missingDefaults, requireEbay,
+  saveAccountDefaults,
+} from '../ebay/connection';
+import type { EbayOffer } from '../ebay/client';
+import { PublishRefusal, prepareOfferTx, publishPreparedTx, revisePriceTx, withdrawTx } from '../ebay/publish';
+import { endListingTx, lotStock, markListedTx } from '../services/ebayListings';
 import { createSellOrderDraftTx } from '../services/sellOrderCreate';
 import { moveSellOrderStatusTx } from '../services/sellOrderStatus';
 import type { Env, User } from '../types';
@@ -50,6 +54,9 @@ const MAX_SHORT = 200;
 const MAX_QTY = 100_000;
 const MAX_AMOUNT = 1_000_000_000;
 const MAX_PARTS = 50;
+// How far apart a hand-recorded sale and the one eBay reports may be and
+// still look like the same sale: a hand record is dated when it was typed.
+const DUPLICATE_WINDOW_DAYS = 7;
 const DAY_MS = 86_400_000;
 
 type EventKind =
@@ -67,7 +74,7 @@ async function writeEvent(
 }
 
 async function writeInventoryEvent(
-  tx: SqlLike, lineId: string, actorId: string, kind: 'ebay_listed' | 'ebay_ended', detail: Record<string, unknown>,
+  tx: SqlLike, lineId: string, actorId: string, kind: 'ebay_listed', detail: Record<string, unknown>,
 ): Promise<void> {
   await tx`
     INSERT INTO inventory_events (order_line_id, actor_id, kind, detail)
@@ -82,6 +89,8 @@ class EbayRefusal extends Error {
     readonly status: 400 | 404 | 409 | 422 | 502 | 503, message: string,
     // eBay's own errors, when it was eBay that refused.
     readonly ebay?: unknown[],
+    // Anything else the page needs to offer a way on.
+    readonly extra?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'EbayRefusal';
@@ -99,11 +108,16 @@ async function refusing<T>(run: () => Promise<T>): Promise<T | EbayRefusal> {
     if (e instanceof PublishRefusal) return new EbayRefusal(e.status, e.message);
     const f = ebayFailure(e);
     if (f) return new EbayRefusal(f.status, f.body.error, f.body.ebay);
+    // Two people linking the same eBay item # at once: the index decides.
+    const pg = e as { code?: string; constraint_name?: string };
+    if (pg?.code === '23505' && pg.constraint_name === 'ebay_listings_item_id_key') {
+      return new EbayRefusal(409, 'that eBay item # is already linked to another listing');
+    }
     throw e;
   }
 }
 
-const refusalBody = (r: EbayRefusal) => (r.ebay ? { error: r.message, ebay: r.ebay } : { error: r.message });
+const refusalBody = (r: EbayRefusal) => ({ error: r.message, ...(r.ebay ? { ebay: r.ebay } : {}), ...(r.extra ?? {}) });
 
 // ── Input parsing ───────────────────────────────────────────────────────────
 
@@ -419,11 +433,24 @@ ebay.get('/sales', async (c) => {
   const status = c.req.query('status') ?? 'Detected';
   if (!['Detected', 'Confirmed', 'Dismissed'].includes(status)) return c.json({ error: `unknown status: ${status}` }, 400);
   const limit = clampLimit(c.req.query('limit'), 50, 200);
-  const sales = await sql<(SaleRow & { listing_status: string; listing_title: string | null; listing_spec: string | null; listing_remaining: number })[]>`
+  const sales = await sql<(SaleRow & {
+    listing_status: string; listing_title: string | null; listing_spec: string | null; listing_remaining: number;
+    twin_id: string | null; twin_sell_order_id: string | null;
+  })[]>`
     SELECT x.*, el.status AS listing_status, el.title AS listing_title, el.spec AS listing_spec,
-           ${ebayRemainingSql(sql, sql`el`)} AS listing_remaining
+           ${ebayRemainingSql(sql, sql`el`)} AS listing_remaining,
+           tw.id AS twin_id, tw.sell_order_id AS twin_sell_order_id
     FROM (${saleFrom(sql)} WHERE s.status = ${status}) x
     JOIN ebay_listings el ON el.id = x.listing_id
+    -- The same test as manualTwin, which confirm enforces.
+    LEFT JOIN LATERAL (
+      SELECT m.id, m.sell_order_id FROM ebay_sales m
+      WHERE x.status = 'Detected' AND m.listing_id = x.listing_id AND m.id <> x.id AND m.status = 'Confirmed'
+        AND m.ebay_line_item_id IS NULL AND m.qty = x.qty
+        AND m.sold_at BETWEEN x.sold_at - make_interval(days => ${DUPLICATE_WINDOW_DAYS})
+                          AND x.sold_at + make_interval(days => ${DUPLICATE_WINDOW_DAYS})
+      ORDER BY m.created_at LIMIT 1
+    ) tw ON TRUE
     ORDER BY x.sold_at DESC, x.id
     LIMIT ${limit}
   `;
@@ -434,6 +461,7 @@ ebay.get('/sales', async (c) => {
         id: s.listing_id, status: s.listing_status, title: s.listing_title, spec: s.listing_spec,
         remaining: s.listing_remaining,
       },
+      possibleDuplicateOf: s.twin_id ? { saleId: s.twin_id, sellOrderId: s.twin_sell_order_id } : null,
     })),
   });
 });
@@ -515,13 +543,24 @@ ebay.post('/listings/:id/split', async (c) => {
     const cur = (await tx<{
       status: ListingStatus; qty: number; inventory_id: string | null; list_price: number;
       title: string | null; spec: string | null; condition: string | null; notes: string | null;
-      created_by: string | null;
+      created_by: string | null; ebay_sku: string; ebay_offer_id: string | null;
     }[]>`
-      SELECT status, qty, inventory_id, list_price::float AS list_price, title, spec, condition, notes, created_by
+      SELECT status, qty, inventory_id, list_price::float AS list_price, title, spec, condition, notes, created_by,
+             ebay_sku, ebay_offer_id
       FROM ebay_listings WHERE id = ${id} FOR UPDATE
     `)[0];
     if (!cur) throw new EbayRefusal(404, 'Not found');
     if (cur.status !== 'Queued') throw new EbayRefusal(409, `only a listing still to post can be split — this one is ${cur.status}`);
+    // An offer id on a listing still to post means a publish got as far as
+    // eBay: it may be live there for the whole qty, so eBay is asked first.
+    if (cur.ebay_offer_id !== null) {
+      const { client } = await requireEbay(c.env, tx);
+      await allowSlowEbayTx(tx);
+      const offer = (await client.getOffers(cur.ebay_sku)).find((o) => o.offerId === cur.ebay_offer_id);
+      if (offer?.status === 'PUBLISHED') {
+        throw new EbayRefusal(409, 'this listing is already live on eBay — press Publish to record it; a live listing can’t be split');
+      }
+    }
     const total = parts.reduce((n, p) => n + p.qty, 0);
     if (total !== cur.qty) throw new EbayRefusal(400, `the parts add up to ${total}, the listing holds ${cur.qty}`);
     const [first, ...rest] = parts;
@@ -553,7 +592,7 @@ ebay.post('/listings/:id/split', async (c) => {
     });
     return ids;
   }));
-  if (outcome instanceof EbayRefusal) return c.json({ error: outcome.message }, outcome.status);
+  if (outcome instanceof EbayRefusal) return c.json(refusalBody(outcome), outcome.status);
   return c.json({ id, newIds: outcome }, 201);
 });
 
@@ -635,8 +674,31 @@ ebay.patch('/listings/:id', async (c) => {
       }, patch.list_price!);
     }
     const listing = cur.status === 'Queued' && patch.ebay_item_id !== undefined;
-    await tx`UPDATE ebay_listings SET ${tx(patch)}, updated_at = NOW() WHERE id = ${id}`;
-    await writeEvent(tx, id, u.id, 'edited', { detail: { changes, ...(reprice ? { ebayRepriced: true } : {}) } });
+    // A publish that failed part-way left its offer id behind. The item posted
+    // by hand is that offer only if eBay says so; otherwise the id would aim
+    // price edits, End and the release recheck at an offer that isn't the
+    // live item, so it goes.
+    let droppedOfferId: string | null = null;
+    if (listing && cur.ebay_offer_id !== null) {
+      const ctx = await openEbay(c.env, tx);
+      let offer: EbayOffer | undefined;
+      if (!isUnavailable(ctx)) {
+        await allowSlowEbayTx(tx);
+        offer = (await ctx.client.getOffers(cur.ebay_sku)).find((o) => o.offerId === cur.ebay_offer_id);
+      }
+      if (offer?.status === 'PUBLISHED' && offer.listing?.listingId !== patch.ebay_item_id) {
+        throw new EbayRefusal(409, `this listing's publish already went live on eBay${offer.listing?.listingId
+          ? ` as item ${offer.listing.listingId}` : ''} — press Publish to record it`);
+      }
+      if (offer?.status !== 'PUBLISHED') droppedOfferId = cur.ebay_offer_id;
+    }
+    await tx`
+      UPDATE ebay_listings SET ${tx(patch)}, updated_at = NOW()
+        ${droppedOfferId ? tx`, ebay_offer_id = NULL` : tx``}
+       WHERE id = ${id}`;
+    await writeEvent(tx, id, u.id, 'edited', {
+      detail: { changes, ...(reprice ? { ebayRepriced: true } : {}), ...(droppedOfferId ? { droppedOfferId } : {}) },
+    });
     if (listing) {
       await markListedTx(tx, id, u.id, { itemId: patch.ebay_item_id!, url: patch.ebay_url! });
       return 'Listed' as const;
@@ -651,12 +713,16 @@ ebay.patch('/listings/:id', async (c) => {
 ebay.post('/listings/:id/end', async (c) => {
   const u = c.var.user;
   const id = c.req.param('id');
-  const body = (await c.req.json().catch(() => null)) as { reason?: unknown; note?: unknown } | null;
+  const body = (await c.req.json().catch(() => null)) as { reason?: unknown; note?: unknown; forceLocal?: unknown } | null;
   const reason = typeof body?.reason === 'string' ? body.reason : '';
   if (!END_REASONS.has(reason)) return c.json({ error: `reason must be one of: ${[...END_REASONS].join(', ')}` }, 400);
   if (reason === 'cancelled' && u.role !== 'manager') return c.json({ error: 'only a manager can cancel a listing' }, 403);
   const note = textOrNull(body?.note, MAX_TEXT);
   if (note === undefined) return c.json({ error: 'note must be text' }, 400);
+  // Ending in the ERP alone, for a listing eBay can't be asked about.
+  const forceLocal = body?.forceLocal === true;
+  if (forceLocal && u.role !== 'manager') return c.json({ error: 'only a manager can end a listing without eBay' }, 403);
+  if (forceLocal && !note) return c.json({ error: 'say in the note how the listing came down on eBay' }, 400);
 
   const sql = getDb(c.env);
   const outcome = await refusing(() => sql.begin(async (tx) => {
@@ -674,34 +740,43 @@ ebay.post('/listings/:id/end', async (c) => {
       throw new EbayRefusal(409, 'only a listing still to post can be cancelled — end it on eBay instead');
     }
     if (cur.detected > 0) throw new EbayRefusal(409, 'confirm or dismiss the sales waiting on this listing first');
-    // An item published through the API comes down on eBay first; if eBay
-    // won't take it down, the ERP doesn't end it either.
-    const withdrawn = cur.status === 'Listed' && cur.ebay_offer_id !== null
-      ? await withdrawTx(tx, await requireEbay(c.env, tx), { ebay_sku: cur.ebay_sku, ebay_offer_id: cur.ebay_offer_id })
-      : null;
-    await tx`
-      UPDATE ebay_listings SET status = 'Ended', end_reason = ${reason}, end_note = ${note},
-             ended_at = NOW(), updated_at = NOW()
-       WHERE id = ${id}
-    `;
-    await writeEvent(tx, id, u.id, 'ended', {
-      from: cur.status, to: 'Ended', note,
-      detail: { reason, returnedQty: cur.remaining, ...(withdrawn ? { ebayWithdrawn: true, ...withdrawn } : {}) },
-    });
-    if (cur.inventory_id) {
-      await writeInventoryEvent(tx, cur.inventory_id, u.id, 'ebay_ended', {
-        listing: id, reason, returnedQty: cur.remaining,
-      });
+    // Anything with an offer comes down on eBay first, a listing still to
+    // post included: its publish may have reached eBay without being saved.
+    // If eBay won't take it down, the ERP doesn't end it either. When eBay
+    // can't be asked (not set up, not connected, sign-in unreadable) or doesn't know the
+    // offer (another account's), a manager may end it here alone, having
+    // taken it down by hand; while eBay can be asked, it always is.
+    let withdrawn: { alreadyEnded: boolean; offerMissing?: true } | null = null;
+    let localOnly = false;
+    if (cur.ebay_offer_id !== null) {
+      const ctx = await openEbay(c.env, tx);
+      if (isUnavailable(ctx)) {
+        if (!forceLocal) {
+          throw new EbayRefusal(ctx.status, `${ctx.error} — or a manager can end it in the ERP only, after ending it on eBay by hand`);
+        }
+        localOnly = true;
+      } else {
+        withdrawn = await withdrawTx(tx, ctx, { ebay_sku: cur.ebay_sku, ebay_offer_id: cur.ebay_offer_id });
+        if (withdrawn.offerMissing && !forceLocal) {
+          throw new EbayRefusal(409, 'the connected eBay account has no offer for this listing (was it published from another account?)'
+            + ' — end it on eBay by hand; a manager can then end it in the ERP only');
+        }
+        localOnly = Boolean(withdrawn.offerMissing);
+      }
     }
-    return cur.remaining;
+    await endListingTx(tx, id, u.id, {
+      from: cur.status, inventoryId: cur.inventory_id, remaining: cur.remaining, reason, note,
+      detail: localOnly ? { ebayWithdrawn: false, forcedLocal: true } : withdrawn ? { ebayWithdrawn: true, ...withdrawn } : {},
+    });
+    return { returnedQty: cur.remaining, alreadyEnded: withdrawn?.alreadyEnded ?? false };
   }));
   if (outcome instanceof EbayRefusal) return c.json(refusalBody(outcome), outcome.status);
-  return c.json({ ok: true, status: 'Ended', returnedQty: outcome });
+  return c.json({ ok: true, status: 'Ended', ...outcome });
 });
 
 // Publish a Queued listing to eBay through the API: inventory item, offer,
 // publish, then Listed with the offer, item # and URL. A retry after a partial
-// failure reuses what eBay already has (publishListingTx).
+// failure reuses what eBay already has (prepareOfferTx).
 ebay.post('/listings/:id/publish', async (c) => {
   const u = c.var.user;
   const id = c.req.param('id');
@@ -713,7 +788,10 @@ ebay.post('/listings/:id/publish', async (c) => {
       await saveAccountDefaults(sql, await pickAccountDefaults(ctx.client));
       ctx = await requireEbay(c.env, sql);
     }
-    return sql.begin((tx) => publishListingTx(tx, ctx, id, u.id));
+    // Two transactions on purpose: the offer id is committed before the
+    // offer is published (prepareOfferTx).
+    const prepared = await sql.begin((tx) => prepareOfferTx(tx, ctx, id));
+    return sql.begin((tx) => publishPreparedTx(tx, ctx, id, u.id, prepared));
   });
   if (outcome instanceof EbayRefusal) return c.json(refusalBody(outcome), outcome.status);
   return c.json({ ok: true, status: 'Listed', ...outcome });
@@ -739,6 +817,27 @@ function sellOrderNote(listingId: string, s: SaleInput): string {
   ].filter(Boolean).join(' · ');
 }
 
+type ConfirmSale =
+  | { existingId: string; notDuplicate?: boolean }
+  | { input: SaleInput };
+
+type Twin = { id: string; status: string; sell_order_id: string | null };
+
+// A sale typed in by hand that looks like the one eBay now reports: same
+// listing, same qty, within a week, and not yet linked by the sync. Its order
+// # is not compared: the sync links an exact match itself, so a hand record
+// still unlinked here may carry a mistyped one.
+function manualTwin(tx: SqlLike, listingId: string, qty: number, soldAt: Date, exceptId: string) {
+  return tx<Twin[]>`
+    SELECT id, status, sell_order_id FROM ebay_sales
+    WHERE listing_id = ${listingId} AND id <> ${exceptId} AND status = 'Confirmed'
+      AND ebay_line_item_id IS NULL AND qty = ${qty}
+      AND sold_at BETWEEN ${soldAt}::timestamptz - make_interval(days => ${DUPLICATE_WINDOW_DAYS})
+                      AND ${soldAt}::timestamptz + make_interval(days => ${DUPLICATE_WINDOW_DAYS})
+    ORDER BY created_at LIMIT 1
+  `;
+}
+
 // One sale becomes one sell order to customer eBay, at Awaiting payment. Runs
 // in the caller's transaction, under the listing's lock: the sale is recorded
 // as Confirmed first, which moves its units off the listing's reservation,
@@ -746,8 +845,7 @@ function sellOrderNote(listingId: string, s: SaleInput): string {
 // any sell order (validateSellLines, ALLOWED_TRANSITIONS). Any refusal throws,
 // so nothing of a half-made order survives.
 async function confirmSaleTx(
-  tx: postgres.TransactionSql, listingId: string, actorId: string,
-  sale: { existingId: string } | { input: SaleInput },
+  tx: postgres.TransactionSql, listingId: string, actorId: string, sale: ConfirmSale,
 ): Promise<{ saleId: string; sellOrderId: string; listingStatus: ListingStatus; remaining: number }> {
   const listing = (await tx<{
     status: ListingStatus; inventory_id: string | null; spec: string | null; remaining: number;
@@ -756,7 +854,11 @@ async function confirmSaleTx(
     FROM ebay_listings el WHERE el.id = ${listingId} FOR UPDATE
   `)[0];
   if (!listing) throw new EbayRefusal(404, 'Not found');
-  if (listing.status !== 'Listed') {
+  // A sale eBay itself reported is a fact, whatever the listing has become
+  // since: it sold just before the listing came down, or eBay sold more than
+  // the ERP thought was left. A number typed in by hand needs a live listing.
+  const fromSync = 'existingId' in sale;
+  if (listing.status === 'Queued' || (!fromSync && listing.status !== 'Listed')) {
     throw new EbayRefusal(409, `a ${listing.status} listing takes no sales — it has to be on eBay`);
   }
   if (!listing.inventory_id) throw new EbayRefusal(409, 'the inventory lot behind this listing is gone');
@@ -774,6 +876,15 @@ async function confirmSaleTx(
     `)[0];
     if (!row) throw new EbayRefusal(404, 'Not found');
     if (row.status !== 'Detected') throw new EbayRefusal(409, `this sale is already ${row.status}`);
+    if (!sale.notDuplicate) {
+      const [twin] = await manualTwin(tx, listingId, row.qty, row.sold_at, sale.existingId);
+      if (twin) {
+        throw new EbayRefusal(409,
+          `this looks like the sale already recorded by hand${twin.sell_order_id ? ` as ${twin.sell_order_id}` : ''}`
+          + ' — mark it as the same sale, or confirm that it is another one',
+          undefined, { possibleDuplicateOf: { saleId: twin.id, sellOrderId: twin.sell_order_id } });
+      }
+    }
     saleId = sale.existingId;
     input = {
       qty: row.qty, unitPrice: row.unit_price, fees: row.fees,
@@ -782,9 +893,32 @@ async function confirmSaleTx(
   } else {
     input = sale.input;
     saleId = '';
+    // The sync links a hand-recorded sale by its order #, so one order # is
+    // one sale per listing: a second copy would become a second sell order.
+    const [same] = await tx<Twin[]>`
+      SELECT id, status, sell_order_id FROM ebay_sales
+      WHERE listing_id = ${listingId} AND ebay_order_id = ${input.ebayOrderId}
+        AND status <> 'Dismissed'
+      ORDER BY created_at LIMIT 1
+    `;
+    if (same) {
+      throw new EbayRefusal(409, same.status === 'Detected'
+        ? `eBay already reported order ${input.ebayOrderId} on this listing — confirm it under Sales to confirm`
+        : `order ${input.ebayOrderId} is already recorded on this listing${same.sell_order_id ? ` as ${same.sell_order_id}` : ''}`);
+    }
   }
-  if (input.qty > listing.remaining) {
+
+  // Units this sale needs beyond what the listing still holds for eBay. They
+  // come out of the lot's free stock (validateSellLines, below, refuses when
+  // there is none); the listing's qty grows by them so that qty less the
+  // confirmed sales never goes below zero, which a relisted listing would
+  // otherwise subtract from the lot's holds.
+  const short = Math.max(0, input.qty - listing.remaining);
+  if (short > 0 && !fromSync) {
     throw new EbayRefusal(409, `${input.qty} sold but the listing has only ${listing.remaining} left`);
+  }
+  if (short > 0) {
+    await tx`UPDATE ebay_listings SET qty = qty + ${short}, updated_at = NOW() WHERE id = ${listingId}`;
   }
 
   if (saleId) {
@@ -836,21 +970,35 @@ async function confirmSaleTx(
     actorUserId: actorId,
     source: 'ebay',
   }, await getLatestRateToUsd(tx, 'USD'));
-  if (!created.ok) throw new EbayRefusal(409, created.error);
+  if (!created.ok) {
+    throw new EbayRefusal(409, short > 0 || listing.status !== 'Listed'
+      ? `${listingId} no longer holds ${short > 0 && listing.status === 'Listed' ? `${short} of ` : ''}these units and the lot can't supply them: ${created.error}. `
+        + 'Free the units, or cancel the order on eBay (the next sync then drops this sale)'
+      : created.error);
+  }
   const moved = await moveSellOrderStatusTx(tx, created.id, actorId, { to: 'Awaiting payment', from: 'Draft' });
   if (moved.kind !== 'done') {
     throw new EbayRefusal(409, moved.kind === 'conflict' ? moved.msg : `the sell order could not be raised (${moved.kind})`);
   }
   await tx`UPDATE ebay_sales SET sell_order_id = ${created.id} WHERE id = ${saleId}`;
 
-  const remaining = listing.remaining - input.qty;
+  const remaining = listing.remaining + short - input.qty;
+  const late = listing.status !== 'Listed';
   await writeEvent(tx, listingId, actorId, 'sale_confirmed', {
-    detail: { saleId, qty: input.qty, unitPrice: input.unitPrice, sellOrderId: created.id, remaining },
+    detail: {
+      saleId, qty: input.qty, unitPrice: input.unitPrice, sellOrderId: created.id, remaining,
+      ...(late ? { afterEnd: true, listingStatus: listing.status } : {}),
+      ...(short > 0 ? { fromLotStock: short } : {}),
+    },
   });
-  let listingStatus: ListingStatus = 'Listed';
-  if (remaining === 0) {
+  // A listing that already ended or sold out stays as it is: it holds nothing.
+  let listingStatus: ListingStatus = listing.status;
+  if (listing.status === 'Listed' && remaining === 0) {
     listingStatus = 'Sold';
-    await tx`UPDATE ebay_listings SET status = 'Sold', sold_out_at = NOW(), updated_at = NOW() WHERE id = ${listingId}`;
+    await tx`
+      UPDATE ebay_listings SET status = 'Sold', sold_out_at = NOW(), updated_at = NOW(), ebay_recheck = FALSE
+       WHERE id = ${listingId}
+    `;
     await writeEvent(tx, listingId, actorId, 'sold', { from: 'Listed', to: 'Sold' });
   } else {
     await tx`UPDATE ebay_listings SET updated_at = NOW() WHERE id = ${listingId}`;
@@ -859,6 +1007,8 @@ async function confirmSaleTx(
 }
 
 // "Mark sold": a sale the operator saw on eBay, confirmed as it is recorded.
+// The eBay order # is required: it is what lets the order sync recognise this
+// sale as the one eBay reports, rather than raise a second copy of it.
 ebay.post('/listings/:id/sales', async (c) => {
   const u = c.var.user;
   const id = c.req.param('id');
@@ -869,9 +1019,12 @@ ebay.post('/listings/:id/sales', async (c) => {
   if (unitPrice === undefined || unitPrice === null) return c.json({ error: 'unitPrice must be a number, 0 or more' }, 400);
   const fees = parseAmount(body.fees);
   if (fees === undefined) return c.json({ error: 'fees must be a number, 0 or more' }, 400);
-  const ebayOrderId = textOrNull(body.ebayOrderId, MAX_SHORT);
+  const ebayOrderId = typeof body.ebayOrderId === 'string' ? normalizeEbayOrderId(body.ebayOrderId) : null;
+  if (!ebayOrderId) {
+    return c.json({ error: 'ebayOrderId is required: the eBay order number (like 12-04129-88231), so the order sync can match this sale' }, 400);
+  }
   const buyer = textOrNull(body.buyer, MAX_SHORT);
-  if (ebayOrderId === undefined || buyer === undefined) return c.json({ error: 'ebayOrderId and buyer must be text' }, 400);
+  if (buyer === undefined) return c.json({ error: 'buyer must be text' }, 400);
   let soldAt: Date | null = null;
   if (body.soldAt != null) {
     soldAt = typeof body.soldAt === 'string' ? new Date(body.soldAt) : new Date(NaN);
@@ -882,7 +1035,7 @@ ebay.post('/listings/:id/sales', async (c) => {
   const outcome = await refusing(() => sql.begin((tx) => confirmSaleTx(tx, id, u.id, {
     input: { qty: body.qty as number, unitPrice, fees, ebayOrderId, buyer, soldAt },
   })));
-  if (outcome instanceof EbayRefusal) return c.json({ error: outcome.message }, outcome.status);
+  if (outcome instanceof EbayRefusal) return c.json(refusalBody(outcome), outcome.status);
   return c.json({ ok: true, ...outcome }, 201);
 });
 
@@ -895,33 +1048,109 @@ async function saleListingId(sql: SqlLike, saleId: string): Promise<string | nul
 ebay.post('/sales/:id/confirm', async (c) => {
   const u = c.var.user;
   const saleId = c.req.param('id');
+  const body = (await c.req.json().catch(() => ({}))) as { notDuplicate?: unknown } | null;
   const sql = getDb(c.env);
   const listingId = await saleListingId(sql, saleId);
   if (!listingId) return c.json({ error: 'Not found' }, 404);
-  const outcome = await refusing(() => sql.begin((tx) => confirmSaleTx(tx, listingId, u.id, { existingId: saleId })));
-  if (outcome instanceof EbayRefusal) return c.json({ error: outcome.message }, outcome.status);
+  const outcome = await refusing(() => sql.begin((tx) => confirmSaleTx(tx, listingId, u.id, {
+    existingId: saleId, notDuplicate: body?.notDuplicate === true,
+  })));
+  if (outcome instanceof EbayRefusal) return c.json(refusalBody(outcome), outcome.status);
   return c.json({ ok: true, ...outcome });
 });
 
 // "Not this listing": the detected sale is set aside and reserves nothing.
+// With `sameAs`, it is instead the sale a hand record already covers, and the
+// two become one.
 ebay.post('/sales/:id/dismiss', async (c) => {
   const u = c.var.user;
   const saleId = c.req.param('id');
-  const body = (await c.req.json().catch(() => ({}))) as { note?: unknown } | null;
+  const body = (await c.req.json().catch(() => ({}))) as { note?: unknown; sameAs?: unknown } | null;
   const note = textOrNull(body?.note, MAX_TEXT);
   if (note === undefined) return c.json({ error: 'note must be text' }, 400);
+  const sameAs = body?.sameAs === undefined || body?.sameAs === null ? null
+    : typeof body.sameAs === 'string' && UUID_RE.test(body.sameAs) ? body.sameAs : undefined;
+  if (sameAs === undefined) return c.json({ error: 'sameAs must be a sale id' }, 400);
   const sql = getDb(c.env);
   const listingId = await saleListingId(sql, saleId);
   if (!listingId) return c.json({ error: 'Not found' }, 404);
   const outcome = await refusing(() => sql.begin(async (tx) => {
     // Listing before sale, the order confirmSaleTx locks them in.
     await tx`SELECT 1 FROM ebay_listings WHERE id = ${listingId} FOR UPDATE`;
-    const [row] = await tx<{ status: string; qty: number }[]>`
-      SELECT status, qty FROM ebay_sales WHERE id = ${saleId} FOR UPDATE
+    const [row] = await tx<{
+      status: string; qty: number; fees: number | null; buyer: string | null;
+      ebay_order_id: string | null; ebay_line_item_id: string | null;
+    }[]>`
+      SELECT status, qty, fees::float AS fees, buyer, ebay_order_id, ebay_line_item_id
+      FROM ebay_sales WHERE id = ${saleId} FOR UPDATE
     `;
+    // Gone between the lookup and the lock: merged into a hand record.
+    if (!row) throw new EbayRefusal(404, 'Not found');
     if (row.status !== 'Detected') throw new EbayRefusal(409, `this sale is already ${row.status}`);
-    await tx`UPDATE ebay_sales SET status = 'Dismissed' WHERE id = ${saleId}`;
-    await writeEvent(tx, listingId, u.id, 'sale_dismissed', { note, detail: { saleId, qty: row.qty } });
+    if (sameAs === null) {
+      await tx`UPDATE ebay_sales SET status = 'Dismissed' WHERE id = ${saleId}`;
+      await writeEvent(tx, listingId, u.id, 'sale_dismissed', { note, detail: { saleId, qty: row.qty } });
+      return;
+    }
+    // The sale was already recorded by hand: that row is the sale, so it
+    // takes eBay's order and line item, as the sync gives them to a hand
+    // record that carried the order #. The reported copy goes, which frees
+    // the (order, line item) pair for it.
+    const [manual] = await tx<{ status: string; qty: number; ebay_order_id: string | null }[]>`
+      SELECT status, qty, ebay_order_id FROM ebay_sales
+      WHERE id = ${sameAs} AND listing_id = ${listingId} AND ebay_line_item_id IS NULL FOR UPDATE
+    `;
+    if (!manual || manual.status !== 'Confirmed') {
+      throw new EbayRefusal(409, 'that sale is no longer a hand-recorded, confirmed sale on this listing');
+    }
+    if (manual.qty !== row.qty) {
+      throw new EbayRefusal(409, `the quantities differ (${manual.qty} recorded, ${row.qty} on eBay) — correct the sell order instead`);
+    }
+    await tx`DELETE FROM ebay_sales WHERE id = ${saleId}`;
+    await tx`
+      UPDATE ebay_sales
+         SET ebay_order_id = ${row.ebay_order_id}, ebay_line_item_id = ${row.ebay_line_item_id},
+             fees = COALESCE(fees, ${row.fees}), buyer = COALESCE(buyer, ${row.buyer})
+       WHERE id = ${sameAs}
+    `;
+    await writeEvent(tx, listingId, u.id, 'sale_dismissed', {
+      note: note ?? 'same sale as one already recorded',
+      detail: {
+        saleId, qty: row.qty, mergedInto: sameAs, ebayOrderId: row.ebay_order_id,
+        // The number typed by hand, which eBay's replaces.
+        ...(manual.ebay_order_id !== null && manual.ebay_order_id !== row.ebay_order_id
+          ? { replacedOrderId: manual.ebay_order_id } : {}),
+      },
+    });
+  }));
+  if (outcome instanceof EbayRefusal) return c.json({ error: outcome.message }, outcome.status);
+  return c.json({ ok: true });
+});
+
+// Back to "Sales to confirm": a dismissal that turned out wrong, or a sale
+// whose sell order was closed and is to be raised again. A Detected sale
+// reserves nothing, so this moves no stock; confirming it does, with every
+// check confirm makes.
+ebay.post('/sales/:id/restore', async (c) => {
+  const u = c.var.user;
+  const saleId = c.req.param('id');
+  const sql = getDb(c.env);
+  const listingId = await saleListingId(sql, saleId);
+  if (!listingId) return c.json({ error: 'Not found' }, 404);
+  const outcome = await refusing(() => sql.begin(async (tx) => {
+    await tx`SELECT 1 FROM ebay_listings WHERE id = ${listingId} FOR UPDATE`;
+    const [row] = await tx<{ status: string; qty: number; sell_order_id: string | null }[]>`
+      SELECT status, qty, sell_order_id FROM ebay_sales WHERE id = ${saleId} FOR UPDATE
+    `;
+    if (!row) throw new EbayRefusal(404, 'Not found');
+    if (row.status !== 'Dismissed') throw new EbayRefusal(409, `only a dismissed sale can be restored — this one is ${row.status}`);
+    await tx`
+      UPDATE ebay_sales SET status = 'Detected', sell_order_id = NULL, confirmed_by = NULL, confirmed_at = NULL
+       WHERE id = ${saleId}
+    `;
+    await writeEvent(tx, listingId, u.id, 'sale_detected', {
+      detail: { saleId, qty: row.qty, restored: true, ...(row.sell_order_id ? { closedSellOrderId: row.sell_order_id } : {}) },
+    });
   }));
   if (outcome instanceof EbayRefusal) return c.json({ error: outcome.message }, outcome.status);
   return c.json({ ok: true });

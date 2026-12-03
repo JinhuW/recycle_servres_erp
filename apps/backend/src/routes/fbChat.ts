@@ -5,8 +5,8 @@ import {
   FB_CHAT_ACCOUNT_LABEL_MAX, FB_CHAT_CONFIG_KEY, FB_CHAT_MEDIA_MAX_UPLOAD_BYTES, FB_CHAT_MEDIA_MIMES, FB_CHAT_REPLY_MAX_CHARS,
   FB_CHAT_REPLY_MEDIA_MAX,
   FB_CHAT_THREAD_FILTERS, fbChatConfigProblem,
-  type FbChatDeviceAnswer, type FbChatDeviceApproval, type FbChatMediaAnswer, type FbChatMessagesAnswer, type FbChatReplyAnswer,
-  type FbChatTelegramStatus, type FbChatThreadFilter, type FbChatThreadsAnswer,
+  type FbChatApproveRefusal, type FbChatDeviceAnswer, type FbChatDeviceApproval, type FbChatMediaAnswer, type FbChatMessagesAnswer, type FbChatReplyAnswer,
+  type FbChatTelegramSettingsView, type FbChatTelegramStatus, type FbChatTelegramTestAnswer, type FbChatThreadFilter, type FbChatThreadsAnswer,
 } from '@recycle-erp/shared';
 import {
   FbChatPushError, fbChatConfigValueProblem, parseBuyerPush, parseClaim, parseConfigRequest, parseEnrollRequest,
@@ -18,6 +18,7 @@ import {
 import { clientIp } from '../lib/clientIp';
 import { allLimited } from '../lib/concurrency';
 import { addLogContext, log } from '../lib/log';
+import { telegramCaller } from '../lib/telegramBot';
 import { armWake, holdsDraining, listening } from '../lib/pgWake';
 import { requireManager } from '../lib/role';
 import { bearerGuard } from '../oauth/guard';
@@ -36,7 +37,14 @@ import {
   topicCount, type ThreadQuery,
 } from '../services/fbChatPage';
 import { queueFbChatMediaFetch } from '../services/fbChatMediaFetch';
-import { fbChatTelegramConfigured, kickFbChatTelegram } from '../services/fbChatTelegram';
+import {
+  fbChatTelegramConfigured, fbChatTelegramStatus, kickFbChatTelegram, kickFbChatTelegramSettings, sendFbChatTelegramTest,
+} from '../services/fbChatTelegram';
+import { FB_CHAT_TELEGRAM_REFUSAL_TEXT, fbChatTelegramRefusal } from '../services/fbChatTelegramGuard';
+import {
+  invalidateTelegramSettings, openSealed, sealTelegramSecret, splitUserIds, telegramSettings, telegramSettingsKey,
+  telegramSettingsRow,
+} from '../services/fbChatTelegramSettings';
 import type { Env, OAuthCtx, User } from '../types';
 
 // ─── Facebook chat hub ────────────────────────────────────────────────────────
@@ -277,8 +285,13 @@ fbChat.post('/push/config', async (c) => {
 });
 
 // The extension's settings page calls this to prove its credentials and to say
-// whether replies can arrive at all.
-fbChat.get('/push/status', (c) => c.json({ ok: true, telegram: fbChatTelegramConfigured(c.env) }));
+// whether replies can arrive at all. `telegram` stays a boolean for the
+// extensions already installed; `telegramState` says why it is false.
+fbChat.get('/push/status', async (c) => {
+  const { state } = await fbChatTelegramStatus(getDb(c.env));
+  const up = state === 'connected' || state === 'connecting' || state === 'standby';
+  return c.json({ ok: true, telegram: fbChatTelegramConfigured(await telegramSettings(c.env)) && up, telegramState: state });
+});
 
 // ── The page (manager) ────────────────────────────────────────────────────────
 
@@ -322,7 +335,7 @@ fbChat.get('/threads', async (c) => {
   }
   const q = c.req.query('q')?.trim().slice(0, 100);
   if (q) query.q = q;
-  const answer: FbChatThreadsAnswer = { threads: await listThreads(getDb(c.env), c.env.FB_CHAT_TELEGRAM_CHAT_ID, query) };
+  const answer: FbChatThreadsAnswer = { threads: await listThreads(getDb(c.env), (await telegramSettings(c.env)).chatId ?? undefined, query) };
   return c.json(answer);
 });
 
@@ -332,8 +345,9 @@ fbChat.get('/threads/:id/messages', async (c) => {
   const id = rowId(c.req.param('id'));
   if (id === null) return c.json({ error: 'not_found' }, 404);
   const sql = getDb(c.env);
+  const chatId = (await telegramSettings(c.env)).chatId ?? undefined;
   const [threads, messages, also] = await allLimited([
-    () => listThreads(sql, c.env.FB_CHAT_TELEGRAM_CHAT_ID, { id }),
+    () => listThreads(sql, chatId, { id }),
     () => listMessages(sql, { threadId: id }),
     () => alsoMessaged(sql, id),
   ]);
@@ -427,9 +441,126 @@ for (const mark of ['read', 'unread'] as const) {
 }
 
 fbChat.get('/telegram', async (c) => {
-  const answer: FbChatTelegramStatus = {
-    configured: fbChatTelegramConfigured(c.env), topics: await topicCount(getDb(c.env)),
+  const sql = getDb(c.env);
+  const [status, topics] = await Promise.all([fbChatTelegramStatus(sql), topicCount(sql)]);
+  const configured = fbChatTelegramConfigured(await telegramSettings(c.env));
+  const answer: FbChatTelegramStatus = { configured, ...status, topics };
+  return c.json(answer);
+});
+
+let botCaller = telegramCaller;
+/** Tests answer a pasted bot token's getMe themselves. Null puts the Bot API back. */
+export function setFbChatBotCheckForTests(fn: typeof telegramCaller | null): void {
+  botCaller = fn ?? telegramCaller;
+}
+
+const CHAT_ID = /^-100\d{5,}$/;
+const ANY_CHAT_ID = /^-?\d{5,20}$/;
+const API_HASH = /^[0-9a-f]{32}$/i;
+const BOT_TOKEN = /^\d{5,}:[\w-]{30,}$/;
+const SESSION_MAX = 2000;
+
+async function telegramSettingsView(env: Env): Promise<FbChatTelegramSettingsView> {
+  const row = await telegramSettingsRow(env);
+  const key = telegramSettingsKey(env);
+  const opens = (blob: string | null, what: string) => blob !== null && openSealed(blob, key, what) !== null;
+  const sessionOk = opens(row.session_enc, 'session');
+  const hashOk = opens(row.api_hash_enc, 'api hash');
+  const botOk = opens(row.bot_token_enc, 'bot token');
+  return {
+    chatId: row.chat_id, leadChatId: row.lead_chat_id, userIds: splitUserIds(row.user_ids), apiId: row.api_id,
+    apiHashSet: row.api_hash_enc !== null,
+    sessionLast4: row.session_last4, botTokenLast4: row.bot_token_last4,
+    mode: row.chat_id && row.api_id && hashOk && sessionOk ? 'account' : row.chat_id && botOk ? 'bot' : null,
+    // Sealed under a key this server no longer has (FB_POOL_KEY rotated).
+    unreadable: (row.session_enc !== null && !sessionOk) || (row.api_hash_enc !== null && !hashOk)
+      || (row.bot_token_enc !== null && !botOk),
+    canStore: key !== null,
+    refusal: await fbChatTelegramRefusal(env, getDb(env)),
+    updatedAt: row.updated_at.toISOString(),
   };
+}
+
+fbChat.get('/telegram/settings', async (c) => c.json(await telegramSettingsView(c.env)));
+
+// A field left out keeps what is stored; null or '' clears it. No secret is
+// ever read back, so the page sends one only when the manager typed it.
+fbChat.put('/telegram/settings', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  if (!isObj(body)) return c.json(invalid('body must be an object'), 400);
+  const sql = getDb(c.env);
+  // A copy of production holds prod's topics; with prod's session pasted in
+  // it would also sign prod's account in from a second place.
+  const refusal = await fbChatTelegramRefusal(c.env, sql);
+  if (refusal) return c.json({ error: 'conflict', detail: FB_CHAT_TELEGRAM_REFUSAL_TEXT[refusal] }, 409);
+
+  let mistyped: string | null = null;
+  const text = (k: string): string | null | undefined => {
+    const v = body[k];
+    if (v === undefined) return undefined;
+    if (v === null) return null;
+    if (typeof v !== 'string') {
+      mistyped = k;
+      return undefined;
+    }
+    return v.trim() || null;
+  };
+  const chatId = text('chatId');
+  const leadChatId = text('leadChatId');
+  const apiHash = text('apiHash');
+  const session = text('session');
+  const botToken = text('botToken');
+  if (mistyped) return c.json(invalid(`${mistyped} must be text`), 400);
+  const apiId = body.apiId === undefined ? undefined : body.apiId === null ? null : Number(body.apiId);
+  const userIds = body.userIds === undefined ? undefined
+    : Array.isArray(body.userIds) ? body.userIds.map((v) => String(v).trim()).filter(Boolean) : null;
+
+  if (chatId && !CHAT_ID.test(chatId)) return c.json(invalid('The group id must be a supergroup id (-100…). Turn Topics on in the group and use its new id.'), 400);
+  if (leadChatId && !ANY_CHAT_ID.test(leadChatId)) return c.json(invalid('The lead chat id is not a chat id'), 400);
+  if (userIds === null || userIds?.some((id) => !/^\d{1,20}$/.test(id))) return c.json(invalid('User ids are numbers'), 400);
+  if (apiId !== undefined && apiId !== null && (!Number.isInteger(apiId) || apiId <= 0 || apiId > 2_147_483_647)) return c.json(invalid('api_id is a positive number'), 400);
+  if (apiHash && !API_HASH.test(apiHash)) return c.json(invalid('api_hash is 32 hex characters'), 400);
+  if (session && (session.length > SESSION_MAX || /\s/.test(session))) return c.json(invalid('That is not a session string'), 400);
+  if (botToken && !BOT_TOKEN.test(botToken)) return c.json(invalid('That is not a bot token'), 400);
+  if ((apiHash || session || botToken) && !telegramSettingsKey(c.env)) {
+    return c.json({ error: 'unavailable', detail: 'Telegram secrets can’t be stored until FB_POOL_KEY is set on the server' }, 503);
+  }
+
+  // A bot token is tested before it is stored: getMe costs nothing. A session
+  // is not: testing it is a second sign-in as the account, which is what gets
+  // a session revoked. The hub connects it once and the page shows the result.
+  if (botToken) {
+    try {
+      await botCaller(botToken)('getMe', {});
+    } catch (e) {
+      return c.json(invalid(`Telegram rejected this bot token: ${e instanceof Error ? e.message.slice(0, 200) : 'refused'}`), 400);
+    }
+  }
+
+  const sealed = (v: string | null) => (v ? sealTelegramSecret(c.env, v) : null);
+  await sql`
+    UPDATE fb_chat_telegram_settings SET
+      chat_id = ${chatId === undefined ? sql`chat_id` : chatId},
+      lead_chat_id = ${leadChatId === undefined ? sql`lead_chat_id` : leadChatId},
+      user_ids = ${userIds === undefined ? sql`user_ids` : userIds!.join(',')},
+      api_id = ${apiId === undefined ? sql`api_id` : apiId},
+      api_hash_enc = ${apiHash === undefined ? sql`api_hash_enc` : sealed(apiHash)},
+      session_enc = ${session === undefined ? sql`session_enc` : sealed(session)},
+      session_last4 = ${session === undefined ? sql`session_last4` : session ? session.slice(-4) : null},
+      bot_token_enc = ${botToken === undefined ? sql`bot_token_enc` : sealed(botToken)},
+      bot_token_last4 = ${botToken === undefined ? sql`bot_token_last4` : botToken ? botToken.slice(-4) : null},
+      updated_at = NOW(), updated_by = ${c.var.user.id}`;
+  invalidateTelegramSettings();
+  kickFbChatTelegramSettings();
+  // The names of what changed, never a value.
+  log.info('fb chat telegram settings saved', { module: 'fbChat', fields: Object.keys(body).filter((k) => body[k] !== undefined) });
+  return c.json(await telegramSettingsView(c.env));
+});
+
+fbChat.post('/telegram/test', async (c) => {
+  const result = await sendFbChatTelegramTest(c.var.user.name || c.var.user.email);
+  if (!result) return c.json({ error: 'conflict', detail: 'Telegram is not connected' }, 409);
+  const answer: FbChatTelegramTestAnswer = result;
   return c.json(answer);
 });
 
@@ -447,23 +578,52 @@ function parseApproval(v: unknown): FbChatDeviceApproval | string {
   if (v.startPaused !== undefined && typeof v.startPaused !== 'boolean') return 'startPaused must be true or false';
   const label = v.label?.trim() || undefined;
   if (label && label.length > FB_CHAT_ACCOUNT_LABEL_MAX) return `label must be at most ${FB_CHAT_ACCOUNT_LABEL_MAX} characters`;
-  return { label, startPaused: v.startPaused };
+  let takeOver: FbChatDeviceApproval['takeOver'];
+  if (v.takeOver !== undefined) {
+    const t = v.takeOver;
+    if (!isObj(t) || typeof t.accountId !== 'number' || !Number.isInteger(t.accountId)
+        || typeof t.fromDeviceId !== 'string' || typeof t.fbUid !== 'string'
+        || typeof t.code !== 'string' || t.code.length > 20) {
+      return 'takeOver must be { accountId, fromDeviceId, fbUid, code }';
+    }
+    takeOver = { accountId: t.accountId, fromDeviceId: t.fromDeviceId, fbUid: t.fbUid, code: t.code };
+  }
+  return { label, startPaused: v.startPaused, takeOver };
 }
+
+const APPROVE_REFUSALS: Record<FbChatApproveRefusal, { status: 400 | 409; detail: string }> = {
+  conflict: { status: 409, detail: 'cannot approve this extension now' },
+  takeover_required: {
+    status: 409,
+    detail: 'another approved extension relays this Facebook account; choose to replace it, or deny the request',
+  },
+  device_changed: { status: 409, detail: 'this request changed since the page loaded; look at it again' },
+  wrong_code: { status: 400, detail: 'that is not the pairing code this extension shows' },
+};
 
 fbChat.post('/devices/:id/:decision', async (c) => {
   const decision = c.req.param('decision') as DeviceDecision;
   if (!DECISIONS.has(decision)) return c.json({ error: 'not_found' }, 404);
   const id = c.req.param('id');
   const sql = getDb(c.env);
-  let done: boolean;
   if (decision === 'approve') {
     const approval = parseApproval(await c.req.json().catch(() => null));
     if (typeof approval === 'string') return c.json(invalid(approval), 400);
-    done = await sql.begin((tx) => approveDevice(tx, id, approval, c.var.user.id));
-  } else {
-    done = await decideDevice(sql, id, decision, c.var.user.id);
+    const outcome = await sql.begin((tx) => approveDevice(tx, id, approval, c.var.user.id));
+    if (outcome !== 'ok') {
+      const refusal = APPROVE_REFUSALS[outcome];
+      log.warn('fb chat device approval refused', { module: 'fbChat', deviceId: id, outcome });
+      return c.json({ error: outcome, detail: refusal.detail }, refusal.status);
+    }
+    if (approval.takeOver) {
+      log.warn('fb chat device took over an account', {
+        module: 'fbChat', deviceId: id, accountId: approval.takeOver.accountId, fromDeviceId: approval.takeOver.fromDeviceId,
+      });
+      kickFbChatTelegram();
+    }
+  } else if (!(await decideDevice(sql, id, decision, c.var.user.id))) {
+    return c.json({ error: 'conflict', detail: `cannot ${decision} this extension now` }, 409);
   }
-  if (!done) return c.json({ error: 'conflict', detail: `cannot ${decision} this extension now` }, 409);
   log.info('fb chat device decided', { module: 'fbChat', deviceId: id, decision });
   return c.json({ ok: true });
 });

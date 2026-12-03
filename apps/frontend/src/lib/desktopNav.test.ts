@@ -85,10 +85,8 @@ describe('shownNav', () => {
     expect(m?.children.map(c => [c.leaf.id, c.active])).toEqual([['coordinator', false], ['tracker', false], ['wechat', true]]);
   });
 
-  it('keeps Analysis and Payments lit on their tabs', () => {
-    expect(leaf('manager', 'stock', 'analysis')?.active).toBe(true);
+  it('keeps Payments lit on its tab', () => {
     expect(leaf('manager', 'internaltx', 'payments')?.active).toBe(true);
-    expect(leaf('manager', 'stock', 'inventory')?.active).toBe(false);
     expect(leaf('manager', 'home', 'analysis')?.active).toBe(false);
   });
 
@@ -157,17 +155,37 @@ describe('the eBay role', () => {
   });
 });
 
+describe('Inventory', () => {
+  const inv = (role: Role, view: DesktopViewId) => shownNav(role, view).flatMap(g => g.items)
+    .find((i): i is ShownParent => i.kind === 'parent' && i.parent.tKey === 'nav_inventory');
+
+  it('is a parent that leads to Stock, with Data beneath it', () => {
+    expect(inv('manager', 'home')?.target).toBe('inventory');
+    expect(inv('manager', 'home')?.open).toBe(false);
+    expect(inv('manager', 'home')?.children.map(c => c.leaf.id)).toEqual(['inventory', 'inventorydata']);
+  });
+
+  it('opens on either page and lights only the one shown', () => {
+    expect(inv('manager', 'inventory')?.children.map(c => c.active)).toEqual([true, false]);
+    expect(inv('manager', 'inventorydata')?.open).toBe(true);
+    expect(inv('manager', 'inventorydata')?.children.map(c => c.active)).toEqual([false, true]);
+  });
+
+  it('is not in a purchaser\'s sidebar', () => {
+    expect(inv('purchaser', 'home')).toBeUndefined();
+  });
+});
+
 describe('desktopViewFor', () => {
   it('lets a manager open every view', () => {
     for (const v of ALL_VIEWS) expect(desktopViewFor('manager', v), v).toBe(v);
   });
 
-  it('sends a purchaser home from the manager pages, and from the stock tab to Analysis', () => {
+  it('sends a purchaser home from the manager pages', () => {
     const managerOnly = ['inventory', 'sellorders', 'aftersales', 'transfers', 'websubmissions', 'leadsFacebook',
-      'activity', 'payments', 'internaltx', 'accounting', 'tracker', 'wechat', 'ebay'] as const;
+      'activity', 'payments', 'internaltx', 'accounting', 'tracker', 'wechat', 'ebay', 'inventorydata'] as const;
     for (const v of managerOnly) expect(desktopViewFor('purchaser', v), v).toBe('home');
-    expect(desktopViewFor('purchaser', 'stock')).toBe('analysis');
-    const open = ALL_VIEWS.filter(v => !(managerOnly as readonly string[]).includes(v) && v !== 'stock');
+    const open = ALL_VIEWS.filter(v => !(managerOnly as readonly string[]).includes(v));
     for (const v of open) expect(desktopViewFor('purchaser', v), v).toBe(v);
   });
 });

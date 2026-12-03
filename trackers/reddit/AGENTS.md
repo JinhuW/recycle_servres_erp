@@ -17,10 +17,12 @@ has the repo map and workflow.
   an allowlist (`GET /api/workers`, `DELETE /api/workers/:id`,
   `GET|POST /api/rules`, `PATCH|DELETE /api/rules/:id`,
   `GET|POST /api/subreddits`, `PATCH|DELETE /api/subreddits/:name`,
+  `POST /api/subreddits/vendor-sync`,
   `GET /api/matches`, `GET /api/stats`, `GET /api/prompt-stats`, `GET /api/analytics`,
   `GET /api/seen`,
   `PUT|DELETE /api/prompt-candidate`, `POST /api/prompt-candidate/promote`,
-  `PUT /api/settings/llm_model`, `GET|PUT /api/settings/eval_stall_alert_min`
+  `PUT /api/settings/llm_model`, `GET|PUT /api/settings/eval_stall_alert_min`,
+  `GET|PUT /api/settings/llm_max_tokens`, `GET|PUT /api/settings/llm_credit_alert_usd`
   and no other settings key)
   for the ERP's Monitors ▸ Reddit page. Changing one of those response shapes,
   or adding a route the page needs, is a change to both sides; see the root AGENTS.md
@@ -78,11 +80,32 @@ has the repo map and workflow.
   row. `GET /api/llm-keys` shows `configured`, `last4` and `available` of
   the stored key; no route or log line may return a key (`evaluatePost`
   redacts it from error messages). Calls read only stored keys. The
-  `*_API_KEY` env vars are copied into `llm_keys` once per provider at boot
+  `*_API_KEY` env vars are copied into `llm_keys` once per provider
   (`importEnvKeys`, marked in `llm_keys_env_imported` so a key the ERP
-  removes never comes back) and are ignored after that. A model whose provider has no key is
+  removes never comes back) and are ignored after that. Only the api
+  imports, after its boot and only a key the provider accepts: with every
+  process importing, the first to boot won, and that was once a dead key
+  ([debug note](docs/debug-notes/dead-llm-key-never-paged.md)). A model whose provider has no key is
   refused by the settings and candidate routes, and the evaluate loop claims
   nothing while the live model has none, so posts never burn attempts on it.
+  A key the provider refuses, or an account out of credit, is treated the
+  same way: the adapters mark those errors `fatal`, and the loop defers the
+  batch with `deferPost` and blocks the provider for 5 minutes instead of
+  calling `releasePostFailure`. A new error class that belongs to the account
+  goes in the adapter's `fatal`, not in a per-post retry.
+  `DELETE /api/llm-keys/:provider` answers 409 while the live or candidate
+  model runs on that provider.
+
+- **`service_secrets` (`src/secrets.ts`)** holds secrets the ERP pushes for
+  the tracker's own calls to other services; the first is `redditapis_key`.
+  The rules of `llm_keys` apply: plain text, never in `settings`, and no
+  route or log line may return a value (`GET /api/secrets` shows `last4`).
+  A new secret is a new name in `SECRET_NAMES`, not a new table or env var.
+- **The vendor sync (`src/loops/vendorSync.ts`)** changes a paid
+  subscription. It never empties the monitor and never removes more than
+  half its list in one pass, and its failures log at `info`: the watch pages
+  "vendor monitor out of sync" from `vendor_sync_state` once one has lasted
+  45 minutes.
 
 ## Design invariants
 
@@ -138,7 +161,11 @@ Breaking any of these breaks the fleet. The tests that cover them are
   fakes do not reproduce.
 - There is **no CLI** by design. The HTTP API is the only admin surface, so a UI
   can do everything an operator can. `scripts/redditapis-monitor.ts` is not an
-  exception: it configures the vendor's monitor, not the tracker.
+  exception: it configures the vendor's monitor, not the tracker. The api
+  syncs the monitor's subreddit list itself (`src/loops/vendorSync.ts`); the
+  script stays for setup, status, test and redrive. Both use the client and
+  helpers in `src/redditapis.ts`, and the script re-exports them for its
+  tests.
 - `ALERT_TRANSPORT=console` prints alerts to stdout instead of Telegram, which
   is useful locally and makes the bot token optional.
 

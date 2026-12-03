@@ -402,6 +402,39 @@ describe('the limit, by measured exit IP', () => {
     expect((await enroll(third, r)).status).toBe(201);
   });
 
+  it('counts every port of the exit IP when unparking', async () => {
+    const [a, b, c] = [await account(1), await account(2), await account(3)];
+    const [p, q] = [await proxy(10001), await proxy(10002)];
+    await measure(p, '198.51.100.2');
+    await measure(q, '198.51.100.2');
+    expect((await add({ account_no: a, proxy_id: p })).status).toBe(201);
+    expect((await add({ account_no: b, proxy_id: q })).status).toBe(201);
+    expect((await api('POST', `/api/fleet/slots/${a}/park`, { token })).status).toBe(200);
+    expect((await add({ account_no: c, proxy_id: q })).status).toBe(201);
+    // p carries nothing live itself; its IP is full through q.
+    const full = await api<Err>('POST', `/api/fleet/slots/${a}/unpark`, { token });
+    expect(full.status).toBe(409);
+    expect(full.body.error).toBe('proxy_full');
+    expect(full.body.detail).toContain('198.51.100.2');
+    expect(full.body.detail).toContain('2 of 2');
+    const [slot] = await getTestDb()<{ lease: string | null }[]>`SELECT lease_expires_at::text AS lease FROM fleet_slots WHERE account_no = ${a}`;
+    expect(slot.lease).toBe('infinity');
+  });
+
+  it('two adds at once on two ports of one exit IP admit one', async () => {
+    const [a, b, c] = [await account(1), await account(2), await account(3)];
+    const [p, q] = [await proxy(10001), await proxy(10002)];
+    await measure(p, '198.51.100.2');
+    await measure(q, '198.51.100.2');
+    expect((await add({ account_no: a, proxy_id: p })).status).toBe(201);
+    // One seat left on the IP, asked for through each port in the same moment.
+    const both = await Promise.all([add({ account_no: b, proxy_id: p }), add({ account_no: c, proxy_id: q })]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(both.find((r) => r.status === 409)!.body.error).toBe('proxy_full');
+    const [{ n }] = await getTestDb()<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM fleet_slots`;
+    expect(n).toBe(2);
+  });
+
   it('counts a port with no known exit by its own slots', async () => {
     const [a, b, c] = [await account(1), await account(2), await account(3)];
     const p = await proxy(10001);

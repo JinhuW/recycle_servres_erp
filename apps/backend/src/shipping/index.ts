@@ -20,6 +20,18 @@ export type TrackingChoice =
 let warnedAboutTrackingStub = false;
 let warnedAboutTrackingConfig = false;
 
+// Railway's dev environment also runs NODE_ENV=production, so the name decides
+// there; the Docker stack has no Railway name and is production by NODE_ENV.
+function isProduction(env: Env): boolean {
+  return env.NODE_ENV === 'production' && (env.RAILWAY_ENVIRONMENT_NAME ?? 'production') === 'production';
+}
+
+/** For tests: lets the next call log again. */
+export function _resetTrackingWarningsForTests(): void {
+  warnedAboutTrackingStub = false;
+  warnedAboutTrackingConfig = false;
+}
+
 export function pickTrackingClient(env: Env): TrackingChoice {
   if (env.SHIPPO_API_TOKEN) {
     // Both of these look healthy from the outside and are invisible in the UI:
@@ -45,9 +57,12 @@ export function pickTrackingClient(env: Env): TrackingChoice {
   }
   if (!warnedAboutTrackingStub) {
     warnedAboutTrackingStub = true;
-    shipLog.warn(
-      '[shipping] SHIPPO_API_TOKEN is not set — tracking is STUBBED. Packages will never move on their own. Set SHIPPO_API_TOKEN to track externally-bought labels.',
-    );
+    const message =
+      '[shipping] SHIPPO_API_TOKEN is not set — tracking is STUBBED. Packages will never move on their own. Set SHIPPO_API_TOKEN to track externally-bought labels.';
+    // Production without a token is a misconfiguration; dev and a laptop
+    // without one are the plan.
+    if (isProduction(env)) shipLog.warn(message);
+    else shipLog.info(message);
   }
   return { provider: 'stub', source: stubTrackingSource, register: null };
 }

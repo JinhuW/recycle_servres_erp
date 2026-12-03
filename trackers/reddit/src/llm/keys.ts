@@ -1,6 +1,6 @@
 // Provider API keys. The ERP pushes them into `llm_keys` over the admin API,
 // and calls read them only from there. The old env vars are copied in once,
-// at boot, by importEnvKeys.
+// at the api's boot, by importEnvKeys.
 
 import type {Sql} from '../db.ts';
 import type {Logger} from '../logger.ts';
@@ -121,29 +121,101 @@ export class KeyStore implements KeySource {
   }
 }
 
+/** What a provider said about a key: it works, it is refused, or nobody answered. */
+export type KeyVerdict = 'ok' | 'refused' | 'unknown';
+export type KeyProbe = (provider: Provider, key: string) => Promise<KeyVerdict>;
+
+const PROBE_TIMEOUT_MS = 10_000;
+
+const PROBES: Record<Provider, (key: string) => {url: string; headers: Record<string, string>}> = {
+  openrouter: (key) => ({
+    url: 'https://openrouter.ai/api/v1/key',
+    headers: {Authorization: `Bearer ${key}`},
+  }),
+  anthropic: (key) => ({
+    url: 'https://api.anthropic.com/v1/models?limit=1',
+    headers: {'x-api-key': key, 'anthropic-version': '2023-06-01'},
+  }),
+  openai: (key) => ({
+    url: 'https://api.openai.com/v1/models',
+    headers: {Authorization: `Bearer ${key}`},
+  }),
+};
+
+/** One free request per provider. Never throws, and never logs the key. */
+export const probeKey: KeyProbe = async (provider, key) => {
+  const {url, headers} = PROBES[provider](key);
+  try {
+    const res = await fetch(url, {headers, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS)});
+    if (res.ok) return 'ok';
+    if (res.status === 401) return 'refused';
+    // A restricted OpenAI key may not list models and still completes.
+    if (res.status === 403) return provider === 'openai' ? 'ok' : 'refused';
+    return 'unknown';
+  } catch {
+    return 'unknown';
+  }
+};
+
 /**
  * Copies each env key into llm_keys, once per provider ever: the
  * llm_keys_env_imported row it writes outlives a later DELETE from the ERP,
  * so a removed key never comes back from a leftover variable. A key already
- * stored (pushed by the ERP) wins and is left alone. Any process may run it,
- * so a worker with a key the api lacks still brings it in. Returns the
- * providers whose key it stored; never throws, so a boot goes on without it.
+ * stored (pushed by the ERP) wins and is left alone.
+ *
+ * Only the api runs it. With every process importing, the first to boot won,
+ * and on 2026-11-24 that was the api with a key it had never used: dead, and
+ * the fleet's key for 20 hours. A key is also checked with the provider
+ * first: a refused one is reported and not imported, and an unanswered check
+ * is tried again on the next boot. Returns the providers whose key it
+ * stored; never throws, so a boot goes on without it.
  */
 export async function importEnvKeys(
   sql: Sql,
   envKeys: LlmKeys,
   logger: Pick<Logger, 'info' | 'error'>,
+  options: {role: 'api' | 'worker'; probe?: KeyProbe},
 ): Promise<Provider[]> {
+  if (options.role !== 'api') return [];
+  const probe = options.probe ?? probeKey;
   const imported: Provider[] = [];
+  let done: Set<string>;
+  let stored: Set<string>;
+  try {
+    done = new Set((await sql<Array<{provider: string}>>`
+      SELECT provider FROM llm_keys_env_imported`).map((r) => r.provider));
+    stored = new Set((await sql<Array<{provider: string}>>`
+      SELECT provider FROM llm_keys`).map((r) => r.provider));
+  } catch (e) {
+    logger.error('could not read the imported env keys; will retry on the next boot', {
+      error: e instanceof Error ? e.message : String(e),
+    });
+    return [];
+  }
   for (const provider of PROVIDERS) {
     const key = envKeys[provider]?.trim();
-    if (!key) continue;
+    if (!key || done.has(provider)) continue;
     if (invalidKeyReason(key)) {
       logger.error(`${KEY_ENV[provider]} is not a usable key; not imported`, {provider});
       continue;
     }
+    // A stored key wins without a check; only a key about to go live is probed.
+    if (!stored.has(provider)) {
+      const verdict = await probe(provider, key);
+      if (verdict === 'refused') {
+        logger.error(`${provider} refuses ${KEY_ENV[provider]}; not imported`, {
+          provider,
+          fix: 'delete the variable and paste a key on the ERP\'s Settings ▸ AI models',
+        });
+        continue;
+      }
+      if (verdict === 'unknown') {
+        logger.info(`could not check ${KEY_ENV[provider]} with ${provider}; will retry on the next boot`, {provider});
+        continue;
+      }
+    }
     try {
-      const stored = await sql.begin(async (tx) => {
+      const wrote = await sql.begin(async (tx) => {
         const [claimed] = await tx<Array<{provider: Provider}>>`
           INSERT INTO llm_keys_env_imported (provider) VALUES (${provider})
           ON CONFLICT (provider) DO NOTHING
@@ -155,7 +227,7 @@ export async function importEnvKeys(
           RETURNING provider`;
         return rows.length > 0;
       });
-      if (stored) imported.push(provider);
+      if (wrote) imported.push(provider);
     } catch (e) {
       logger.error(`could not import ${KEY_ENV[provider]}; will retry on the next boot`, {
         provider,

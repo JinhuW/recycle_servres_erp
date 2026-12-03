@@ -66,6 +66,8 @@ export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'suc
   const sync = conn?.sync ?? null;
   const flags = sync?.lastResult?.flags ?? [];
   const newSales = sync?.lastResult?.newSales ?? 0;
+  const skipped = sync?.lastResult?.skipped_lines ?? [];
+  const unreadable = conn?.tokenReadable === false;
   const lastSyncLine = !sync?.lastSyncAt
     ? t('ebayNeverSynced')
     : sync.lastError
@@ -103,7 +105,9 @@ export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'suc
             <>
               {!conn.keyAvailable && <div className="help rt-help-invalid">{t('ebayNoKey')}</div>}
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                {conn.connected ? (
+                {conn.connected && unreadable ? (
+                  <span className="chip muted">{t('ebayReconnectNeededChip')}</span>
+                ) : conn.connected ? (
                   <span className={`chip ${conn.expired ? 'muted' : 'pos'}`}>
                     {conn.account?.username
                       ? t('ebayConnectedAs', { name: conn.account.username })
@@ -121,6 +125,10 @@ export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'suc
               </div>
               {conn.otherEnvironment && (
                 <div className="help">{t('ebayOtherEnv', { env: conn.otherEnvironment })}</div>
+              )}
+              {unreadable && <div className="help rt-help-invalid">{t('ebayReconnectNeeded')}</div>}
+              {conn.connected && conn.account?.userId === null && conn.publishedListings > 0 && (
+                <div className="help rt-help-invalid">{t('ebayAccountUnknown', { n: conn.publishedListings })}</div>
               )}
               {conn.connected && conn.expired && <div className="help rt-help-invalid">{t('ebayExpired')}</div>}
               {conn.connected && !conn.expired && conn.reconnectSoon && conn.refreshTokenExpiresAt && (
@@ -140,6 +148,11 @@ export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'suc
                       })}
                     </div>
                   )}
+                  {skipped.length > 0 && (
+                    <div className="help rt-help-invalid">
+                      {t('ebaySkippedLines', { n: skipped.length, ids: skipped.map(x => x.ebayOrderId).join(', ') })}
+                    </div>
+                  )}
                   <div className="help">{t('ebayPoliciesNote')}</div>
                   {conn.missingDefaults.length > 0 && (
                     <div className="help rt-help-invalid">
@@ -152,7 +165,7 @@ export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'suc
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {conn.connected ? (
                   <>
-                    <button className="btn primary" disabled={busy !== null || conn.expired} onClick={syncNow}>
+                    <button className="btn primary" disabled={busy !== null || conn.expired || unreadable} onClick={syncNow}>
                       {busy === 'sync' ? t('ebaySyncing') : t('ebaySyncNow')}
                     </button>
                     <button className="btn" disabled={busy !== null || !canConnect} onClick={startEbayConnect}>
@@ -172,7 +185,11 @@ export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'suc
               </div>
               {confirming && (
                 <div className="help" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span>{t('ebayDisconnectConfirm')}</span>
+                  <span>
+                    {conn.publishedListings > 0
+                      ? t('ebayDisconnectConfirmPublished', { n: conn.publishedListings })
+                      : t('ebayDisconnectConfirm')}
+                  </span>
                   <button className="btn sm" disabled={busy !== null} onClick={disconnect}>
                     {t('ebayDisconnectYes')}
                   </button>

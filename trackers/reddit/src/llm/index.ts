@@ -17,9 +17,12 @@ export interface Evaluation {
   raw: unknown;
 }
 
+/** An error that belongs to the account, not the post: every call would fail the same way. */
+export type FatalKind = 'auth' | 'billing';
+
 export type EvaluationResult =
   | {kind: 'ok'; evaluation: Evaluation}
-  | {kind: 'error'; message: string};
+  | {kind: 'error'; message: string; fatal?: FatalKind};
 
 export interface EvaluationInput {
   subreddit: string;
@@ -39,13 +42,15 @@ export interface CompletionRequest {
   userMessage: string;
   schemaName: string;
   schema: typeof RESPONSE_JSON_SCHEMA;
+  /** The output cap (settings.llm_max_tokens). Reasoning tokens count against it. */
+  maxTokens: number;
   signal: AbortSignal;
 }
 
 /** The model's raw text, or why there is none. */
 export type CompletionResult =
   | {kind: 'ok'; content: string}
-  | {kind: 'error'; message: string};
+  | {kind: 'error'; message: string; fatal?: FatalKind};
 
 const REQUEST_TIMEOUT_MS = 60_000;
 /** Keeps the prompt cheap; sale posts put the essentials up top. */
@@ -151,7 +156,7 @@ export function parseEvaluationContent(content: string): Evaluation | null {
  */
 export async function evaluatePost(
   post: EvaluationInput,
-  options: {keys: LlmKeys; model: string; systemPrompt: string},
+  options: {keys: LlmKeys; model: string; systemPrompt: string; maxTokens: number},
 ): Promise<EvaluationResult> {
   const {provider, model} = parseModelRef(options.model);
   const apiKey = options.keys[provider];
@@ -168,6 +173,7 @@ export async function evaluatePost(
       userMessage: buildUserMessage(post),
       schemaName: RESPONSE_SCHEMA_NAME,
       schema: RESPONSE_JSON_SCHEMA,
+      maxTokens: options.maxTokens,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (e) {
@@ -175,7 +181,13 @@ export async function evaluatePost(
   }
   // Error messages are logged and reach the ops group. Some quote the request
   // (fetch names a header value it rejects), so the key never rides along.
-  if (result.kind === 'error') return {kind: 'error', message: redactKey(result.message, apiKey)};
+  if (result.kind === 'error') {
+    return {
+      kind: 'error',
+      message: redactKey(result.message, apiKey),
+      ...(result.fatal ? {fatal: result.fatal} : {}),
+    };
+  }
 
   const evaluation = parseEvaluationContent(result.content);
   if (!evaluation) {

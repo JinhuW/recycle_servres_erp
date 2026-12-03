@@ -15,6 +15,12 @@ set -eu
 # script now aborts before the success line.
 set -o pipefail
 
+# psql prints NOTICEs on stderr, and Railway files all stderr as an error:
+# the DROP SCHEMA below alone was ~100 "drop cascades to" lines a night.
+# WARNING and above still print. restore-fleet.sql's row counts are NOTICEs
+# too, so they are no longer printed either.
+export PGOPTIONS='-c client_min_messages=warning'
+
 : "${PROD_DATABASE_URL:?PROD_DATABASE_URL is required}"
 : "${DEV_DATABASE_URL:?DEV_DATABASE_URL is required}"
 # Checked up front so a missing redeploy credential aborts before the

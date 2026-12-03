@@ -41,13 +41,83 @@ export type TrackerSubreddit = {
   last_status: string | null;
   consecutive_errors: number;
   claimed_by: string | null;
+  // Where it stands on the redditapis.com monitor; null when not enabled or
+  // not checked yet. Absent from a tracker older than the vendor sync.
+  vendor_status?: VendorStatus | null;
+  vendor_error?: string | null;
+  vendor_checked_at?: string | null;
 };
+
+export type VendorStatus = 'synced' | 'pending' | 'refused';
+
+// The tracker's own sync of its redditapis.com monitor with the list above.
+export type TrackerVendor = {
+  pollSource: 'reddit' | 'webhook';
+  keyConfigured: boolean;
+  monitorId: string | null;
+  lastOkAt: string | null;
+  lastError: string | null;
+};
+
+/** Null for a tracker older than the vendor sync, which sends no `vendor`. */
+export function parseVendor(raw: unknown): TrackerVendor | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const v = raw as Record<string, unknown>;
+  const text = (x: unknown) => (typeof x === 'string' && x !== '' ? x : null);
+  return {
+    pollSource: v.pollSource === 'webhook' ? 'webhook' : 'reddit',
+    keyConfigured: v.keyConfigured === true,
+    monitorId: text(v.monitorId),
+    lastOkAt: text(v.lastOkAt),
+    lastError: text(v.lastError),
+  };
+}
+
+/** Whether posts arrive by redditapis.com webhook, so subscriptions matter and polls don't. */
+export const vendorFed = (vendor: TrackerVendor | null): boolean => vendor?.pollSource === 'webhook';
+
+/**
+ * Enabled subreddits that aren't delivering: ones the vendor refused when
+ * posts arrive by webhook, ones whose polls fail otherwise.
+ */
+export function subredditsErroring(subs: readonly TrackerSubreddit[], vendor: TrackerVendor | null): number {
+  const on = subs.filter(s => s.enabled);
+  return vendorFed(vendor)
+    ? on.filter(s => s.vendor_status === 'refused').length
+    : on.filter(s => s.consecutive_errors > 0).length;
+}
+
+// The redditapis.com key as the ERP holds it: never the key, only its last four.
+export type VendorKeyStatus = {
+  configured: boolean;
+  last4: string | null;
+  trackerSynced: boolean | null;
+  unreadable: boolean;
+  canStore: boolean;
+};
+export type VendorKeySaved = { ok: boolean; last4?: string; trackerSynced: boolean; trackerError?: string };
 
 // Mirrors the tracker API's own validation so the form can reject bad input
 // before a round-trip.
 const SUBREDDIT_NAME_RE = /^[A-Za-z0-9_]{2,30}$/;
 export const MIN_POLL_INTERVAL_S = 30;
 export const MAX_STALL_ALERT_MIN = 1440;
+export const MIN_LLM_MAX_TOKENS = 256;
+export const MAX_LLM_MAX_TOKENS = 32_000;
+export const MAX_CREDIT_ALERT_USD = 10_000;
+
+/**
+ * What a number-setting field holds, or null when the tracker would refuse
+ * it. `whole` fields take digits only, so "1e3" and "12.5" are refused.
+ */
+export function parseNumberSetting(
+  raw: string, { min, max, whole }: { min: number; max: number; whole: boolean },
+): number | null {
+  const text = raw.trim();
+  if (!(whole ? /^\d+$/ : /^\d+(\.\d+)?$/).test(text)) return null;
+  const n = Number(text);
+  return n >= min && n <= max ? n : null;
+}
 
 /** Trims, strips a leading r/ or /r/, lowercases; null when invalid. */
 export function normalizeSubredditName(input: string): string | null {
@@ -384,8 +454,8 @@ export const trackerApi = {
     api.post<{ evalPrompt: string; llmModel: string; disabledRules: number[]; promptVersionId: number | null }>(
       '/api/tracker/prompt-candidate/promote', {},
     ),
-  // The tracker settings the proxy opens (this and the stall alert); the
-  // rest stay behind it.
+  // The tracker settings the proxy opens (this and the three numbers below);
+  // the rest stay behind it.
   llmKeys: () => api.get<unknown>('/api/tracker/llm-keys').then(parseTrackerKeys),
   setModel: (model: string) =>
     api.put<{ key: string; value: string }>('/api/tracker/settings/llm_model', { value: model }).then(r => r.value),
@@ -395,9 +465,29 @@ export const trackerApi = {
   setStallAlertMinutes: (minutes: number) =>
     api.put<{ key: string; value: number }>('/api/tracker/settings/eval_stall_alert_min', { value: minutes })
       .then(r => r.value),
+  // The cap on one verdict's output tokens.
+  maxTokens: () =>
+    api.get<{ key: string; value: number }>('/api/tracker/settings/llm_max_tokens').then(r => r.value),
+  setMaxTokens: (tokens: number) =>
+    api.put<{ key: string; value: number }>('/api/tracker/settings/llm_max_tokens', { value: tokens })
+      .then(r => r.value),
+  // Dollars of OpenRouter credit under which ops are paged; 0 is off.
+  creditAlertUsd: () =>
+    api.get<{ key: string; value: number }>('/api/tracker/settings/llm_credit_alert_usd').then(r => r.value),
+  setCreditAlertUsd: (usd: number) =>
+    api.put<{ key: string; value: number }>('/api/tracker/settings/llm_credit_alert_usd', { value: usd })
+      .then(r => r.value),
 
   listSubreddits: () =>
-    api.get<{ subreddits: TrackerSubreddit[] }>('/api/tracker/subreddits').then(r => r.subreddits),
+    api.get<{ subreddits: TrackerSubreddit[]; vendor?: unknown }>('/api/tracker/subreddits')
+      .then(r => ({ subreddits: r.subreddits, vendor: parseVendor(r.vendor) })),
+  // Asks the tracker to reconcile its vendor monitor on its next pass.
+  syncVendor: () => api.post<{ requested: boolean }>('/api/tracker/subreddits/vendor-sync', {}),
+  vendorKey: () => api.get<VendorKeyStatus>('/api/tracker/secrets/redditapis_key'),
+  setVendorKey: (value: string) =>
+    api.put<VendorKeySaved>('/api/tracker/secrets/redditapis_key', { value }),
+  removeVendorKey: () => api.delete<{ ok: boolean }>('/api/tracker/secrets/redditapis_key'),
+  resyncVendorKey: () => api.post<VendorKeySaved>('/api/tracker/secrets/redditapis_key/sync', {}),
   addSubreddit: (input: { name: string; pollIntervalSeconds?: number }) =>
     api.post<{ subreddit: TrackerSubreddit }>('/api/tracker/subreddits', input).then(r => r.subreddit),
   updateSubreddit: (name: string, patch: { enabled?: boolean; pollIntervalSeconds?: number }) =>

@@ -5,7 +5,6 @@ import {
   cookieHealth,
   poolTotp,
   type PoolAccount,
-  sessionContents,
   type PoolStatus,
 } from '../../../lib/facebookPool';
 import { relTime } from '../../../lib/format';
@@ -58,9 +57,8 @@ export function CookieLabel({
   );
 }
 /** What the stored session holds, and who saved it: the editor's line under the cookie. */
-export function SessionSummary({ cookie, cookieBy }: { cookie: string; cookieBy: string | null }) {
+export function SessionSummary({ held, cookieBy }: { held: { cookies: number; origins: number } | null; cookieBy: string | null }) {
   const { t } = useT();
-  const held = sessionContents(cookie);
   if (!held) return null;
   return (
     <span className="fp-muted">

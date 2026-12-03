@@ -3,19 +3,20 @@ import { Icon } from '../../components/Icon';
 import { RouteLink } from '../../components/RouteLink';
 import {
   confirmEbaySale, dismissEbaySale, endEbayListing, getEbayListing, listEbayListings, listEbaySales,
-  patchEbayListing, publishEbayListing, recordEbaySale,
+  patchEbayListing, publishEbayListing, recordEbaySale, restoreEbaySale,
   type EbayCounts, type EbayEndReason, type EbayEvent, type EbayListing, type EbayListingDetail,
   type EbayListingStatus, type EbaySaleWithListing,
 } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import {
-  EBAY_TABS, ebayTabCount, firstTabWithWork, shelfBar, shortItemId, stockShortfall, tabForStatus, type EbayTab,
+  EBAY_TABS, ebayTabCount, firstTabWithWork, saleDrawsFrom, shelfBar, shortItemId, stockShortfall, tabForStatus,
+  type EbayTab,
 } from '../../lib/ebay';
 import { loadEbayConnection, syncEbayNow, type EbayConnection } from '../../lib/ebayConnection';
 import { handleFetchError } from '../../lib/errorToast';
 import { fmtDateShort, fmtUSD, relTime } from '../../lib/format';
 import { useT } from '../../lib/i18n';
-import { parseEbayListingRef } from '@recycle-erp/shared';
+import { normalizeEbayOrderId, parseEbayListingRef } from '@recycle-erp/shared';
 import { ebayListingPath, matchEbayListing, navigate, useRoute } from '../../lib/route';
 import { SplitListingDialog } from './ebay/ListingRows';
 import '../../styles/ebay.css';
@@ -68,6 +69,8 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
   const refresh = useCallback(() => setReload(n => n + 1), []);
   const [conn, setConn] = useState<EbayConnection | null>(null);
   const [syncing, setSyncing] = useState(false);
+  // Sales to confirm can show what was dismissed instead, to restore one.
+  const [showDismissed, setShowDismissed] = useState(false);
 
   // Only managers may read the connection; the operator's desk works without it.
   useEffect(() => {
@@ -148,7 +151,8 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
         setLoaded(true);
       }).catch(handleFetchError);
     } else {
-      Promise.all([listEbaySales(tab === 'confirm' ? 'Detected' : 'Confirmed'), listEbayListings('limit=1')])
+      const queue = tab !== 'confirm' ? 'Confirmed' : showDismissed ? 'Dismissed' : 'Detected';
+      Promise.all([listEbaySales(queue), listEbayListings('limit=1')])
         .then(([s, c]) => {
           if (g !== gen.current) return;
           setSales(s.sales);
@@ -158,7 +162,7 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
         }).catch(handleFetchError);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, q, reload]);
+  }, [tab, q, reload, showDismissed]);
 
   const loadMore = () => {
     if (!nextCursor || !tab) return;
@@ -184,9 +188,9 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
       .some(v => v?.toLowerCase().includes(needle)))
     : sales;
 
-  const confirm = async (s: EbaySaleWithListing) => {
+  const confirm = async (s: EbaySaleWithListing, notDuplicate = false) => {
     try {
-      const r = await confirmEbaySale(s.id);
+      const r = await confirmEbaySale(s.id, notDuplicate);
       onToast(t('ebToastConfirmed', { so: r.sellOrderId }));
       refresh();
     } catch (e) { handleFetchError(e); }
@@ -195,6 +199,23 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
     try {
       await dismissEbaySale(s.id);
       onToast(t('ebToastDismissed'));
+      refresh();
+    } catch (e) { handleFetchError(e); }
+  };
+
+  const sameSale = async (s: EbaySaleWithListing) => {
+    if (!s.possibleDuplicateOf) return;
+    try {
+      await dismissEbaySale(s.id, { sameAs: s.possibleDuplicateOf.saleId });
+      onToast(t('ebToastSameSale'));
+      refresh();
+    } catch (e) { handleFetchError(e); }
+  };
+  const restore = async (s: EbaySaleWithListing) => {
+    try {
+      await restoreEbaySale(s.id);
+      onToast(t('ebToastRestored'));
+      setShowDismissed(false);
       refresh();
     } catch (e) { handleFetchError(e); }
   };
@@ -210,7 +231,9 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
         </div>
         {isManager && conn && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 12.5, color: 'var(--fg-muted)' }}>
-            {conn.connected ? (
+            {conn.connected && conn.tokenReadable === false ? (
+              <RouteLink to="/settings?section=ebay" className="rec-link">{t('ebayReconnectNeeded')}</RouteLink>
+            ) : conn.connected ? (
               <>
                 <span>
                   {conn.sync?.lastSyncAt
@@ -258,7 +281,13 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
             <div className="eb-empty">…</div>
           ) : tab === 'confirm' ? (
             <div className="eb-cards">
-              {shownSales.length === 0 && <p className="eb-empty" style={{ padding: 4 }}>{t('ebConfirmEmpty')}</p>}
+              <label className="eb-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input type="checkbox" checked={showDismissed} onChange={e => setShowDismissed(e.target.checked)} />
+                {t('ebShowDismissed')}
+              </label>
+              {shownSales.length === 0 && (
+                <p className="eb-empty" style={{ padding: 4 }}>{t(showDismissed ? 'ebDismissedEmpty' : 'ebConfirmEmpty')}</p>
+              )}
               {shownSales.map(s => (
                 <article key={s.id} className="eb-card">
                   <header>
@@ -280,11 +309,31 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
                         {t('ebWillRecordLine', { n: s.qty, left: Math.max(0, s.listing.remaining - s.qty) })}
                       </span>
                       <span style={{ color: 'var(--fg-muted)' }}>{t('ebWillRecordSo')}</span>
+                      {saleDrawsFrom(s) === 'lot' && (
+                        <span style={{ color: 'var(--warn-strong)' }}>
+                          {t(s.listing.status === 'Ended' ? 'ebLateEnded' : s.listing.status === 'Sold' ? 'ebLateSold' : 'ebLateShort',
+                            { left: s.listing.remaining })}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <footer>
-                    <button type="button" className="btn" onClick={() => dismiss(s)}>{t('ebNotThisListing')}</button>
-                    <button type="button" className="btn accent" onClick={() => confirm(s)}>{t('ebConfirmSale')}</button>
+                    {showDismissed ? (
+                      <button type="button" className="btn accent" onClick={() => restore(s)}>{t('ebRestoreSale')}</button>
+                    ) : s.possibleDuplicateOf ? (
+                      <>
+                        <span className="help rt-help-invalid" style={{ marginRight: 'auto' }}>
+                          {t('ebMaybeDuplicate', { so: s.possibleDuplicateOf.sellOrderId ?? '—' })}
+                        </span>
+                        <button type="button" className="btn" onClick={() => confirm(s, true)}>{t('ebAnotherSale')}</button>
+                        <button type="button" className="btn accent" onClick={() => sameSale(s)}>{t('ebSameSale')}</button>
+                      </>
+                    ) : (
+                      <>
+                        <button type="button" className="btn" onClick={() => dismiss(s)}>{t('ebNotThisListing')}</button>
+                        <button type="button" className="btn accent" onClick={() => confirm(s)}>{t('ebConfirmSale')}</button>
+                      </>
+                    )}
                   </footer>
                 </article>
               ))}
@@ -461,6 +510,9 @@ function ListingPanel({ l, isManager, onClose, onOpen, onDone }: {
   const [soldPrice, setSoldPrice] = useState(l.listPrice.toFixed(2));
   const [orderNo, setOrderNo] = useState('');
   const [reason, setReason] = useState<EbayEndReason>('no_buyer');
+  // A manager ending a published listing in the ERP alone, with how it came down on eBay.
+  const [localOnly, setLocalOnly] = useState(false);
+  const [endNote, setEndNote] = useState('');
 
   const run = async (fn: () => Promise<string>, closePanel = false) => {
     if (busy) return;
@@ -515,21 +567,35 @@ function ListingPanel({ l, isManager, onClose, onOpen, onDone }: {
     </>
   );
   const cancelQueued = () => run(async () => {
-    await endEbayListing(l.id, 'cancelled');
+    await endEbayListing(l.id, 'cancelled', endNote.trim() || undefined, localOnly);
     return t('ebToastCancelled');
   }, true);
   const qtyOk = /^\d+$/.test(soldQty) && Number(soldQty) >= 1 && Number(soldQty) <= l.remaining;
   const soldPriceOk = soldPrice.trim() !== '' && Number.isFinite(Number(soldPrice)) && Number(soldPrice) >= 0;
+  // The server takes nothing else: the order # is how the sync knows this sale.
+  const orderId = normalizeEbayOrderId(orderNo);
   const recordSale = () => run(async () => {
-    const r = await recordEbaySale(l.id, {
-      qty: Number(soldQty), unitPrice: Number(soldPrice), ebayOrderId: orderNo.trim() || null,
-    });
+    if (!orderId) throw new Error(t('ebOrderNoHint'));
+    const r = await recordEbaySale(l.id, { qty: Number(soldQty), unitPrice: Number(soldPrice), ebayOrderId: orderId });
     return t('ebToastSale', { so: r.sellOrderId });
   });
   const end = () => run(async () => {
-    const r = await endEbayListing(l.id, reason);
+    const r = await endEbayListing(l.id, reason, endNote.trim() || undefined, localOnly);
     return t('ebToastEnded', { n: r.returnedQty });
   }, true);
+
+  const localOnlyField = isManager && l.ebay.offerId ? (
+    <>
+      <label style={{ display: 'flex', gap: 6, alignItems: 'flex-start', fontSize: 12.5 }}>
+        <input type="checkbox" checked={localOnly} onChange={e => setLocalOnly(e.target.checked)} />
+        <span>{t('ebEndLocalOnly')}</span>
+      </label>
+      {localOnly && (
+        <input className="input" placeholder={t('ebEndLocalNotePh')} value={endNote} onChange={e => setEndNote(e.target.value)} />
+      )}
+    </>
+  ) : null;
+  const localOnlyOk = !localOnly || endNote.trim() !== '';
 
   const stock = l.lot?.stock ?? null;
   const short = stock ? stockShortfall(stock) : 0;
@@ -602,6 +668,7 @@ function ListingPanel({ l, isManager, onClose, onOpen, onDone }: {
           {detailsDirty && (
             <button type="button" className="btn" disabled={busy || !priceOk} onClick={saveDetails}>{t('ebSaveDetails')}</button>
           )}
+          {l.ebay.offerId && <div className="help rt-help-invalid">{t('ebMaybeLive')}</div>}
           <button type="button" className="btn accent" disabled={busy} onClick={publish} style={{ height: 40, justifyContent: 'center' }}>
             {t('ebPublish')}
           </button>
@@ -611,8 +678,9 @@ function ListingPanel({ l, isManager, onClose, onOpen, onDone }: {
           <label className="eb-field">{t('ebLinkSummary')}
             {linkField(t('ebAddLink'), addLink)}
           </label>
+          {localOnlyField}
           {isManager && (
-            <button type="button" className="btn eb-neg" style={{ justifyContent: 'center' }} disabled={busy} onClick={cancelQueued}>
+            <button type="button" className="btn eb-neg" style={{ justifyContent: 'center' }} disabled={busy || !localOnlyOk} onClick={cancelQueued}>
               {t('ebCancelQueued')}
             </button>
           )}
@@ -664,10 +732,13 @@ function ListingPanel({ l, isManager, onClose, onOpen, onDone }: {
                 </label>
                 <label className="eb-field" style={{ gridColumn: '1 / -1' }}>{t('ebOrderNo')}
                   <input className="input mono" placeholder="12-04129-88231" value={orderNo} onChange={e => setOrderNo(e.target.value)} />
+                  <span style={{ fontSize: 11.5, color: orderNo.trim() && !orderId ? 'var(--neg)' : 'var(--fg-subtle)' }}>
+                    {t('ebOrderNoHint')}
+                  </span>
                 </label>
               </div>
               <button type="button" className="btn accent" style={{ justifyContent: 'center' }}
-                disabled={busy || !qtyOk || !soldPriceOk} onClick={recordSale}>{t('ebRecordSale')}</button>
+                disabled={busy || !qtyOk || !soldPriceOk || !orderId} onClick={recordSale}>{t('ebRecordSale')}</button>
             </div>
           )}
           {mode === 'end' && (
@@ -679,7 +750,8 @@ function ListingPanel({ l, isManager, onClose, onOpen, onDone }: {
                 </label>
               ))}
               <p style={{ margin: '4px 0 0' }}>{t('ebEndGoesBack', { n: l.remaining })}</p>
-              <button type="button" className="btn eb-neg" style={{ justifyContent: 'center' }} disabled={busy} onClick={end}>
+              {localOnlyField}
+              <button type="button" className="btn eb-neg" style={{ justifyContent: 'center' }} disabled={busy || !localOnlyOk} onClick={end}>
                 {t('ebEndListing')}
               </button>
             </fieldset>
@@ -785,11 +857,22 @@ function eventText(e: EbayEvent, t: T, locale: string): string | null {
       return t('ebEvEdited', { who });
     }
     case 'listed':
-      return e.from === 'Sold' ? t('ebEvRelisted') : t('ebEvListed', { item: String(d.itemId ?? '—'), who });
-    case 'sale_detected': return t('ebEvSaleDetected', { n: Number(d.qty ?? 0) });
-    case 'sale_confirmed': return t('ebEvSaleConfirmed', { n: Number(d.qty), so: String(d.sellOrderId), who });
+      if (e.from === 'Sold') return t('ebEvRelisted');
+      return d.recovered
+        ? t('ebEvRecovered', { item: String(d.itemId ?? '—') })
+        : t('ebEvListed', { item: String(d.itemId ?? '—'), who });
+    case 'sale_detected':
+      return d.restored
+        ? t('ebEvSaleRestored', { n: Number(d.qty ?? 0), who })
+        : t('ebEvSaleDetected', { n: Number(d.qty ?? 0) });
+    case 'sale_confirmed':
+      return t(d.afterEnd ? 'ebEvSaleConfirmedLate' : 'ebEvSaleConfirmed', { n: Number(d.qty), so: String(d.sellOrderId), who });
     case 'sale_dismissed': return t('ebEvSaleDismissed', { n: Number(d.qty ?? 0), who });
     case 'sold': return t('ebEvSold');
-    case 'ended': return t('ebEvEnded', { who, reason: t('ebReason_' + String(d.reason)), n: Number(d.returnedQty ?? 0) });
+    case 'ended':
+      if (d.forcedLocal) return t('ebEvEndedLocal', { who, n: Number(d.returnedQty ?? 0) });
+      return d.via === 'sync'
+        ? t('ebEvEndedBySync', { n: Number(d.returnedQty ?? 0) })
+        : t('ebEvEnded', { who, reason: t('ebReason_' + String(d.reason)), n: Number(d.returnedQty ?? 0) });
   }
 }

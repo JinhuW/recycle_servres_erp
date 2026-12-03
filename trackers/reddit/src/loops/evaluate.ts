@@ -7,10 +7,18 @@
 // it. The candidate never changes a post's status — only the live verdict
 // does — so a candidate can reach the dev chat but never the buyers.
 
+import {createHash} from 'node:crypto';
 import type {AlertSender} from '../alerts.ts';
-import {claimPosts, recordEvaluation, rejectPost, releasePostFailure} from '../claims.ts';
+import {claimPosts, deferPost, recordEvaluation, rejectPost, releasePostFailure} from '../claims.ts';
 import type {Sql} from '../db.ts';
-import {evaluatePost, parseModelRef, type Evaluation, type LlmKeys} from '../llm/index.ts';
+import {
+  evaluatePost,
+  parseModelRef,
+  type Evaluation,
+  type FatalKind,
+  type LlmKeys,
+  type Provider,
+} from '../llm/index.ts';
 import type {KeySource} from '../llm/keys.ts';
 import type {Logger} from '../logger.ts';
 import {
@@ -69,6 +77,72 @@ function warnNoKey(logger: Logger, setting: string, model: string, now = Date.no
   });
 }
 
+/** How long the loop claims nothing after a provider refused the key or the balance. */
+export const PROVIDER_BLOCK_MS = 5 * 60_000;
+/** Shorter than the block: a new key voids the block, and these posts should not wait it out. */
+const FATAL_DEFER_SECONDS = 60;
+
+interface ProviderBlock {
+  until: number;
+  /** Which key was refused, so a different one is tried at once. Never the key. */
+  keyId: string;
+}
+
+const providerBlocks = new Map<Provider, ProviderBlock>();
+/** When each refusal was last reported, by provider and class. */
+const fatalReportedAt = new Map<string, number>();
+
+/** Forgets blocks and their throttle, so tests start from a clean slate. */
+export function resetProviderBlocks(): void {
+  providerBlocks.clear();
+  fatalReportedAt.clear();
+}
+
+function keyId(key: string | undefined): string {
+  return createHash('sha256').update(key ?? '').digest('hex').slice(0, 12);
+}
+
+/** True while `model`'s provider is blocked for the key now stored. */
+function isBlocked(keys: LlmKeys, model: string, now = Date.now()): boolean {
+  const {provider} = parseModelRef(model);
+  const block = providerBlocks.get(provider);
+  if (!block) return false;
+  if (now >= block.until || block.keyId !== keyId(keys[provider])) {
+    providerBlocks.delete(provider);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Blocks the provider and reports the refusal, at most once per interval: an
+ * error line reaches the ops group, and the loop comes back every few seconds.
+ */
+function noteFatal(
+  logger: Logger,
+  keys: LlmKeys,
+  setting: string,
+  model: string,
+  fatal: FatalKind,
+  error: string,
+  now = Date.now(),
+): void {
+  const {provider} = parseModelRef(model);
+  providerBlocks.set(provider, {until: now + PROVIDER_BLOCK_MS, keyId: keyId(keys[provider])});
+  const throttleKey = `${provider}:${fatal}`;
+  if (now - (fatalReportedAt.get(throttleKey) ?? -Infinity) < NO_KEY_WARN_INTERVAL_MS) return;
+  fatalReportedAt.set(throttleKey, now);
+  logger.error(fatal === 'auth' ? 'provider key refused' : 'provider account out of credit', {
+    setting,
+    model,
+    provider,
+    error,
+    fix: fatal === 'auth'
+      ? `paste a working ${provider} key on the ERP's Settings ▸ AI models`
+      : `add credit to the ${provider} account, or pick another provider's model on the ERP's Reddit page`,
+  });
+}
+
 export async function evaluateOnce(deps: EvaluateDeps): Promise<boolean> {
   const {sql, workerId, logger} = deps;
 
@@ -82,6 +156,9 @@ export async function evaluateOnce(deps: EvaluateDeps): Promise<boolean> {
     if (waiting?.exists) warnNoKey(logger, 'llm_model', settings.llmModel);
     return false;
   }
+  // A refused key or an empty balance fails every post the same way. Claiming
+  // nothing until the block lapses is what keeps their attempts at zero.
+  if (isBlocked(keys, settings.llmModel)) return false;
 
   const posts = await claimPosts(sql, workerId, 'new', EVALUATE_BATCH_SIZE);
   if (posts.length === 0) return false;
@@ -98,9 +175,10 @@ export async function evaluateOnce(deps: EvaluateDeps): Promise<boolean> {
     warnNoKey(logger, 'candidate_llm_model', candidate.model);
     candidate = null;
   }
+  if (candidate && isBlocked(keys, candidate.model)) candidate = null;
   const candidateVersionId = candidate ? await ensurePromptVersion(sql, candidate) : null;
 
-  for (const post of posts) {
+  for (const [i, post] of posts.entries()) {
     // Every outcome ends in exactly one post_evaluated event carrying the
     // post itself and the filter's verdict, so the prompt's behaviour can be
     // audited from OpenSearch alone (event: post_evaluated, verdict: …).
@@ -131,7 +209,23 @@ export async function evaluateOnce(deps: EvaluateDeps): Promise<boolean> {
       selftext: post.selftext,
       author: post.author,
     };
-    const result = await evaluatePost(input, {keys, ...live});
+    const result = await evaluatePost(input, {keys, maxTokens: settings.llmMaxTokens, ...live});
+
+    if (result.kind === 'error' && result.fatal) {
+      noteFatal(logger, keys, 'llm_model', live.model, result.fatal, result.message);
+      // This post and the unjudged rest of the batch go back without an
+      // attempt counted: the fault is the account's, not theirs.
+      for (const waiting of posts.slice(i)) {
+        await deferPost(sql, workerId, waiting.reddit_id, FATAL_DEFER_SECONDS);
+      }
+      logger.event('post_evaluated', {
+        ...postFields,
+        verdict: 'deferred',
+        error: result.message,
+        fatal: result.fatal,
+      });
+      return false;
+    }
 
     if (result.kind === 'error') {
       // The candidate waits for the retry too, so both verdicts on a post
@@ -149,10 +243,14 @@ export async function evaluateOnce(deps: EvaluateDeps): Promise<boolean> {
 
     let candidateVerdict: Evaluation | null = null;
     if (candidate && candidateVersionId !== null) {
-      const trial = await evaluatePost(input, {keys, ...candidate});
+      const trial = await evaluatePost(input, {keys, maxTokens: settings.llmMaxTokens, ...candidate});
       if (trial.kind === 'ok') {
         candidateVerdict = trial.evaluation;
         await recordCandidateVerdict(sql, post.reddit_id, candidateVersionId, candidateVerdict);
+      } else if (trial.fatal) {
+        // The trial stands down for the block; the live verdict goes on.
+        noteFatal(logger, keys, 'candidate_llm_model', candidate.model, trial.fatal, trial.message);
+        candidate = null;
       } else {
         // Not retried: a missing candidate verdict costs one comparison, and
         // retrying would hold up the live verdict buyers are waiting on.
