@@ -4451,7 +4451,12 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     toolbar has the legend with counts (All workers, Healthy, Free, Parked), a
     host select and a search over worker, account, city and host; since v1.371.0 (RS-431) the
     tab opens on Healthy rather than All workers. The foot says "N of M
-    workers · R running on K hosts". Since v1.367.0 (RS-418) a coordinator
+    workers · R running on K hosts". Since v1.502.0 (RS-674) there is no Free
+    kind: a worker whose account left the fleet, or was claimed by another
+    worker, is no row, no box on its host's rack and is left out of All
+    workers and of "N of M workers healthy". The legend is All workers,
+    Healthy, Parked. Such a worker only waits for an account, and its
+    striped box read as a worker that had failed to start. Since v1.367.0 (RS-418) a coordinator
     worker the fleet retired (`retired_at` on its health row) is left out
     of the rows, the counts, the host select, the tab bar's running count
     and the activity aside (since v1.373.0 there is no Retired chip); a
@@ -4752,7 +4757,10 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     log (its 24-hour tasks) and History (task events and pool stints) follow.
 - **Facebook account pool** — a second tab at **Monitors ▸ Facebook**,
   linked directly at `/#/fleet/pool` (v1.261.0). Managers see a status legend
-  with counts that filters (the key-tag rail left the manager's view in
+  with counts that filters (since v1.502.0, RS-674, led by a **Healthy** chip: the
+  fleet accounts whose worker is healthy now, the same count as the Fleet
+  tab's Healthy; with the fleet unread it is hidden. Since v1.502.2, RS-676,
+  the tab opens on **Available** instead of Healthy) (the key-tag rail left the manager's view in
   v1.263.0; purchasers still pick from it), a searchable account table, supplier-row
   import with duplicate/credential checks, an editor, retirement/removal,
   cookie freshness and UID checks, and recent activity. Purchasers see the pool

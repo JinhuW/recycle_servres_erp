@@ -18,13 +18,14 @@ import {
 import { parkedWorkers, retiredAt } from '../../../lib/fleetView';
 import { leaseLive, liveness, workerIndex } from './fleetBoard';
 
-// A worker doing the work (degraded or mid-replacement included), one that
-// stopped once its account left the fleet (retired or removed) and waits for
-// another, or one that is not working because its account needs a hand or it
-// went silent. A host removes only a stopped worker above its count, and that
-// worker is then no row at all. The State column keeps the detail.
-export type FleetRowKind = 'healthy' | 'free' | 'parked';
-export const FLEET_ROW_KINDS: readonly FleetRowKind[] = ['healthy', 'free', 'parked'];
+// A worker doing the work (degraded or mid-replacement included), or one that
+// is not working because its account needs a hand or it went silent. A worker
+// whose account left the fleet (retired, removed or taken by another worker)
+// is no row: it only waits for an account, and read as a worker it looked like
+// one that failed to start. Nor is a stopped worker a host removed above its
+// count. The State column keeps the detail.
+export type FleetRowKind = 'healthy' | 'parked';
+export const FLEET_ROW_KINDS: readonly FleetRowKind[] = ['healthy', 'parked'];
 
 // Worker rows are never deleted, so one silent this long has been retired,
 // not lost.
@@ -85,7 +86,7 @@ export type FleetRowsInput = {
   coordinator: FleetDoc | null;
   challenges: readonly Challenge[] | null;
   pool: readonly FleetPoolAccount[] | null;
-  /** The hosts that exist: a worker of a deleted host is free for no one. */
+  /** The hosts that exist: a deleted host's worker without an account stays a (parked) row. */
   hosts?: readonly (Pick<FleetHost, 'host_id'> & Partial<Pick<FleetHost, 'report' | 'desired'>>)[];
 };
 
@@ -94,23 +95,26 @@ const vncPortOf = (url: string | null | undefined): number | null => {
   return m ? Number(m[1]) : null;
 };
 
-function erpRow(worker: FleetWorker, slot: FleetSlot | null, release: FleetRelease | null, pool: FleetPoolAccount | null, now: number, hostless = false): FleetRow {
+/**
+ * The worker has no account: its slot is gone (the account left the fleet) or
+ * another worker took it (a roll's claims race). Its host starts it again only
+ * for an account added since; it does not wait to go silent, as its next call
+ * is refused and it exits. A deleted host's worker still counts as parked:
+ * there is no agent left to start it.
+ */
+export function workerWithoutAccount(worker: FleetWorker, slot: FleetSlot | null, hostless: boolean): boolean {
+  return !hostless && (!slot || (slot.worker_id !== null && slot.worker_id !== worker.worker_id));
+}
+
+function erpRow(worker: FleetWorker, slot: FleetSlot | null, release: FleetRelease | null, pool: FleetPoolAccount | null, now: number): FleetRow {
   const beat = liveness(worker.last_heartbeat_at, now);
   // A worker between leases still reports; only its silence takes it offline.
   const running = beat === 'live' || beat === 'stale';
   // The account's slot may since be another worker's.
   const holds = !!slot && slot.worker_id === worker.worker_id;
-  // Another worker took the account (a roll's claims race): this one has
-  // none, and the account is fine where it went.
-  const taken = !!slot && slot.worker_id !== null && !holds;
   const replacing = running && release?.state === 'rolling' && release.current?.worker_id === worker.worker_id;
   // A manager's park holds the slot whatever state the worker still reports.
-  // Without a slot the account is out of the fleet: the host starts the
-  // worker again only for an account added since, whatever it did with it;
-  // a deleted host has no agent to start it. Free does not wait for the
-  // worker to go silent: its next call is refused and it exits.
-  const kind: FleetRowKind = (!slot || taken) && !hostless ? 'free'
-    : running && !fleetStateParked(worker.state) && !(holds && slot.parked) ? 'healthy' : 'parked';
+  const kind: FleetRowKind = running && !fleetStateParked(worker.state) && !(holds && !!slot && slot.parked) ? 'healthy' : 'parked';
   const task = running ? worker.task ?? null : null;
   const no = slot?.account_no ?? worker.account_no ?? null;
   return {
@@ -207,7 +211,6 @@ export function fleetRows(input: FleetRowsInput, now: number = Date.now()): Flee
   // A container missing within the count is about to be run again; above it, the agent removed it for good.
   const removed = (w: FleetWorker, row: FleetRow) => {
     if (row.running || !w.host_id || onHost.get(w.host_id)?.has(w.worker_id) !== false) return false;
-    if (row.kind === 'free') return true;
     const n = w.worker_id.startsWith(`${w.host_id}-`) ? Number(w.worker_id.slice(w.host_id.length + 1)) : NaN;
     const count = countOf.get(w.host_id);
     return count !== undefined && Number.isInteger(n) && n > count;
@@ -215,17 +218,10 @@ export function fleetRows(input: FleetRowsInput, now: number = Date.now()): Flee
   const rows: FleetRow[] = [];
   const seenNo = new Set<number>();
   for (const w of workers.values()) {
-    const row = erpRow(w, slotOf(w), input.release, null, now, !!hosts && !!w.host_id && !hosts.has(w.host_id));
-    // A freed worker's last heartbeat outlives it by up to 15 minutes; its
-    // host's report says at once that the container, and so the browser, is gone.
-    const reported = w.host_id ? onHost.get(w.host_id) : undefined;
-    if (row.kind === 'free' && reported && reported.get(w.worker_id) !== 'running') {
-      row.running = false;
-      row.vncPort = null;
-      row.now = null;
-      row.task = null;
-    }
-    if (!row.running &&!(row.heartbeat && now - Date.parse(row.heartbeat) < OFFLINE_KEPT_MS)) continue;
+    const slot = slotOf(w);
+    if (workerWithoutAccount(w, slot, !!hosts && !!w.host_id && !hosts.has(w.host_id))) continue;
+    const row = erpRow(w, slot, input.release, null, now);
+    if (!row.running && !(row.heartbeat && now - Date.parse(row.heartbeat) < OFFLINE_KEPT_MS)) continue;
     if (removed(w, row)) continue;
     row.pool = row.no === null ? null : poolByNo.get(row.no) ?? null;
     row.uid ??= row.pool?.uid ?? null;
@@ -247,13 +243,13 @@ export function fleetRows(input: FleetRowsInput, now: number = Date.now()): Flee
 export type FleetRowSortCol = 'worker' | 'host' | 'account' | 'state' | 'now' | 'today' | 'lease' | 'version';
 export const FLEET_ROW_SORT_COLS: readonly FleetRowSortCol[] = ['worker', 'host', 'account', 'state', 'now', 'today', 'lease', 'version'];
 
-const KIND_ORDER: Record<FleetRowKind, number> = { healthy: 0, free: 1, parked: 2 };
+const KIND_ORDER: Record<FleetRowKind, number> = { healthy: 0, parked: 1 };
 
 function sortValue(col: FleetRowSortCol, r: FleetRow): string | number | null {
   switch (col) {
     case 'worker': return r.workerId;
     case 'host': return r.host;
-    case 'account': return r.kind === 'free' ? null : r.no;
+    case 'account': return r.no;
     case 'state': return `${KIND_ORDER[r.kind]} ${r.state ?? ''}`;
     case 'now': return r.now ? r.now.cityName ?? r.now.city : null;
     case 'today': return r.minutes;
@@ -288,9 +284,15 @@ export function filterFleetRows(rows: readonly FleetRow[], f: FleetRowFilter): F
 }
 
 export function fleetRowCounts(rows: readonly FleetRow[]): Record<FleetRowKind | 'all', number> {
-  const out = { all: rows.length, healthy: 0, free: 0, parked: 0 };
+  const out = { all: rows.length, healthy: 0, parked: 0 };
   for (const r of rows) out[r.kind] += 1;
   return out;
+}
+
+/** The accounts a healthy worker runs: the Account pool tab's Healthy filter,
+ *  read off the same rows so its count is the Fleet tab's. */
+export function healthyAccountNos(rows: readonly FleetRow[]): Set<number> {
+  return new Set(rows.flatMap(r => r.kind === 'healthy' && r.no !== null ? [r.no] : []));
 }
 
 /** The hosts the select offers: the registered ones, plus the coordinator's
@@ -398,7 +400,6 @@ export function releasableRows(rows: readonly FleetRow[]): { release: FleetRow[]
 /** The proxy a row's browser dials: an ERP account's listed proxy, or the
  *  homelab port the coordinator's last round saw that worker on. */
 export function rowProxy(r: FleetRow, proxies: readonly FleetProxyHealth[]): FleetProxyHealth | null {
-  if (r.kind === 'free') return null;
   if (r.source === 'coordinator') return proxies.find(p => p.workers.includes(r.workerId)) ?? null;
   const slot = r.slot;
   if (!slot) return null;

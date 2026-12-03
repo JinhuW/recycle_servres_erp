@@ -30,10 +30,10 @@ const ALERT_POLL_MS = 60_000;
 const FLEET_ALERT_KINDS = ['fleet_proxy_exit', 'fleet_licence_outage'];
 
 const KIND_DOT: Record<FleetRowKind | 'all', string> = {
-  all: 'fleet-dot-all', healthy: 'fleet-dot-pos', free: 'fleet-dot-muted', parked: 'fleet-dot-neg',
+  all: 'fleet-dot-all', healthy: 'fleet-dot-pos', parked: 'fleet-dot-neg',
 };
 const KIND_KEY: Record<FleetRowKind | 'all', string> = {
-  all: 'fleetKindAll', healthy: 'fleetKindHealthy', free: 'fleetKindFree', parked: 'fleetKindParked',
+  all: 'fleetKindAll', healthy: 'fleetKindHealthy', parked: 'fleetKindParked',
 };
 
 const RELEASE_CHIP: Record<FleetRelease['state'], string> = {
