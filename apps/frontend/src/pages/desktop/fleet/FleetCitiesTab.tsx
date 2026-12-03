@@ -3,9 +3,10 @@ import { Icon } from '../../../components/Icon';
 import { Modal } from '../../../components/Modal';
 import { TableSkeleton } from '../../../components/Skeleton';
 import { ApiError } from '../../../lib/api';
-import { fleetApi, fleetErrorCode, type FleetCity, type FleetItem, type FleetSettings, type FleetTask } from '../../../lib/fleet';
+import { fleetApi, fleetErrorCode, type FleetCity, type FleetItem, type FleetTask } from '../../../lib/fleet';
 import { handleFetchError, showSuccessToast } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
+import { fleetTabPath, hrefFor, onLinkClick } from '../../../lib/route';
 import {
   CITY_BUCKETS, cityBucket, cityRegions, cityStanding, EMPTY_CITY_FILTER, easternClock, filterCities, isSlug, lastDoneSearch,
   marketplaceUrl, normalizeSlug, openSearch, withCityNames, type CityBucket, type CityFilter,
@@ -65,7 +66,7 @@ export function FleetCitiesTab() {
           {data ? t('fleetCitiesLede', { n: cities.length, searched: by('enabled'), verifying: by('verifying'), off: by('disabled') }) : ''}
         </p>
         <div className="page-actions">
-          <button type="button" className="btn" onClick={() => setRules(true)} disabled={!data}>{t('fleetRules')}</button>
+          <button type="button" className="btn" onClick={() => setRules(true)} disabled={!data}>{t('fleetCadence')}</button>
           {!mirror && <button type="button" className="btn primary" onClick={() => setAdding(true)} disabled={!data}>{t('fleetCityAdd')}</button>}
         </div>
       </div>
@@ -76,7 +77,7 @@ export function FleetCitiesTab() {
       {adding && data && (
         <AddCityDialog cities={cities} onClose={() => setAdding(false)} onChanged={reload} />
       )}
-      {rules && <RulesDialog onClose={() => setRules(false)} />}
+      {rules && <CadenceDialog onClose={() => setRules(false)} />}
     </div>
   );
 }
@@ -284,36 +285,18 @@ export function CitiesTable({ cities, items, done, filter, onFilter, onChanged, 
   );
 }
 
-// The fleet-wide rules: the settings every worker reads at its next task.
-// Numbers are kept as typed until Save, which sends only what changed.
-const RULE_FIELDS = [
-  'per_day_default', 'budget_minutes', 'lease_minutes', 'task_max_minutes', 'familiar_days', 'start_fresh_hours', 'quarantine_hours', 'quarantine_probe_hours', 'retention_days',
-  'max_accounts_per_proxy', 'pace_percent',
-] as const;
-type RuleField = (typeof RULE_FIELDS)[number];
-const RULE_MIN: Record<RuleField, number> = {
-  per_day_default: 1, budget_minutes: 1, lease_minutes: 1, task_max_minutes: 1, familiar_days: 0, start_fresh_hours: 0, quarantine_hours: 0, quarantine_probe_hours: 1, retention_days: 30,
-  max_accounts_per_proxy: 1, pace_percent: 0,
-};
-
-function RulesDialog({ onClose }: { onClose: () => void }) {
+// How often each item is searched, against the city's gap. The fleet-wide
+// settings live on the Settings tab; this is only the catalog's own cadence.
+function CadenceDialog({ onClose }: { onClose: () => void }) {
   const { t } = useT();
   const mirror = useFleetMirror();
-  const [saved, setSaved] = useState<FleetSettings | 'failed' | null>(null);
-  const [draft, setDraft] = useState<Record<RuleField, string> | null>(null);
-  const [items, setItems] = useState<FleetItem[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [items, setItems] = useState<FleetItem[] | null>(null);
   const [everyDays, setEveryDays] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    fleetApi.settings()
-      .then(s => {
-        if (!live) return;
-        setSaved(s);
-        setDraft(Object.fromEntries(RULE_FIELDS.map(f => [f, String(s[f])])) as Record<RuleField, string>);
-      })
-      .catch(() => { if (live) setSaved('failed'); });
     fleetApi.items()
       .then(all => {
         if (!live) return;
@@ -321,31 +304,23 @@ function RulesDialog({ onClose }: { onClose: () => void }) {
         setItems(enabled);
         setEveryDays(Object.fromEntries(enabled.map(i => [i.name, String(i.every_days ?? 1)])));
       })
-      .catch(() => { if (live) setSaved('failed'); });
+      .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, []);
-  const set = (f: RuleField, v: string) => setDraft(d => (d ? { ...d, [f]: v } : d));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!draft || saved === null || saved === 'failed' || busy) return;
-    const patch: Partial<FleetSettings> = {};
-    for (const f of RULE_FIELDS) {
-      const n = Number(draft[f]);
-      if (!Number.isInteger(n) || n < RULE_MIN[f]) { setProblem(t('fleetRulesBad', { field: t(`fleetRule_${f}`) })); return; }
-      if (n !== saved[f]) patch[f] = n;
-    }
-    const changedItems: FleetItem[] = [];
+    if (!items || busy) return;
+    const changed: FleetItem[] = [];
     for (const i of items) {
       const n = Number(everyDays[i.name]);
       if (!Number.isInteger(n) || n < 1 || n > 30) { setProblem(t('fleetRulesBad', { field: t('fleetRuleItemEvery', { item: i.name }) })); return; }
-      if (n !== (i.every_days ?? 1)) changedItems.push({ ...i, every_days: n });
+      if (n !== (i.every_days ?? 1)) changed.push({ ...i, every_days: n });
     }
-    if (Object.keys(patch).length === 0 && changedItems.length === 0) { onClose(); return; }
+    if (!changed.length) { onClose(); return; }
     setBusy(true);
     setProblem(null);
     try {
-      if (Object.keys(patch).length) await fleetApi.saveSettings(patch);
-      if (changedItems.length) await fleetApi.saveItems(changedItems);
+      await fleetApi.saveItems(changed);
       showSuccessToast(t('fleetRulesSaved'));
       onClose();
     } catch (err) {
@@ -353,29 +328,20 @@ function RulesDialog({ onClose }: { onClose: () => void }) {
       setBusy(false);
     }
   };
+  const settings = fleetTabPath('settings');
   return (
     <Modal onClose={() => { if (!busy) onClose(); }} shellStyle={{ maxWidth: 520 }}>
       <form onSubmit={submit}>
         <div className="modal-head">
           <div>
-            <div className="modal-title">{t('fleetRules')}</div>
-            <div className="modal-sub">{t('fleetRulesSub')}</div>
+            <div className="modal-title">{t('fleetCadence')}</div>
+            <div className="modal-sub">{t('fleetCadenceSub')}</div>
           </div>
         </div>
         <div className="modal-body fleet-form">
-          {saved === 'failed' && <p className="fp-warn">{t('fleetRulesFailed')}</p>}
-          {draft && (
+          {failed && <p className="fp-warn">{t('fleetRulesFailed')}</p>}
+          {items && (
             <dl className="fleet-rules">
-              {RULE_FIELDS.map(f => (
-                <Fragment key={f}>
-                  <dt>{t(`fleetRule_${f}`)}</dt>
-                  <dd>
-                    <input className="input fleet-rule-input" type="number" min={RULE_MIN[f]} step={1} value={draft[f]} onChange={e => set(f, e.target.value)}
-                      disabled={mirror} />
-                    {' '}{t(`fleetRuleUnit_${f}`)}
-                  </dd>
-                </Fragment>
-              ))}
               {items.map(i => (
                 <Fragment key={i.name}>
                   <dt>{t('fleetRuleItemEvery', { item: i.name })}</dt>
@@ -388,11 +354,15 @@ function RulesDialog({ onClose }: { onClose: () => void }) {
               ))}
             </dl>
           )}
+          <p className="fp-muted">
+            {t('fleetCadenceMoved')}{' '}
+            <a href={hrefFor(settings)} onClick={e => { onClose(); onLinkClick(settings)(e); }}>{t('fleetSettingsTitle')}</a>
+          </p>
           {problem && <p role="alert" className="fp-warn">{problem}</p>}
         </div>
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>{t('cancel')}</button>
-          {!mirror && <button type="submit" className="btn primary" disabled={busy || !draft}>{t('fleetRulesSave')}</button>}
+          {!mirror && <button type="submit" className="btn primary" disabled={busy || !items}>{t('fleetRulesSave')}</button>}
         </div>
       </form>
     </Modal>

@@ -350,6 +350,8 @@ export const SETTING_BOUNDS: Record<NumericKey, readonly [number, number]> = {
   // A static ISP exit is one IP; two accounts on it is what the vendor's
   // pairs were bought for.
   max_accounts_per_proxy: [1, 10],
+  // 0 turns it off. Past 50 an IP has carried more accounts than the fleet holds.
+  max_accounts_per_ip: [0, 50],
   pace_percent: [0, 100],
   // 0 stops new switches as cloak_enabled does; a license sells seats in tens.
   cloak_max_slots: [0, 100],

@@ -13,6 +13,7 @@ import { poolApi, type PoolSnapshot } from '../../lib/facebookPool';
 import { FacebookAccountPool } from './FacebookAccountPool';
 import { FormSkeleton } from '../../components/Skeleton';
 import { fleetRows, fleetRunning } from './fleet/fleetRows';
+import { proxyRotation } from './fleet/proxyRules';
 import { FleetMirrorBanner, useFleetMirror, useFleetPoll } from './fleet/shared';
 
 // The viewer carries noVNC; it is its own chunk, fetched only when a manager
@@ -27,9 +28,10 @@ const FleetWorker = lazy(() => import('./fleet/FleetWorkerSwitch').then(m => ({ 
 const FleetTabPage = lazy(() => import('./fleet/FleetPage').then(m => ({ default: m.FleetTabPage })));
 
 // ─── Monitors ▸ Facebook ──────────────────────────────────────────────────────
-// Five tabs in one chrome, managers only except the last: Fleet (the hosts
-// and every account), Tasks (the belt and the task table), Cities (the
-// catalog), Analysis (the search-to-alert pipeline) and Account pool (the
+// Tabs in one chrome, managers only except the last: Fleet (the hosts and
+// every account), Tasks (the belt and the task table), Cities (the catalog),
+// Analysis (the search-to-alert pipeline), Proxies (with what each one's IP
+// has carried), Settings (every fleet-wide setting) and Account pool (the
 // accounts purchasers take, FacebookAccountPool.tsx). The fleet tabs read
 // /api/fleet (pages/desktop/fleet/*) and, until cutover, the coordinator
 // through the /api/coordinator proxy; the tab bar's count chips come from the
@@ -37,11 +39,14 @@ const FleetTabPage = lazy(() => import('./fleet/FleetPage').then(m => ({ default
 
 const COUNTS_MS = 30_000;
 
-type TabIcon = 'shield' | 'clock' | 'globe' | 'analytics' | 'zap' | 'users';
+type TabIcon = 'shield' | 'clock' | 'globe' | 'analytics' | 'zap' | 'users' | 'settings';
 const FLEET_TAB_TITLE: Record<FleetTab, string> = {
   tasks: 'fleetTasksTitle', cities: 'fleetCitiesTitle', analysis: 'fleetAnalysisTitle', proxies: 'fleetProxiesTitle',
+  settings: 'fleetSettingsTitle',
 };
-const TAB_ICON: Record<FleetTab, TabIcon> = { tasks: 'clock', cities: 'globe', analysis: 'analytics', proxies: 'zap' };
+const TAB_ICON: Record<FleetTab, TabIcon> = {
+  tasks: 'clock', cities: 'globe', analysis: 'analytics', proxies: 'zap', settings: 'settings',
+};
 
 type Props = { showToast?: (msg: string, kind?: 'success' | 'error') => void };
 
@@ -113,7 +118,9 @@ export function DesktopCoordinator({ showToast }: Props) {
         <Icon name={TAB_ICON[tab]} size={14} />{t(FLEET_TAB_TITLE[tab])}
         {tab === 'tasks' && chip(counts.tasks, !!counts.due)}
         {tab === 'cities' && chip(counts.cities)}
-        {tab === 'proxies' && chip(counts.proxiesUp)}
+        {tab === 'proxies' && (counts.rotate
+          ? <span className="chip warn" title={t('fleetProxiesRotateChip', { n: counts.rotate })}>{counts.rotate}</span>
+          : chip(counts.proxiesUp))}
       </a>
     ))}
     <a className={`tab ${poolOpen ? 'active' : ''}`} href={hrefFor('/fleet/pool')} onClick={onLinkClick('/fleet/pool')} aria-current={poolOpen ? 'page' : undefined}>
@@ -142,8 +149,12 @@ export function DesktopCoordinator({ showToast }: Props) {
   );
 }
 
-type TabCounts = { running: number | null; tasks: number | null; due: number | null; cities: number | null; pool: number | null; proxiesUp: number | null };
-const NO_COUNTS: TabCounts = { running: null, tasks: null, due: null, cities: null, pool: null, proxiesUp: null };
+type TabCounts = {
+  running: number | null; tasks: number | null; due: number | null; cities: number | null; pool: number | null; proxiesUp: number | null;
+  /** Proxies whose IP is exhausted or used up: rotate it in Decodo. */
+  rotate: number | null;
+};
+const NO_COUNTS: TabCounts = { running: null, tasks: null, due: null, cities: null, pool: null, proxiesUp: null, rotate: null };
 
 // The tab bar's chips: running workers (ERP and coordinator), tasks running
 // or due now (the table's Running and Due rows, every kind, hot while any is
@@ -158,10 +169,13 @@ function useTabCounts(on: boolean): TabCounts {
     return Promise.all([
       fleetApi.slots(), fleetApi.workers(), fleetApi.tasks({ state: 'leased' }), fleetApi.tasks({ state: 'ready' }), fleetApi.cities(),
       poolApi.summary().then(s => s.accounts).catch(() => null),
-      fleetApi.proxyHealth().then(h => h.proxies.filter(p => p.state === 'up').length).catch(() => null),
-    ]).then(([slots, workers, leased, ready, cities, pool, proxiesUp]) => {
+      fleetApi.proxyHealth().catch(() => null),
+      poolApi.proxies().then(r => r.proxies).catch(() => null),
+    ]).then(([slots, workers, leased, ready, cities, pool, health, marks]) => {
       const due = ready.filter(x => Date.parse(x.due_at) <= now).length;
-      return { slots, workers, pool, proxiesUp, due, tasks: leased.length + due, cities: cities.length };
+      const proxiesUp = health ? health.proxies.filter(p => p.state === 'up').length : null;
+      const rotate = health ? health.proxies.filter(p => proxyRotation(p, marks)).length : null;
+      return { slots, workers, pool, proxiesUp, rotate, due, tasks: leased.length + due, cities: cities.length };
     });
   }, COUNTS_MS);
   const { data: coord } = useFleetPoll(() => {
@@ -175,6 +189,8 @@ function useTabCounts(on: boolean): TabCounts {
     const running = c
       ? fleetRunning(fleetRows({ slots: erp.slots, workers: erp.workers, release: null, pool: erp.pool, ...c }, Date.now())).running
       : null;
-    return { running, tasks: erp.tasks, due: erp.due, cities: erp.cities, pool: erp.pool?.length ?? null, proxiesUp: erp.proxiesUp };
+    return {
+      running, tasks: erp.tasks, due: erp.due, cities: erp.cities, pool: erp.pool?.length ?? null, proxiesUp: erp.proxiesUp, rotate: erp.rotate,
+    };
   }, [erp, coord]);
 }

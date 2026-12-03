@@ -196,12 +196,13 @@ describe('Fleet tab', () => {
     expect(back).toContain('fleetStockWarn');
     expect(back).toContain('fleetEngineNoRelogin');
   });
-  it('shows the engine card with its switch, seats and loss rates', () => {
+  it('shows the engine card with its state, seats and loss rates, changed on the Settings tab', () => {
     const html = renderToString(<EngineCard settings={{ ...SETTINGS, cloak_enabled: true }} used={1} onChanged={noop} />);
     expect(html).toContain('fleetEngineCard');
     expect(html).toContain('fleetEngineSeatsUsed');
-    expect(html).toContain('role="switch"');
+    expect(html).not.toContain('role="switch"');
     expect(html).toContain('fleetEngineCloakOn');
+    expect(html).toContain('href="#/fleet/settings"');
     const row = (engine: string, rate: number | null) => ({ engine, account_days: 12.5, losses: {}, total_losses: 1, losses_per_100_account_days: rate });
     const loss = renderToString(<EngineLossLine loss={{ days: 30, since: '2026-10-03T00:00:00Z', engines: [row('stock', 8), row('cloak', null)], retro: row('retro', 4.25) }} />);
     expect(loss).toContain('8.00');

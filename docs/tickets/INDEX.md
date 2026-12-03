@@ -5,6 +5,8 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-678](./RS-678-tie-ip-usage-to-the-proxy-row-fewer-proxy-states-a-r.md) | done | story | P2 | Tie IP usage to the proxy row; fewer proxy states; a Rotate IP label | 1.503.1 |
+| [RS-677](./RS-677-limit-how-many-accounts-may-ever-use-one-exit-ip-wit.md) | done | story | P2 | Limit how many accounts may ever use one exit IP, with a Facebook Settings tab | 1.503.0 |
 | [RS-676](./RS-676-account-pool-opens-on-available.md) | in-review | story | P3 | Account pool opens on Available | 1.502.2 |
 | [RS-675](./RS-675-fleet-banner-calls-a-hand-parked-worker-waiting-for.md) | done | bug | P3 | Fleet banner calls a hand-parked worker 'waiting for a person' | 1.502.1 |
 | [RS-674](./RS-674-fleet-status-drops-free-account-pool-opens-on-health.md) | done | story | P2 | Fleet status drops Free; Account pool opens on Healthy | 1.502.0 |

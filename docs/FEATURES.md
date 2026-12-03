@@ -4278,7 +4278,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   proxy whose last health checks read down is disabled with "down", the
   random pick prefers one that is up and never takes a down one, and the
   backend refuses a down proxy with `proxy_down`; since v1.414.1, RS-517, both go by the last 24 hours of checks only, and a proxy's new URL starts unchecked; two accounts per proxy by default, the
-  `Accounts per proxy` rule in Cities ▸ Rules, counted per exit IP since v1.457.0, RS-584: the non-parked accounts on every port that last exited from the proxy's IP, plus the homelab workers there, and a proxy with no known exit counts its own; Unpark is held to the same limit since v1.492.3, RS-654, so a parked account whose seat was taken stays parked with `proxy_full`; there are no home cities to
+  `Accounts per proxy` rule on the Settings tab (Cities ▸ Rules before v1.503.0), counted per exit IP since v1.457.0, RS-584: the non-parked accounts on every port that last exited from the proxy's IP, plus the homelab workers there, and a proxy with no known exit counts its own; Unpark is held to the same limit since v1.492.3, RS-654, so a parked account whose seat was taken stays parked with `proxy_full`; there are no home cities to
   pick since v1.374.0, RS-439), and the ERP makes the slot with a desktop browser made
   for the account (Chromium's own user agent, a common screen and scale
   picked from the account number, the proxy's timezone). The account turns
@@ -4531,7 +4531,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     switched accounts alone), the seats stepper (`cloak_max_slots`, default
     1, the license's session limit; parked cloak slots count) and the
     losses per 100 account-days over 30 days for stock, CloakBrowser and the
-    stint baseline. The ERP worker page shows the engine, seed and GPU under
+    stint baseline. Since v1.503.0 (RS-677) the row only reports: it shows
+    whether CloakBrowser is on, with a link to the Settings tab, where both
+    settings are now changed. The ERP worker page shows the engine, seed and GPU under
     the browser. Since v1.412.0 (RS-513) the license travels as its own Worker
     secret, `CLOAKBROWSER_LICENSE_KEY`, added to a claim's env only for a
     CloakBrowser device. A worker new enough for CloakBrowser takes a free
@@ -4606,7 +4608,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     where others find cards is quarantined, and such a blank no longer costs
     the city its turn: the next account retries once. Finished, cancelled and expired tasks older than that are deleted
     hourly with their logs, except each city and item's last search and each
-    city's latest slug check.
+    city's latest slug check. Since v1.503.0 (RS-677) the fleet-wide settings
+    are on the **Settings** tab, and the button is **Cadence**: it sets only
+    how often each item is searched, and links to Settings.
   - **Analysis** (`/#/fleet/analysis`, v1.344.0): the search-to-alert
     pipeline that used to sit on the Fleet tab, with a range segment (Today,
     7 days, 14 days) that sums the ERP fleet's finished searches per Eastern day
@@ -4720,6 +4724,54 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     row, the same forms the Account pool card had (homelab ports stay
     read-only; a mirror shows neither). An ERP row's Used by leads with how
     many accounts of the per-proxy limit use it, warn-coloured when full.
+    - **The per-IP account limit** (v1.503.0, RS-677). Facebook grows
+      suspicious of an IP that many different accounts sign in from. Once
+      `max_accounts_per_ip` accounts (Settings, default 3, 0 for off) have
+      used an IP, these refuse a new account with `ip_used_up`: Add to fleet,
+      Change proxy, Unpark and Assign. No worker can claim a slot whose
+      account the IP doesn't already count, and the host doesn't size a
+      worker for it. Accounts it counts already keep running and can claim
+      again; nothing is stopped. The non-parked slots waiting to sign in
+      there count too, so adding several at once can't pass the limit.
+    - **How it is recorded.** Per IP, not per port, so two ports on one IP
+      share a count. Each claim and Assign records the account. Each proxy
+      health round, every 5 minutes, records every running account on the IP
+      its port exits from, and keeps the one it left when the port rotated.
+    - **On the row** (v1.503.1, RS-678; v1.503.0 had a separate IPs tab,
+      whose old link now opens Proxies). Under the exit IP, "IP used by n of
+      N", warn-coloured one short of the limit, unfolds into the accounts
+      behind the IP:
+      - the slots waiting to sign in first, then each account with its uid,
+        first and last seen and the port it came through, marked **On it
+        now** or **Before reset**;
+      - when the count was last restarted and by whom;
+      - **Mark reusable** (with a confirm, not on a mirror), which restarts
+        the count from now. Accounts still on the IP count again from the
+        next round. A port that moves to another IP is usable again without
+        anyone acting, and moving back brings the count back.
+    - **Rotate IP.** One red label beside the health says the port's IP must
+      be rotated in Decodo before it takes a new account. It shows when the
+      IP is exhausted (more than 5 accounts failed on it) or used up, and its
+      hover says which. Those rows sort first, the lede counts them, and the
+      tab bar's Proxies chip turns to their number while there are any. Add
+      to fleet and Change proxy list such a port disabled.
+    - **Legend** (v1.503.1, RS-678): **All**, **Working** (up, or slow,
+      which the row marks **Slow** with the reason) and **Down**, each
+      explaining itself on hover. A port not checked yet shows only under
+      All. Exhausted, IP used up, Degraded and Unchecked were filters in
+      v1.503.0.
+  - **Settings** (`/#/fleet/settings`, v1.503.0, RS-677): every fleet-wide
+    setting in one place, in four cards:
+    - **Proxies and IPs:** accounts per IP, ever, explained under its field,
+      and accounts per proxy.
+    - **Searching:** searches per city per item, budget, paced accounts,
+      familiar window, round-start skip, quarantine and its probe.
+    - **Workers and history:** lease, longest task and task history.
+    - **Browser engine:** the CloakBrowser switch and seats.
+    Values are kept as typed and checked against their bounds. A bar at the
+    foot says whether anything is unsaved, with Discard and Save, and Save
+    sends only what changed. They used to be on the Cities tab's Rules dialog
+    and the Fleet tab's engine row.
   - **Account pool** (`/#/fleet/pool`, v1.344.0): as before, plus a **Runs
     on** column: the ERP worker holding the account's slot with its state
     and epoch, linking to the worker page; else the coordinator's worker as

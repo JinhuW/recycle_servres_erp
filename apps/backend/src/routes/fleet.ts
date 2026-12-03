@@ -12,6 +12,7 @@ import worker from '../fleet/claim';
 import { forwardsReads, mirrorAnswers } from '../fleet/mirror';
 import hosts, { releases } from '../fleet/hosts';
 import proxies from '../fleet/proxies';
+import { ips } from '../fleet/ipUsage';
 import proxyHealth from '../fleet/proxyHealth';
 import { engineLoss, readLossDays } from '../fleet/stateEvents';
 import { cohortReport, readCohortQuery } from '../fleet/cohorts';
@@ -172,6 +173,7 @@ fleet.route('/slots', slots);
 fleet.route('/workers', workers);
 fleet.route('/proxies/health', proxyHealth);
 fleet.route('/proxies', proxies);
+fleet.route('/ips', ips);
 
 // The manager's end of a fleet worker's VNC relay (fleet/vnc.ts). Like the
 // coordinator path, the handshake is replayed here as a GET so the session,

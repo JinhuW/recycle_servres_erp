@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-03:** ERP migration `0288`, Reddit tracker migration `0016`,
+**As of 2026-12-03:** ERP migration `0289`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -135,7 +135,8 @@ isolation boundary (`trackers/facebook/infra/README.md`).
   - Number keys:
     - `fb_pool_accounts.no`, `fb_worker_accounts.id` and
       `reddit_lead_trades.id` are identity columns;
-    - `fb_proxies` is keyed by the proxy's `url`;
+    - `fb_proxies` is keyed by the proxy's `url`, `fb_ip_resets` by
+      its `exit_ip`;
     - `fx_rates`, `login_attempts`, `oauth_refresh_tokens` and
       `public_form_reservations` use `bigserial`;
     - `wechat_market_days` is keyed by `report_date`.
@@ -2306,9 +2307,9 @@ When memtrade last asked the ERP for work (v1.459.0). The page uses it to tell a
 
 ### Facebook account pool
 
-The ERP-side Facebook account pool: purchased Marketplace logins that purchasers take and return and managers assign to fleet workers. fb_pool_accounts is one row per login with its secrets sealed, and fb_pool_events is the append-only ledger of who did what to which account. fb_worker_accounts is every stint an account had on a fleet worker, with the proxy it went out through, and fb_proxies holds when a manager last revived an exhausted proxy. The fleet's own worker vault lives in the Facebook tracker's database, not here.
+The ERP-side Facebook account pool: purchased Marketplace logins that purchasers take and return and managers assign to fleet workers. fb_pool_accounts is one row per login with its secrets sealed, and fb_pool_events is the append-only ledger of who did what to which account. fb_worker_accounts is every stint an account had on a fleet worker, with the proxy it went out through, and fb_proxies holds when a manager last revived an exhausted proxy. fb_ip_accounts is every account each exit IP has carried, and fb_ip_resets when a manager last marked an IP reusable (0289). The fleet's own worker vault lives in the Facebook tracker's database, not here.
 
-Tables: [`fb_pool_accounts`](#erp-fb-pool-accounts), [`fb_pool_events`](#erp-fb-pool-events), [`fb_worker_accounts`](#erp-fb-worker-accounts), [`fb_proxies`](#erp-fb-proxies)
+Tables: [`fb_pool_accounts`](#erp-fb-pool-accounts), [`fb_pool_events`](#erp-fb-pool-events), [`fb_worker_accounts`](#erp-fb-worker-accounts), [`fb_proxies`](#erp-fb-proxies), [`fb_ip_accounts`](#erp-fb-ip-accounts), [`fb_ip_resets`](#erp-fb-ip-resets)
 
 <a id="erp-fb-pool-accounts"></a>
 
@@ -2429,6 +2430,41 @@ A row for each proxy a manager has revived. A revive restarts the proxy's failed
 
 Only the latest revive is kept; the backend logs each one.
 
+<a id="erp-fb-ip-accounts"></a>
+
+#### `fb_ip_accounts`
+
+Every account each exit IP has carried, kept for good (0289, RS-677). Once `fleet_settings.max_accounts_per_ip` accounts count on an IP, no new account may go on a port that exits from it (fleet/ipUsage.ts). An account counts when it was last seen after the IP's `fb_ip_resets.reset_at`. Rows are written from the open `fb_worker_accounts` stints at each claim and each Assign, and on each proxy health round, both before and after the round moves the open stints to their ports' new IPs. So the IP a port leaves keeps its accounts, which `fb_worker_accounts.exit_ip` loses. A parked slot's account is not recorded. The migration backfilled it from the stints' IPs.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `exit_ip` | `text` | ✓ |  | The measured exit IP. |
+| `account_no` | `integer` | ✓ |  | → fb_pool_accounts.no, with no FK: a removed account still used the IP. |
+| `uid` | `text` | ✓ |  | The account's Facebook uid when last seen there. |
+| `proxy_url` | `text` |  |  | The port (`scheme://host:port`) it last went out through to this IP. |
+| `first_seen_at` | `timestamptz` | ✓ | `now()` |  |
+| `last_seen_at` | `timestamptz` | ✓ | `now()` | Bumped each time the account is seen there. |
+
+- **Primary key:** `exit_ip, account_no`
+- **Indexes:** `fb_ip_accounts_account_idx` (account_no)
+
+<a id="erp-fb-ip-resets"></a>
+
+#### `fb_ip_resets`
+
+A row for each exit IP a manager has marked reusable on Facebook ▸ IPs. Accounts last seen there before `reset_at` stop counting against `max_accounts_per_ip`. Only the latest is kept, and the backend logs each one.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `exit_ip` | `text` | ✓ |  |  |
+| `reset_at` | `timestamptz` | ✓ | `now()` | The latest Mark reusable. |
+| `reset_by` | `uuid` |  |  | → users. The manager who marked it. |
+| `reset_by_name` | `text` |  |  | Their name snapshot. |
+
+- **Primary key:** `exit_ip`
+- **References:** `reset_by` → `users.id` (on delete set null)
+- **Indexes:** `fb_ip_resets_reset_by_idx` (reset_by)
+
 ### Fleet
 
 The ERP fleet: the city task queue the Facebook Marketplace workers pull from, and the slots they run pool accounts in. fleet_cities and fleet_items are the catalog managers edit; fleet_settings holds the queue's knobs; fleet_tasks is one open task per enabled city and item, with fleet_task_events as its log; fleet_hosts are the machines that run worker containers; fleet_slots is the fleet's view of each pool account (who runs it, where, under which lease epoch) and fleet_workers the containers that heartbeat, with fleet_worker_state_events keeping each change of their state (0221). fleet_minutes is a view that sums each account's leased minutes per Eastern day (UTC before 0218) for the daily budget. The accounts themselves and their secrets stay in fb_pool_accounts. Migration 0206 creates all of it; the routes under /api/fleet fill it in later releases.
@@ -2480,7 +2516,7 @@ What the fleet searches for in every city: the search phrases and filters of one
 
 #### `fleet_settings`
 
-The queue's knobs, one JSON value per key: per_day_default, budget_minutes, lease_minutes, task_max_minutes, poll_hold_seconds, familiar_days, start_fresh_hours, quarantine_hours, quarantine_probe_hours, retention_days, max_accounts_per_proxy (RS-415: non-parked slots one proxy may carry, default 2) and search (the monitor's search parameters). A missing key means its default (packages/shared/src/fleet.ts, FLEET_SETTINGS_DEFAULTS).
+The queue's knobs, one JSON value per key: per_day_default, budget_minutes, lease_minutes, task_max_minutes, poll_hold_seconds, familiar_days, start_fresh_hours, quarantine_hours, quarantine_probe_hours, retention_days, max_accounts_per_proxy (RS-415: non-parked slots one proxy may carry, default 2), max_accounts_per_ip (RS-677: different accounts that may ever use one exit IP before it takes no new one, default 3, 0 off), pace_percent, cloak_enabled, cloak_max_slots and search (the monitor's search parameters). A missing key means its default (packages/shared/src/fleet.ts, FLEET_SETTINGS_DEFAULTS).
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |

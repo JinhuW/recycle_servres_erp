@@ -14,6 +14,7 @@ import { loadRelease } from './hosts';
 import { cityLog } from './tasks';
 import { loadSettings } from './cities';
 import { exitLoads, proxyStates } from './proxies';
+import { ipUsedUpRefusal } from './ipUsage';
 import { exhaustedProxyIds } from './proxyMarks';
 import { latestProxyExit } from './proxyExit';
 import { managerOnly, type ManagerEnv } from './auth';
@@ -334,6 +335,8 @@ slots.post('/', async (c) => {
     if ((await exhaustedProxyIds(tx)).includes(proxyId)) {
       return conflict('proxy_exhausted', `${exitName} is exhausted; rotate its IP in Decodo or pick another proxy`);
     }
+    const usedUp = await ipUsedUpRefusal(tx, proxyId, exitName, no);
+    if (usedUp) return usedUp;
 
     let [enrolled] = await tx<EnrollmentRow[]>`SELECT pilot_id, arm, seed, first_claimed_at, first_login_at, exit_timezone FROM fleet_pilot_enrollments WHERE account_no = ${no}`;
     // A typo or the wrong arm can still be put right before a claim: no result
@@ -521,7 +524,7 @@ slots.post('/:no/park', async (c) => {
   return c.json({ slot: await loadSlotView(sql, no) });
 });
 
-// Unparking puts the account back on its exit, so the limit is Add to fleet's,
+// Unparking puts the account back on its exit, so the limits are Add to fleet's,
 // under the same lock and in its order: the account, the proxy, then the slot.
 // A refusal leaves the slot parked, and nothing here starts a worker.
 slots.post('/:no/unpark', async (c) => {
@@ -543,6 +546,8 @@ slots.post('/:no/unpark', async (c) => {
         SELECT host, port FROM fleet_proxies WHERE id = ${slot.proxy_id} FOR UPDATE`;
       const full = proxy ? await proxyFullRefusal(tx, slot.proxy_id, `${proxy.host}:${proxy.port}`, no) : null;
       if (full) return full;
+      const usedUp = proxy ? await ipUsedUpRefusal(tx, slot.proxy_id, `${proxy.host}:${proxy.port}`, no) : null;
+      if (usedUp) return usedUp;
     }
     await tx`
       UPDATE fleet_slots SET lease_expires_at = NULL, handoff_epoch = NULL, reserved_until = NULL
@@ -597,6 +602,8 @@ slots.post('/:no/proxy', async (c) => {
     if ((await exhaustedProxyIds(tx)).includes(toId)) {
       return conflict('proxy_exhausted', `${to} is exhausted; rotate its IP in Decodo or pick another proxy`);
     }
+    const usedUp = await ipUsedUpRefusal(tx, toId, to, no);
+    if (usedUp) return usedUp;
     const [enrolled] = await tx<EnrollmentRow[]>`SELECT pilot_id, arm, seed, first_claimed_at, first_login_at, exit_timezone FROM fleet_pilot_enrollments WHERE account_no = ${no}`;
     let repinned: string | null = null;
     if (enrolled) {

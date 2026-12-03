@@ -193,17 +193,18 @@ export function agoLabel(t: Translate, at: string | null | undefined, now: numbe
 }
 
 /** The status legend every tab's toolbar starts with: a button per bucket
- *  with its count, the pressed one the filter. */
-export function Legend<K extends string>({ buckets, counts, value, onChange, label, dotClass }: {
+ *  with its count, the pressed one the filter. `hint` says on hover what a
+ *  bucket means. */
+export function Legend<K extends string>({ buckets, counts, value, onChange, label, dotClass, hint }: {
   buckets: readonly K[]; counts: Record<K | 'all', number>; value: K | 'all'; onChange: (k: K | 'all') => void;
-  label: (k: K | 'all') => string; dotClass: (k: K | 'all') => string;
+  label: (k: K | 'all') => string; dotClass: (k: K | 'all') => string; hint?: (k: K | 'all') => string;
 }) {
   const all = ['all', ...buckets] as (K | 'all')[];
   return (
     <div className="fp-legend fleet-legend" role="group">
       {all.map(k => (
         <button key={k} type="button" className={`fp-legend-item ${dotClass(k)}`} aria-pressed={value === k}
-          onClick={() => onChange(value === k && k !== 'all' ? 'all' : k)}>
+          title={hint?.(k)} onClick={() => onChange(value === k && k !== 'all' ? 'all' : k)}>
           <i className="fp-dot" />
           <span>{label(k)}</span>
           <b>{counts[k]}</b>
