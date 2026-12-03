@@ -12,6 +12,7 @@ import { poolKey, unseal } from '../lib/sealed';
 import { callFacade } from '../routes/coordinator';
 import { managerOnly, unavailable, type ManagerEnv } from './auth';
 import { proxyWithoutLogin } from './claim';
+import { ipCounts } from './ipUsage';
 import { listProxies, proxyStates } from './proxies';
 import { firstLoginHeld, hostPort, recordExitChanges, type ProxyCheckRow } from './proxyExit';
 import { probeProxy, type ProbeResult } from './proxyProbe';
@@ -214,6 +215,7 @@ export async function proxyHealthView(sql: SqlLike): Promise<FleetProxyHealthAns
       FROM fleet_slots s JOIN fleet_pilot_enrollments e ON e.account_no = s.account_no
       WHERE ${firstLoginHeld(sql)}`,
   ]);
+  const ipOf = await ipCounts(sql);
   const clockOf = new Map(clocks.map((s) => [s.account_no, s.timezone]));
   const heldOn = new Map(held.map((s) => [s.account_no, s.exit_ip]));
 
@@ -226,7 +228,7 @@ export async function proxyHealthView(sql: SqlLike): Promise<FleetProxyHealthAns
     return {
       exit: last?.exit ?? `${p.host}:${p.port}`, source: 'erp', proxy_id: p.id, label: p.label,
       host: p.host, port: p.port, slots: p.slots.map((s) => ({ ...s, timezone: clockOf.get(s.account_no) ?? null, held_exit_ip: heldOn.get(s.account_no) ?? null })),
-      workers: [], load_ip: p.exit_ip, exit_load: p.exit_load,
+      workers: [], load_ip: p.exit_ip, exit_load: p.exit_load, ip_used: p.ip_used, ip_used_up: p.ip_used_up,
       exit_change: change ? toChange(change) : null, ...summarise(mine, last, now),
     };
   });
@@ -247,6 +249,7 @@ export async function proxyHealthView(sql: SqlLike): Promise<FleetProxyHealthAns
     out.push({
       exit: port.exit, source: 'coordinator', proxy_id: null, label: null, host, port: n,
       slots: [], workers: port.workers, load_ip: port.exit_ip, exit_load: 0,
+      ip_used: ipOf.get(port.exit_ip ?? '')?.used ?? 0, ip_used_up: ipOf.get(port.exit_ip ?? '')?.used_up ?? false,
       exit_change: change ? toChange(change) : null, ...summarise(mine, last, now),
     });
   }

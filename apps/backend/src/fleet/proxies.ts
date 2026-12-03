@@ -7,6 +7,7 @@ import { getDb, type SqlLike } from '../db';
 import { log } from '../lib/log';
 import { poolKey, seal } from '../lib/sealed';
 import { managerOnly, unavailable, type ManagerEnv } from './auth';
+import { ipCounts } from './ipUsage';
 import { latestExitOf } from './proxyExit';
 import { exhaustedProxyIds } from './proxyMarks';
 import { bad, conflict, exists, isRefusal, notFound, type Refusal } from './sql';
@@ -111,6 +112,7 @@ export async function listProxies(sql: SqlLike, id?: number): Promise<FleetProxy
     ORDER BY s.account_no`;
   const exhausted = new Set(await exhaustedProxyIds(sql));
   const loads = await exitLoads(sql, null, id);
+  const ips = await ipCounts(sql);
   return rows.map((r) => ({
     id: r.id, label: r.label, host: r.host, port: r.port, timezone: r.timezone, note: r.note,
     created_at: r.created_at.toISOString(),
@@ -119,6 +121,8 @@ export async function listProxies(sql: SqlLike, id?: number): Promise<FleetProxy
     exhausted: exhausted.has(r.id),
     exit_ip: loads.get(r.id)?.ip ?? null,
     exit_load: loads.get(r.id)?.n ?? 0,
+    ip_used: ips.get(loads.get(r.id)?.ip ?? '')?.used ?? 0,
+    ip_used_up: ips.get(loads.get(r.id)?.ip ?? '')?.used_up ?? false,
   }));
 }
 

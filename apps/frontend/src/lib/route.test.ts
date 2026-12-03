@@ -659,7 +659,7 @@ describe('Facebook pool route', () => {
 
 describe('fleet tab routes', () => {
   it('keeps the new tabs under the Facebook sidebar entry', () => {
-    expect(FLEET_TABS).toEqual(['tasks', 'cities', 'analysis', 'proxies']);
+    expect(FLEET_TABS).toEqual(['tasks', 'cities', 'analysis', 'proxies', 'ips', 'settings']);
     for (const tab of FLEET_TABS) {
       expect(matchFleetTab(fleetTabPath(tab))).toBe(tab);
       expect(pathToDesktopView(fleetTabPath(tab))).toBe('coordinator');

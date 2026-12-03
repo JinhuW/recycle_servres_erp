@@ -20,7 +20,7 @@ export const ITEMS: FleetItem[] = [
 
 export const SETTINGS: FleetSettings = {
   per_day_default: 1, budget_minutes: 360, lease_minutes: 30, task_max_minutes: 45, poll_hold_seconds: 50,
-  familiar_days: 7, start_fresh_hours: 2, quarantine_hours: 48, quarantine_probe_hours: 6, retention_days: 90, max_accounts_per_proxy: 2, pace_percent: 0, cloak_enabled: false, cloak_max_slots: 1, search: {},
+  familiar_days: 7, start_fresh_hours: 2, quarantine_hours: 48, quarantine_probe_hours: 6, retention_days: 90, max_accounts_per_proxy: 2, max_accounts_per_ip: 3, pace_percent: 0, cloak_enabled: false, cloak_max_slots: 1, search: {},
 };
 
 // GET /tasks answers bare rows: no city name, ids as numbers.
@@ -253,10 +253,10 @@ export const POOL: PoolAccount[] = [
 // GET /proxies: host:port and the slots on each, never the URL.
 export const PROXIES: FleetProxy[] = [
   { id: 1, label: 'Decodo NY 1', host: 'isp.example.net', port: 10001, timezone: 'America/New_York', note: 'pair A', created_at: ago(60 * 24),
-    slots: [{ account_no: 31, pool_status: 'fleet', parked: false, leased: true }, { account_no: 40, pool_status: 'fleet', parked: false, leased: false }], exhausted: false, exit_ip: '192.0.2.10', exit_load: 2 },
+    slots: [{ account_no: 31, pool_status: 'fleet', parked: false, leased: true }, { account_no: 40, pool_status: 'fleet', parked: false, leased: false }], exhausted: false, exit_ip: '192.0.2.10', exit_load: 2, ip_used: 2, ip_used_up: false },
   { id: 2, label: 'Decodo NY 2', host: 'isp.example.net', port: 10002, timezone: 'America/New_York', note: '', created_at: ago(60 * 24),
-    slots: [{ account_no: 44, pool_status: 'fleet', parked: true, leased: false }], exhausted: false, exit_ip: '192.0.2.11', exit_load: 0 },
-  { id: 3, label: 'Decodo CHI 1', host: 'isp.example.net', port: 10003, timezone: 'America/Chicago', note: '', created_at: ago(60), slots: [], exhausted: false, exit_ip: null, exit_load: 0 },
+    slots: [{ account_no: 44, pool_status: 'fleet', parked: true, leased: false }], exhausted: false, exit_ip: '192.0.2.11', exit_load: 0, ip_used: 1, ip_used_up: false },
+  { id: 3, label: 'Decodo CHI 1', host: 'isp.example.net', port: 10003, timezone: 'America/Chicago', note: '', created_at: ago(60), slots: [], exhausted: false, exit_ip: null, exit_load: 0, ip_used: 0, ip_used_up: false },
 ];
 
 // GET /workers/worker-60-14-1: the ERP worker's page in one read. It searched

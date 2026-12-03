@@ -254,7 +254,7 @@ describe('rowProxy', () => {
   const by = (key: string) => rows.find(r => r.key === key)!;
   const health = (over: Partial<FleetProxyHealth>): FleetProxyHealth => ({
     exit: 'http://p.example:1', source: 'erp', proxy_id: null, label: null, host: 'p.example', port: 1, slots: [], workers: [],
-    state: 'up', last: null, exit_change: null, previous_ip: null, load_ip: null, exit_load: 0, uptime: null, checks: 0, buckets: [], ...over,
+    state: 'up', last: null, exit_change: null, previous_ip: null, load_ip: null, exit_load: 0, ip_used: 0, ip_used_up: false, uptime: null, checks: 0, buckets: [], ...over,
   });
   it('finds an ERP worker\'s proxy by the account it holds, and a homelab worker\'s by its worker id', () => {
     const erp = by('erp:homelab-1');
