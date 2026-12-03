@@ -1,6 +1,7 @@
 import {
-  FLEET_EXIT_FRESH_MS, isFleetTimezone, parseProxyUrl, proxyLoad, type FleetDeviceProfile, type FleetIpUsage, type FleetProxy, type FleetProxyExitChange, type FleetProxyHealth, type FleetProxyHealthState, type FleetSlot,
+  FLEET_EXIT_FRESH_MS, isFleetTimezone, parseProxyUrl, proxyLoad, type FleetDeviceProfile, type FleetProxy, type FleetProxyExitChange, type FleetProxyHealth, type FleetProxyHealthState, type FleetSlot,
 } from '../../../lib/fleet';
+import { proxyMarkFor, type FbProxyMark } from '../../../lib/facebookPool';
 import { leaseLive } from './fleetBoard';
 
 // ─── Proxies and Add to fleet: the pure part ──────────────────────────────────
@@ -166,24 +167,22 @@ export function deviceSummary(d: FleetDeviceProfile): { screen: string; scale: n
   return { screen: `${w}×${h}`, scale: d.device_scale_factor ?? 1, timezone: d.timezone };
 }
 
-export type IpStatus = 'usedUp' | 'near' | 'ok';
+export type ProxyRotation =
+  /** More than FB_PROXY_EXHAUSTED_AFTER accounts failed on the IP. */
+  | { why: 'exhausted'; mark: FbProxyMark }
+  /** max_accounts_per_ip different accounts have used the IP. */
+  | { why: 'usedUp'; used: number };
 
 /**
- * Where an exit IP stands against max_accounts_per_ip: used up at the limit,
- * near with room for one more, else ok. With the limit off every IP is ok.
+ * Why a proxy's IP has to be rotated in Decodo before it takes a new account,
+ * or null. Both rules are about the IP, and rotating it lifts either, so the
+ * Proxies tab shows them as one label. Failures come first: they say the IP is
+ * burned, not just full.
  */
-export function ipStatus(u: Pick<FleetIpUsage, 'used' | 'limit' | 'used_up'>): IpStatus {
-  if (u.used_up) return 'usedUp';
-  return u.limit > 0 && u.used > 0 && u.used >= u.limit - 1 ? 'near' : 'ok';
-}
-
-/** Whether an IP row matches the search box: IP, place, ISP, port, `#account` or uid. */
-export function ipMatches(u: FleetIpUsage, q: string): boolean {
-  const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!terms.length) return true;
-  const hay = [
-    u.ip, u.city, u.region, u.country, u.org, ...u.ports.flatMap((p) => [p.label, p.exit]),
-    ...u.accounts.flatMap((a) => [`#${a.account_no}`, a.uid]), ...u.reserved.map((n) => `#${n}`),
-  ].filter(Boolean).join(' ').toLowerCase();
-  return terms.every((term) => hay.includes(term));
+export function proxyRotation(
+  p: Pick<FleetProxyHealth, 'exit' | 'ip_used_up' | 'ip_used'>, marks: readonly FbProxyMark[] | null,
+): ProxyRotation | null {
+  const mark = proxyMarkFor(marks, { proxy: { url: p.exit } });
+  if (mark?.exhausted) return { why: 'exhausted', mark };
+  return p.ip_used_up ? { why: 'usedUp', used: p.ip_used } : null;
 }

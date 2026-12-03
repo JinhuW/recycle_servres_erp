@@ -4724,45 +4724,42 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     row, the same forms the Account pool card had (homelab ports stay
     read-only; a mirror shows neither). An ERP row's Used by leads with how
     many accounts of the per-proxy limit use it, warn-coloured when full.
-    Since v1.503.0 (RS-677) each legend filter says on hover what its state
-    means, and the legend has an **IP used up** filter. A row whose exit IP
-    has carried `max_accounts_per_ip` accounts gets an **IP used up** chip
-    beside its health, linking to the IPs tab. Otherwise "IP used by n of N"
-    shows under the health once an account has used the IP. Add to fleet and
-    Change proxy list a used-up port disabled, with "IP used up".
-  - **IPs** (`/#/fleet/ips`, v1.503.0, RS-677): every exit IP a port goes out
-    through now, or an account was seen on, with every account that has ever
-    used it. Facebook grows suspicious of an IP that many different accounts
-    sign in from.
-    - **The rule.** Once `max_accounts_per_ip` accounts (Settings, default 3,
-      0 for off) have used an IP, these refuse a new account with
-      `ip_used_up`: Add to fleet, Change proxy, Unpark and Assign. No worker
-      can claim a slot whose account the IP doesn't already count, and the
-      host doesn't size a worker for it. Accounts it counts already keep
-      running and can claim again; nothing is stopped.
-    - **What counts.** The non-parked slots waiting to sign in there count
-      too, so adding several at once can't pass the limit.
-    - **How it is recorded.** The accounts are recorded per IP, not per
-      port, so two ports on one IP share a count. Each claim and Assign
-      records the account. Each proxy health round, every 5 minutes, records
-      every running account on the IP its port exits from, and keeps the one
-      it left when the port rotated.
-    - **The table.** Each row shows:
-      - the IP with its place, and the ports on it now (homelab ones marked);
-      - **Accounts used** as n / N with a bar, and "n waiting to sign in";
-      - a status: **IP used up**, **One left** or **Has room**;
-      - the last reset and who did it;
-      - **Mark reusable**.
-      The legend filters by status, each with a hover saying what it means,
-      and the search box matches IP, place, port, `#account` and uid.
-    - **Unfolding a row** lists its accounts: the waiting slots first, then
-      each account with its uid, first and last seen and the port it came
-      through, marked **On it now** or **Before reset**.
-    - **Lifting the block.** **Mark reusable** (with a confirm) restarts the
-      count from now. Accounts still on the IP count again from the next
-      round. A port that moves to another IP is usable again without anyone
-      acting, and moving back brings the count back. The tab bar shows the
-      number of used-up IPs.
+    - **The per-IP account limit** (v1.503.0, RS-677). Facebook grows
+      suspicious of an IP that many different accounts sign in from. Once
+      `max_accounts_per_ip` accounts (Settings, default 3, 0 for off) have
+      used an IP, these refuse a new account with `ip_used_up`: Add to fleet,
+      Change proxy, Unpark and Assign. No worker can claim a slot whose
+      account the IP doesn't already count, and the host doesn't size a
+      worker for it. Accounts it counts already keep running and can claim
+      again; nothing is stopped. The non-parked slots waiting to sign in
+      there count too, so adding several at once can't pass the limit.
+    - **How it is recorded.** Per IP, not per port, so two ports on one IP
+      share a count. Each claim and Assign records the account. Each proxy
+      health round, every 5 minutes, records every running account on the IP
+      its port exits from, and keeps the one it left when the port rotated.
+    - **On the row** (v1.503.1, RS-678; v1.503.0 had a separate IPs tab,
+      whose old link now opens Proxies). Under the exit IP, "IP used by n of
+      N", warn-coloured one short of the limit, unfolds into the accounts
+      behind the IP:
+      - the slots waiting to sign in first, then each account with its uid,
+        first and last seen and the port it came through, marked **On it
+        now** or **Before reset**;
+      - when the count was last restarted and by whom;
+      - **Mark reusable** (with a confirm, not on a mirror), which restarts
+        the count from now. Accounts still on the IP count again from the
+        next round. A port that moves to another IP is usable again without
+        anyone acting, and moving back brings the count back.
+    - **Rotate IP.** One red label beside the health says the port's IP must
+      be rotated in Decodo before it takes a new account. It shows when the
+      IP is exhausted (more than 5 accounts failed on it) or used up, and its
+      hover says which. Those rows sort first, the lede counts them, and the
+      tab bar's Proxies chip turns to their number while there are any. Add
+      to fleet and Change proxy list such a port disabled.
+    - **Legend** (v1.503.1, RS-678): **All**, **Working** (up, or slow,
+      which the row marks **Slow** with the reason) and **Down**, each
+      explaining itself on hover. A port not checked yet shows only under
+      All. Exhausted, IP used up, Degraded and Unchecked were filters in
+      v1.503.0.
   - **Settings** (`/#/fleet/settings`, v1.503.0, RS-677): every fleet-wide
     setting in one place, in four cards:
     - **Proxies and IPs:** accounts per IP, ever, explained under its field,
