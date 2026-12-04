@@ -8,7 +8,7 @@ import { sha256hex } from '../src/fleet/sql';
 import { poolKey, seal } from '../src/lib/sealed';
 import { ALEX, loginAs } from './helpers/auth';
 import { api, testEnv } from './helpers/app';
-import { getTestDb, resetDb } from './helpers/db';
+import { endFleetRests, getTestDb, resetDb } from './helpers/db';
 
 // A port is exhausted by what failed on the IP it exits from now, and rotating the
 // IP clears that. Every proxy, IP and account here is made up.
@@ -66,7 +66,7 @@ async function account(n: number): Promise<number> {
 }
 
 const addSlot = (accountNo: number, proxyId: number) =>
-  api<{ error?: string }>('POST', '/api/fleet/slots', { token, body: { account_no: accountNo, proxy_id: proxyId } });
+  api<{ error?: string }>('POST', '/api/fleet/slots', { token, body: { account_no: accountNo, proxy_id: proxyId } }).then(async (r) => { await endFleetRests(); return r; });
 
 const claim = async () => {
   await db()`INSERT INTO fleet_hosts (host_id, token_hash, capacity, authoritative)

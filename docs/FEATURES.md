@@ -4283,7 +4283,12 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   for the account (Chromium's own user agent, a common screen and scale
   picked from the account number, the proxy's timezone). The account turns
   *fleet* under "ERP fleet" and reads "waiting for a worker" until one claims
-  it. **Remove from fleet** takes back an account no worker holds (park it on
+  it. Since v1.506.0 (RS-682) a newly added account first rests: no worker
+  claims it, and no host starts a worker for it, until the **New account
+  rest** on Settings ▸ Workers has passed (in days, 1 to 30, default 1). Its
+  Runs on cell reads "resting until …" meanwhile, and the dialog says how long
+  the rest is. A change to the setting applies to accounts added after it;
+  Unpark and Change proxy start no rest, and Remove then Add starts a new one. **Remove from fleet** takes back an account no worker holds (park it on
   the Fleet tab first) and returns it to Available. Removing a proxy an
   active account uses is refused. Since v1.415.0, RS-521, **Change proxy** on an
   ERP-fleet worker's page moves its account to another listed proxy. Full and

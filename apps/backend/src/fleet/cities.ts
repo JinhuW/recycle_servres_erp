@@ -355,6 +355,8 @@ export const SETTING_BOUNDS: Record<NumericKey, readonly [number, number]> = {
   pace_percent: [0, 100],
   // 0 stops new switches as cloak_enabled does; a license sells seats in tens.
   cloak_max_slots: [0, 100],
+  // At least a day: the owner's floor for a new account's first login.
+  new_account_rest_days: [1, 30],
 };
 
 // What Facebook's own filters accept (the vendored monitor's enums), and the

@@ -36,6 +36,9 @@ import { ReleaseQuarantineButton, UnparkDialog, useFleetMirror, workerStateLabel
 import { STATUS_KEY, StatusChip as WorkerStatusChip, statusNote } from './FleetWorkers';
 import '../../styles/facebookPool.css';
 
+const fmtDateTimeShort = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
 type Props = {
   snapshot: PoolSnapshot;
   onSnapshot: (snapshot: PoolSnapshot) => void;
@@ -381,6 +384,9 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
           {!fleetMirror && <span><button type="button" className="btn sm" onClick={() => setUnparking(slot)}>{t('fleetUnpark')}</button></span>}
         </span>
       );
+    }
+    if (slot?.rest_until && !leaseLive(slot)) {
+      return <span className="fp-muted" title={new Date(slot.rest_until).toLocaleString()}>{t('fpRunsOnResting', { at: fmtDateTimeShort(slot.rest_until) })}</span>;
     }
     if (slot && !leaseLive(slot)) return <span className="fp-muted">{t('fpRunsOnWaiting')}</span>;
     if (a.status === 'taken') return <span className="fp-muted">{t('fpRunsOnManual', { who: a.holder ?? '—' })}</span>;

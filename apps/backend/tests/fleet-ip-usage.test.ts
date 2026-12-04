@@ -8,7 +8,7 @@ import { sha256hex } from '../src/fleet/sql';
 import { poolKey, seal } from '../src/lib/sealed';
 import { ALEX, MARCUS, loginAs } from './helpers/auth';
 import { api, testEnv } from './helpers/app';
-import { getTestDb, resetDb } from './helpers/db';
+import { endFleetRests, getTestDb, resetDb } from './helpers/db';
 
 // Once max_accounts_per_ip accounts have used an exit IP, it takes no new one
 // until a manager marks it reusable or its port moves. Every proxy, IP and
@@ -58,7 +58,7 @@ const seen = (no: number, ip: string, agoHours = 1) => db()`
   VALUES (${ip}, ${no}, ${`615${no}`}, ${EXIT}, ${hours(agoHours + 1)}, ${hours(agoHours)})`;
 
 const addSlot = (accountNo: number, proxyId: number) =>
-  api<{ error?: string; detail?: string }>('POST', '/api/fleet/slots', { token, body: { account_no: accountNo, proxy_id: proxyId } });
+  api<{ error?: string; detail?: string }>('POST', '/api/fleet/slots', { token, body: { account_no: accountNo, proxy_id: proxyId } }).then(async (r) => { await endFleetRests(); return r; });
 
 const usage = async () => (await api<FleetIpUsageAnswer>('GET', '/api/fleet/ips', { token })).body;
 

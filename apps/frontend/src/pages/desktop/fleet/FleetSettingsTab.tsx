@@ -38,6 +38,7 @@ export const SETTING_SECTIONS = [
       { key: 'lease_minutes', min: 1, max: 180 },
       { key: 'task_max_minutes', min: 1, max: 240 },
       { key: 'retention_days', min: 30, max: 730 },
+      { key: 'new_account_rest_days', min: 1, max: 30, hint: 'fleetRuleHint_new_account_rest_days' },
     ],
   },
   {
