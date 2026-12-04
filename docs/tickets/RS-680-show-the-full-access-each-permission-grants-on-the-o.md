@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-03
 reporter: jinhu
 branch: JinhuW/mcp-consent-labels
-pr:
+pr: 1334
 version: 1.504.1
 related: []
 ---
