@@ -5,7 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-679](./RS-679-read-sell-orders-over-mcp-full-lists.md) | in-progress | story | P2 | Read sell orders over MCP, full lists | 1.504.0 |
+| [RS-679](./RS-679-read-sell-orders-over-mcp-full-lists.md) | done | story | P2 | Read sell orders over MCP, full lists | 1.504.0 |
 | [RS-678](./RS-678-tie-ip-usage-to-the-proxy-row-fewer-proxy-states-a-r.md) | done | story | P2 | Tie IP usage to the proxy row; fewer proxy states; a Rotate IP label | 1.503.1 |
 | [RS-677](./RS-677-limit-how-many-accounts-may-ever-use-one-exit-ip-wit.md) | done | story | P2 | Limit how many accounts may ever use one exit IP, with a Facebook Settings tab | 1.503.0 |
 | [RS-676](./RS-676-account-pool-opens-on-available.md) | in-review | story | P3 | Account pool opens on Available | 1.502.2 |
