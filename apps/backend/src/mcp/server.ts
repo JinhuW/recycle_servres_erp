@@ -9,7 +9,7 @@ import { log } from '../lib/log';
 import { readPackageVersion } from '../lib/version';
 import { TOOL_DEFS, callListMarketValues, callGetMarketValue, callSetMarketPrice } from './tools/market';
 import {
-  SELL_ORDER_TOOL_DEFS, callSearchSellableInventory, callCreateSellOrderDraft,
+  SELL_ORDER_TOOL_DEFS, callSearchSellableInventory, callCreateSellOrderDraft, callListSellOrders, callGetSellOrder,
 } from './tools/sellOrders';
 import {
   WECHAT_TOOL_DEFS, callActivity, callGetMarketDay, callLineHistory, callLinePosts, callListReportDays,
@@ -50,6 +50,8 @@ const TOOLS: Record<string, { scope: OAuthScope; call: ToolCall }> = {
     scope: 'sellorder:read',
     call: (sql, args) => callSearchSellableInventory(sql, args),
   },
+  list_sell_orders: { scope: 'sellorder:read', call: (sql, args) => callListSellOrders(sql, args) },
+  get_sell_order: { scope: 'sellorder:read', call: (sql, args) => callGetSellOrder(sql, args) },
   create_sell_order_draft: {
     scope: 'sellorder:write',
     call: (sql, args, ctx) => callCreateSellOrderDraft(sql, args, writeCtx(ctx)),
