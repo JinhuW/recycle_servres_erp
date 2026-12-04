@@ -7,7 +7,8 @@ import { ebayConfig, ebayEnvironment } from '../ebay/config';
 import {
   ebayFailure, ebayTokenCache, missingDefaults, pickAccountDefaults, TOKEN_UNREADABLE, tokenOpens, type ConnectionRow,
 } from '../ebay/connection';
-import { consentUrl, EBAY_SCOPES, EbayOAuthError, exchangeCode } from '../ebay/oauth';
+import { consentUrl, EBAY_SCOPES, EbayOAuthError, exchangeCode, mintAppToken } from '../ebay/oauth';
+import { browseKeys, ebayAppKeysKey, productionConfig, removeBrowseKeys, storeBrowseKeys } from '../ebay/appKeys';
 import { syncEbayOrders } from '../ebay/sync';
 import { log } from '../lib/log';
 import { requireManager } from '../lib/role';
@@ -212,6 +213,70 @@ app.post('/sync', requireManager, async (c) => {
     if (f) return c.json(f.body, f.status);
     throw e;
   }
+});
+
+// The app keyset behind the Market's eBay price (ebay/marketPrices.ts). Only
+// the client id and the secret's last four ever leave the server.
+async function priceKeysJson(env: Env) {
+  const sql = getDb(env);
+  const keys = await browseKeys(sql, env);
+  const [row] = await sql<{ client_id: string; updated_at: Date; updated_by_name: string | null }[]>`
+    SELECT k.client_id, k.updated_at, u.name AS updated_by_name
+    FROM ebay_app_keys k LEFT JOIN users u ON u.id = k.updated_by WHERE k.id = 1`;
+  const [stats] = await sql<{ priced: number; no_match: number; skipped: number; unchecked: number; last: Date | null }[]>`
+    SELECT COUNT(*) FILTER (WHERE ebay_price IS NOT NULL)::int AS priced,
+           COUNT(*) FILTER (WHERE ebay_skip = 'no_match')::int AS no_match,
+           COUNT(*) FILTER (WHERE ebay_skip IN ('empty', 'note'))::int AS skipped,
+           COUNT(*) FILTER (WHERE ebay_checked_at IS NULL)::int AS unchecked,
+           MAX(ebay_checked_at) AS last
+    FROM ref_prices`;
+  return {
+    source: keys?.source ?? null,
+    clientId: keys?.cfg.clientId ?? row?.client_id ?? null,
+    secretLast4: keys ? keys.cfg.clientSecret.slice(-4) : null,
+    // A row whose secret no longer opens: blanked by the prod→dev copy, or a rotated key.
+    storedUnreadable: !!row && keys?.source !== 'stored',
+    keyAvailable: ebayAppKeysKey(env) !== null,
+    updatedAt: row?.updated_at.toISOString() ?? null,
+    updatedBy: row?.updated_by_name ?? null,
+    stats: {
+      priced: stats.priced,
+      noMatch: stats.no_match,
+      skipped: stats.skipped,
+      unchecked: stats.unchecked,
+      lastCheckedAt: stats.last?.toISOString() ?? null,
+    },
+  };
+}
+
+app.get('/price-keys', requireManager, async (c) => c.json(await priceKeysJson(c.env)));
+
+// Tested by minting an application token, which costs no API call.
+app.put('/price-keys', requireManager, async (c) => {
+  const body = (await c.req.json().catch(() => null)) as null | { clientId?: unknown; clientSecret?: unknown };
+  const clientId = typeof body?.clientId === 'string' ? body.clientId.trim() : '';
+  const clientSecret = typeof body?.clientSecret === 'string' ? body.clientSecret.trim() : '';
+  if (!clientId || !clientSecret || clientId.length > 200 || clientSecret.length > 200) {
+    return c.json({ error: 'Paste both the Client ID and the Client Secret of the production keyset.' }, 400);
+  }
+  const key = ebayAppKeysKey(c.env);
+  if (!key) return c.json({ error: 'FB_POOL_KEY is not set on this server, so the secret cannot be sealed.' }, 503);
+  try {
+    await mintAppToken(productionConfig(clientId, clientSecret));
+  } catch (e) {
+    if (e instanceof EbayOAuthError) {
+      return c.json({ error: `eBay refused these keys: ${e.errorDescription || e.error}` }, 400);
+    }
+    return c.json({ error: 'Could not reach eBay to test the keys — try again.' }, 502);
+  }
+  await storeBrowseKeys(getDb(c.env), key, clientId, clientSecret, c.var.user.id);
+  ebayLog.info('eBay price keys saved', { userId: c.var.user.id });
+  return c.json(await priceKeysJson(c.env));
+});
+
+app.delete('/price-keys', requireManager, async (c) => {
+  await removeBrowseKeys(getDb(c.env));
+  return c.json(await priceKeysJson(c.env));
 });
 
 export default app;

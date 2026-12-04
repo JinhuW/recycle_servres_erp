@@ -1,5 +1,5 @@
 ---
-id: RS-684
+id: RS-685
 title: Client error reports drop the JS stack from the Railway log line
 type: bug
 status: in-review
@@ -8,7 +8,7 @@ created: 2026-12-04
 reporter: jinhu
 branch: fix/client-error-stack-in-log
 pr: https://github.com/JinhuW/recycle_servres_erp/pull/1340
-version: 1.506.1
+version: 1.507.1
 related: []
 ---
 

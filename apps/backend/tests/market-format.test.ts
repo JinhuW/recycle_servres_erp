@@ -15,7 +15,10 @@ describe('formatRefPrice', () => {
              trend, samples, source, stock, demand, history, updated_at,
              health::float AS health, rpm,
              last_price::float AS last_price, last_price_at, last_price_source,
-             NULL::jsonb AS recent_prices
+             NULL::jsonb AS recent_prices,
+             42.5::float AS ebay_price, 'https://www.ebay.com/itm/1' AS ebay_item_url,
+             'Samsung 32GB' AS ebay_item_title, NOW() AS ebay_listed_at,
+             NOW() AS ebay_checked_at, NULL AS ebay_skip
       FROM ref_prices LIMIT 1
     `)[0];
     const v = formatRefPrice(row, 0.30);
@@ -51,5 +54,13 @@ describe('formatRefPrice', () => {
     const basis = row.last_price ?? row.avg_sell;
     expect(v.maxBuy).toBe(+(basis * 0.70).toFixed(2));
     expect(v.updatedAt).toBe(row.updated_at.toISOString());
+    expect(v.ebay).toEqual({
+      price: 42.5,
+      url: 'https://www.ebay.com/itm/1',
+      title: 'Samsung 32GB',
+      listedAt: row.ebay_listed_at.toISOString(),
+      checkedAt: row.ebay_checked_at.toISOString(),
+      skip: null,
+    });
   });
 });

@@ -35,3 +35,4 @@ export * from "./perf.js";
 export * from "./actions.js";
 export * from "./aiModelRef.js";
 export * from "./ebayLink.js";
+export * from "./ebayPartQuery.js";

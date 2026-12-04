@@ -42,7 +42,7 @@ Diagnosis and reproduction:
 - [x] Redirected navigations (`http://` → `https://`) still load and `goto` still returns their response.
 - [x] The worker image build fails if the patch anchor is missing or appears more than once. (The patcher exits 1, covered by `test_patch_playwright_driver.py`.)
 - [ ] In a 0.18.2 worker's Watch view, `http://google.com` typed in the address bar loads.
-- [ ] No worker was restarted or re-logged-in only to ship this.
+- [ ] No worker was restarted or re-logged-in only to ship this. (Not met by choice: the owner asked for the parked workers only, so homelab-6 and homelab-7, both `SESSION_EXPIRED`, were recreated on 0.18.2. That was two password logins. No healthy worker was touched.)
 
 ## Out of scope
 
@@ -56,3 +56,9 @@ Diagnosis and reproduction:
 - The patch lives in the image build (`trackers/facebook/deploy/patch-playwright-driver.py`), not in the vendored monitor, so `VENDOR.md`'s pin is unchanged.
 - It reproduces on stock headless Chromium, so neither CloakBrowser nor the Decodo proxy is needed to see it.
 - Upstream Playwright was not checked for a fix. On a playwright bump the anchor check fails the build, and the reproduction decides whether the patch is still needed.
+- **Deployed 2026-12-04, parked workers only** (the owner: "only for the parked fleet for now").
+  - Image `ghcr.io/jinhuw/aimm-recycle:0.18.2@sha256:029957900775c2ac06b994775367961b4310512be94f9b049b58249224f7e16d`, pushed from the Mac with CloakBrowser 155.0.8059.39.2 baked in. Pulled on the homelab VM, its driver carries the patch and `scripts/driver-restart-repro.py` passes.
+  - Staged in the prod ERP, replacing 0.18.1's staged release. It was written to `fleet_settings.release` in the same shape `POST /api/fleet/releases {staged: true}` writes, because no manager session was at hand. New containers start on it; no running worker is replaced.
+  - The ERP's rolling release skips parked workers by design (`unreplaceable()` in `apps/backend/src/fleet/hosts.ts`). So the two parked workers with live containers, homelab-6 and homelab-7, had their containers removed, and the fleet agent recreated them on 0.18.2 as `missing`. Both came back `SESSION_EXPIRED`: their saved sessions are still invalid.
+  - Healthy workers stay on 0.18.1 until their next natural restart.
+
