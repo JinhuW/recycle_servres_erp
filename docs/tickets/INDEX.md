@@ -5,6 +5,8 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-685](./RS-685-remove-fake-market-rows-and-fix-mistyped-part-number.md) | in-review | task | P2 | Remove fake Market rows and fix mistyped part numbers | 1.508.0 |
+| [RS-684](./RS-684-show-each-market-part-s-newest-ebay-listing-price.md) | done | story | P2 | Show each Market part's newest eBay listing price | 1.507.0 |
 | [RS-683](./RS-683-fleet-watch-tab-hangs-when-chrome-restarts-a-request.md) | in-review | bug | P2 | Fleet Watch tab hangs when Chrome restarts a request behind the proxy | n/a — tracker 0.18.2 (facebook-tracker/v0.18.2) |
 | [RS-682](./RS-682-new-fleet-accounts-rest-at-least-a-day-before-their.md) | done | story | P2 | New fleet accounts rest at least a day before their first login | 1.506.0 |
 | [RS-681](./RS-681-show-when-each-fleet-worker-was-created.md) | done | story | P2 | Show when each fleet worker was created | 1.505.0 |
