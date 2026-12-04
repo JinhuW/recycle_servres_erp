@@ -59,11 +59,13 @@ type SellableRow = InventoryAttrs & {
 
 export async function searchSellableInventory(
   sql: postgres.Sql,
-  opts: { query?: string | null; warehouseId?: string | null; limit?: number },
+  opts: { query?: string | null; warehouseId?: string | null; limit?: number | null },
 ): Promise<SellableItem[]> {
   // 201, not 200: the REST picker asks for one past its 200-row page to learn
-  // whether the list was cut off.
-  const limit = Math.min(Math.max(opts.limit ?? 20, 1), 201);
+  // whether the list was cut off. null is every match (the MCP search, whose
+  // callers were showing a slice as if it were the whole stock); Postgres
+  // reads LIMIT NULL as no limit.
+  const limit = opts.limit === null ? null : Math.min(Math.max(opts.limit ?? 20, 1), 201);
   const q = opts.query?.toLowerCase().trim() || null;
   const like = q ? `%${escapeLike(q)}%` : null;
   const wh = opts.warehouseId?.trim() || null;
