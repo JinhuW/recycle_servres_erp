@@ -5117,6 +5117,9 @@ market report.
   exempt. The phone shell shows the same consent screen (v1.239.2). Demoting a
   manager ends their connector tokens and unredeemed codes at once (v1.392.1),
   instead of letting manager scopes run to the access token's expiry.
+- **The consent screen describes each permission in full** (v1.504.1): under
+  every label, a line says what the scope opens (which records it reads or
+  writes, and what it can't do), in English and Chinese.
 - Purchasers can reach the connect page (v1.66.0).
 - **Sell orders over MCP** (v1.504.0, `sellorder:read`, `mcp/tools/sellOrders.ts`).
   Claude or ChatGPT, connected through OAuth by a manager, can read sell orders.
