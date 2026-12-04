@@ -1,7 +1,9 @@
 # What `pip install` resolved for the worker image, frozen so a rebuild of the
 # same release is the same browser. Captured from ghcr.io/jinhuw/aimm-recycle:0.14.3
 # (playwright decides the Chromium build Facebook sees). Change a pin on purpose,
-# in its own release; see deploy/Dockerfile.worker.
+# in its own release; see deploy/Dockerfile.worker. The playwright pin and
+# deploy/patch-playwright-driver.py move together: a new driver may need the
+# patch re-anchored, or no patch at all.
 annotated_doc==0.0.5
 annotated_types==0.8.0
 anthropic==2.3.0
