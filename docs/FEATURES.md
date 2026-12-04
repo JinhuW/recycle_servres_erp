@@ -5107,7 +5107,8 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
 ## MCP and OAuth connectors
 
 `/api/mcp` is Bearer-only and CSRF-exempt. Tools: market read/write, sellable
-inventory search, sell-order draft creation, and the WeChat market report.
+inventory search, sell-order reads, sell-order draft creation, and the WeChat
+market report.
 
 - Connectable from both Claude and ChatGPT (v1.46.0).
 - **Interactive consent lets the user choose which permissions a connector
@@ -5117,6 +5118,16 @@ inventory search, sell-order draft creation, and the WeChat market report.
   manager ends their connector tokens and unredeemed codes at once (v1.392.1),
   instead of letting manager scopes run to the access token's expiry.
 - Purchasers can reach the connect page (v1.66.0).
+- **Sell orders over MCP** (v1.504.0, `sellorder:read`, `mcp/tools/sellOrders.ts`).
+  Claude or ChatGPT, connected through OAuth by a manager, can read sell orders.
+  Every list answers in full, so an assistant never shows a slice as the whole:
+  - `list_sell_orders` returns every order matching status, customer, a
+    creation-date range and, on request, archived orders, with `count` as the
+    true total and no paging.
+  - `get_sell_order` returns one order's header, totals, status notes and every
+    line, in USD and the order's currency.
+  - `search_sellable_inventory` returns every match unless the caller passes
+    `limit` (before v1.504.0: 20 by default, at most 100).
 - `wechat:write` (v1.312.0) is for memtrade's service client, which pushes the
   WeChat market report. Self-registration never grants it, even to a client
   that names no scope; a manager mints it under Settings → Connectors.

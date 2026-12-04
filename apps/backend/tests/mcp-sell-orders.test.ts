@@ -99,24 +99,149 @@ describe('MCP search_sellable_inventory', () => {
     expect(body.error.message).toMatch(/insufficient_scope/);
   });
 
-  it('returns at most the schema\'s 100 rows whatever limit asks for', async () => {
+  it('returns every match when limit is omitted, and honours a limit past the old cap', async () => {
     const sql = getTestDb();
     const { token } = await loginAs(ALEX);
     const line = await freeSellableLine(token);
-    // The seed has fewer than 100 sellable lots; clone one past the cap.
+    // The seed has fewer than 100 sellable lots; clone one past the old caps.
     const cols = (await sql<{ c: string }[]>`
       SELECT column_name AS c FROM information_schema.columns
       WHERE table_name = 'order_lines' AND column_name <> 'id'`).map((r) => r.c).join(', ');
     const clones = await sql.unsafe<{ id: string }[]>(
-      `INSERT INTO order_lines (${cols}) SELECT ${cols} FROM order_lines, generate_series(1, 120)
+      `INSERT INTO order_lines (${cols}) SELECT ${cols} FROM order_lines, generate_series(1, 230)
        WHERE id = $1 RETURNING id`, [line.id]);
     try {
-      const r = await call(bearerRead, { limit: 201 });
-      const rows = JSON.parse((r.body as any).result.content[0].text);
-      expect(rows).toHaveLength(100);
+      const all = JSON.parse(((await call(bearerRead, {})).body as any).result.content[0].text);
+      expect(all.length).toBeGreaterThan(230);
+      const ids = new Set(all.map((x: any) => x.inventoryId));
+      for (const cl of clones) expect(ids.has(cl.id)).toBe(true);
+
+      const capped = JSON.parse(((await call(bearerRead, { limit: 210 })).body as any).result.content[0].text);
+      expect(capped).toHaveLength(210);
     } finally {
       await sql`DELETE FROM order_lines WHERE id IN ${sql(clones.map((c) => c.id))}`;
     }
+  });
+});
+
+describe('MCP list_sell_orders / get_sell_order', () => {
+  let bearerRead: string;
+  let bearerNone: string;
+  beforeAll(async () => {
+    await resetDb();
+    const key = await generateSigningKey();
+    process.env.__TEST_OAUTH_KEY__ = key;
+    process.env.OAUTH_ISSUER_URL = 'http://localhost:8787';
+    const sql = getTestDb();
+    const u = (await sql<{ id: string }[]>`SELECT id FROM users WHERE active LIMIT 1`)[0].id;
+    const env = {
+      OAUTH_ISSUER_URL: 'http://localhost:8787',
+      OAUTH_SIGNING_KEY_CURRENT: key,
+      OAUTH_ACCESS_TOKEN_TTL_SEC: '900',
+    } as any;
+    const rc = await createOAuthClient(sql, {
+      name: 'so-lister', redirectUris: [],
+      grantTypes: ['client_credentials'], scopes: ['sellorder:read'],
+      createdBy: u, public: false,
+    });
+    const nc = await createOAuthClient(sql, {
+      name: 'market-only-2', redirectUris: [],
+      grantTypes: ['client_credentials'], scopes: ['market:read'],
+      createdBy: u, public: false,
+    });
+    bearerRead = await signAccessToken(env, { clientId: rc.clientId, userId: null, scopes: ['sellorder:read'] });
+    bearerNone = await signAccessToken(env, { clientId: nc.clientId, userId: null, scopes: ['market:read'] });
+  });
+
+  const rpc = (bearer: string, method: string, params?: unknown) =>
+    api('POST', '/api/mcp', {
+      headers: { authorization: `Bearer ${bearer}` },
+      body: { jsonrpc: '2.0', id: 1, method, params },
+    });
+  const tool = async (bearer: string, name: string, args: unknown) => {
+    const body = (await rpc(bearer, 'tools/call', { name, arguments: args })).body as any;
+    return body;
+  };
+  const payload = (body: any) => JSON.parse(body.result.content[0].text);
+
+  it('lists the read tools only to a sellorder:read token', async () => {
+    const names = (t: string) => rpc(t, 'tools/list').then(r => (r.body as any).result.tools.map((x: any) => x.name));
+    expect(await names(bearerRead)).toEqual(expect.arrayContaining(['list_sell_orders', 'get_sell_order']));
+    expect(await names(bearerNone)).not.toContain('list_sell_orders');
+    const refused = await tool(bearerNone, 'list_sell_orders', {});
+    expect(refused.error.message).toMatch(/insufficient_scope/);
+  });
+
+  it('returns every order, past the REST page size, with count matching', async () => {
+    const sql = getTestDb();
+    const customerId = (await sql<{ id: string }[]>`SELECT id FROM customers ORDER BY name LIMIT 1`)[0].id;
+    const ids: string[] = [];
+    for (let i = 0; i < 230; i++) ids.push(`SO-MCP${String(i).padStart(4, '0')}`);
+    await sql`
+      INSERT INTO sell_orders (id, customer_id, status)
+      SELECT x, ${customerId}, 'Draft' FROM unnest(${ids}::text[]) AS x
+    `;
+    try {
+      const all = payload(await tool(bearerRead, 'list_sell_orders', {}));
+      const total = (await sql<{ n: number }[]>`
+        SELECT COUNT(*)::int AS n FROM sell_orders WHERE archived_at IS NULL`)[0].n;
+      expect(all.count).toBe(total);
+      expect(all.orders).toHaveLength(total);
+      const got = new Set(all.orders.map((o: any) => o.id));
+      for (const id of ids) expect(got.has(id)).toBe(true);
+
+      const shipped = payload(await tool(bearerRead, 'list_sell_orders', { status: 'Shipped' }));
+      expect(shipped.orders.every((o: any) => o.status === 'Shipped')).toBe(true);
+      expect(shipped.orders.some((o: any) => ids.includes(o.id))).toBe(false);
+    } finally {
+      await sql`DELETE FROM sell_orders WHERE id IN ${sql(ids)}`;
+    }
+  });
+
+  it('filters by customer and date, and rejects a bad status or date', async () => {
+    const { token } = await loginAs(ALEX);
+    const line = await freeSellableLine(token);
+    const cust = (await api<{ items: { id: string; name: string }[] }>('GET', '/api/customers', { token })).body.items[0];
+    const created = await api<{ id: string }>('POST', '/api/sell-orders', {
+      token,
+      body: { customerId: cust.id, lines: [{ inventoryId: line.id, category: 'RAM', label: 'x', qty: 1, unitPrice: 12.5 }] },
+    });
+    expect(created.status).toBe(201);
+    const today = new Date().toISOString().slice(0, 10);
+
+    const mine = payload(await tool(bearerRead, 'list_sell_orders', { customer: cust.name.toUpperCase(), from: today }));
+    expect(mine.orders.map((o: any) => o.id)).toContain(created.body.id);
+    expect(mine.orders.every((o: any) => o.customer.id === cust.id)).toBe(true);
+
+    const past = payload(await tool(bearerRead, 'list_sell_orders', { to: '2000-01-01' }));
+    expect(past.count).toBe(0);
+
+    const badStatus = await tool(bearerRead, 'list_sell_orders', { status: 'Lost' });
+    expect(badStatus.result.isError).toBe(true);
+    expect(badStatus.result.content[0].text).toMatch(/unknown status/);
+    const badDate = await tool(bearerRead, 'list_sell_orders', { from: '12/01/2026' });
+    expect(badDate.result.isError).toBe(true);
+  });
+
+  it('gets one order with every line and its totals', async () => {
+    const { token } = await loginAs(ALEX);
+    const line = await freeSellableLine(token);
+    const customerId = (await api<{ items: { id: string }[] }>('GET', '/api/customers', { token })).body.items[0].id;
+    const created = await api<{ id: string }>('POST', '/api/sell-orders', {
+      token,
+      body: { customerId, notes: 'via test', lines: [{ inventoryId: line.id, category: 'RAM', label: 'x', qty: 2, unitPrice: 10 }] },
+    });
+    const o = payload(await tool(bearerRead, 'get_sell_order', { id: created.body.id.toLowerCase() }));
+    expect(o.id).toBe(created.body.id);
+    expect(o.status).toBe('Draft');
+    expect(o.notes).toBe('via test');
+    expect(o.lines).toHaveLength(1);
+    expect(o.lines[0]).toMatchObject({ qty: 2, unitPriceUsd: 10, lineTotalUsd: 20, inventoryId: line.id });
+    expect(o.totalUsd).toBe(20);
+
+    const missing = await tool(bearerRead, 'get_sell_order', { id: 'SO-NOPE' });
+    expect(missing.result.isError).toBe(true);
+    expect(missing.result.content[0].text).toMatch(/not found/);
   });
 });
 
