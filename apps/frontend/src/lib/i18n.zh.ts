@@ -4217,6 +4217,8 @@ const zh: Record<string, string> = {
   fleetColWhy: "原因",
   fleetColHost: "主机",
   fleetColLease: "租约",
+  fleetColLeaseHint: "每个账号有一个槽位，工作器只有持有槽位的租约时才能运行它。epoch 是该槽位被认领的次数；每次心跳都会把租约续到约 30 分钟后。",
+  fleetColCreated: "创建时间",
   fleetColAccount: "账号",
   fleetColVersion: "版本",
   fleetDueNow: "现在到期",

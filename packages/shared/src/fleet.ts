@@ -795,6 +795,8 @@ export type FleetWorker = {
   /** A manager's re-login, in the manager's views only (the worker never reads it). */
   relogin?: FleetWorkerRelogin | null;
   resume?: FleetWorkerResume | null;
+  /** The worker's first claim (estimated for workers older than migration 0290). */
+  created_at?: string | null;
 };
 
 /** The latest re-login a manager queued for a worker. `delivered_at` is null

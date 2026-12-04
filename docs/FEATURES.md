@@ -4376,6 +4376,11 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     kind is gone. A row whose account another worker now holds shows no minutes.
     Since v1.382.0 (RS-460) every column title sorts the table (descending,
     ascending, then its own order; empty cells last).
+    Since v1.505.0 (RS-681) a **Created** column, between Lease and Version,
+    shows the day an ERP worker first claimed a slot (its age below, the full
+    time on hover; workers older than that release are dated by their first
+    recorded stint or state change), and the Lease title explains on hover
+    that the epoch counts the slot's claims and each heartbeat renews it.
     Since v1.391.0 (RS-475) hovering or focusing the account opens a brief:
     pool status, when it was imported (date and age) and its batch, its note,
     the worker it is on and since when, its last 7 days of searches (searches,

@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-03:** ERP migration `0289`, Reddit tracker migration `0016`,
+**As of 2026-12-03:** ERP migration `0290`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -2744,6 +2744,7 @@ One row per worker container that has claimed a slot, kept current by its heartb
 | `resume_delivered_at` | `timestamptz` |  |  | When a heartbeat handed the `resume` directive over; null while it waits. A heartbeat delivers it once. |
 | `state_since` | `timestamptz` |  |  | When the reported state last changed: how long a park has lasted. Null after a fresh claim until the first heartbeat. Migration 0222. |
 | `auto_resumes` | `integer` | ✓ | `0` | Resumes the ERP sent by itself (`resume_requested_by` = `auto`) to a DEAD `connect_failed` park in this run, on the back-off `FLEET_AUTO_RESUME_MINUTES` (10, 30, then 60 min, 8 tries). Back to 0 after an hour of HEALTHY and on a fresh claim. Migration 0222. |
+| `created_at` | `timestamptz` | ✓ | `now()` | The worker's first claim; a later claim keeps it. Rows from before migration 0290 were dated by their earliest `fb_worker_accounts` stint or state event, else their last heartbeat. |
 
 - **Primary key:** `worker_id`
 - **References:** `account_no` → `fb_pool_accounts.no` (on delete set null); `host_id` → `fleet_hosts.host_id` (on delete cascade)

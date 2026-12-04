@@ -196,6 +196,17 @@ describe('POST /api/fleet/worker/claim', () => {
     expect((await heartbeat(first.worker_token, 'HEALTHY')).status).toBe(409);
   });
 
+  it('dates a worker by its first claim and keeps the date on a later one', async () => {
+    const no = await seedSlot(1);
+    await claimed('lab-1');
+    const db = getTestDb();
+    await db`UPDATE fleet_workers SET created_at = '2026-11-01T00:00:00Z' WHERE worker_id = 'lab-1'`;
+    await db`UPDATE fleet_slots SET lease_expires_at = NOW() - interval '1 second' WHERE account_no = ${no}`;
+    expect((await claimed('lab-1')).epoch).toBe(2);
+    const [w] = await db<{ created_at: Date }[]>`SELECT created_at FROM fleet_workers WHERE worker_id = 'lab-1'`;
+    expect(w.created_at.toISOString()).toBe('2026-11-01T00:00:00.000Z');
+  });
+
   it('is host scope and checks the body', async () => {
     await seedSlot(1);
     expect((await claim('lab-1', 'nope')).status).toBe(401);
