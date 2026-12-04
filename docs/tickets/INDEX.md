@@ -5,7 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-683](./RS-683-client-error-reports-drop-the-js-stack-from-the-rail.md) | in-review | bug | P2 | Client error reports drop the JS stack from the Railway log line | — |
+| [RS-683](./RS-683-client-error-reports-drop-the-js-stack-from-the-rail.md) | in-review | bug | P2 | Client error reports drop the JS stack from the Railway log line | 1.506.1 |
 | [RS-682](./RS-682-new-fleet-accounts-rest-at-least-a-day-before-their.md) | done | story | P2 | New fleet accounts rest at least a day before their first login | 1.506.0 |
 | [RS-681](./RS-681-show-when-each-fleet-worker-was-created.md) | done | story | P2 | Show when each fleet worker was created | 1.505.0 |
 | [RS-680](./RS-680-show-the-full-access-each-permission-grants-on-the-o.md) | done | story | P2 | Show the full access each permission grants on the OAuth consent screen | 1.504.1 |

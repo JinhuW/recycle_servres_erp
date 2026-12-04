@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-04
 reporter: jinhu
 branch: fix/client-error-stack-in-log
-pr:
+pr: https://github.com/JinhuW/recycle_servres_erp/pull/1340
 version: 1.506.1
 related: []
 ---
