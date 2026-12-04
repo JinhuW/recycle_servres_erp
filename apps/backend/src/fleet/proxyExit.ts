@@ -101,7 +101,7 @@ export const exitUnknown = (sql: SqlLike) => sql`(
  */
 export const slotWaits = (sql: SqlLike, exhausted: readonly number[], ipWaiting: readonly number[]) => sql`(
   s.proxy_id = ANY(${exhausted as number[]}::int[]) OR s.account_no = ANY(${ipWaiting as number[]}::int[])
-  OR s.rest_until > NOW() OR ${firstLoginHeld(sql)} OR ${exitUnknown(sql)})`;
+  OR COALESCE(s.rest_until > NOW(), FALSE) OR ${firstLoginHeld(sql)} OR ${exitUnknown(sql)})`;
 
 export function hostPort(exit: string): { host: string; port: number } {
   const m = /^[a-z0-9]+:\/\/(.+?)(?::(\d+))?$/i.exec(exit);
