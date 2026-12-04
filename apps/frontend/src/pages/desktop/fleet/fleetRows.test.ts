@@ -140,6 +140,18 @@ describe('fleetRows', () => {
     const today = sortFleetRows(rows, 'today', 'desc').map(r => r.minutes);
     expect(today.filter(m => m !== null)).toEqual([...today.filter(m => m !== null)].sort((a, b) => b! - a!));
   });
+  it('reads and sorts by when an ERP worker was created; coordinator rows have no date', () => {
+    const born = new Map(WORKERS.map((w, i) => [w.worker_id, ago(1000 * (i + 1))]));
+    const date = <W extends { worker_id: string }>(w: W) => ({ ...w, created_at: born.get(w.worker_id) ?? ago(500) });
+    const dated = fleetRows({ ...input, workers: WORKERS.map(date), slots: SLOTS.map(s => ({ ...s, worker: s.worker && date(s.worker) })) }, NOW);
+    const created = sortFleetRows(dated, 'created', 'asc');
+    const erp = created.filter(r => r.source === 'erp');
+    expect(erp.every(r => r.createdAt !== null)).toBe(true);
+    expect(erp.map(r => Date.parse(r.createdAt!))).toEqual(erp.map(r => Date.parse(r.createdAt!)).sort((x, y) => x - y));
+    expect(created.filter(r => r.source === 'coordinator').every(r => r.createdAt === null)).toBe(true);
+    expect(created.at(-1)!.createdAt).toBeNull();
+    expect(by('erp:homelab-1').createdAt).toBeNull();
+  });
   it('filters by kind, host and text', () => {
     expect(filterFleetRows(rows, { kind: 'healthy', host: 'homelab', q: 'homelab-3' }).map(r => r.key)).toEqual(['erp:homelab-3']);
     expect(filterFleetRows(rows, { kind: 'all', host: 'worker-60-14', q: '' }).map(r => r.key)).toEqual(['erp:worker-60-14-1']);

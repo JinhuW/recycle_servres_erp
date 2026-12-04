@@ -36,6 +36,13 @@ export function easternDateTime(at: string | null | undefined, locale: string): 
   return d.toLocaleString(locale, { timeZone: FLEET_TZ, dateStyle: 'medium', timeStyle: 'short' });
 }
 
+export function easternDay(at: string | null | undefined, locale: string): string {
+  if (!at) return '';
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString(locale, { timeZone: FLEET_TZ, dateStyle: 'medium' });
+}
+
 /** The Eastern (FLEET_TZ) calendar date of an instant, YYYY-MM-DD. */
 export function fleetDate(at: number | string | Date): string {
   return new Date(at).toLocaleDateString('en-CA', { timeZone: FLEET_TZ });

@@ -5719,6 +5719,8 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     fleetColWhy: "Why",
     fleetColHost: "Host",
     fleetColLease: "Lease",
+    fleetColLeaseHint: "Each account has one slot, and a worker runs it only while it holds the slot's lease. The epoch counts the slot's claims; every heartbeat renews the lease, about 30 minutes ahead.",
+    fleetColCreated: "Created",
     fleetColAccount: "Account",
     fleetColVersion: "Version",
     fleetDueNow: "due now",

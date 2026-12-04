@@ -15,7 +15,7 @@ import { useT } from '../../../lib/i18n';
 import { usePersisted } from '../../../lib/listMemory';
 import { fleetWorkerPath, hrefFor, onLinkClick } from '../../../lib/route';
 import { ActivityAside } from '../FleetWorkers';
-import { dueLabel, easternClock, isQuarantined, maskUid } from './fleetBoard';
+import { dueLabel, easternClock, easternDateTime, easternDay, isQuarantined, maskUid } from './fleetBoard';
 import {
   DEFAULT_FLEET_ROW_FILTER, EMPTY_FLEET_ROW_FILTER, FLEET_ROW_SORT_COLS, filterFleetRows, fleetRowCounts, fleetRowHosts, fleetRows, fleetRunning,
   fleetCloakRoom, releasableRows, rowCloakSwitchable, rowOwnSlot, rowProxy, rowStockRevertible, rowRetirable, sortFleetRows,
@@ -195,13 +195,14 @@ export function WorkersTable({ data, filter, onFilter, onChanged, now = Date.now
               <th>{t('fleetColProxyPort')}</th>
               <SortTh col="now" sort={sort} onSort={cycleSort}>{t('fleetColNow')}</SortTh>
               <SortTh col="today" sort={sort} onSort={cycleSort}>{t('fleetColToday')}</SortTh>
-              <SortTh col="lease" sort={sort} onSort={cycleSort}>{t('fleetColLease')}</SortTh>
+              <SortTh col="lease" sort={sort} onSort={cycleSort} title={t('fleetColLeaseHint')}>{t('fleetColLease')}</SortTh>
+              <SortTh col="created" sort={sort} onSort={cycleSort}>{t('fleetColCreated')}</SortTh>
               <SortTh col="version" sort={sort} onSort={cycleSort}>{t('fleetColVersion')}</SortTh>
               <th aria-label={t('fbcOpenWorker')} />
             </tr>
           </thead>
           <tbody>
-            {shown.length === 0 && <EmptyRow cols={11}>{counts.all === 0 ? t('fleetWorkersNone') : t('fleetWorkersNoMatch')}</EmptyRow>}
+            {shown.length === 0 && <EmptyRow cols={12}>{counts.all === 0 ? t('fleetWorkersNone') : t('fleetWorkersNoMatch')}</EmptyRow>}
             {shown.map(r => <WorkerRow key={r.key} row={r} hostVersion={r.host ? versions.get(r.host) ?? null : null}
               proxy={proxies ? rowProxy(r, proxies) : null} proxyUnlisted={!!proxies && r.source === 'erp' && !!r.slot?.has_proxy}
               cityName={slug => queueCityName(data.coordinator, slug)} room={room} onChanged={onChanged} now={now} />)}
@@ -334,6 +335,14 @@ function WorkerRow({ row: r, hostVersion, proxy, proxyUnlisted, cityName, room, 
           <span className="fp-holder">
             <span className="mono fp-muted">{t('fleetEpochN', { n: r.epoch })}</span>
             {r.leaseExpires && <small>{t('fleetRenews', { when: dueLabel(t, r.leaseExpires, now) })}</small>}
+          </span>
+        ) : <span className="fp-muted">—</span>}
+      </td>
+      <td>
+        {r.createdAt ? (
+          <span className="fp-holder" title={easternDateTime(r.createdAt, locale)}>
+            <span>{easternDay(r.createdAt, locale)}</span>
+            <small>{agoLabel(t, r.createdAt, now)}</small>
           </span>
         ) : <span className="fp-muted">—</span>}
       </td>
