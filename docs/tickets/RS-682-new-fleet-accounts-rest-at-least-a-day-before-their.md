@@ -2,13 +2,13 @@
 id: RS-682
 title: New fleet accounts rest at least a day before their first login
 type: story
-status: backlog
+status: done
 priority: P2
 created: 2026-12-03
 reporter: jinhu
 branch: JinhuW/fleet-new-account-rest
-pr:
-version:
+pr: https://github.com/JinhuW/recycle_servres_erp/pull/1338
+version: 1.506.0
 related: []
 ---
 
@@ -33,11 +33,11 @@ it, so a slot held there is neither claimed nor makes a host start a worker
 
 ## Acceptance criteria
 
-- [ ] Monitors ▸ Facebook ▸ Settings ▸ Workers has "New account rest" in days, 1 to 30, default 1; 0 and 31 are refused.
-- [ ] An account added with Add to fleet is not claimed, and does not raise any host's worker count, until its rest ends.
-- [ ] Once the rest ends it is claimable as before.
-- [ ] Slots in the fleet before the release are unaffected; Unpark and Change proxy don't start a rest. Remove and add again starts a new one.
-- [ ] The Account pool's Runs on cell reads "resting until …" for a resting account, and the Add to fleet dialog says how long the rest is.
+- [x] Monitors ▸ Facebook ▸ Settings ▸ Workers has "New account rest" in days, 1 to 30, default 1; 0 and 31 are refused.
+- [x] An account added with Add to fleet is not claimed, and does not raise any host's worker count, until its rest ends.
+- [x] Once the rest ends it is claimable as before.
+- [x] Slots in the fleet before the release are unaffected; Unpark and Change proxy don't start a rest. Remove and add again starts a new one.
+- [x] The Account pool's Runs on cell reads "resting until …" for a resting account, and the Add to fleet dialog says how long the rest is.
 
 ## Out of scope
 
