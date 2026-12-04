@@ -98,7 +98,10 @@ clientErrors.post('/', async (c) => {
   // so the JSONL sink below never runs there and this line is the only trace that
   // reaches `railway logs`. log.warn keeps it on stderr and stamps it with the
   // release version and the ambient requestId.
-  log.warn('client error', { kind: 'client-error', userEmail: u.email, message, path, ...record });
+  // The stack rides along here too: it is the only part that names the line
+  // that threw, and without the JSONL sink it would never leave this process.
+  const stack = str(body.stack, MAX.stack);
+  log.warn('client error', { kind: 'client-error', userEmail: u.email, message, path, ...record, stack });
 
   const dir = process.env.ERROR_LOG_DIR;
   if (dir) {
@@ -112,7 +115,7 @@ clientErrors.post('/', async (c) => {
       userId: u.id,
       userEmail: u.email,
       message,
-      stack: str(body.stack, MAX.stack),
+      stack,
       context: { source: 'client', ...record },
     });
   }
