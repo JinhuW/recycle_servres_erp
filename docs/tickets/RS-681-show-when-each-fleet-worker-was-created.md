@@ -2,13 +2,13 @@
 id: RS-681
 title: Show when each fleet worker was created
 type: story
-status: backlog
+status: done
 priority: P2
 created: 2026-12-03
 reporter: jinhu
 branch: JinhuW/fleet-worker-created
-pr:
-version:
+pr: https://github.com/JinhuW/recycle_servres_erp/pull/1336
+version: 1.505.0
 related: []
 ---
 
@@ -34,10 +34,10 @@ expires about 30 minutes out and every heartbeat renews it.
 
 ## Acceptance criteria
 
-- [ ] `fleet_workers.created_at` exists; a new worker gets the time of its first claim, and a re-claim keeps it.
-- [ ] Existing workers are backfilled from their earliest recorded activity.
-- [ ] The worker table has a sortable **Created** column; coordinator-only rows show "—".
-- [ ] The **Lease** header has a tooltip explaining the epoch and the renewal.
+- [x] `fleet_workers.created_at` exists; a new worker gets the time of its first claim, and a re-claim keeps it.
+- [x] Existing workers are backfilled from their earliest recorded activity.
+- [x] The worker table has a sortable **Created** column; coordinator-only rows show "—".
+- [x] The **Lease** header has a tooltip explaining the epoch and the renewal.
 
 ## Out of scope
 
