@@ -18,6 +18,19 @@ deployed?" harder to answer.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Pages that Chrome restarts load behind the account's proxy.** The proxy's
+  credentials make Playwright's driver pause every request until it continues
+  it. Playwright 1.64 never continued a request that Chrome restarts, and
+  google.com does that, so in Watch a google.com tab or an address-bar search
+  spun forever and wedged its tab. On `homelab-6` (2026-12-04) it wedged the
+  Facebook tab during a re-login. The worker image now patches the driver at
+  build (`deploy/patch-playwright-driver.py`), and the build fails if the
+  patch no longer fits the pinned Playwright. `scripts/driver-restart-repro.py`
+  reproduces it inside an image with no account: on 0.18.1 google.com timed
+  out after 25 s; patched, it loaded in 0.3 s, and redirects still load.
+
 ## [0.18.1] - 2026-12-02
 
 ### Fixed

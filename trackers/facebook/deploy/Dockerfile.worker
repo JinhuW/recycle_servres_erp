@@ -92,6 +92,13 @@ COPY deploy/worker-constraints.txt /tmp/worker-constraints.txt
 RUN pip install -c /tmp/worker-constraints.txt . "websockets>=15" cloakbrowser \
     && playwright install --with-deps chromium
 
+# The proxy's credentials make the driver pause every request, and Playwright
+# 1.64 never continues a request Chrome restarts, so that tab hangs (google.com
+# in Watch). The patch is anchored to the pinned driver: a moved anchor fails
+# the build. scripts/driver-restart-repro.py checks the result in the image.
+COPY deploy/patch-playwright-driver.py /tmp/patch-playwright-driver.py
+RUN python /tmp/patch-playwright-driver.py && rm /tmp/patch-playwright-driver.py
+
 # The monitor launches CloakBrowser from these internals of the pinned
 # release; a cloakbrowser that moved one fails the build, not a worker.
 RUN python -c "from cloakbrowser.browser import _install_license_guard, build_args; \
