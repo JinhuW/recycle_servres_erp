@@ -5,7 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-681](./RS-681-show-when-each-fleet-worker-was-created.md) | backlog | story | P2 | Show when each fleet worker was created | — |
+| [RS-681](./RS-681-show-when-each-fleet-worker-was-created.md) | done | story | P2 | Show when each fleet worker was created | — |
 | [RS-680](./RS-680-show-the-full-access-each-permission-grants-on-the-o.md) | done | story | P2 | Show the full access each permission grants on the OAuth consent screen | 1.504.1 |
 | [RS-679](./RS-679-read-sell-orders-over-mcp-full-lists.md) | done | story | P2 | Read sell orders over MCP, full lists | 1.504.0 |
 | [RS-678](./RS-678-tie-ip-usage-to-the-proxy-row-fewer-proxy-states-a-r.md) | done | story | P2 | Tie IP usage to the proxy row; fewer proxy states; a Rotate IP label | 1.503.1 |
