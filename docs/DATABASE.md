@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-03:** ERP migration `0290`, Reddit tracker migration `0016`,
+**As of 2026-12-04:** ERP migration `0292`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -2040,9 +2040,15 @@ One row per tracked part on Market values: identifying specs, the scraper's pric
 | `last_price` | `numeric(12,2)` |  |  | Newest recorded price, USD, denormalised from ref_price_events; the basis for max buy = basis × (1 − target_margin). |
 | `last_price_at` | `timestamptz` |  |  | When last_price was recorded; more than 5 days old reads as stale. |
 | `last_price_source` | `text` |  |  | Source tag of that reading (see ref_price_events.source). |
+| `ebay_price` | `numeric(12,2)` |  |  | Price of the newest eBay Buy It Now listing (EBAY_US) whose title names this part number, USD, as the eBay price refresh last found it (`ebay/marketPrices.ts`). NULL when none matched or the part number was skipped. Not a sold price and never the max-buy basis. |
+| `ebay_item_url` | `text` |  |  | That listing's eBay link. |
+| `ebay_item_title` | `text` |  |  | That listing's title, so a wrong match can be spotted. |
+| `ebay_listed_at` | `timestamptz` |  |  | When that listing went up on eBay. |
+| `ebay_checked_at` | `timestamptz` |  |  | When the refresh last looked at this row; NULL rows go first, then the oldest. |
+| `ebay_skip` | `text` |  |  | Why there is no eBay price: empty (no part number), note (the part number reads as a note or placeholder), no_match (eBay had no listing naming it). NULL when a price was found. |
 
 - **Primary key:** `id`
-- **Indexes:** `ref_prices_canon_part_idx` (upper(regexp_replace(regexp_replace(COALESCE(part_number, ''), '^[[:space:]]*(P[[:space:]]*/?[[:space:]]*N|S[[:space:]]*/?[[:space:]]*N|PART[[:space:]]*(NO|NUMBER)?)([[:space:]]*[:#][[:space:]]*|[[:space:]]+)', '', 'i'), '[[:space:]_-]+', '', 'g'))); `ref_prices_category_idx` (category); `ref_prices_last_price_at_idx` (last_price_at DESC)
+- **Indexes:** `ref_prices_canon_part_idx` (upper(regexp_replace(regexp_replace(COALESCE(part_number, ''), '^[[:space:]]*(P[[:space:]]*/?[[:space:]]*N|S[[:space:]]*/?[[:space:]]*N|PART[[:space:]]*(NO|NUMBER)?)([[:space:]]*[:#][[:space:]]*|[[:space:]]+)', '', 'i'), '[[:space:]_-]+', '', 'g'))); `ref_prices_category_idx` (category); `ref_prices_ebay_checked_idx` (ebay_checked_at NULLS FIRST); `ref_prices_last_price_at_idx` (last_price_at DESC)
 
 part_number is matched in canonical form (P/N or S/N prefix stripped, spaces, _ and - removed, upper-cased) through an expression index that must stay byte-identical to PART_PREFIX_RE in lib/part-number.ts. It is not unique: rows in different categories may share one, and writes pick the most recently updated.
 

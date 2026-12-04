@@ -51,6 +51,25 @@ export const loadEbayConnection = () => api.get<EbayConnection>('/api/ebay/conne
 export const disconnectEbay = () => api.delete<{ ok: true }>('/api/ebay/connection');
 export const syncEbayNow = () => api.post<{ ok: true; result: EbaySyncResult }>('/api/ebay/sync', {});
 
+// The app keyset behind the Market's eBay price. Only the client id and the
+// secret's last four come back.
+export type EbayPriceKeys = {
+  source: 'stored' | 'env' | null;
+  clientId: string | null;
+  secretLast4: string | null;
+  /** A saved secret that no longer opens (blanked by the prod→dev copy, or a rotated key). */
+  storedUnreadable: boolean;
+  keyAvailable: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+  stats: { priced: number; noMatch: number; skipped: number; unchecked: number; lastCheckedAt: string | null };
+};
+
+export const loadEbayPriceKeys = () => api.get<EbayPriceKeys>('/api/ebay/price-keys');
+export const saveEbayPriceKeys = (clientId: string, clientSecret: string) =>
+  api.put<EbayPriceKeys>('/api/ebay/price-keys', { clientId, clientSecret });
+export const removeEbayPriceKeys = () => api.delete<EbayPriceKeys>('/api/ebay/price-keys');
+
 /**
  * Connect and Reconnect are a full-page trip through eBay's consent page; the
  * backend sends the browser back to `/#/settings?section=ebay&ebay=…`.

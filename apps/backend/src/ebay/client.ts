@@ -60,6 +60,33 @@ export class EbayRateLimitError extends EbayApiError {
 }
 
 // ---------------------------------------------------------------------------
+// Browse API
+
+export interface BrowseSearchParams {
+  q: string;
+  /** eBay's filter syntax, e.g. `buyingOptions:{FIXED_PRICE}`. */
+  filter?: string;
+  /** e.g. `newlyListed`. */
+  sort?: string;
+  limit?: number;
+}
+
+export interface BrowseItemSummary {
+  itemId: string;
+  title: string;
+  price?: EbayAmount;
+  itemWebUrl?: string;
+  itemCreationDate?: string;
+  condition?: string;
+  buyingOptions?: string[];
+}
+
+export interface BrowseSearchPage {
+  total?: number;
+  itemSummaries?: BrowseItemSummary[];
+}
+
+// ---------------------------------------------------------------------------
 // Inventory API
 
 export interface EbayInventoryItem {
@@ -273,6 +300,8 @@ type RequestOpts = {
   query?: Record<string, string | number | undefined>;
   body?: unknown;
   contentLanguage?: boolean;
+  /** Buy APIs read the marketplace from this header rather than the body. */
+  marketplaceHeader?: boolean;
 };
 
 const iso = (d: Date | string) => (typeof d === 'string' ? d : d.toISOString());
@@ -311,6 +340,7 @@ export class EbayClient {
       };
       if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
       if (opts.contentLanguage) headers['Content-Language'] = CONTENT_LANGUAGE;
+      if (opts.marketplaceHeader) headers['X-EBAY-C-MARKETPLACE-ID'] = this.marketplaceId;
       return this.fetchFn(url, {
         method,
         headers,
@@ -333,6 +363,24 @@ export class EbayClient {
     if (res.status === 204) return undefined as T;
     const text = await res.text();
     return (text ? JSON.parse(text) : undefined) as T;
+  }
+
+  // --- Browse API ---------------------------------------------------------
+
+  /**
+   * GET /buy/browse/v1/item_summary/search. Needs only an application token,
+   * so it works with no seller connected.
+   */
+  async searchItems(params: BrowseSearchParams): Promise<BrowseSearchPage> {
+    return this.request('GET', '/buy/browse/v1/item_summary/search', {
+      query: {
+        q: params.q,
+        filter: params.filter,
+        sort: params.sort,
+        limit: params.limit,
+      },
+      marketplaceHeader: true,
+    });
   }
 
   // --- Inventory API ------------------------------------------------------
