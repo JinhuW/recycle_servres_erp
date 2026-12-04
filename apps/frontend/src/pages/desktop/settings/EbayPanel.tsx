@@ -3,6 +3,7 @@ import { useT } from '../../../lib/i18n';
 import { handleFetchError } from '../../../lib/errorToast';
 import { fmtDate, relTime } from '../../../lib/format';
 import { takeHashParam } from '../../../lib/route';
+import { EbayPriceKeysCard } from './EbayPriceKeysCard';
 import {
   disconnectEbay, ebayCallbackErrorKey, loadEbayConnection, startEbayConnect, syncEbayNow,
   type EbayConnection, type EbayDefaultsField,
@@ -202,6 +203,8 @@ export function EbayPanel({ showToast }: { showToast?: (msg: string, kind?: 'suc
           )}
         </div>
       </div>
+
+      <EbayPriceKeysCard showToast={showToast} />
     </>
   );
 }

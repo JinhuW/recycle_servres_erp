@@ -143,6 +143,21 @@ advisory-locked, so instances and *Sync now* never overlap). The nightly
 prod→dev copy empties `ebay_connection`, so dev connects its own sandbox
 account. Rotating `EBAY_KEY` makes the stored token unreadable: reconnect.
 
+### Market eBay price keys
+
+The Market page's eBay price (`ebay/marketPrices.ts`) searches eBay's Browse
+API with an application token, which needs only the app's **production**
+Client ID and Client Secret — no RuName, no seller consent. A manager pastes
+them on Settings ▸ eBay ▸ *Market eBay price*; they are sealed in
+`ebay_app_keys` under a key derived from `FB_POOL_KEY`. A production
+`EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` (with `EBAY_ENV=production`) is used
+while nothing is saved. The Browse API allows 5,000 calls a day per app. A row
+is looked up once a day, one search each (two for a part number with a trailing
+revision and no hit), so the ~1,500 searchable Market rows cost about 1,550
+calls a day; a 429 stops the run and the rows it did not reach go first next
+time. The nightly copy blanks the saved
+secret, so dev stays off unless it gets its own keys.
+
 ## Facebook chat hub on Telegram
 
 The Facebook chat hub (`services/fbChatTelegram.ts`) posts to one Telegram

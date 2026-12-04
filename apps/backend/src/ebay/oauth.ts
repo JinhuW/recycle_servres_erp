@@ -197,6 +197,35 @@ export class EbayTokenCache {
 
 const defaultCache = new EbayTokenCache();
 
+/** Mints an application token (client-credentials grant): public data only, no seller. */
+export async function mintAppToken(cfg: EbayConfig, fetchFn: FetchFn = fetch): Promise<EbayAccessToken> {
+  const now = Date.now();
+  const body = await tokenRequest(cfg, { grant_type: 'client_credentials', scope: SCOPE_ROOT }, fetchFn);
+  return {
+    accessToken: body.access_token,
+    expiresIn: body.expires_in,
+    expiresAt: after(body.expires_in, now),
+  };
+}
+
+const appCache = new EbayTokenCache();
+
+/**
+ * The `getAccessToken` for the Buy APIs. The cache is keyed by a refresh
+ * token; the app's own client id stands in for one, so a changed keyset mints
+ * afresh.
+ */
+export function appTokenProvider(opts: {
+  cfg: EbayConfig;
+  fetch?: FetchFn;
+  cache?: EbayTokenCache;
+}): (o?: { forceRefresh?: boolean }) => Promise<string> {
+  const cache = opts.cache ?? appCache;
+  const fetchFn = opts.fetch ?? fetch;
+  return async (o = {}) =>
+    cache.get(opts.cfg.clientId, () => mintAppToken(opts.cfg, fetchFn), { force: o.forceRefresh });
+}
+
 /**
  * The `getAccessToken` an EbayClient takes: reads the current refresh token
  * (from the sealed connection row) on every call, and mints through the cache.

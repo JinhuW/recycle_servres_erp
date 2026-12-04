@@ -2629,6 +2629,14 @@ shown.
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
   opens the item on eBay), with an All / On eBay / Not on eBay filter. A PO
   line held by a listing reads "On eBay · EB-n".
+- **Market eBay price keys** (v1.507.0, managers). A second card on
+  Settings ▸ eBay takes the eBay app's production Client ID and Client Secret,
+  which the Market page's eBay price searches with (no seller sign-in needed).
+  Save tests them with eBay first, seals the secret, and shows only its last
+  four; the card also counts the parts priced, unmatched, skipped and not yet
+  checked. A production `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` pair stands in
+  while nothing is saved. The prod → dev copy blanks the saved secret, so dev
+  needs its own keys.
 - **eBay connection** (v1.477.0, managers). Settings ▸ eBay connects the
   seller account through eBay's consent page; the refresh token is sealed
   (`EBAY_KEY`) and never returned. Listings use the account's default
@@ -3350,6 +3358,19 @@ over MCP.
   as sources in its confidence note. It says "no cost data" and "no feed
   connected" instead, and counts only the team's own sales.
 - A line can be priced while the buy can still change (v1.54.0).
+- **eBay price** (v1.507.0). A column beside Max buy shows the price of the
+  newest Buy It Now listing on eBay US whose title names the part number,
+  linked to the listing, with when it was listed; it sorts like the other
+  columns, and the phone card lists it when there is one. It is an asking
+  price, not a sale, and never moves max buy. A background pass looks each part
+  up about once a day (25 parts every 10 minutes). Lot and multi-unit listings,
+  and titles naming another part, don't count; a part number with a trailing
+  revision (`HMA81GU6CJR8N-XN N0 AD`) is also searched by its first word. A
+  blank part number, or one that reads as a note — a `MIXED_*` lot, `n/a`,
+  `None`, a row number, a code with no digit, CJK text, brackets, `&`, more
+  than three words — is passed over without a call, and the cell says so. A
+  manager's ↻ on the row looks the part up now. It needs the eBay app keys on
+  Settings ▸ eBay; without them the column stays empty.
 - **Phone Market value cards** headline the sell price that Max buy is
   computed from (the last price, else the average sell), labelled and shown
   to the cent. When an average sell price exists and differs, the expanded

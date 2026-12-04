@@ -68,13 +68,70 @@ function DemandPill({ level }: { level: 'high' | 'medium' | 'low' }) {
   return <span className={'chip ' + m.cls} style={{ fontSize: 10.5 }}><Icon name={m.icon} size={10} /> {m.label}</span>;
 }
 
+// The newest matching eBay Buy It Now listing, linked; or why there is none.
+function EbayPriceCell({
+  row, canRefresh, onRefreshed,
+}: { row: RefPrice; canRefresh: boolean; onRefreshed: (r: RefPrice) => void }) {
+  const { t, locale } = useT();
+  const [busy, setBusy] = useState(false);
+  const e = row.ebay;
+  const refresh = (ev: React.MouseEvent) => {
+    ev.stopPropagation();
+    if (busy) return;
+    setBusy(true);
+    api.post<RefPrice>(`/api/market/${encodeURIComponent(row.id)}/ebay-refresh`, {})
+      .then(onRefreshed)
+      .catch(handleFetchError)
+      .finally(() => setBusy(false));
+  };
+  const why = e.skip === 'empty' ? t('mktEbaySkipEmpty')
+    : e.skip === 'note' ? t('mktEbaySkipNote')
+    : e.skip === 'no_match' ? t('mktEbayNoMatch')
+    : e.checkedAt ? null : t('mktEbayNotChecked');
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+      <div>
+        {e.price != null && e.url ? (
+          <a
+            className="mono"
+            href={e.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            title={e.title ?? undefined}
+            onClick={(ev) => ev.stopPropagation()}
+            style={{ fontWeight: 500 }}
+          >{fmtUSD(e.price, locale)}</a>
+        ) : (
+          <div className="mono muted">—</div>
+        )}
+        <div style={{ fontSize: 10.5, color: 'var(--fg-subtle)' }}>
+          {why ?? (e.listedAt ? t('mktEbayListed', { when: relTime(e.listedAt, locale) }) : '')}
+        </div>
+      </div>
+      {canRefresh && e.skip !== 'empty' && e.skip !== 'note' && (
+        <button
+          type="button"
+          className="pencil-btn"
+          aria-label={t('mktEbayRefresh')}
+          title={t('mktEbayRefresh')}
+          disabled={busy}
+          onClick={refresh}
+          style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--fg-subtle)', padding: 4, borderRadius: 4 }}
+        >
+          <Icon name="refresh" size={12} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 type Sort =
   | 'recent' | 'sell-high' | 'rising' | 'falling' | 'samples'
   | 'oldest' | 'label-asc' | 'label-desc' | 'part-asc' | 'part-desc'
   | 'lastsell-high' | 'lastsell-low' | 'maxbuy-high' | 'maxbuy-low'
-  | 'paid-high' | 'paid-low';
+  | 'paid-high' | 'paid-low' | 'ebay-high' | 'ebay-low';
 
 // The curated dropdown options; a header click can set any other Sort, and the
 // select then shows a synthetic "sorted by column" entry instead of going blank.
@@ -90,6 +147,7 @@ const COL_SORTS = {
   trend:   { asc: 'falling',      desc: 'rising',        first: 'desc' },
   maxbuy:  { asc: 'maxbuy-low',   desc: 'maxbuy-high',   first: 'desc' },
   paid:    { asc: 'paid-low',     desc: 'paid-high',     first: 'desc' },
+  ebay:    { asc: 'ebay-low',     desc: 'ebay-high',     first: 'desc' },
   updated: { asc: 'oldest',       desc: 'recent',        first: 'desc' },
 } as const satisfies Record<string, { asc: Sort; desc: Sort; first: 'asc' | 'desc' }>;
 type ColKey = keyof typeof COL_SORTS;
@@ -316,7 +374,7 @@ export function DesktopMarket() {
 
         <div className="table-scroll" ref={scrollRef}>
           {!loadedOnce ? (
-            <TableSkeleton rows={10} cols={7} />
+            <TableSkeleton rows={10} cols={8} />
           ) : (
           <table className="table mkt-table">
             <colgroup>
@@ -326,6 +384,7 @@ export function DesktopMarket() {
               <col style={{ width: 185 }} />
               <col style={{ width: 115 }} />
               <col style={{ width: 115 }} />
+              <col style={{ width: 120 }} />
               <col style={{ width: 90 }} />
               <col style={{ width: 35 }} />
             </colgroup>
@@ -336,6 +395,7 @@ export function DesktopMarket() {
                 {sortableTh('sell', t('mktColLastSell'), 'num', { color: 'var(--pos)' })}
                 {sortableTh('trend', t('mktCol12wTrend'))}
                 {sortableTh('maxbuy', t('mktColMaxBuy'), 'num', { color: 'var(--accent-strong)' })}
+                {sortableTh('ebay', t('mktColEbayPrice'), 'num')}
                 {sortableTh('paid', t('lastPaid'), 'num')}
                 {sortableTh('updated', t('mktColUpdated'))}
                 <th></th>
@@ -458,6 +518,13 @@ export function DesktopMarket() {
                         )}
                       </td>
                       <td className="num">
+                        <EbayPriceCell
+                          row={r}
+                          canRefresh={isManager}
+                          onRefreshed={(next) => setItems(prev => prev.map(x => x.id === next.id ? next : x))}
+                        />
+                      </td>
+                      <td className="num">
                         <div className="mono" style={{ color: !hasTarget ? 'var(--fg-subtle)' : onTarget ? 'var(--fg)' : 'var(--neg)', fontWeight: 500 }}>
                           {fmtUSD(r.target, locale)}
                         </div>
@@ -478,7 +545,7 @@ export function DesktopMarket() {
                     </tr>
                     {isOpen && (
                       <tr style={{ background: 'var(--bg-soft)' }}>
-                        <td colSpan={8} style={{ padding: 18 }}>
+                        <td colSpan={9} style={{ padding: 18 }}>
                           <DetailExpand row={r} sellHistory={sellHistory} targetMargin={targetMargin} />
                         </td>
                       </tr>
@@ -488,14 +555,14 @@ export function DesktopMarket() {
               })}
               {hasMore && (
                 <tr ref={sentinelRef}>
-                  <td colSpan={8} style={{ padding: 16, textAlign: 'center', color: 'var(--fg-subtle)', fontSize: 12 }}>
+                  <td colSpan={9} style={{ padding: 16, textAlign: 'center', color: 'var(--fg-subtle)', fontSize: 12 }}>
                     {t('mktLoadingMore')}
                   </td>
                 </tr>
               )}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={8} style={{ padding: 32, textAlign: 'center', color: 'var(--fg-subtle)' }}>
+                  <td colSpan={9} style={{ padding: 32, textAlign: 'center', color: 'var(--fg-subtle)' }}>
                     {t('mktNoMatching')}
                   </td>
                 </tr>
