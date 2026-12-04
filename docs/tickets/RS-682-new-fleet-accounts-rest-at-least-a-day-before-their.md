@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-03
 reporter: jinhu
 branch: JinhuW/fleet-new-account-rest
-pr: "#1338"
+pr: https://github.com/JinhuW/recycle_servres_erp/pull/1338
 version: 1.506.0
 related: []
 ---
