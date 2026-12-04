@@ -1,5 +1,5 @@
 ---
-id: RS-683
+id: RS-684
 title: Client error reports drop the JS stack from the Railway log line
 type: bug
 status: in-review
