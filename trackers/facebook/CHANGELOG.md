@@ -18,6 +18,8 @@ deployed?" harder to answer.
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-04
+
 ### Fixed
 
 - **Pages that Chrome restarts load behind the account's proxy.** The proxy's
