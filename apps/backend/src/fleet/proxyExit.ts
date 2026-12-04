@@ -94,13 +94,14 @@ export const exitUnknown = (sql: SqlLike) => sql`(
 
 /**
  * A slot no worker can be given yet, for the claim and for counting workers alike.
+ * A newly added account resting out its first day waits here too.
  * `exhausted` is proxyMarks' answer and `ipWaiting` ipWaitingSlots', each read
  * once by the caller: a claim is a login, and one through a burned or used-up IP
  * waits for the rotation.
  */
 export const slotWaits = (sql: SqlLike, exhausted: readonly number[], ipWaiting: readonly number[]) => sql`(
   s.proxy_id = ANY(${exhausted as number[]}::int[]) OR s.account_no = ANY(${ipWaiting as number[]}::int[])
-  OR ${firstLoginHeld(sql)} OR ${exitUnknown(sql)})`;
+  OR COALESCE(s.rest_until > NOW(), FALSE) OR ${firstLoginHeld(sql)} OR ${exitUnknown(sql)})`;
 
 export function hostPort(exit: string): { host: string; port: number } {
   const m = /^[a-z0-9]+:\/\/(.+?)(?::(\d+))?$/i.exec(exit);

@@ -2685,6 +2685,7 @@ Production also still has the retired seller columns `role`, `agent_on` and `age
 | `quarantine_evidence` | `jsonb` | | | Rule, search count, cities and latest result that justified quarantine. |
 | `proxy_id` | `integer` | | | → fleet_proxies. The listed proxy the slot was made on (0213); NULL for a seeded slot or once the proxy is removed, when `proxy_url` keeps its copy. |
 | `note` | `text` | ✓ | `''` | Free text for managers. |
+| `rest_until` | `timestamptz` | | | Set by Add to fleet to now plus the `new_account_rest_days` setting (0291, RS-682): until then no worker claims the slot and no host counts it, so a new account isn't logged in at once. NULL for slots made before 0291. |
 
 A slot made on the Account pool tab (`POST /api/fleet/slots`) gets a generated `device`: no user agent (`native: ["user_agent"]`, Chromium's own), a common desktop screen and scale picked from the account number, a viewport of the screen less the browser chrome, the proxy's timezone and `en-US`.
 

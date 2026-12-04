@@ -166,6 +166,12 @@ export function AddToFleetDialog({ no, proxies, limit, health: given, onClose, o
   const [proxyId, setProxyId] = useState<number | null>(null);
   const [engine, setEngine] = useState<FleetBrowserEngine>('cloak');
   const [busy, setBusy] = useState(false);
+  const [restDays, setRestDays] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    fleetApi.settings().then((s) => { if (live) setRestDays(s.new_account_rest_days); }).catch(() => undefined);
+    return () => { live = false; };
+  }, []);
   const chosen = proxyId === null ? null : choices.find((c) => c.proxy.id === proxyId) ?? null;
   const roomLeft = choices.some((c) => !c.full);
   const openLeft = choices.some(proxyOpen);
@@ -220,6 +226,7 @@ export function AddToFleetDialog({ no, proxies, limit, health: given, onClose, o
           )}
           {roomLeft && !openLeft && <p className="fp-warn">{t('fpAddToFleetAllDown')}</p>}
           {openLeft && pickGone && <p className="fp-warn">{t('fpAddToFleetPickGone')}</p>}
+          {roomLeft && restDays !== null && <p className="fp-muted">{t('fpAddToFleetRest', { n: restDays })}</p>}
           {device && <p className="fp-muted">{t(engine === 'cloak' ? 'fpAddToFleetDevicePilot' : 'fpAddToFleetDevice', device)}</p>}
           {roomLeft && (
             <label className="fleet-field">
