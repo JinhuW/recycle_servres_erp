@@ -2,12 +2,12 @@
 id: RS-679
 title: Read sell orders over MCP, full lists
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-03
 reporter: jinhu
 branch: JinhuW/mcp-sell-order-read
-pr:
+pr: 1331
 version: 1.504.0
 related: []
 ---
