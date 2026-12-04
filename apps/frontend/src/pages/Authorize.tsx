@@ -215,7 +215,14 @@ export function Authorize() {
                       />
                       <span>
                         {SCOPE_LABEL_KEYS[s] ? t(SCOPE_LABEL_KEYS[s]) : s}
-                        <code style={{ display: 'block', fontFamily: 'var(--mono, monospace)', fontSize: 11, color: 'var(--fg-subtle)' }}>
+                        {/* Everything the scope opens, not just its headline:
+                            a label alone hid half of what was being granted. */}
+                        {SCOPE_LABEL_KEYS[s] && (
+                          <span style={{ display: 'block', fontSize: 12, lineHeight: 1.45, color: 'var(--fg-muted)', marginTop: 2 }}>
+                            {t(`${SCOPE_LABEL_KEYS[s]}Detail`)}
+                          </span>
+                        )}
+                        <code style={{ display: 'block', fontFamily: 'var(--mono, monospace)', fontSize: 11, color: 'var(--fg-subtle)', marginTop: 2 }}>
                           {s}
                         </code>
                       </span>
