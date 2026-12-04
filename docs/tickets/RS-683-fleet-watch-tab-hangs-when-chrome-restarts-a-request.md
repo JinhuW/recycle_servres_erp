@@ -2,13 +2,13 @@
 id: RS-683
 title: Fleet Watch tab hangs when Chrome restarts a request behind the proxy
 type: bug
-status: in-progress
+status: in-review
 priority: P2
 created: 2026-12-04
 reporter: jinhu
 branch: session/20261204-110004
-pr:
-version:
+pr: https://github.com/JinhuW/recycle_servres_erp/pull/1341
+version: n/a — tracker 0.18.2 (facebook-tracker/v0.18.2)
 related: []
 ---
 
@@ -40,7 +40,7 @@ Diagnosis and reproduction:
 
 - [x] The reproduction hangs on the unpatched driver and loads on the patched one. (`scripts/driver-restart-repro.py` in the 0.18.1 image: google.com timed out at 25 s; patched, 0.3 s.)
 - [x] Redirected navigations (`http://` → `https://`) still load and `goto` still returns their response.
-- [ ] The worker image build fails if the patch anchor is missing or appears more than once.
+- [x] The worker image build fails if the patch anchor is missing or appears more than once. (The patcher exits 1, covered by `test_patch_playwright_driver.py`.)
 - [ ] In a 0.18.2 worker's Watch view, `http://google.com` typed in the address bar loads.
 - [ ] No worker was restarted or re-logged-in only to ship this.
 
