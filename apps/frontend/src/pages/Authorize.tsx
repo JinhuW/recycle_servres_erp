@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../lib/i18n';
 import { ApiError, rawFetch, responseReason, safeJson } from '../lib/api';
+import { SCOPE_LABEL_KEYS } from '../lib/connectorScopes';
 
 /**
  * OAuth 2.1 consent screen.
@@ -16,20 +17,6 @@ import { ApiError, rawFetch, responseReason, safeJson } from '../lib/api';
  *      the OAuth client receives a normal browser request (with its `code`
  *      query param) and completes the flow.
  */
-
-// Friendly label per scope, shared wording with Settings → Connectors. An
-// unrecognised scope falls back to its raw id rather than rendering blank.
-const SCOPE_LABEL_KEYS: Record<string, string> = {
-  'market:read': 'connectorsScopeMarketRead',
-  'market:write': 'connectorsScopeMarketWrite',
-  'sellorder:read': 'connectorsScopeSellOrderRead',
-  'sellorder:write': 'connectorsScopeSellOrderWrite',
-  'wechat:read': 'connectorsScopeWechatRead',
-  'wechat:write': 'connectorsScopeWechatWrite',
-  'fleet:read': 'connectorsScopeFleetRead',
-  'pool:write': 'connectorsScopePoolWrite',
-  'fbchat:write': 'connectorsScopeFbChatWrite',
-};
 
 type Pending = {
   clientId: string;

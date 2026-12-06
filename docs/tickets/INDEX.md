@@ -5,7 +5,8 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-685](./RS-685-client-error-reports-drop-the-js-stack-from-the-rail.md) | in-review | bug | P2 | Client error reports drop the JS stack from the Railway log line | 1.507.1 |
+| [RS-687](./RS-687-client-error-reports-drop-the-js-stack-from-the-rail.md) | in-review | bug | P2 | Client error reports drop the JS stack from the Railway log line | 1.508.1 |
+| [RS-685](./RS-685-expose-erp-data-over-mcp-and-show-a-per-role-mcp-too.md) | in-progress | story | P2 | Expose ERP data over MCP and show a per-role MCP tool reference in Settings | 1.508.0 |
 | [RS-684](./RS-684-show-each-market-part-s-newest-ebay-listing-price.md) | in-progress | story | P2 | Show each Market part's newest eBay listing price | — |
 | [RS-683](./RS-683-fleet-watch-tab-hangs-when-chrome-restarts-a-request.md) | in-review | bug | P2 | Fleet Watch tab hangs when Chrome restarts a request behind the proxy | n/a — tracker 0.18.2 (facebook-tracker/v0.18.2) |
 | [RS-682](./RS-682-new-fleet-accounts-rest-at-least-a-day-before-their.md) | done | story | P2 | New fleet accounts rest at least a day before their first login | 1.506.0 |

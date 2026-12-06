@@ -1,25 +1,33 @@
-# Market-value MCP setup
+# MCP server setup
 
 This document walks operators and integrators through deploying,
-configuring, and using the market-value Model Context Protocol (MCP)
-server that ships with this ERP.
+configuring, and using the Model Context Protocol (MCP) server that ships with
+this ERP.
 
 The reference deployment is `https://inventory.recycleservers.com`;
 substitute your own host throughout.
 
 ## What is the MCP server
 
-The ERP exposes market values and sellable inventory to external LLM agents
-over the [Model Context Protocol](https://modelcontextprotocol.io). Five tools
-are advertised:
+The ERP exposes its data to external LLM agents over the
+[Model Context Protocol](https://modelcontextprotocol.io).
 
-| Tool | Scope | Args | Returns |
-|---|---|---|---|
-| `list_market_values` | `market:read` | `{ category?, q?, limit? }` | `MarketValue[]` |
-| `get_market_value` | `market:read` | `{ id?, partNumber? }` (exactly one) | `MarketValue \| null` |
-| `set_market_price` | `market:write` | `{ partNumber, price }` | updated `MarketValue` |
-| `search_sellable_inventory` | `sellorder:read` | `{ q?, category?, limit? }` | `InventoryLine[]` |
-| `create_sell_order_draft` | `sellorder:write` | `{ lines[] }` | created draft |
+**Every tool, with its parameters, is listed on Settings ▸ Connectors.** The
+list is built from the server's own registry and filtered by the viewer's role.
+A manager sees every tool. A purchaser sees only the market-price tools, the
+only scope a purchaser's consent can grant. That page is the reference; this
+table is the overview.
+
+| Scope | Who can grant it | Tools |
+|---|---|---|
+| `market:read` | any role | `list_market_values`, `get_market_value` |
+| `market:write` | manager | `set_market_price` |
+| `sellorder:read` | manager | `search_sellable_inventory`, `list_sell_orders`, `get_sell_order` |
+| `sellorder:write` | manager | `create_sell_order_draft` |
+| `wechat:read` | manager | `wechat_list_report_days`, `wechat_get_market_day`, `wechat_market_movers`, `wechat_get_line_history`, `wechat_get_line_posts`, `wechat_get_activity` |
+| `finance:read` | manager | `get_dashboard`, `get_accounting_summary`, `list_accounting_entries`, `get_accounting_entry`, `get_accounting_for_record`, `list_bank_transactions`, `get_bank_transaction_stats`, `get_payments_for_record`, `list_internal_transactions`, `get_fx_rates` |
+| `po:read` | manager | `list_purchase_orders`, `get_purchase_order`, `get_purchase_order_history`, `get_purchase_order_checks`, `list_inbound_packages` |
+| `inventory:read` | manager | `search_inventory`, `get_inventory_item`, `list_inventory_products`, `get_part_history`, `list_inventory_events`, `list_transfer_orders`, `get_reference_data` |
 
 The MCP server is mounted at `/api/mcp` and protected by OAuth 2.1 Bearer
 tokens. The mount requires only a **valid** token — per-tool scope gating lives
@@ -27,6 +35,25 @@ in `TOOL_SCOPES` (`src/mcp/server.ts`), which filters both `tools/list` and
 `tools/call`. A token therefore only ever sees the tools its scopes permit, so
 a connector that looks like it "only has two tools" is a scope problem, not a
 missing-tool one.
+
+**A connector keeps the scopes it registered with.** Claude.ai and ChatGPT
+self-register (DCR), and their client record stores the scope list from that
+moment. A release that adds a scope therefore ships a migration giving it to
+the connectors that registered with every scope (0259 for `wechat:read`, 0293
+for `finance:read`, `po:read` and `inventory:read`). For those, disconnecting
+and reconnecting is enough: tick the new scopes on the consent page. A
+connector that registered asking for fewer scopes has to be removed and added
+again.
+
+### Read tools that reuse the UI's routes
+
+The `finance:read`, `po:read` and `inventory:read` tools (`src/mcp/tools/bridged.ts`)
+call the same GET handler the SPA calls, in-process, as the connector's user
+(`src/mcp/bridge.ts`). An agent therefore gets exactly the UI's numbers:
+profit, cost and commission are computed in route SQL, and a tool with its own
+query would drift from it. List tools follow the route's cursor themselves and
+return the whole list. Only past ~300 KB do they stop, with `complete: false`
+and a `nextCursor` to resume from.
 
 A second surface, `POST /api/market/values`, accepts pushes from an
 external scraper service. It uses scope `market:write` and is the only

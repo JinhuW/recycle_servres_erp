@@ -5,6 +5,7 @@ import { useAuth } from '../../lib/auth';
 import { handleFetchError } from '../../lib/errorToast';
 import { useT } from '../../lib/i18n';
 import { ConfirmDialog } from './settings/dialogs';
+import { McpToolReference } from './settings/McpToolReference';
 
 // ─── Connectors ────────────────────────────────────────────────────────────────
 // Every role sees the MCP connect card — a purchaser's OAuth consent yields
@@ -38,6 +39,9 @@ const SCOPE_OPTIONS = [
   { scope: 'sellorder:write', labelKey: 'connectorsScopeSellOrderWrite' },
   { scope: 'wechat:read', labelKey: 'connectorsScopeWechatRead' },
   { scope: 'wechat:write', labelKey: 'connectorsScopeWechatWrite' },
+  { scope: 'finance:read', labelKey: 'connectorsScopeFinanceRead' },
+  { scope: 'po:read', labelKey: 'connectorsScopePoRead' },
+  { scope: 'inventory:read', labelKey: 'connectorsScopeInventoryRead' },
   { scope: 'fleet:read', labelKey: 'connectorsScopeFleetRead' },
   { scope: 'pool:write', labelKey: 'connectorsScopePoolWrite' },
   { scope: 'fbchat:write', labelKey: 'connectorsScopeFbChatWrite' },
@@ -93,7 +97,9 @@ export function DesktopSettingsConnectors() {
   const [idCopied, setIdCopied] = useState(false);
   const [urlCopied, setUrlCopied] = useState(false);
   const [connName, setConnName] = useState('');
-  const [connScopes, setConnScopes] = useState<string[]>(['market:read', 'sellorder:read', 'wechat:read']);
+  const [connScopes, setConnScopes] = useState<string[]>([
+    'market:read', 'sellorder:read', 'wechat:read', 'finance:read', 'po:read', 'inventory:read',
+  ]);
   const [redirectUris, setRedirectUris] = useState('');
   // Revoking is irreversible, so it asks first — in the app's own dialog, not
   // the browser's, which the shell can't style or translate.
@@ -335,6 +341,8 @@ export function DesktopSettingsConnectors() {
           </div>
         </div>
       </div>
+
+      <McpToolReference />
 
       {isManager && !dcrOpen && (
       <div className="card" style={{ marginTop: 'var(--gap)' }}>
