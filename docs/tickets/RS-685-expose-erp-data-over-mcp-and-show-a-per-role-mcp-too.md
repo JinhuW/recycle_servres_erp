@@ -2,13 +2,13 @@
 id: RS-685
 title: Expose ERP data over MCP and show a per-role MCP tool reference in Settings
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-05
 reporter: jinhu
 branch: feat/mcp-erp-read-tools
-pr:
-version: 1.508.0
+pr: "#1345, #1347"
+version: 1.511.0
 related: []
 ---
 
