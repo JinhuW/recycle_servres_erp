@@ -7,6 +7,7 @@ import type { Role } from '../../../lib/types';
 export type Member = {
   id: string; email: string; name: string; initials: string;
   role: Role;
+  ebayAccess: boolean;
   team: string | null; phone: string | null; title: string | null;
   active: boolean;
   order_count: number; lifetime_profit: number;

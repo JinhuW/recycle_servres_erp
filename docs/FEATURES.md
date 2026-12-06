@@ -47,6 +47,13 @@ been placed through it.
   and the few calls the app shell makes on boot answers 403, including routes
   added later — and it gets no MCP scopes. Listing data never carries cost,
   supplier, purchaser or PO money.
+- **A purchaser with the eBay desk** (v1.509.0, RS-686). A manager can turn
+  on *eBay desk* for a purchaser on Settings → Members (Role tab; the list
+  marks them "+ eBay"). They keep every purchaser page and get the eBay page
+  besides, with the eBay operator's rights there: Send to eBay, cancelling,
+  ending without eBay and the eBay connection stay manager-only. Turning it
+  off closes the desk on their next request. Only a purchaser can have it,
+  and moving a member to another role clears it.
 
 - Managers see everything. Purchasers see the buying side — Home, Analysis, submit,
   history, shipping, clients, market, settings — and their own POs.
@@ -2574,7 +2581,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 ## eBay
 
 Desktop only (v1.476.0). Managers send stock to eBay; the eBay role (or a
-manager) posts it, records what sold, and ends what didn't. The page is built
+manager, or a purchaser given the desk, v1.509.0) posts it, records what sold, and ends what didn't. The page is built
 around checking inventory, not shipping: no buyer, shipping or fee details are
 shown.
 

@@ -22,6 +22,8 @@ export type User = {
   language: Lang;
   defaultWarehouseId?: string | null;
   preferences?: Record<string, unknown>;
+  // A purchaser a manager gave the eBay desk to; false for the other roles.
+  ebayAccess?: boolean;
 };
 
 export type Warehouse = {

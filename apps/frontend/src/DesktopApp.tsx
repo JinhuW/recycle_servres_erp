@@ -216,7 +216,7 @@ export function DesktopApp() {
 
   // A view the role may not open lands on the role's home: Home, or the eBay
   // desk for the eBay role.
-  const view2: DesktopView = desktopViewFor(user.role, view);
+  const view2: DesktopView = desktopViewFor(user.role, view, !!user.ebayAccess);
   // Review mode and Pack mode take over the whole window — no sidebar, no top
   // bar. Pack mode only once the view stands: a bounced purchaser lands on
   // Home, which keeps its chrome.
