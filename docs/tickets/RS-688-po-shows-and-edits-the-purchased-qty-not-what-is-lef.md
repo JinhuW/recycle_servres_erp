@@ -1,5 +1,5 @@
 ---
-id: RS-687
+id: RS-688
 title: PO shows and edits the purchased qty, not what is left after sales
 type: bug
 status: done
@@ -8,7 +8,7 @@ created: 2026-12-05
 reporter: jinhu
 branch: session/20261205-234734
 pr: 1349
-version: 1.509.1
+version: 1.510.1
 related: []
 ---
 

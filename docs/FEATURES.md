@@ -385,7 +385,7 @@ A purchaser can drag only their own Draft.
   manager previewing as purchaser get neither the column nor the value, and
   since v1.177.1 not even the `finalSellPrice` / `finalSoldQty` keys in the
   API response.
-- **A PO keeps what was bought** (v1.509.1). A sale takes units off the stock
+- **A PO keeps what was bought** (v1.510.1). A sale takes units off the stock
   line but leaves the PO alone: the PO page, its unit total, the list's units,
   revenue and profit, and the PO's change log all read the bought quantity
   (`qty_purchased` once part of a line has sold). A qty edit on the PO sets
