@@ -42,6 +42,10 @@ const SCOPE_OPTIONS = [
   { scope: 'finance:read', labelKey: 'connectorsScopeFinanceRead' },
   { scope: 'po:read', labelKey: 'connectorsScopePoRead' },
   { scope: 'inventory:read', labelKey: 'connectorsScopeInventoryRead' },
+  { scope: 'crm:read', labelKey: 'connectorsScopeCrmRead' },
+  { scope: 'leads:read', labelKey: 'connectorsScopeLeadsRead' },
+  { scope: 'ops:read', labelKey: 'connectorsScopeOpsRead' },
+  { scope: 'erp:sql', labelKey: 'connectorsScopeErpSql' },
   { scope: 'fleet:read', labelKey: 'connectorsScopeFleetRead' },
   { scope: 'pool:write', labelKey: 'connectorsScopePoolWrite' },
   { scope: 'fbchat:write', labelKey: 'connectorsScopeFbChatWrite' },
@@ -99,6 +103,7 @@ export function DesktopSettingsConnectors() {
   const [connName, setConnName] = useState('');
   const [connScopes, setConnScopes] = useState<string[]>([
     'market:read', 'sellorder:read', 'wechat:read', 'finance:read', 'po:read', 'inventory:read',
+    'crm:read', 'leads:read', 'ops:read',
   ]);
   const [redirectUris, setRedirectUris] = useState('');
   // Revoking is irreversible, so it asks first — in the app's own dialog, not

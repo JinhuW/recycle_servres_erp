@@ -22,12 +22,16 @@ table is the overview.
 |---|---|---|
 | `market:read` | any role | `list_market_values`, `get_market_value` |
 | `market:write` | manager | `set_market_price` |
-| `sellorder:read` | manager | `search_sellable_inventory`, `list_sell_orders`, `get_sell_order` |
+| `sellorder:read` | manager | `search_sellable_inventory`, `list_sell_orders`, `get_sell_order`, `get_sell_order_stats`, `get_sell_order_history`, `get_sell_order_packing_list` |
 | `sellorder:write` | manager | `create_sell_order_draft` |
 | `wechat:read` | manager | `wechat_list_report_days`, `wechat_get_market_day`, `wechat_market_movers`, `wechat_get_line_history`, `wechat_get_line_posts`, `wechat_get_activity` |
 | `finance:read` | manager | `get_dashboard`, `get_accounting_summary`, `list_accounting_entries`, `get_accounting_entry`, `get_accounting_for_record`, `list_bank_transactions`, `get_bank_transaction_stats`, `get_payments_for_record`, `list_internal_transactions`, `get_fx_rates` |
 | `po:read` | manager | `list_purchase_orders`, `get_purchase_order`, `get_purchase_order_history`, `get_purchase_order_checks`, `list_inbound_packages` |
 | `inventory:read` | manager | `search_inventory`, `get_inventory_item`, `list_inventory_products`, `get_part_history`, `list_inventory_events`, `list_transfer_orders`, `get_reference_data` |
+| `crm:read` | manager | `list_customers`, `list_suppliers`, `get_supplier`, `list_after_sales`, `get_after_sales_summary`, `get_after_sales`, `get_after_sales_for_sell_order`, `list_web_submissions`, `get_web_submission` |
+| `leads:read` | manager | `list_reddit_leads`, `get_reddit_lead`, `list_reddit_buyers`, `get_reddit_buyer`, `list_tracker_matches`, `get_tracker_stats`, `get_fb_chat_summary`, `list_fb_chat_accounts`, `list_fb_chat_threads`, `get_fb_chat_thread`, `list_ebay_listings`, `get_ebay_listing`, `list_ebay_sales` |
+| `ops:read` | manager | `list_actions`, `list_archived_actions`, `get_action`, `get_actions_for_record`, `list_activity`, `get_home_summary`, `get_fleet_stats` |
+| `erp:sql` | manager, opt-in | `erp_sql_query`, `get_erp_schema` |
 
 The MCP server is mounted at `/api/mcp` and protected by OAuth 2.1 Bearer
 tokens. The mount requires only a **valid** token — per-tool scope gating lives
@@ -45,9 +49,35 @@ and reconnecting is enough: tick the new scopes on the consent page. A
 connector that registered asking for fewer scopes has to be removed and added
 again.
 
+### Read-only SQL (`erp:sql`)
+
+`erp_sql_query` runs one `SELECT` for questions the other tools can't answer;
+`get_erp_schema` lists what it can see. Its walls, strongest first:
+
+1. **It logs in as `mcp_reader`**, a `LOGIN NOSUPERUSER` role that belongs to
+   no other role, through its own two-connection pool (`src/mcp/tools/sql.ts`).
+   No superuser is in the session, so `set_config('role', …)` and
+   `SET SESSION AUTHORIZATION` have nothing to switch back to. The password is
+   HMAC(`JWT_SECRET`, `mcp_reader/v1`), set once per process as a SCRAM
+   verifier, so the plaintext never appears in a statement.
+2. **Grants are an allowlist** (migration 0296, `mcp_reader_grants()`), with
+   column lists where a table holds secrets. Sign-in, OAuth, keys, settings,
+   files, proxies and exit IPs are never granted, and there are no default
+   privileges, so a new table stays hidden until someone grants it.
+3. **Read-only transaction, 10 s timeout, extended protocol** (one statement),
+   wrapped in `SELECT * FROM (…) LIMIT 2001`; 2,000 rows or ~1 MB at most.
+4. A lexical filter refusing role and system functions: defence in depth only.
+
+`erp:sql` is opt-in. The consent page leaves it unticked, and migration 0295
+didn't add it to existing connectors. If the database user can't manage the
+role, both tools answer "the read-only role is not set up on this database".
+The nightly prod→dev copy restores without privileges, so
+`deploy/railway-sync/sync.sh` runs `mcp_reader_grants()` afterwards.
+
 ### Read tools that reuse the UI's routes
 
-The `finance:read`, `po:read` and `inventory:read` tools (`src/mcp/tools/bridged.ts`)
+Every tool except the SQL ones and the hand-written market, sell-order and
+WeChat tools (`src/mcp/tools/bridged*.ts`)
 call the same GET handler the SPA calls, in-process, as the connector's user
 (`src/mcp/bridge.ts`). An agent therefore gets exactly the UI's numbers:
 profit, cost and commission are computed in route SQL, and a tool with its own

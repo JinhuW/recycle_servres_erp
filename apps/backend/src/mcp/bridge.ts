@@ -70,7 +70,10 @@ export async function bridgeGet(env: Env, user: User, path: string, query: Query
   const res = await bridgeApp.fetch(req, env);
   const body = await res.json().catch(() => null) as any;
   if (!res.ok) {
-    const msg = body && typeof body.error === 'string' ? body.error : `request failed (${res.status})`;
+    // Some routes (fleet) put the reason in `detail` beside a bare error code;
+    // the model needs the reason to fix its call.
+    const parts = [body?.error, body?.detail].filter((s): s is string => typeof s === 'string' && s !== '');
+    const msg = parts.length ? parts.join(': ') : `request failed (${res.status})`;
     throw new Error(`${msg} (HTTP ${res.status})`);
   }
   return body;
