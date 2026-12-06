@@ -387,9 +387,9 @@ export const afterSalesForOrder = (sellOrderId: string) =>
 // ── eBay desk ──────────────────────────────────────────────────────────────
 // Listings carry product identity only: no cost, supplier or purchaser.
 
-export type EbayListingStatus = 'Queued' | 'Listed' | 'Sold' | 'Ended';
-export type EbayEndReason = 'no_buyer' | 'damaged' | 'sold_elsewhere' | 'other' | 'cancelled';
-export type EbayCounts = Record<EbayListingStatus | 'ToConfirm', number>;
+export type EbayListingStatus = 'Offered' | 'Queued' | 'Listed' | 'Sold' | 'Ended';
+export type EbayEndReason = 'no_buyer' | 'damaged' | 'sold_elsewhere' | 'other' | 'cancelled' | 'rejected';
+export type EbayCounts = Record<Exclude<EbayListingStatus, 'Offered'> | 'ToConfirm' | 'Batches', number>;
 export type EbayPerson = { id: string; name: string | null };
 export type EbaySibling = {
   id: string; listingNo: string; spec: string | null; status: EbayListingStatus; qty: number; remaining: number;
@@ -404,6 +404,9 @@ export type EbayListing = {
   createdAt: string; updatedAt: string; listedAt: string | null; endedAt: string | null; soldOutAt: string | null;
   daysListed: number | null; daysWaiting: number | null;
   createdBy: EbayPerson | null;
+  batchId: string | null;
+  /** Whose desk the listing is on; null is the shared desk. */
+  assignee: EbayPerson | null;
   product: {
     category: string; label: string | null; subLabel: string | null; partNumber: string | null;
     brand: string | null; capacity: string | null; condition: string | null;
@@ -420,7 +423,8 @@ export type EbaySale = {
 };
 export type EbayEvent = {
   id: string;
-  kind: 'created' | 'edited' | 'listed' | 'sale_detected' | 'sale_confirmed' | 'sale_dismissed' | 'sold' | 'ended';
+  kind: 'created' | 'edited' | 'listed' | 'sale_detected' | 'sale_confirmed' | 'sale_dismissed' | 'sold' | 'ended'
+    | 'accepted';
   from: string | null; to: string | null; note: string | null; detail: Record<string, unknown>;
   at: string; actor: EbayPerson | null;
 };
@@ -481,6 +485,27 @@ export const dismissEbaySale = (saleId: string, opts: { note?: string; sameAs?: 
   api.post<{ ok: true }>(`/api/ebay/sales/${encodeURIComponent(saleId)}/dismiss`, opts);
 export const restoreEbaySale = (saleId: string) =>
   api.post<{ ok: true }>(`/api/ebay/sales/${encodeURIComponent(saleId)}/restore`, {});
+export type EbayBatchStatus = 'Pending' | 'Confirmed' | 'Rejected' | 'Cancelled';
+export type EbayBatch = {
+  id: string; status: EbayBatchStatus; note: string | null; rejectNote: string | null;
+  createdAt: string; decidedAt: string | null;
+  assignee: EbayPerson; createdBy: EbayPerson | null; decidedBy: EbayPerson | null;
+  units: number; lines: EbayListing[];
+};
+export type EbayBatchLineInput = EbayPartInput & { inventoryId: string };
+const batchPath = (id: string) => `/api/ebay/batches/${encodeURIComponent(id)}`;
+export const listEbayBatches = (status: EbayBatchStatus, assignee?: string) =>
+  api.get<{ batches: EbayBatch[] }>(
+    `/api/ebay/batches?status=${status}` + (assignee ? `&assignee=${encodeURIComponent(assignee)}` : ''));
+export const ebayBatchAssignees = () =>
+  api.get<{ assignees: { id: string; name: string; role: string }[] }>('/api/ebay/batches/assignees');
+export const createEbayBatch = (body: {
+  assigneeId: string; note?: string | null; lines: EbayBatchLineInput[];
+}) => api.post<{ id: string; listingIds: string[] }>('/api/ebay/batches', body);
+export const decideEbayBatch = (id: string, body: { accept: string[]; reject: string[]; rejectNote?: string | null }) =>
+  api.post<{ ok: true; status: EbayBatchStatus }>(batchPath(id) + '/decide', body);
+export const cancelEbayBatch = (id: string, note?: string) =>
+  api.post<{ ok: true }>(batchPath(id) + '/cancel', { note });
 export const lotEbayListings = (inventoryId: string) =>
   api.get<{ items: LotEbayListing[] }>(`/api/inventory/${encodeURIComponent(inventoryId)}/ebay-listings`);
 

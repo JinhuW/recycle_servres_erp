@@ -5,7 +5,7 @@ import { useT } from '../../../lib/i18n';
 import { ebayListingPath } from '../../../lib/route';
 import '../../../styles/ebay.css';
 
-const DOT: Record<EbayLink['status'], string> = { Queued: 'post', Listed: 'live', Sold: 'sold', Ended: 'ended' };
+const DOT: Record<EbayLink['status'], string> = { Offered: 'batches', Queued: 'post', Listed: 'live', Sold: 'sold', Ended: 'ended' };
 
 /**
  * A lot's eBay listings, one chip each. A live one opens the item on eBay; the

@@ -9,6 +9,7 @@ import { useAcctReviewCount } from '../lib/accounting';
 import { useLeadsAttention } from '../lib/redditLeads';
 import { refreshActionsCount, useMyActionsCount } from '../lib/actions';
 import { useWebSubNewCount } from '../lib/webSubmissions';
+import { useEbayBatchCount } from '../lib/ebayBatchCount';
 import { useFbChatSummary } from '../lib/fbChat';
 import { DESKTOP_VIEW_TO_PATH, hrefFor, onLinkClick, type DesktopViewId } from '../lib/route';
 
@@ -57,6 +58,7 @@ function NavLink({ view, className, label, icon, current, tour, children }: {
 
 const COUNT_HINTS: Record<string, string> = {
   leadsReddit: 'rlNavHint', actions: 'actNavHint', websubmissions: 'webSubNavHint', leadsFacebook: 'fbc_navHint',
+  ebay: 'ebBatchNavHint',
 };
 const countHint = (id: string) => COUNT_HINTS[id] ?? 'acctReviewModeHint';
 
@@ -93,8 +95,10 @@ export function Sidebar({ view, folded, onToggleFold }: Props) {
   useEffect(() => { refreshActionsCount(); }, [view]);
   const webSubCount = useWebSubNewCount(user?.role === 'manager');
   const fbChatUnread = useFbChatSummary(user?.role === 'manager').unread;
+  const ebayBatches = useEbayBatchCount(!!user && (user.role !== 'purchaser' || !!user.ebayAccess));
   const counts: Partial<Record<string, number>> = {
     accounting: reviewCount, actions: actionsCount, leadsReddit: leadsCount, websubmissions: webSubCount, leadsFacebook: fbChatUnread,
+    ebay: ebayBatches,
   };
   const countOf = (item: ShownLeaf) => counts[item.leaf.id];
   if (!user) return null;

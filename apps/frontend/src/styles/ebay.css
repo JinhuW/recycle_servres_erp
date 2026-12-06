@@ -17,6 +17,7 @@
 .eb-tab.eb-loud { background: var(--warn-soft); border-color: var(--warn-loud); color: var(--warn-strong); font-weight: 600; }
 .eb-tab-count { font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace); font-weight: 600; font-size: 12.5px; }
 .eb-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.eb-dot.batches { background: var(--accent); }
 .eb-dot.post { background: var(--warn); }
 .eb-dot.confirm { background: var(--warn-loud); }
 .eb-dot.live { background: var(--info); }

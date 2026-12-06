@@ -8,7 +8,7 @@ import { getLatestRateToUsd } from '../lib/fx';
 import { inventoryLabel, inventorySpec } from '../lib/inventoryLabel';
 import { linePhotos, type LinePhoto } from '../lib/linePhotos';
 import { requireEbayDesk } from '../lib/role';
-import { committedClaimsByLine, ebayRemainingSql, isSellableLineStatus } from '../lib/sellCommitment';
+import { ebayRemainingSql } from '../lib/sellCommitment';
 import {
   clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, UUID_RE,
 } from '../lib/pagination';
@@ -18,7 +18,10 @@ import {
 } from '../ebay/connection';
 import type { EbayOffer } from '../ebay/client';
 import { PublishRefusal, prepareOfferTx, publishPreparedTx, revisePriceTx, withdrawTx } from '../ebay/publish';
-import { endListingTx, lotStock, markListedTx } from '../services/ebayListings';
+import {
+  BATCH_STATUSES, BatchRefusal, cancelBatchTx, createBatchTx, decideBatchTx, type BatchStatus,
+} from '../services/ebayBatches';
+import { checkLotsFreeTx, endListingTx, LotRefusal, lotStock, markListedTx } from '../services/ebayListings';
 import { createSellOrderDraftTx } from '../services/sellOrderCreate';
 import { moveSellOrderStatusTx } from '../services/sellOrderStatus';
 import type { Env, User } from '../types';
@@ -32,14 +35,17 @@ import type { Env, User } from '../types';
 const ebay = new Hono<{ Bindings: Env; Variables: { user: User } }>()
   .use('*', requireEbayDesk);
 
-type ListingStatus = 'Queued' | 'Listed' | 'Sold' | 'Ended';
+type ListingStatus = 'Offered' | 'Queued' | 'Listed' | 'Sold' | 'Ended';
 const LISTING_STATUSES: readonly ListingStatus[] = ['Queued', 'Listed', 'Sold', 'Ended'];
 
 // Sold and Ended are final for the desk: a listing's sales live on as sell
 // orders, and an ended item goes back on eBay as a new listing. The one way
 // back is a sale undone by closing its sell order, which puts a Sold listing
 // Listed again (releaseEbaySalesTx).
+// An Offered listing is a batch line its worker hasn't answered: only the
+// batch moves it (services/ebayBatches.ts).
 const ALLOWED_TRANSITIONS: Record<ListingStatus, Set<ListingStatus>> = {
+  Offered: new Set(),
   Queued: new Set(['Listed', 'Ended']),
   Listed: new Set(['Sold', 'Ended']),
   Sold:   new Set(),
@@ -86,7 +92,7 @@ async function writeInventoryEvent(
 // transaction rolls back, and turned into a 409 by the handler.
 class EbayRefusal extends Error {
   constructor(
-    readonly status: 400 | 404 | 409 | 422 | 502 | 503, message: string,
+    readonly status: 400 | 403 | 404 | 409 | 422 | 502 | 503, message: string,
     // eBay's own errors, when it was eBay that refused.
     readonly ebay?: unknown[],
     // Anything else the page needs to offer a way on.
@@ -106,6 +112,8 @@ async function refusing<T>(run: () => Promise<T>): Promise<T | EbayRefusal> {
   } catch (e) {
     if (e instanceof EbayRefusal) return e;
     if (e instanceof PublishRefusal) return new EbayRefusal(e.status, e.message);
+    if (e instanceof LotRefusal) return new EbayRefusal(e.status, e.message, undefined, { inventoryId: e.inventoryId });
+    if (e instanceof BatchRefusal) return new EbayRefusal(e.status, e.message);
     const f = ebayFailure(e);
     if (f) return new EbayRefusal(f.status, f.body.error, f.body.ebay);
     // Two people linking the same eBay item # at once: the index decides.
@@ -176,6 +184,7 @@ type ListingRow = {
   listed_at: Date | null; ended_at: Date | null; sold_out_at: Date | null; created_at: Date; updated_at: Date;
   detected_sales: number; cursor_ts: string;
   created_by_id: string | null; created_by_name: string | null;
+  batch_id: string | null; assignee_id: string | null; assignee_name: string | null;
   line_id: string | null; order_id: string | null; product_no: number | null;
   category: string | null; brand: string | null; capacity: string | null; generation: string | null;
   type: string | null; classification: string | null; rank: string | null; speed: string | null;
@@ -196,6 +205,7 @@ function listingFrom(sql: SqlLike): postgres.PendingQuery<postgres.Row[]> {
            (SELECT COUNT(*)::int FROM ebay_sales d WHERE d.listing_id = el.id AND d.status = 'Detected')
              AS detected_sales,
            cb.id AS created_by_id, cb.name AS created_by_name,
+           el.batch_id, el.assignee_id, asg.name AS assignee_name,
            l.id AS line_id, l.order_id, l.product_no, l.category, l.brand, l.capacity, l.generation,
            l.type, l.classification, l.rank, l.speed, l.interface, l.form_factor, l.description,
            l.condition AS line_condition, l.health::float AS health, l.rpm, l.part_number,
@@ -203,6 +213,7 @@ function listingFrom(sql: SqlLike): postgres.PendingQuery<postgres.Row[]> {
            w.id AS warehouse_id, w.short AS warehouse_short
     FROM ebay_listings el
     LEFT JOIN users cb ON cb.id = el.created_by
+    LEFT JOIN users asg ON asg.id = el.assignee_id
     LEFT JOIN order_lines l ON l.id = el.inventory_id
     LEFT JOIN orders o ON o.id = l.order_id
     LEFT JOIN warehouses w ON w.id = COALESCE(l.warehouse_id, o.warehouse_id)
@@ -285,6 +296,8 @@ function listingJson(
     daysListed: r.listed_at ? daysBetween(r.listed_at, shelfEnd) : null,
     daysWaiting: r.status === 'Queued' ? daysBetween(r.created_at, now) : null,
     createdBy: r.created_by_id ? { id: r.created_by_id, name: r.created_by_name } : null,
+    batchId: r.batch_id,
+    assignee: r.assignee_id ? { id: r.assignee_id, name: r.assignee_name } : null,
     product: attrs ? {
       category: attrs.category,
       label: inventoryLabel(attrs) || null,
@@ -309,15 +322,56 @@ function listingJson(
 
 // The tab bar's numbers: every listing, not the page loaded. "To confirm"
 // counts sales, which is the operator's unit of work there.
-async function listingCounts(sql: SqlLike) {
-  const [byStatus, [{ detected }]] = await Promise.all([
-    sql<{ status: ListingStatus; n: number }[]>`SELECT status, COUNT(*)::int AS n FROM ebay_listings GROUP BY status`,
-    sql<{ detected: number }[]>`SELECT COUNT(*)::int AS detected FROM ebay_sales WHERE status = 'Detected'`,
+async function listingCounts(sql: SqlLike, scope: postgres.PendingQuery<postgres.Row[]>) {
+  const [byStatus, [{ detected }], [{ batches }]] = await Promise.all([
+    sql<{ status: ListingStatus; n: number }[]>`
+      SELECT el.status, COUNT(*)::int AS n FROM ebay_listings el
+      WHERE ${scope} AND el.status <> 'Offered' GROUP BY el.status`,
+    sql<{ detected: number }[]>`
+      SELECT COUNT(*)::int AS detected FROM ebay_sales s JOIN ebay_listings el ON el.id = s.listing_id
+      WHERE s.status = 'Detected' AND ${scope}`,
+    sql<{ batches: number }[]>`
+      SELECT COUNT(DISTINCT el.batch_id)::int AS batches FROM ebay_listings el
+      WHERE el.status = 'Offered' AND ${scope}`,
   ]);
-  const counts: Record<ListingStatus | 'ToConfirm', number> = { Queued: 0, Listed: 0, ToConfirm: detected, Sold: 0, Ended: 0 };
-  for (const r of byStatus) counts[r.status] = r.n;
+  const counts: Record<Exclude<ListingStatus, 'Offered'> | 'ToConfirm' | 'Batches', number> = {
+    Queued: 0, Listed: 0, ToConfirm: detected, Sold: 0, Ended: 0, Batches: batches,
+  };
+  for (const r of byStatus) counts[r.status as Exclude<ListingStatus, 'Offered'>] = r.n;
   return counts;
 }
+
+// Whose listings a desk user works: a manager every one, anyone else the
+// shared desk (no assignee) and what was handed to them. `?assignee=` narrows
+// it: me, none (the shared desk) or a member's id.
+function deskScope(
+  sql: SqlLike, u: User, assignee: string | undefined,
+): postgres.PendingQuery<postgres.Row[]> | null {
+  const own = u.role === 'manager' ? sql`TRUE` : sql`(el.assignee_id IS NULL OR el.assignee_id = ${u.id})`;
+  if (!assignee) return own;
+  if (assignee === 'me') return sql`${own} AND el.assignee_id = ${u.id}`;
+  if (assignee === 'none') return sql`${own} AND el.assignee_id IS NULL`;
+  if (!UUID_RE.test(assignee)) return null;
+  return sql`${own} AND el.assignee_id = ${assignee}`;
+}
+
+// A listing handed to one worker is theirs alone to work; a manager may act
+// on any. The assignee is set when the listing is made and never changes, so
+// reading it outside the action's transaction is safe.
+async function listingIsOthers(sql: SqlLike, u: User, listingId: string): Promise<string | null> {
+  if (u.role === 'manager') return null;
+  const [row] = await sql<{ assignee_id: string | null; name: string | null }[]>`
+    SELECT el.assignee_id, u.name FROM ebay_listings el LEFT JOIN users u ON u.id = el.assignee_id
+    WHERE el.id = ${listingId}
+  `;
+  return row?.assignee_id && row.assignee_id !== u.id ? (row.name ?? 'someone else') : null;
+}
+
+ebay.use('/listings/:id/*', async (c, next) => {
+  const owner = await listingIsOthers(getDb(c.env), c.var.user, c.req.param('id'));
+  if (owner) return c.json({ error: `this listing is on ${owner}'s desk` }, 403);
+  return next();
+});
 
 // ?status=Queued|Listed|Sold|Ended|ToConfirm (ToConfirm: listings with a
 // detected sale waiting), ?q= searches the EB-#, eBay item #, title, spec and
@@ -328,7 +382,9 @@ ebay.get('/listings', async (c) => {
   if (status && status !== 'ToConfirm' && !LISTING_STATUSES.includes(status as ListingStatus)) {
     return c.json({ error: `unknown status: ${status}` }, 400);
   }
-  const statusFrag = !status ? sql`TRUE`
+  const scope = deskScope(sql, c.var.user, c.req.query('assignee'));
+  if (!scope) return c.json({ error: 'assignee must be me, none or a member id' }, 400);
+  const statusFrag = !status ? sql`el.status <> 'Offered'`
     : status === 'ToConfirm'
       ? sql`EXISTS (SELECT 1 FROM ebay_sales d WHERE d.listing_id = el.id AND d.status = 'Detected')`
       : sql`el.status = ${status}`;
@@ -348,11 +404,11 @@ ebay.get('/listings', async (c) => {
   const [rows, counts] = await Promise.all([
     sql<ListingRow[]>`
       ${listingFrom(sql)}
-      WHERE ${statusFrag} AND ${qFrag} AND ${cursorFrag}
+      WHERE ${scope} AND ${statusFrag} AND ${qFrag} AND ${cursorFrag}
       ORDER BY el.created_at DESC, el.id DESC
       LIMIT ${limit + 1}
     `,
-    listingCounts(sql),
+    listingCounts(sql, scope),
   ]);
   const hasMore = rows.length > limit;
   const slice = hasMore ? rows.slice(0, limit) : rows;
@@ -434,6 +490,8 @@ ebay.get('/sales', async (c) => {
   const status = c.req.query('status') ?? 'Detected';
   if (!['Detected', 'Confirmed', 'Dismissed'].includes(status)) return c.json({ error: `unknown status: ${status}` }, 400);
   const limit = clampLimit(c.req.query('limit'), 50, 200);
+  const scope = deskScope(sql, c.var.user, c.req.query('assignee'));
+  if (!scope) return c.json({ error: 'assignee must be me, none or a member id' }, 400);
   const sales = await sql<(SaleRow & {
     listing_status: string; listing_title: string | null; listing_spec: string | null; listing_remaining: number;
     twin_id: string | null; twin_sell_order_id: string | null;
@@ -461,6 +519,7 @@ ebay.get('/sales', async (c) => {
         AND e.detail->>'saleId' = x.id::text
       ORDER BY e.created_at DESC, e.id DESC LIMIT 1
     ) dm ON TRUE
+    WHERE ${scope}
     ORDER BY x.sold_at DESC, x.id
     LIMIT ${limit}
   `;
@@ -501,25 +560,7 @@ ebay.post('/listings', async (c) => {
 
   const sql = getDb(c.env);
   const outcome = await refusing(() => sql.begin(async (tx) => {
-    // The row lock is the one validateSellLines takes, so a sell order being
-    // promoted and a listing being created can't both count the same units.
-    const line = (await tx<{
-      id: string; order_id: string; product_no: number; qty: number; status: string; archived_at: Date | null;
-    }[]>`
-      SELECT l.id, l.order_id, l.product_no, l.qty, l.status, o.archived_at
-      FROM order_lines l JOIN orders o ON o.id = l.order_id
-      WHERE l.id = ${inventoryId} FOR UPDATE OF l
-    `)[0];
-    if (!line) throw new EbayRefusal(404, 'inventory lot not found');
-    const ref = `${line.order_id} #${line.product_no}`;
-    if (!isSellableLineStatus(line.status)) throw new EbayRefusal(400, `${ref} is not sellable (status=${line.status})`);
-    if (line.archived_at !== null) throw new EbayRefusal(400, `${ref} is on an archived order`);
-    const held = (await committedClaimsByLine(tx, [inventoryId])).get(inventoryId)?.qty ?? 0;
-    const free = line.qty - held;
-    if (wanted > free) {
-      throw new EbayRefusal(400, `${wanted} units asked for but only ${free} of ${ref} are free`
-        + (held > 0 ? ` — ${held} are already on sell orders or eBay listings` : ''));
-    }
+    await checkLotsFreeTx(tx, new Map([[inventoryId, wanted]]));
     const ids: string[] = [];
     for (const p of parts) {
       const id = await nextHumanId(tx, 'EB', 'EB');
@@ -555,9 +596,10 @@ ebay.post('/listings/:id/split', async (c) => {
       status: ListingStatus; qty: number; inventory_id: string | null; list_price: number;
       title: string | null; spec: string | null; condition: string | null; notes: string | null;
       created_by: string | null; ebay_sku: string; ebay_offer_id: string | null;
+      batch_id: string | null; assignee_id: string | null;
     }[]>`
       SELECT status, qty, inventory_id, list_price::float AS list_price, title, spec, condition, notes, created_by,
-             ebay_sku, ebay_offer_id
+             ebay_sku, ebay_offer_id, batch_id, assignee_id
       FROM ebay_listings WHERE id = ${id} FOR UPDATE
     `)[0];
     if (!cur) throw new EbayRefusal(404, 'Not found');
@@ -579,9 +621,10 @@ ebay.post('/listings/:id/split', async (c) => {
     for (const p of rest) {
       const newId = await nextHumanId(tx, 'EB', 'EB');
       await tx`
-        INSERT INTO ebay_listings (id, inventory_id, qty, list_price, title, spec, condition, notes, created_by)
+        INSERT INTO ebay_listings
+          (id, inventory_id, qty, list_price, title, spec, condition, notes, created_by, batch_id, assignee_id)
         VALUES (${newId}, ${cur.inventory_id}, ${p.qty}, ${p.listPrice}, ${p.title ?? cur.title}, ${p.spec},
-                ${cur.condition}, ${cur.notes}, ${cur.created_by})
+                ${cur.condition}, ${cur.notes}, ${cur.created_by}, ${cur.batch_id}, ${cur.assignee_id})
       `;
       await writeEvent(tx, newId, u.id, 'created', {
         to: 'Queued', detail: { splitFrom: id, qty: p.qty, listPrice: p.listPrice, spec: p.spec },
@@ -873,7 +916,7 @@ async function confirmSaleTx(
   // since: it sold just before the listing came down, or eBay sold more than
   // the ERP thought was left. A number typed in by hand needs a live listing.
   const fromSync = 'existingId' in sale;
-  if (listing.status === 'Queued' || (!fromSync && listing.status !== 'Listed')) {
+  if (listing.status === 'Queued' || listing.status === 'Offered' || (!fromSync && listing.status !== 'Listed')) {
     throw new EbayRefusal(409, `a ${listing.status} listing takes no sales — it has to be on eBay`);
   }
   if (!listing.inventory_id) throw new EbayRefusal(409, 'the inventory lot behind this listing is gone');
@@ -1063,6 +1106,14 @@ async function saleListingId(sql: SqlLike, saleId: string): Promise<string | nul
   return row?.listing_id ?? null;
 }
 
+ebay.use('/sales/:id/*', async (c, next) => {
+  const sql = getDb(c.env);
+  const listingId = await saleListingId(sql, c.req.param('id'));
+  const owner = listingId && await listingIsOthers(sql, c.var.user, listingId);
+  if (owner) return c.json({ error: `this sale's listing is on ${owner}'s desk` }, 403);
+  return next();
+});
+
 ebay.post('/sales/:id/confirm', async (c) => {
   const u = c.var.user;
   const saleId = c.req.param('id');
@@ -1194,6 +1245,169 @@ ebay.post('/sales/:id/restore', async (c) => {
   }));
   if (outcome instanceof EbayRefusal) return c.json({ error: outcome.message }, outcome.status);
   return c.json({ ok: true });
+});
+
+// ── Batches ─────────────────────────────────────────────────────────────────
+
+// Who a manager can hand a batch to: the eBay operators and the purchasers
+// who work the desk.
+ebay.get('/batches/assignees', async (c) => {
+  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+  const sql = getDb(c.env);
+  const rows = await sql<{ id: string; name: string; role: string }[]>`
+    SELECT id, name, role FROM users
+    WHERE COALESCE(active, TRUE) AND (role = 'ebay' OR (role = 'purchaser' AND ebay_access))
+    ORDER BY name, id
+  `;
+  return c.json({ assignees: rows });
+});
+
+// The nav badge: batches waiting on me, or for a manager every one waiting.
+ebay.get('/batches/count', async (c) => {
+  const u = c.var.user;
+  const sql = getDb(c.env);
+  const [{ n }] = await sql<{ n: number }[]>`
+    SELECT COUNT(*)::int AS n FROM ebay_batches
+    WHERE status = 'Pending' AND (${u.role === 'manager'} OR assignee_id = ${u.id})
+  `;
+  return c.json({ pending: n });
+});
+
+type BatchRow = {
+  id: string; status: BatchStatus; note: string | null; reject_note: string | null;
+  created_at: Date; decided_at: Date | null;
+  assignee_id: string; assignee_name: string;
+  created_by_id: string | null; created_by_name: string | null;
+  decided_by_id: string | null; decided_by_name: string | null;
+};
+
+async function batchesJson(sql: SqlLike, batches: BatchRow[]) {
+  const ids = batches.map(b => b.id);
+  const lines = ids.length
+    ? await sql<ListingRow[]>`${listingFrom(sql)} WHERE el.batch_id = ANY(${ids}::text[]) ORDER BY el.id`
+    : [];
+  const extras = await listingExtras(sql, lines);
+  const now = new Date();
+  const byBatch = new Map<string, ReturnType<typeof listingJson>[]>();
+  for (const l of lines) byBatch.set(l.batch_id!, [...(byBatch.get(l.batch_id!) ?? []), listingJson(l, extras, now)]);
+  return batches.map(b => {
+    const ls = byBatch.get(b.id) ?? [];
+    return {
+      id: b.id, status: b.status, note: b.note, rejectNote: b.reject_note,
+      createdAt: b.created_at, decidedAt: b.decided_at,
+      assignee: { id: b.assignee_id, name: b.assignee_name },
+      createdBy: b.created_by_id ? { id: b.created_by_id, name: b.created_by_name } : null,
+      decidedBy: b.decided_by_id ? { id: b.decided_by_id, name: b.decided_by_name } : null,
+      units: ls.reduce((n, l) => n + l.qty, 0),
+      lines: ls,
+    };
+  });
+}
+
+function batchFrom(sql: SqlLike) {
+  return sql`
+    SELECT b.id, b.status, b.note, b.reject_note, b.created_at, b.decided_at,
+           a.id AS assignee_id, a.name AS assignee_name,
+           cb.id AS created_by_id, cb.name AS created_by_name,
+           db.id AS decided_by_id, db.name AS decided_by_name
+    FROM ebay_batches b
+    JOIN users a ON a.id = b.assignee_id
+    LEFT JOIN users cb ON cb.id = b.created_by
+    LEFT JOIN users db ON db.id = b.decided_by
+  `;
+}
+
+// ?status= one batch status (default Pending), ?assignee= a member (managers;
+// everyone else sees only their own). Newest first.
+ebay.get('/batches', async (c) => {
+  const u = c.var.user;
+  const sql = getDb(c.env);
+  const status = c.req.query('status') ?? 'Pending';
+  if (!BATCH_STATUSES.includes(status as BatchStatus)) return c.json({ error: `unknown status: ${status}` }, 400);
+  const assignee = c.req.query('assignee');
+  if (assignee && !UUID_RE.test(assignee)) return c.json({ error: 'assignee must be a member id' }, 400);
+  const who = u.role !== 'manager' ? sql`b.assignee_id = ${u.id}`
+    : assignee ? sql`b.assignee_id = ${assignee}` : sql`TRUE`;
+  const limit = clampLimit(c.req.query('limit'), 50, 200);
+  const rows = await sql<BatchRow[]>`
+    ${batchFrom(sql)} WHERE b.status = ${status} AND ${who}
+    ORDER BY b.created_at DESC, b.id DESC LIMIT ${limit}
+  `;
+  return c.json({ batches: await batchesJson(sql, rows) });
+});
+
+ebay.get('/batches/:id', async (c) => {
+  const u = c.var.user;
+  const sql = getDb(c.env);
+  const [row] = await sql<BatchRow[]>`${batchFrom(sql)} WHERE b.id = ${c.req.param('id')}`;
+  if (!row || (u.role !== 'manager' && row.assignee_id !== u.id)) return c.json({ error: 'Not found' }, 404);
+  const [batch] = await batchesJson(sql, [row]);
+  return c.json({ batch });
+});
+
+// A manager hands lots to one worker: every line holds its units from now, and
+// all of them are made or none.
+ebay.post('/batches', async (c) => {
+  const u = c.var.user;
+  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+  const body = (await c.req.json().catch(() => null)) as
+    | { assigneeId?: unknown; note?: unknown; condition?: unknown; lines?: unknown }
+    | null;
+  if (!body) return c.json({ error: 'invalid JSON body' }, 400);
+  if (typeof body.assigneeId !== 'string' || !UUID_RE.test(body.assigneeId)) {
+    return c.json({ error: 'assigneeId must be a member id' }, 400);
+  }
+  const note = textOrNull(body.note, MAX_TEXT);
+  const condition = textOrNull(body.condition, MAX_SHORT);
+  if (note === undefined || condition === undefined) return c.json({ error: 'note and condition must be text' }, 400);
+  if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > MAX_PARTS) {
+    return c.json({ error: `name between 1 and ${MAX_PARTS} lines` }, 400);
+  }
+  const ids = (body.lines as unknown[]).map(r => (r as Record<string, unknown> | null)?.inventoryId);
+  if (!ids.every(id => typeof id === 'string' && UUID_RE.test(id))) {
+    return c.json({ error: 'each line needs an inventoryId (uuid)' }, 400);
+  }
+  const parts = parseParts(body.lines, 1);
+  if (typeof parts === 'string') return c.json({ error: parts }, 400);
+  const lines = parts.map((p, i) => ({ ...p, inventoryId: (ids[i] as string).toLowerCase() }));
+
+  const sql = getDb(c.env);
+  const outcome = await refusing(() => sql.begin(tx => createBatchTx(tx, {
+    actor: u, assigneeId: body.assigneeId as string, note, condition, lines,
+  })));
+  if (outcome instanceof EbayRefusal) return c.json(refusalBody(outcome), outcome.status);
+  return c.json(outcome, 201);
+});
+
+// The worker's answer: { accept: [EB-…], reject: [EB-…], rejectNote }.
+ebay.post('/batches/:id/decide', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as
+    | { accept?: unknown; reject?: unknown; rejectNote?: unknown }
+    | null;
+  const strings = (v: unknown) => Array.isArray(v) && v.every(x => typeof x === 'string') ? v as string[] : null;
+  const accept = strings(body?.accept ?? []);
+  const reject = strings(body?.reject ?? []);
+  const rejectNote = textOrNull(body?.rejectNote, MAX_TEXT);
+  if (!accept || !reject) return c.json({ error: 'accept and reject are lists of listing ids' }, 400);
+  if (rejectNote === undefined) return c.json({ error: 'rejectNote must be text' }, 400);
+  const sql = getDb(c.env);
+  const outcome = await refusing(() => sql.begin(tx => decideBatchTx(tx, {
+    actor: c.var.user, batchId: c.req.param('id'), acceptIds: accept, rejectIds: reject, rejectNote,
+  })));
+  if (outcome instanceof EbayRefusal) return c.json(refusalBody(outcome), outcome.status);
+  return c.json({ ok: true, ...outcome });
+});
+
+ebay.post('/batches/:id/cancel', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { note?: unknown } | null;
+  const note = textOrNull(body?.note, MAX_TEXT);
+  if (note === undefined) return c.json({ error: 'note must be text' }, 400);
+  const sql = getDb(c.env);
+  const outcome = await refusing(() => sql.begin(tx => cancelBatchTx(tx, {
+    actor: c.var.user, batchId: c.req.param('id'), note,
+  })));
+  if (outcome instanceof EbayRefusal) return c.json(refusalBody(outcome), outcome.status);
+  return c.json({ ok: true, status: 'Cancelled' });
 });
 
 export default ebay;

@@ -1,13 +1,14 @@
 import type { EbayCounts, EbayLotStock, EbayListingStatus, EbayPartInput } from './api';
 
 // The eBay desk's queues, in the order the tab bar shows them. Each is a
-// piece of the operator's work, not a status report: "confirm" holds sales,
-// the rest hold listings.
-export type EbayTab = 'post' | 'confirm' | 'live' | 'sold' | 'ended';
-export const EBAY_TABS: readonly EbayTab[] = ['post', 'confirm', 'live', 'sold', 'ended'];
+// piece of the operator's work, not a status report: "batches" holds lots a
+// manager handed over to check, "confirm" holds sales, the rest hold listings.
+export type EbayTab = 'batches' | 'post' | 'confirm' | 'live' | 'sold' | 'ended';
+export const EBAY_TABS: readonly EbayTab[] = ['batches', 'post', 'confirm', 'live', 'sold', 'ended'];
 
 export function ebayTabCount(tab: EbayTab, counts: EbayCounts): number {
-  return tab === 'post' ? counts.Queued
+  return tab === 'batches' ? counts.Batches
+    : tab === 'post' ? counts.Queued
     : tab === 'confirm' ? counts.ToConfirm
     : tab === 'live' ? counts.Listed
     : tab === 'sold' ? counts.Sold
@@ -16,13 +17,14 @@ export function ebayTabCount(tab: EbayTab, counts: EbayCounts): number {
 
 /** The desk opens on the first queue with work in it; with none, on Live. */
 export function firstTabWithWork(counts: EbayCounts): EbayTab {
+  if (counts.Batches > 0) return 'batches';
   if (counts.Queued > 0) return 'post';
   if (counts.ToConfirm > 0) return 'confirm';
   return 'live';
 }
 
 export function tabForStatus(status: EbayListingStatus): EbayTab {
-  return status === 'Queued' ? 'post' : status === 'Listed' ? 'live' : status === 'Sold' ? 'sold' : 'ended';
+  return status === 'Offered' ? 'batches' : status === 'Queued' ? 'post' : status === 'Listed' ? 'live' : status === 'Sold' ? 'sold' : 'ended';
 }
 
 // Past this many days on eBay a listing is worth asking about: should it come
