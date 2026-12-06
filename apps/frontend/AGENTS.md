@@ -8,6 +8,7 @@ relative to the repo root.
 
 ## Frontend
 
+- Visual rules live in [DESIGN.md](./DESIGN.md); new UI uses its tokens.
 - One bundle, two shells.  `apps/frontend/src/App.tsx` decides which to
   render once, when the page loads: viewport width `< 720`
   (`PHONE_BREAKPOINT`, `lib/viewport.ts`) → `MobileApp`; else `DesktopApp`.
