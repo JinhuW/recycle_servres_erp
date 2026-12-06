@@ -5,7 +5,7 @@
 //   1. The query runs on its own connection that logs in AS mcp_reader
 //      (sqlReader below): a LOGIN role that is no superuser, is a member of
 //      no other role, and holds SELECT on an allowlist of tables and columns
-//      (migration 0295). There is no superuser in the session to switch back
+//      (migration 0296). There is no superuser in the session to switch back
 //      to, so set_config('role', ...) and SET SESSION AUTHORIZATION fail on
 //      privileges.
 //   2. The transaction is BEGIN READ ONLY with a 10 s statement timeout (also

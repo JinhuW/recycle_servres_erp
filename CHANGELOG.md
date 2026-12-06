@@ -32,13 +32,13 @@ other tools can't answer. It logs in to Postgres as its own role,
 `mcp_reader`, rather than switching role on the app's connection. That matters
 because the app's database user is a superuser, and a switched role can be
 switched back from inside a query. The role reads only an allowlist of tables
-and columns (migration 0295): no passwords, tokens, keys, settings, files,
+and columns (migration 0296): no passwords, tokens, keys, settings, files,
 proxies or exit IPs. Each query is read-only, stops at 10 seconds and returns
 at most 2,000 rows. The consent page leaves it unticked, and no existing
 connector was given it. The nightly prod→dev copy now re-applies the role's
 grants after restoring.
 
-Migration 0294 gave `crm:read`, `leads:read` and `ops:read` to connectors that
+Migration 0295 gave `crm:read`, `leads:read` and `ops:read` to connectors that
 registered with every permission, so reconnecting is enough. A bridged tool's
 error now carries the route's reason as well as its code.
 

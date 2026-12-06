@@ -1,4 +1,4 @@
--- 0295: mcp_reader, the login the erp:sql MCP tools (src/mcp/tools/sql.ts) run
+-- 0296: mcp_reader, the login the erp:sql MCP tools (src/mcp/tools/sql.ts) run
 -- a manager's ad-hoc query as. The app opens its own small pool that logs in
 -- as mcp_reader and runs each query in a READ ONLY transaction, so the query
 -- can read only the tables and columns granted here. It logs in itself rather
@@ -13,7 +13,7 @@
 --
 -- Everything lives in mcp_reader_grants(), which this migration calls once.
 -- The nightly dev sync restores prod with pg_dump --no-privileges, which drops
--- these grants on dev while schema_migrations still says 0295 ran. Calling
+-- these grants on dev while schema_migrations still says 0296 ran. Calling
 -- SELECT mcp_reader_grants() after a restore puts them back. A later change
 -- to the list is a new migration with CREATE OR REPLACE FUNCTION and a call.
 --
@@ -261,6 +261,6 @@ $fn$;
 REVOKE EXECUTE ON FUNCTION mcp_reader_grants() FROM PUBLIC;
 
 COMMENT ON FUNCTION mcp_reader_grants() IS
-  'Creates or converges the mcp_reader login role and grants it SELECT on the erp:sql allowlist (0295). Rerun after a restore without privileges.';
+  'Creates or converges the mcp_reader login role and grants it SELECT on the erp:sql allowlist (0296). Rerun after a restore without privileges.';
 
 SELECT mcp_reader_grants();

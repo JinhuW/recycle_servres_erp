@@ -60,7 +60,7 @@ again.
    `SET SESSION AUTHORIZATION` have nothing to switch back to. The password is
    HMAC(`JWT_SECRET`, `mcp_reader/v1`), set once per process as a SCRAM
    verifier, so the plaintext never appears in a statement.
-2. **Grants are an allowlist** (migration 0295, `mcp_reader_grants()`), with
+2. **Grants are an allowlist** (migration 0296, `mcp_reader_grants()`), with
    column lists where a table holds secrets. Sign-in, OAuth, keys, settings,
    files, proxies and exit IPs are never granted, and there are no default
    privileges, so a new table stays hidden until someone grants it.
@@ -68,7 +68,7 @@ again.
    wrapped in `SELECT * FROM (…) LIMIT 2001`; 2,000 rows or ~1 MB at most.
 4. A lexical filter refusing role and system functions: defence in depth only.
 
-`erp:sql` is opt-in. The consent page leaves it unticked, and migration 0294
+`erp:sql` is opt-in. The consent page leaves it unticked, and migration 0295
 didn't add it to existing connectors. If the database user can't manage the
 role, both tools answer "the read-only role is not set up on this database".
 The nightly prod→dev copy restores without privileges, so

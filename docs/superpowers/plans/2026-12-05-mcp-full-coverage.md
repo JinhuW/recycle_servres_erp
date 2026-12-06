@@ -14,7 +14,7 @@ answer any question about the business:
 | **WP-A** Customers, suppliers, after-sales, web enquiries | `crm:read` | `apps/backend/src/mcp/tools/bridgedCrm.ts` | `apps/backend/tests/mcp-crm.test.ts` |
 | **WP-B** Reddit leads, tracker matches, Facebook chats, eBay | `leads:read` | `apps/backend/src/mcp/tools/bridgedLeads.ts` | `apps/backend/tests/mcp-leads.test.ts` |
 | **WP-C** Actions, activity log, home, fleet stats, sell-order extras | `ops:read`, `sellorder:read` | `bridgedOps.ts`, `bridgedSales.ts` | `apps/backend/tests/mcp-ops.test.ts` |
-| **WP-D** Read-only SQL for ad-hoc analysis | `erp:sql` | `apps/backend/src/mcp/tools/sql.ts`, migration `0295_mcp_reader_role.sql`, the `erp_sql_*` entries in `mcp/server.ts`, `pages/Authorize.tsx` (one change) | `apps/backend/tests/mcp-sql.test.ts` |
+| **WP-D** Read-only SQL for ad-hoc analysis | `erp:sql` | `apps/backend/src/mcp/tools/sql.ts`, migration `0296_mcp_reader_role.sql`, the `erp_sql_*` entries in `mcp/server.ts`, `pages/Authorize.tsx` (one change) | `apps/backend/tests/mcp-sql.test.ts` |
 | **Lead** Integration and release | — | everything shared (below) | full suite |
 
 Write tools stay out of scope: each needs the owner to approve it
@@ -28,7 +28,7 @@ On `feat/mcp-erp-read-tools-2`:
   `NON_MANAGER_SCOPES`.
 - Labels and the `…Detail` text for each are in `lib/i18n.tsx`, `lib/i18n.zh.ts`,
   `lib/connectorScopes.ts` and `SCOPE_OPTIONS`.
-- Migration `0294` adds crm, leads and ops to connectors that registered with
+- Migration `0295` adds crm, leads and ops to connectors that registered with
   every scope. `erp:sql` is deliberately left out.
 - `mcp/tools/bridgeKit.ts` holds the shared helpers (`tool`, `str`, `flag`,
   `S`, `B`, `DATE`, `PAGING_NOTE`, `BridgedTool`). The empty registries
@@ -177,7 +177,7 @@ Routes: `routes/actions.ts`, `routes/activity.ts`, `routes/home.ts`,
 
 The one non-bridged tool. Security matters more than features here.
 
-- [x] D1 **Migration `0295_mcp_reader_role.sql`:**
+- [x] D1 **Migration `0296_mcp_reader_role.sql`:**
   - Create `NOLOGIN` role `mcp_reader` if it is missing, and
     `GRANT mcp_reader TO CURRENT_USER` so the app can `SET ROLE` to it.
   - Wrap everything so a database user without `CREATEROLE` logs a NOTICE

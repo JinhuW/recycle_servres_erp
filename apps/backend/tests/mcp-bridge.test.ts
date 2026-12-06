@@ -142,7 +142,7 @@ describe('MCP route bridge', () => {
     }
   });
 
-  it('migrations 0293 and 0294 widen self-registered connectors, not service clients', async () => {
+  it('migrations 0293 and 0295 widen self-registered connectors, not service clients', async () => {
     const sql = getTestDb();
     const owner = (await sql<{ id: string }[]>`SELECT id FROM users WHERE role = 'manager' LIMIT 1`)[0].id;
     const old = ['market:read', 'market:write', 'sellorder:read', 'sellorder:write', 'wechat:read'];
@@ -154,7 +154,7 @@ describe('MCP route bridge', () => {
       name: 'svc', redirectUris: [], grantTypes: ['client_credentials'],
       scopes: ['sellorder:read'], createdBy: owner, public: false,
     });
-    for (const name of ['0293_oauth_erp_read_scopes.sql', '0294_oauth_crm_leads_ops_scopes.sql']) {
+    for (const name of ['0293_oauth_erp_read_scopes.sql', '0295_oauth_crm_leads_ops_scopes.sql']) {
       const file = readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8');
       await sql.unsafe(file);
       await sql.unsafe(file); // idempotent: a second run adds nothing

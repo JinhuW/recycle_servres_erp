@@ -181,7 +181,7 @@ together with its other side (root AGENTS.md → *Contracts*).
   `bridgedOps.ts`, `bridgedSales.ts`, helpers in `bridgeKit.ts`); a tool whose
   route answers from an outside service is marked `external`.
 - **`erp:sql` runs on its own login, never on the shared pool**
-  (`src/mcp/tools/sql.ts`, migration 0295).  It is the one sanctioned exception
+  (`src/mcp/tools/sql.ts`, migration 0296).  It is the one sanctioned exception
   to "one shared pool": the query must run in a session whose *session user*
   is `mcp_reader`, because on the shared pool (a superuser on Railway)
   `SET ROLE` is undone by `set_config('role', …)`.  Don't move it back to
