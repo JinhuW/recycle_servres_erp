@@ -13,6 +13,7 @@ import { setCookie, deleteCookie, getCookie } from 'hono/cookie';
 import type postgres from 'postgres';
 import { getDb, type SqlLike } from './db';
 import { addLogContext } from './lib/log';
+import { bridgedUser } from './mcp/bridge';
 import type { Env, User } from './types';
 
 const isProd = (env: Env) => env.NODE_ENV === 'production';
@@ -126,6 +127,18 @@ export const authMiddleware: MiddlewareHandler<{
   Bindings: Env;
   Variables: { user: User };
 }> = async (c, next) => {
+  // An MCP tool reading through a GET handler (mcp/bridge.ts). bearerGuard
+  // already checked the token, its client and the user; only that module can
+  // put a Request in this map.
+  const bridged = bridgedUser(c.req.raw);
+  if (bridged) {
+    c.set('user', bridged);
+    addLogContext({ userId: bridged.id });
+    if (bridged.role === 'ebay' && !ebayRoleMayCall(c.req.method, c.req.path)) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+    return next();
+  }
   const token = getCookie(c, 'at') || '';
   if (!token) return c.json({ error: 'Missing auth token' }, 401);
 

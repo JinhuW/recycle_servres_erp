@@ -15,6 +15,9 @@ import {
   WECHAT_TOOL_DEFS, callActivity, callGetMarketDay, callLineHistory, callLinePosts, callListReportDays,
   callMarketMovers,
 } from './tools/wechat';
+import { BRIDGED_TOOLS, readerFor } from './tools/bridged';
+import { loadBridgeUser } from './bridge';
+import { restrictScopesToRole } from '../oauth/tokens';
 import type { OAuthCtx, OAuthScope, Env } from '../types';
 import { mcpToolCallsTotal } from '../metrics';
 
@@ -31,9 +34,9 @@ const CAPABILITIES = { tools: { listChanged: false } };
 // don't have.
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
-const ALL_TOOLS = [...TOOL_DEFS, ...SELL_ORDER_TOOL_DEFS, ...WECHAT_TOOL_DEFS];
+const ALL_TOOLS = [...TOOL_DEFS, ...SELL_ORDER_TOOL_DEFS, ...WECHAT_TOOL_DEFS, ...BRIDGED_TOOLS.map(t => t.def)];
 
-type ToolCall = (sql: Sql, args: any, ctx: OAuthCtx) => Promise<unknown>;
+type ToolCall = (sql: Sql, args: any, ctx: OAuthCtx, env: Env) => Promise<unknown>;
 const writeCtx = (ctx: OAuthCtx) => ({ source: `mcp:${ctx.clientId}`, actorUserId: ctx.userId });
 
 // Single source of truth for which scope each tool requires. Drives both
@@ -62,6 +65,18 @@ const TOOLS: Record<string, { scope: OAuthScope; call: ToolCall }> = {
   wechat_get_line_history: { scope: 'wechat:read', call: (sql, args) => callLineHistory(sql, args) },
   wechat_get_line_posts: { scope: 'wechat:read', call: (sql, args) => callLinePosts(sql, args) },
   wechat_get_activity: { scope: 'wechat:read', call: (sql, args) => callActivity(sql, args) },
+  ...Object.fromEntries(BRIDGED_TOOLS.map(t => [t.def.name, {
+    scope: t.scope,
+    call: async (sql: Sql, args: any, ctx: OAuthCtx, env: Env) => {
+      const known = Object.keys(t.def.inputSchema.properties);
+      const extra = Object.keys(args ?? {}).filter(k => !known.includes(k));
+      if (extra.length) throw new Error(`unknown argument(s): ${extra.join(', ')}; accepted: ${known.join(', ') || 'none'}`);
+      for (const k of t.def.inputSchema.required ?? []) {
+        if (args?.[k] === undefined || args?.[k] === '') throw new Error(`${k} is required`);
+      }
+      return t.run(readerFor(env, await loadBridgeUser(sql, ctx)), args ?? {});
+    },
+  }])),
 };
 
 // Read only through Object.hasOwn: `name` is caller-supplied, and a plain
@@ -69,6 +84,40 @@ const TOOLS: Record<string, { scope: OAuthScope; call: ToolCall }> = {
 const TOOL_SCOPES: Record<string, OAuthScope> = Object.fromEntries(
   Object.entries(TOOLS).map(([name, t]) => [name, t.scope]),
 );
+
+export type ToolDoc = {
+  name: string; title: string; readOnly: boolean; description: string;
+  params: { name: string; type: string; required: boolean; description: string; values?: string[] }[];
+};
+
+// What Settings ▸ Connectors lists for a role: the scopes that role's consent
+// can grant (restrictScopesToRole, the same ceiling /oauth/authorize applies)
+// and the tools each one opens, from the registry tools/list serves. A scope
+// with no tool (the service-client ones) is left out.
+export function mcpToolCatalog(role: string): { scope: OAuthScope; tools: ToolDoc[] }[] {
+  const byScope = new Map<OAuthScope, ToolDoc[]>();
+  for (const def of ALL_TOOLS as any[]) {
+    const scope = TOOL_SCOPES[def.name];
+    if (restrictScopesToRole([scope], role).length === 0) continue;
+    const props: Record<string, any> = def.inputSchema?.properties ?? {};
+    const required: string[] = def.inputSchema?.required ?? [];
+    const doc: ToolDoc = {
+      name: def.name,
+      title: def.annotations?.title ?? def.name,
+      readOnly: def.annotations?.readOnlyHint === true,
+      description: def.description,
+      params: Object.entries(props).map(([name, p]) => ({
+        name,
+        type: p.type === 'array' ? `${p.items?.type ?? 'object'}[]` : String(p.type ?? 'object'),
+        required: required.includes(name),
+        description: p.description ?? '',
+        ...(Array.isArray(p.enum) ? { values: p.enum.map(String) } : {}),
+      })),
+    };
+    byScope.set(scope, [...(byScope.get(scope) ?? []), doc]);
+  }
+  return [...byScope].map(([scope, tools]) => ({ scope, tools }));
+}
 
 function rpcOk(id: number | string, result: unknown) {
   return { jsonrpc: '2.0', id, result };
@@ -137,7 +186,7 @@ export async function handleMcp(c: Context<{ Bindings: Env; Variables: any }>): 
           mcpToolCallsTotal.inc({ tool: toolLabel, status: 'error' });
           return c.json(rpcErr(req.id, -32001, `insufficient_scope: ${required} required`));
         }
-        const payload = await TOOLS[name].call(sql, args, ctx!);
+        const payload = await TOOLS[name].call(sql, args, ctx!, c.env);
         mcpToolCallsTotal.inc({ tool: toolLabel, status: 'ok' });
         return c.json(rpcOk(req.id, {
           content: [{ type: 'text', text: JSON.stringify(payload) }],
