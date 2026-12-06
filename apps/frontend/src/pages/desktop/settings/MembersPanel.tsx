@@ -205,6 +205,7 @@ export function MembersPanel({ showToast }: { showToast: ToastFn }) {
                     <span className={'chip ' + (m.role === 'manager' ? 'accent' : m.role === 'ebay' ? 'warn' : 'muted')}>
                       {t(roleLabelKey(m.role))}
                     </span>
+                    {m.ebayAccess && <span className="chip warn" style={{ marginLeft: 4 }}>{t('memEbayAccessChip')}</span>}
                   </td>
                   <td style={{ fontSize: 13, color: 'var(--fg-muted)' }}>{lastSeenLabel(m, locale)}</td>
                   <td style={{ textAlign: 'right' }}>
@@ -497,6 +498,8 @@ function MemberEditModal({ member, onClose, onSaved }: { member: Member; onClose
       await api.patch(`/api/members/${member.id}`, {
         name: draft.name, team: draft.team, phone: draft.phone, title: draft.title,
         role: draft.role, active: draft.active,
+        // Sent only for a purchaser: the server refuses the desk for the other roles.
+        ebayAccess: role === 'purchaser' ? draft.ebayAccess : undefined,
         password: password || undefined,
       });
       onSaved();
@@ -583,6 +586,15 @@ function MemberEditModal({ member, onClose, onSaved }: { member: Member; onClose
                 </label>
               ))}
             </div>
+            {role === 'purchaser' && (
+              <div className="toggle-row" style={{ marginTop: 12 }}>
+                <div>
+                  <div>{t('memEbayAccess')}</div>
+                  <div style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{t('memEbayAccessDesc')}</div>
+                </div>
+                <Toggle checked={Boolean(v('ebayAccess'))} onChange={val => set('ebayAccess', val)} />
+              </div>
+            )}
           </>
         )}
 

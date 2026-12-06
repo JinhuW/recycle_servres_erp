@@ -96,6 +96,62 @@ describe('eBay role gate', () => {
     expect((await api('GET', '/api/ebay/listings', { token: op })).status).toBe(200);
   });
 
+  it('a purchaser given the eBay desk works it as the operator does, and keeps the purchaser pages', async () => {
+    const { token: mgr } = await loginAs(ALEX);
+    const line = await freeSellableLine(mgr, 1);
+    expect((await api('POST', '/api/ebay/listings', {
+      token: mgr, body: { inventoryId: line.id, listings: [{ qty: 1, listPrice: 50 }] },
+    })).status).toBe(201);
+    const list = await api<{ items: { id: string; email: string; ebayAccess: boolean }[] }>(
+      'GET', '/api/members', { token: mgr });
+    const marcus = list.body.items.find(m => m.email === MARCUS)!;
+    expect(marcus.ebayAccess).toBe(false);
+
+    expect((await api('PATCH', `/api/members/${marcus.id}`, { token: mgr, body: { ebayAccess: true } })).status).toBe(200);
+    const after = await api<{ items: { email: string; ebayAccess: boolean }[] }>('GET', '/api/members', { token: mgr });
+    expect(after.body.items.find(m => m.email === MARCUS)!.ebayAccess).toBe(true);
+
+    const { token, user } = await loginAs(MARCUS);
+    expect(user.role).toBe('purchaser');
+    expect((user as { ebayAccess?: boolean }).ebayAccess).toBe(true);
+    const me = await api<{ user: { ebayAccess: boolean } }>('GET', '/api/me', { token });
+    expect(me.body.user.ebayAccess).toBe(true);
+    const r = await api<{ rows: Record<string, unknown>[] }>('GET', '/api/ebay/listings', { token });
+    expect(r.status).toBe(200);
+    expect(r.body.rows).toHaveLength(1);
+    expect((await api('GET', '/api/ebay/sales', { token })).status).toBe(200);
+    expect((await api('GET', '/api/orders', { token })).status).toBe(200);
+    // Sending stock to eBay stays a manager's call, as for the operator.
+    expect((await api('POST', '/api/ebay/listings', {
+      token, body: { inventoryId: line.id, listings: [{ qty: 1, listPrice: 50 }] },
+    })).status).toBe(403);
+    expect((await api('GET', '/api/ebay/connection', { token })).status).toBe(403);
+
+    // Taking it away closes the desk on the next request.
+    expect((await api('PATCH', `/api/members/${marcus.id}`, { token: mgr, body: { ebayAccess: false } })).status).toBe(200);
+    expect((await api('GET', '/api/ebay/listings', { token })).status).toBe(403);
+  });
+
+  it('only a purchaser can be given the eBay desk, and leaving purchaser clears it', async () => {
+    const { token: mgr } = await loginAs(ALEX);
+    const list = await api<{ items: { id: string; email: string }[] }>('GET', '/api/members', { token: mgr });
+    const id = (email: string) => list.body.items.find(m => m.email === email)!.id;
+    expect((await api('PATCH', `/api/members/${id(EBAY)}`, { token: mgr, body: { ebayAccess: true } })).status).toBe(400);
+    expect((await api('PATCH', `/api/members/${id(MARCUS)}`, { token: mgr, body: { ebayAccess: 'yes' } })).status).toBe(400);
+    expect((await api('POST', '/api/members', {
+      token: mgr, body: { email: 'm2@recycleservers.io', name: 'M Two', role: 'manager', ebayAccess: true },
+    })).status).toBe(400);
+
+    const made = await api<{ id: string }>('POST', '/api/members', {
+      token: mgr, body: { email: 'p2@recycleservers.io', name: 'P Two', role: 'purchaser', ebayAccess: true, password: 'a-long-password-1' },
+    });
+    expect(made.status).toBe(201);
+    expect((await api('PATCH', `/api/members/${made.body.id}`, { token: mgr, body: { role: 'manager' } })).status).toBe(200);
+    expect((await api('PATCH', `/api/members/${made.body.id}`, { token: mgr, body: { role: 'purchaser' } })).status).toBe(200);
+    const { token } = await loginAs('p2@recycleservers.io', 'a-long-password-1');
+    expect((await api('GET', '/api/ebay/listings', { token })).status).toBe(403);
+  });
+
   it('OAuth grants the eBay role no scopes', () => {
     expect(restrictScopesToRole(['market:read', 'orders:read'], 'ebay')).toEqual([]);
     expect(restrictScopesToRole(['market:read', 'orders:read'], 'purchaser')).toEqual(['market:read']);

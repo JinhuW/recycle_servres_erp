@@ -38,6 +38,8 @@ export interface MemberSummary {
   name: string;
   initials: string;
   role: MemberRole;
+  // A purchaser who also works the eBay desk; false for the other roles.
+  ebayAccess: boolean;
   team: string | null;
   phone: string | null;
   title: string | null;
@@ -57,6 +59,7 @@ export interface CreateMemberInput {
   email: string;
   name: string;
   role: MemberRole;
+  ebayAccess?: boolean;
   team?: string;
   phone?: string;
   title?: string;
@@ -69,6 +72,7 @@ export interface UpdateMemberInput {
   phone?: string;
   title?: string;
   role?: MemberRole;
+  ebayAccess?: boolean;
   active?: boolean;
   password?: string;
 }
@@ -92,7 +96,9 @@ export async function listMembers(
   // attributed to the purchaser who created the source order (order_lines → orders).
   // Uses a scalar subquery to avoid inflating order_count via the sell-side joins.
   const rows = await sql`
-    SELECT u.id, u.email, u.name, u.initials, u.role, u.team, u.phone, u.title,
+    SELECT u.id, u.email, u.name, u.initials, u.role,
+           (u.role = 'purchaser' AND u.ebay_access) AS "ebayAccess",
+           u.team, u.phone, u.title,
            u.active, u.created_at,
            u.last_seen_at,
            u.default_warehouse_id AS "defaultWarehouseId",
@@ -127,9 +133,10 @@ export async function createMember(
   const hash = await hashPassword(password);
   const initials = initialsFor(input.name);
   const r = await sql`
-    INSERT INTO users (email, name, initials, role, team, phone, title, password_hash)
+    INSERT INTO users (email, name, initials, role, ebay_access, team, phone, title, password_hash)
     VALUES (
       ${input.email.trim().toLowerCase()}, ${input.name}, ${initials}, ${input.role},
+      ${input.role === 'purchaser' && input.ebayAccess === true},
       ${input.team ?? null}, ${input.phone ?? null}, ${input.title ?? null}, ${hash}
     )
     RETURNING id
@@ -169,6 +176,9 @@ export async function updateMember(
         phone              = COALESCE(${input.phone ?? null},      phone),
         title              = COALESCE(${input.title ?? null},      title),
         role               = COALESCE(${input.role ?? null},       role),
+        -- Cleared on leaving purchaser, so a later move back starts without it.
+        ebay_access        = COALESCE(${input.role ?? null}, role) = 'purchaser'
+                             AND COALESCE(${input.ebayAccess ?? null}, ebay_access),
         active             = COALESCE(${input.active ?? null},     active),
         password_hash      = COALESCE(${hash},                     password_hash),
         tokens_valid_after = COALESCE(to_timestamp(${resetAt}),    tokens_valid_after),
