@@ -16,6 +16,7 @@ import {
   callMarketMovers,
 } from './tools/wechat';
 import { BRIDGED_TOOLS, readerFor } from './tools/bridged';
+import { SQL_TOOL_DEFS, callErpSqlQuery, callGetErpSchema } from './tools/sql';
 import { loadBridgeUser } from './bridge';
 import { restrictScopesToRole } from '../oauth/tokens';
 import type { OAuthCtx, OAuthScope, Env } from '../types';
@@ -34,7 +35,9 @@ const CAPABILITIES = { tools: { listChanged: false } };
 // don't have.
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
-const ALL_TOOLS = [...TOOL_DEFS, ...SELL_ORDER_TOOL_DEFS, ...WECHAT_TOOL_DEFS, ...BRIDGED_TOOLS.map(t => t.def)];
+const ALL_TOOLS = [
+  ...TOOL_DEFS, ...SELL_ORDER_TOOL_DEFS, ...WECHAT_TOOL_DEFS, ...BRIDGED_TOOLS.map(t => t.def), ...SQL_TOOL_DEFS,
+];
 
 type ToolCall = (sql: Sql, args: any, ctx: OAuthCtx, env: Env) => Promise<unknown>;
 const writeCtx = (ctx: OAuthCtx) => ({ source: `mcp:${ctx.clientId}`, actorUserId: ctx.userId });
@@ -65,6 +68,8 @@ const TOOLS: Record<string, { scope: OAuthScope; call: ToolCall }> = {
   wechat_get_line_history: { scope: 'wechat:read', call: (sql, args) => callLineHistory(sql, args) },
   wechat_get_line_posts: { scope: 'wechat:read', call: (sql, args) => callLinePosts(sql, args) },
   wechat_get_activity: { scope: 'wechat:read', call: (sql, args) => callActivity(sql, args) },
+  erp_sql_query: { scope: 'erp:sql', call: (sql, args, ctx) => callErpSqlQuery(sql, args, ctx.clientId) },
+  get_erp_schema: { scope: 'erp:sql', call: (sql, args) => callGetErpSchema(sql, args) },
   ...Object.fromEntries(BRIDGED_TOOLS.map(t => [t.def.name, {
     scope: t.scope,
     call: async (sql: Sql, args: any, ctx: OAuthCtx, env: Env) => {

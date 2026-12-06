@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-05:** ERP migration `0294`, Reddit tracker migration `0016`,
+**As of 2026-12-05:** ERP migration `0296`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -3431,6 +3431,7 @@ These are the app's own functions. The rest of `public`'s functions belong to
 | `fb_pool_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
 | `fb_worker_accounts_track()` | `trigger` | Trigger function on fb_pool_accounts (AFTER INSERT, UPDATE OF status or holder_name, or DELETE): closes the account's open fb_worker_accounts stint when it stops being fleet on that worker, with what it became (removed on delete), and opens one when it becomes fleet on a worker. |
 | `inventory_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
+| `mcp_reader_grants()` | `void` | Creates the `mcp_reader` role if it is missing, grants it to the current user, then revokes everything it holds in public and grants it SELECT on the erp:sql allowlist (0295, below). A privilege error is a NOTICE, never a failure. EXECUTE is revoked from PUBLIC. Run `SELECT mcp_reader_grants()` after a restore without privileges. |
 | `order_commission_bank_linked(p_order_id text)` | `boolean` | Returns whether a PO's commission was paid through the bank: a linked bank_transactions row with link_kind commission that has not failed or been reversed. Called by accounting_sync_payer and by banktx/match.ts commissionLinkedFrag, which the PO page and the RMB Flow's refusals use. |
 | `order_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
 | `order_lines_number_product()` | `trigger` | BEFORE INSERT trigger on order_lines (only when product_no is NULL) that gives the new product the PO's next # from orders.next_product_no and bumps that counter, so a product's # is never renumbered or reused. |
@@ -3438,6 +3439,38 @@ These are the app's own functions. The rest of `public`'s functions belong to
 | `orders_sync_accounting_payer()` | `trigger` | AFTER UPDATE trigger on orders, firing when commission_paid_by, commission_paid_by_company, payment or paid_by changes, that calls accounting_sync_payer for the PO. |
 | `sell_order_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
 | `supplier_name_key(name text)` | `text` | A supplier's identity key from its name: an all-ASCII name upper-cased and stripped to A–Z and 0–9, otherwise 'U:' plus the trimmed, whitespace-folded, lower-cased text. It generates suppliers.match_key (with the zip) and is called by routes/suppliers.ts and routes/packages.ts for suggestions, package adoption and the duplicate check. |
+
+#### Role `mcp_reader`
+
+The role the MCP tools `erp_sql_query` and `get_erp_schema` (scope `erp:sql`,
+`src/mcp/tools/sql.ts`) read as. `NOLOGIN`; the app reaches it with
+`SET LOCAL ROLE mcp_reader` inside a `READ ONLY` transaction with a 10 s
+statement timeout, which it always rolls back. Migration 0295 creates it through
+`mcp_reader_grants()`.
+
+- **Allowlist only.** It holds `USAGE` on `public` and `SELECT` on the tables
+  0295 names, with a column list where a table holds a secret. There are no
+  default privileges, so **a new table stays unreadable until a migration adds
+  it** to `mcp_reader_grants()` (CREATE OR REPLACE, then call it). The
+  include/exclude reasoning for every table is the comment at the top of 0295.
+- **Never granted:** sign-in and OAuth tables, keys and secrets
+  (`ai_provider_keys`, `tracker_secrets`, `ebay_app_keys`, `ebay_connection`,
+  the Telegram settings and state, `fb_chat_devices`, `fleet_claim_tickets`),
+  every settings table, file and photo tables, `schema_migrations` and other
+  plumbing. No `*_hash` or `*_enc` column, no password, and of
+  `fb_pool_accounts` only status and holder.
+- **Column-granted tables** (`SELECT *` fails; name the columns): `users`,
+  `bank_transactions`, `web_submissions`, `shipments`, `packages`,
+  `po_ai_reviews`, `fb_pool_accounts`, `fleet_hosts`, `fleet_proxies`,
+  `fleet_slots`, `fleet_workers`, `fleet_pilot_enrollments`.
+- **The role is not the whole wall.** The app's session user is a superuser,
+  and `set_config('role', …)` inside a query could switch back to it. The tool
+  refuses `set_config` and the functions that run SQL from a string by name,
+  and checks the role again after the query; see the header of `sql.ts`.
+- **Missing role.** A database user that can't create roles gets a NOTICE and
+  boots; both tools then answer "the read-only role is not set up on this
+  database". The nightly dev sync restores with `--no-privileges`, which
+  takes the grants away on dev; `SELECT mcp_reader_grants()` puts them back.
 
 ## Reddit tracker database
 
