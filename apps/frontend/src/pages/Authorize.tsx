@@ -45,12 +45,17 @@ function readReqParam(): string | null {
   return r && r.length > 0 ? r : null;
 }
 
+// Requested scopes that start unticked: the user has to choose them. erp:sql
+// lets the app run its own SQL over the database, so it is never granted by
+// just clicking Approve.
+const OPT_IN_SCOPES = ['erp:sql'];
+
 export function Authorize() {
   const { t } = useT();
   const [state, setState] = useState<State>({ kind: 'loading' });
   // Which of the requested scopes the user is actually granting. Starts as
-  // everything requested, so approving without touching anything behaves the
-  // way it always did.
+  // everything requested except the opt-in scopes, so approving without
+  // touching anything behaves the way it always did.
   const [granted, setGranted] = useState<string[]>([]);
   const req = readReqParam();
 
@@ -74,7 +79,7 @@ export function Authorize() {
         }
         const pending = (await res.json()) as Pending;
         if (!alive) return;
-        setGranted(pending.scopes);
+        setGranted(pending.scopes.filter(s => !OPT_IN_SCOPES.includes(s)));
         setState({ kind: 'ready', pending });
       } catch (e) {
         if (!alive) return;

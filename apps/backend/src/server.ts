@@ -9,6 +9,7 @@ import { serve } from '@hono/node-server';
 import app from './index';
 import { buildEnv } from './env';
 import { closeSharedDb, getDb } from './db';
+import { closeSqlReaders } from './mcp/tools/sql';
 import { startFxRefreshLoop } from './lib/fx';
 import { log } from './lib/log';
 import { onShutdown } from './lib/shutdown';
@@ -83,7 +84,8 @@ attachVncBridge(server as Server, app, env);
 const shutdown = onShutdown({
   server: server as Server,
   loops,
-  closeDb: closeSharedDb,
+  // The erp:sql reader pool (mcp/tools/sql.ts) is the one other pool.
+  closeDb: async () => { await Promise.all([closeSharedDb(), closeSqlReaders()]); },
   graceMs: 20_000,
   hardMs: 25_000,
 });

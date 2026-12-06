@@ -47,7 +47,7 @@ been placed through it.
   and the few calls the app shell makes on boot answers 403, including routes
   added later — and it gets no MCP scopes. Listing data never carries cost,
   supplier, purchaser or PO money.
-- **A purchaser with the eBay desk** (v1.509.0, RS-686). A manager can turn
+- **A purchaser with the eBay desk** (v1.511.0, RS-686). A manager can turn
   on *eBay desk* for a purchaser on Settings → Members (Role tab; the list
   marks them "+ eBay"). They keep every purchaser page and get the eBay page
   besides, with the eBay operator's rights there: Send to eBay, cancelling,
@@ -5195,6 +5195,29 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   manager's "preview as purchaser" setting doesn't carry over to the
   connector. Connectors that registered with every scope got the three
   added (migration 0293), so reconnecting is enough.
+- **The rest of the business over MCP** (v1.511.0). Three more manager-only
+  scopes, 32 more read-only tools on the same bridge, so an assistant can
+  answer about any part of the ERP:
+  - `crm:read`: customers, suppliers, after-sales cases and their totals, and
+    the website enquiries with their messages.
+  - `leads:read`: Reddit leads and buyers, the Reddit tracker's matches and
+    stats (live from the tracker; they say so when it is down), Facebook
+    Marketplace chats (photos as counts, never the signed links) and the eBay
+    desk's listings and sales.
+  - `ops:read`: actions and their history, the activity log, Home and the
+    fleet's stats.
+  - `sellorder:read` also gains sell-order stats, history and a packing list.
+
+  Migration 0295 gave these scopes to connectors that registered with every
+  scope, so reconnecting is enough.
+- **Read-only SQL over MCP** (v1.511.0, `erp:sql`, opt-in). `erp_sql_query`
+  runs one SELECT, for questions the other tools can't answer, and
+  `get_erp_schema` lists what it can see. It logs in as its own database role,
+  `mcp_reader`, which can read only an allowlist of tables and columns.
+  Passwords, tokens, keys, settings, files, proxies and exit IPs are never on
+  it. Each query is read-only, stops at 10 seconds and returns at most 2,000
+  rows. The consent page leaves the scope unticked, and no existing connector
+  was given it.
 - **Settings ▸ Connectors lists the MCP tools you can use** (v1.508.0). Every
   role sees a reference grouped by permission, with each tool's description,
   as the agent reads it, and its parameters. It is built from the server's

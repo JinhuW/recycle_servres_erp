@@ -121,6 +121,21 @@ pg_dump --no-owner --no-privileges "$PROD_DATABASE_URL" > "$dump"
   cat /usr/local/share/sync/scrub.sql
 } | psql --single-transaction --set ON_ERROR_STOP=1 "$DEV_DATABASE_URL" >/dev/null
 
+# The restore is --no-privileges, so it took the erp:sql role's grants (0296),
+# and the copied ledger says 0296 ran, so the backend's migrate won't redo
+# them: mcp_reader_grants() puts them back. Not fatal: dev without them only
+# answers erp:sql with "not set up". A prod that predates 0296 has no function
+# yet, and the redeployed backend's migrate runs 0296 itself.
+if [ "$(psql -tA "$DEV_DATABASE_URL" -c "SELECT to_regprocedure('public.mcp_reader_grants()') IS NOT NULL" 2>/dev/null || true)" = "t" ]; then
+  if psql --set ON_ERROR_STOP=1 "$DEV_DATABASE_URL" -c 'SELECT public.mcp_reader_grants()' >/dev/null 2>&1; then
+    echo "[sync] mcp_reader grants restored"
+  else
+    echo "[sync] mcp_reader grants NOT restored; erp:sql reads nothing on dev until someone runs SELECT mcp_reader_grants()" >&2
+  fi
+else
+  echo "[sync] mcp_reader_grants() not in this copy; the backend's migrate will create it"
+fi
+
 # The restore just replaced dev's schema with prod's, which erases any dev-only
 # migrations and leaves the running backend holding pooled connections and
 # cached plans against dropped objects — every query 500s until it restarts
