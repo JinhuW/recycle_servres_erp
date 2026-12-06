@@ -2,13 +2,13 @@
 id: RS-685
 title: Let a purchaser also work the eBay desk
 type: story
-status: backlog
+status: done
 priority: P2
 created: 2026-12-05
 reporter: jinhu
 branch: feat/purchaser-ebay-access
-pr:
-version:
+pr: https://github.com/JinhuW/recycle_servres_erp/pull/1346
+version: 1.508.0
 related: [RS-609]
 ---
 
