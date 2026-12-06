@@ -5,7 +5,8 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-690](./RS-690-client-error-reports-drop-the-js-stack-from-the-rail.md) | in-review | bug | P2 | Client error reports drop the JS stack from the Railway log line | 1.510.1 |
+| [RS-690](./RS-690-client-error-reports-drop-the-js-stack-from-the-rail.md) | in-review | bug | P2 | Client error reports drop the JS stack from the Railway log line | 1.510.2 |
+| [RS-688](./RS-688-po-shows-and-edits-the-purchased-qty-not-what-is-lef.md) | done | bug | P2 | PO shows and edits the purchased qty, not what is left after sales | 1.510.1 |
 | [RS-687](./RS-687-design-foundation-design-md-token-scales-shared-prim.md) | done | task | P2 | Design foundation: DESIGN.md, token scales, shared primitives | 1.510.0 |
 | [RS-686](./RS-686-let-a-purchaser-also-work-the-ebay-desk.md) | done | story | P2 | Let a purchaser also work the eBay desk | 1.509.0 |
 | [RS-685](./RS-685-expose-erp-data-over-mcp-and-show-a-per-role-mcp-too.md) | in-progress | story | P2 | Expose ERP data over MCP and show a per-role MCP tool reference in Settings | 1.508.0 |

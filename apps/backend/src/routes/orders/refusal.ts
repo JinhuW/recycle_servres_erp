@@ -26,6 +26,7 @@ export type Refusal =
   | { kind: 'trackingTaken'; otherOrderId: string | null }
   | { kind: 'trackingTakenStandalone' }
   | { kind: 'packageDelivered' }
+  | { kind: 'qtyBelowSold'; lines: { no: number; sold: number; soldOut: boolean }[] }
   | { kind: 'qtyBelowCommitted'; lineIds: string[]; sellOrderIds: string[]; ebayListingIds: string[] }
   | { kind: 'removeReferenced'; lineIds: string[]; sellOrderIds: string[]; ebayListingIds: string[] }
   | { kind: 'lineShipped'; lineIds: string[]; sellOrderIds: string[]; ebayListingIds: string[] };
@@ -75,6 +76,12 @@ export function refusalResponse(c: Context, u: User, r: Refusal): Response {
       return c.json({ error: TRACKING_TAKEN_STANDALONE_MSG }, 409);
     case 'packageDelivered':
       return c.json({ error: PACKAGE_DELIVERED_MSG }, 409);
+    case 'qtyBelowSold':
+      return c.json({
+        error: r.lines.map(l => l.soldOut
+          ? `#${l.no} is sold out (${l.sold} sold), so its qty can't change.`
+          : `#${l.no} has ${l.sold} sold already, so its qty can't go below that.`).join(' '),
+      }, 409);
     case 'qtyBelowCommitted':
       return c.json(committedLinesBody(u, r.lineIds, r,
         `A product's new qty is below what ${describeHolders(r)} already holds. Lower or close that first.`,

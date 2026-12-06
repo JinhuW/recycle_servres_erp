@@ -80,9 +80,9 @@ describe('final sell price on PO lines', () => {
     line = await lineOf(id, mgr, lineIds[0]);
     expect(line.finalSellPrice).toBe(90);
     expect(line.finalSoldQty).toBe(1);
-    // A partial sale leaves the remainder on the line — the sold count is
-    // what the price is read against.
-    expect(line.qty).toBe(3);
+    // The PO line keeps what was bought; the sold count is what the price is
+    // read against.
+    expect(line.qty).toBe(4);
     expect(line.status).not.toBe('Sold');
   });
 
