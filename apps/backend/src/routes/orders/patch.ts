@@ -583,7 +583,8 @@ patchRoutes.patch('/:id', async (c) => {
         // that commits while this waits is seen by the check below rather
         // than having its lot deleted out from under it.
         const doomed = await tx`
-          SELECT id, product_no, category, scan_image_id, part_number, qty, unit_cost::float AS unit_cost FROM order_lines
+          SELECT id, product_no, category, scan_image_id, part_number,
+                 COALESCE(qty_purchased, qty) AS qty, unit_cost::float AS unit_cost FROM order_lines
           WHERE order_id = ${id} AND id = ANY(${body.removeLineIds}::uuid[])
           ORDER BY id
           FOR UPDATE
@@ -673,11 +674,33 @@ patchRoutes.patch('/:id', async (c) => {
         ` as StoredLine[];
         for (const r of lockedRows) lockedById.set(r.id, r);
 
+        // A PO names what was bought. A partial sale took units off the stock
+        // column and kept the original in qty_purchased, so a new bought qty
+        // moves the stock by the same amount and the sold units stay sold.
+        const belowSold: { no: number; sold: number; soldOut: boolean }[] = [];
+        const lines = body.lines.map(l => {
+          const stored = lockedById.get(l.id.toLowerCase());
+          if (l.qty == null || !stored || stored.qty_purchased == null) return l;
+          const delta = Number(l.qty) - stored.qty_purchased;
+          if (delta === 0) return { ...l, qty: stored.stock_qty };
+          // A sold-out line keeps its last sale's size in qty, not stock.
+          const soldOut = stored.status === 'Sold';
+          const stock = stored.stock_qty + delta;
+          if (soldOut || stock < 0) {
+            belowSold.push({
+              no: stored.product_no, soldOut,
+              sold: soldOut ? stored.qty_purchased : stored.qty_purchased - stored.stock_qty,
+            });
+          }
+          return { ...l, qty: stock };
+        });
+        if (belowSold.length) throw new OrderRefusal({ kind: 'qtyBelowSold', lines: belowSold });
+
         // A qty edit may not drop below what committed sell orders hold: the
         // order would go on consuming units the line no longer has. Only this
         // PO's lines: another order's id is a no-op in the UPDATE below, so it
         // can't be what refuses the patch.
-        const qtyEdits = body.lines.filter(l => l.qty !== undefined && l.qty !== null
+        const qtyEdits = lines.filter(l => l.qty !== undefined && l.qty !== null
           && lockedById.has(l.id.toLowerCase()));
         if (qtyEdits.length) {
           const claims = await committedClaimsByLine(tx, qtyEdits.map(l => l.id));
@@ -694,7 +717,7 @@ patchRoutes.patch('/:id', async (c) => {
           }
         }
 
-        for (let l of body.lines) {
+        for (let l of lines) {
           const stored = lockedById.get(l.id);
           // Clear-then-apply. A line moving to a new category first has the old
           // category's spec columns NULLed (the COALESCE update below can only

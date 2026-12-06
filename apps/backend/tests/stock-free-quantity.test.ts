@@ -76,24 +76,80 @@ describe('a partly committed line', () => {
     expect(po.body.offendingLineIds).toEqual([line.id]);
   });
 
-  it('keeps the sold count when a partly sold line is recounted', async () => {
+  it('keeps the PO on what was bought when part of a line sells', async () => {
     const { token } = await loginAs(ALEX);
     const line = await freeSellableLine(token, 3);
+    const orderId = await lineOrder(line.id);
+    type Detail = { order: { lines: { id: string; qty: number }[] } };
+    type Row = { id: string; qty: number };
+    const poQty = async () =>
+      (await api<Detail>('GET', `/api/orders/${orderId}`, { token })).body.order.lines.find(l => l.id === line.id)!.qty;
+    const listQty = async () =>
+      (await api<{ orders: Row[] }>('GET', '/api/orders?limit=200&status=Reviewing', { token })).body.orders.find(o => o.id === orderId)?.qty;
+    const unitsBefore = await listQty();
+    expect(unitsBefore).toBeGreaterThan(0);
+
     const so = await createSellOrderOn(token, line.id, 'PN-RECOUNT', 1);
     await signOffAll(so);
     expect((await api('POST', `/api/sell-orders/${so}/status`, { token, body: { to: 'Done', note: 'paid' } })).status)
       .toBe(200);
     const sold = await lineQty(line.id);
     expect(sold).toEqual({ qty: line.qty - 1, qty_purchased: line.qty });
+    expect(await poQty()).toBe(line.qty);
+    expect(await listQty()).toBe(unitsBefore);
 
-    const orderId = await lineOrder(line.id);
+    // Echoing the bought qty back is no edit.
     expect((await api('PATCH', `/api/orders/${orderId}`, {
-      token, body: { lines: [{ id: line.id, qty: sold.qty + 2 }] },
+      token, body: { lines: [{ id: line.id, qty: line.qty }] },
+    })).status).toBe(200);
+    expect(await lineQty(line.id)).toEqual(sold);
+
+    // A PO qty is what was bought; the stock moves with it and the sale stays.
+    expect((await api('PATCH', `/api/orders/${orderId}`, {
+      token, body: { lines: [{ id: line.id, qty: line.qty + 2 }] },
     })).status).toBe(200);
     expect(await lineQty(line.id)).toEqual({ qty: sold.qty + 2, qty_purchased: line.qty + 2 });
+    const events = (await api<{ events: { kind: string; detail: { lineId?: string; changes?: unknown[] } }[] }>(
+      'GET', `/api/orders/${orderId}/events`, { token })).body.events;
+    expect(events.filter(e => e.kind === 'line_edited' && e.detail.lineId === line.id).at(-1)?.detail.changes)
+      .toContainEqual({ field: 'qty', from: line.qty, to: line.qty + 2 });
 
+    // Not below what sold.
+    const below = await api<{ error: string }>('PATCH', `/api/orders/${orderId}`, {
+      token, body: { lines: [{ id: line.id, qty: 0 }] },
+    });
+    expect(below.status).toBe(409);
+    expect(below.body.error).toMatch(/1 sold already/);
+    expect(await lineQty(line.id)).toEqual({ qty: sold.qty + 2, qty_purchased: line.qty + 2 });
+
+    // The inventory editor still recounts the stock.
     expect((await api('PATCH', `/api/inventory/${line.id}`, { token, body: { qty: sold.qty } })).status).toBe(200);
     expect(await lineQty(line.id)).toEqual({ qty: sold.qty, qty_purchased: line.qty });
+  });
+
+  it('refuses a qty change on a sold-out line and keeps what was bought', async () => {
+    const { token } = await loginAs(ALEX);
+    const line = await freeSellableLine(token, 3);
+    const orderId = await lineOrder(line.id);
+    for (const [pn, n] of [['PN-A', 1], ['PN-B', line.qty - 1]] as const) {
+      const so = await createSellOrderOn(token, line.id, pn, n);
+      await signOffAll(so);
+      expect((await api('POST', `/api/sell-orders/${so}/status`, { token, body: { to: 'Done', note: 'paid' } })).status)
+        .toBe(200);
+    }
+    const after = await lineQty(line.id);
+    expect(after.qty_purchased).toBe(line.qty);
+
+    type Detail = { order: { lines: { id: string; qty: number }[] } };
+    const d = await api<Detail>('GET', `/api/orders/${orderId}`, { token });
+    expect(d.body.order.lines.find(l => l.id === line.id)!.qty).toBe(line.qty);
+
+    const moved = await api<{ error: string }>('PATCH', `/api/orders/${orderId}`, {
+      token, body: { lines: [{ id: line.id, qty: line.qty + 1 }] },
+    });
+    expect(moved.status).toBe(409);
+    expect(moved.body.error).toMatch(/sold out/);
+    expect(await lineQty(line.id)).toEqual(after);
   });
 });
 

@@ -151,7 +151,8 @@ listRoutes.get('/', async (c) => {
       w.id AS warehouse_id, w.short AS warehouse_short, w.region AS warehouse_region,
       rz.sold_qty, rz.bought_qty, rz.revenue AS rz_revenue, rz.cost AS rz_cost,
       rz.projected_profit,
-      COALESCE(SUM(l.qty), 0)::int                                                  AS qty,
+      -- What was bought: a sale lowers the stock column, not the PO.
+      COALESCE(SUM(COALESCE(l.qty_purchased, l.qty)), 0)::int                       AS qty,
       -- The goods figure the dashboard uses: the stored total (a mirror of the
       -- lines, or a negotiated lot price) and, for a row never written since
       -- the mirror existed, the line sum on the same qty_purchased basis.
@@ -162,13 +163,13 @@ listRoutes.get('/', async (c) => {
       -- cost — so a PO nobody had priced yet reported its full cost as
       -- projected revenue. The spreadsheet and the edit screen never did that;
       -- this is the list catching up to them.
-      COALESCE(SUM(l.sell_price * l.qty), 0)::float                                 AS revenue,
+      COALESCE(SUM(l.sell_price * COALESCE(l.qty_purchased, l.qty)), 0)::float      AS revenue,
       -- The whole fee nets against the margin, so a PO whose lines aren't
       -- priced yet reads as a loss the size of its fees. That is intended: the
       -- fee is money already spent. It does mean this figure is deliberately
       -- more conservative than the edit screen's tape, which reports margin on
       -- priced lines alone and says outright that fees are not allocated there.
-      (COALESCE(SUM((l.sell_price - l.unit_cost) * l.qty), 0)
+      (COALESCE(SUM((l.sell_price - l.unit_cost) * COALESCE(l.qty_purchased, l.qty)), 0)
          - o.other_fees)::float                                                     AS profit,
       -- Products, by #: a partial transfer's clone is the same product.
       COUNT(DISTINCT l.product_no)::int                                             AS line_count,
