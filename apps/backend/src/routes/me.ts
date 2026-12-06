@@ -9,6 +9,7 @@ import { revokeUserOAuthTokens } from '../oauth/tokens';
 import { validatePreferencePatch } from '../preferences';
 import { log } from '../lib/log';
 import { effUnitCost, poFeeBasis } from '../lib/po-cost';
+import { mcpToolCatalog } from '../mcp/server';
 import type { Env, User } from '../types';
 
 const me = new Hono<{ Bindings: Env; Variables: { user: User } }>();
@@ -48,6 +49,11 @@ me.get('/', async (c) => {
     },
   });
 });
+
+// Settings ▸ Connectors' tool reference: only what a connector this user
+// authorises could call. Raw role, not the preview lens, because consent
+// ceilings on the raw role too.
+me.get('/mcp-tools', (c) => c.json({ scopes: mcpToolCatalog(c.var.user.role) }));
 
 me.patch('/', async (c) => {
   const body = (await c.req.json().catch(() => null)) as

@@ -47,7 +47,7 @@ been placed through it.
   and the few calls the app shell makes on boot answers 403, including routes
   added later — and it gets no MCP scopes. Listing data never carries cost,
   supplier, purchaser or PO money.
-- **A purchaser with the eBay desk** (v1.508.0, RS-685). A manager can turn
+- **A purchaser with the eBay desk** (v1.509.0, RS-686). A manager can turn
   on *eBay desk* for a purchaser on Settings → Members (Role tab; the list
   marks them "+ eBay"). They keep every purchaser page and get the eBay page
   besides, with the eBay operator's rights there: Send to eBay, cancelling,
@@ -2581,7 +2581,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 ## eBay
 
 Desktop only (v1.476.0). Managers send stock to eBay; the eBay role (or a
-manager, or a purchaser given the desk, v1.508.0) posts it, records what sold, and ends what didn't. The page is built
+manager, or a purchaser given the desk, v1.509.0) posts it, records what sold, and ends what didn't. The page is built
 around checking inventory, not shipping: no buyer, shipping or fee details are
 shown.
 
@@ -5145,8 +5145,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
 ## MCP and OAuth connectors
 
 `/api/mcp` is Bearer-only and CSRF-exempt. Tools: market read/write, sellable
-inventory search, sell-order reads, sell-order draft creation, and the WeChat
-market report.
+inventory search, sell-order reads, sell-order draft creation, the WeChat
+market report, and reads of the dashboard, accounting, banking, purchase
+orders and inventory. `docs/mcp.md` is the setup guide.
 
 - Connectable from both Claude and ChatGPT (v1.46.0).
 - **Interactive consent lets the user choose which permissions a connector
@@ -5169,6 +5170,30 @@ market report.
     line, in USD and the order's currency.
   - `search_sellable_inventory` returns every match unless the caller passes
     `limit` (before v1.504.0: 20 by default, at most 100).
+- **The ERP's books over MCP** (v1.508.0, `mcp/bridge.ts`,
+  `mcp/tools/bridged.ts`). Three manager-only scopes open 22 read-only tools
+  that answer through the UI's own GET routes, as the connector's user, so an
+  assistant's figures match the screens:
+  - `finance:read`: the dashboard (realized revenue, cost, profit, commission),
+    the accounting ledger and its summary, bank and PayPal transactions with
+    their reconciliation, internal transfers, FX rates, and the ledger and
+    payments behind one PO or sell order.
+  - `po:read`: purchase orders, one PO in full with its history and review
+    checks, and inbound packages.
+  - `inventory:read`: inventory lots and products, a part's history, the event
+    feed, transfer orders and the reference lists.
+
+  List tools follow every page themselves and return the whole list. Only past
+  ~300 KB do they stop, saying so and giving the cursor to resume from. A
+  manager's "preview as purchaser" setting doesn't carry over to the
+  connector. Connectors that registered with every scope got the three
+  added (migration 0293), so reconnecting is enough.
+- **Settings ▸ Connectors lists the MCP tools you can use** (v1.508.0). Every
+  role sees a reference grouped by permission, with each tool's description,
+  as the agent reads it, and its parameters. It is built from the server's
+  own registry and filtered by what that role's consent can grant. A manager
+  sees every tool, a purchaser only the two market-price tools, and the eBay
+  operator none.
 - `wechat:write` (v1.312.0) is for memtrade's service client, which pushes the
   WeChat market report. Self-registration never grants it, even to a client
   that names no scope; a manager mints it under Settings → Connectors.

@@ -1,5 +1,5 @@
 ---
-id: RS-685
+id: RS-686
 title: Let a purchaser also work the eBay desk
 type: story
 status: done
@@ -8,7 +8,7 @@ created: 2026-12-05
 reporter: jinhu
 branch: feat/purchaser-ebay-access
 pr: https://github.com/JinhuW/recycle_servres_erp/pull/1346
-version: 1.508.0
+version: 1.509.0
 related: [RS-609]
 ---
 
@@ -46,7 +46,7 @@ account, or had to be made the eBay operator and lose the buying side.
 
 ## Notes
 
-- `users.ebay_access` (0293) is read everywhere as
+- `users.ebay_access` (0294) is read everywhere as
   `role = 'purchaser' AND ebay_access`, so a stale flag on another role means
   nothing.
 - Backend gate: `requireEbayDesk` / `mayUseEbayDesk` in `lib/role.ts`.

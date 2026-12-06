@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-05:** ERP migration `0293`, Reddit tracker migration `0016`,
+**As of 2026-12-05:** ERP migration `0294`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -225,7 +225,7 @@ One row per staff member who can sign in: a manager, a purchaser or the eBay ope
 | `default_warehouse_id` | `text` |  |  | → warehouses. The member's home warehouse; new POs filed for them default to it. |
 | `tokens_valid_after` | `timestamptz` |  |  | The second of the last password change or reset; cookie and OAuth tokens issued earlier are refused. NULL = never changed. |
 | `credential_version` | `integer` | ✓ | `1` | Bumped by every password change, reset or deactivation; a token carries the version it was minted under and is refused once this moves. |
-| `ebay_access` | `boolean` | ✓ | `false` | A purchaser who also works the eBay desk, set on Settings → Members (0293). Read only as `role = 'purchaser' AND ebay_access`; cleared when the role moves off purchaser. |
+| `ebay_access` | `boolean` | ✓ | `false` | A purchaser who also works the eBay desk, set on Settings → Members (0294). Read only as `role = 'purchaser' AND ebay_access`; cleared when the role moves off purchaser. |
 
 - **Primary key:** `id`
 - **References:** `default_warehouse_id` → `warehouses.id` (on delete set null)
