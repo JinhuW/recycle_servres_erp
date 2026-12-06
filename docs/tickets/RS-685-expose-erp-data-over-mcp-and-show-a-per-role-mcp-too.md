@@ -64,3 +64,11 @@ Plan: route bridge (`apps/backend/src/mcp/bridge.ts`) keyed on a
 `WeakMap<Request, User>` that `authMiddleware` checks first. A self-registered
 connector keeps the scopes it registered with, so the Claude.ai connector has
 to be removed and re-added to pick up the new scopes.
+
+### Part 2 (v1.509.0)
+
+Plan: `docs/superpowers/plans/2026-12-05-mcp-full-coverage.md`, carried out by
+four agents in parallel. It added `crm:read`, `leads:read` and `ops:read` (32
+bridged tools) and the opt-in `erp:sql` (two tools on its own `mcp_reader`
+login). Write tools are still out of scope and need the owner's sign-off per
+tool.

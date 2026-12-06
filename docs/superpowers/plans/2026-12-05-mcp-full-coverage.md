@@ -102,50 +102,50 @@ at integration.
 Routes: `routes/customers.ts`, `routes/suppliers.ts`, `routes/afterSales.ts`,
 `routes/webSubmissions.ts`.
 
-- [ ] A1 `list_customers` ← `GET /api/customers` (`q`, `status`; `items`).
-- [ ] A2 `list_suppliers` ← `GET /api/suppliers` (`q`, `status`, `health`,
+- [x] A1 `list_customers` ← `GET /api/customers` (`q`, `status`; `items`).
+- [x] A2 `list_suppliers` ← `GET /api/suppliers` (`q`, `status`, `health`,
       `follow`; offset-paged, so loop `offset` yourself until a short page).
       `get_supplier` ← `GET /api/suppliers/:id`.
-- [ ] A3 `list_after_sales` ← `GET /api/after-sales` (cursor, `rows`; `q`,
+- [x] A3 `list_after_sales` ← `GET /api/after-sales` (cursor, `rows`; `q`,
       `status`), plus `get_after_sales_summary` ← `/summary`.
       `get_after_sales` ← `/:id`. `get_after_sales_for_sell_order` ←
       `/by-order/:sellOrderId`.
-- [ ] A4 `list_web_submissions` ← `GET /api/web-submissions` (cursor, `items`;
+- [x] A4 `list_web_submissions` ← `GET /api/web-submissions` (cursor, `items`;
       `q`, `site`, `status`). `get_web_submission` ← `/:id` merged with
       `/:id/messages`.
-- [ ] A5 `tests/mcp-crm.test.ts`:
+- [x] A5 `tests/mcp-crm.test.ts`:
   - each tool answers for a manager, and the list tools return every row
     (compare a DB count);
   - a purchaser-user token is refused wherever the route is manager-only;
   - a bad id is rejected.
-- [ ] A6 Commit on your branch.
+- [x] A6 Commit on your branch.
 
 ## WP-B: `leads:read` (Reddit, tracker, Facebook chats, eBay)
 
 Routes: `routes/redditLeads.ts`, `routes/tracker.ts` (proxy to the Reddit
 tracker), `routes/fbChat.ts`, `routes/ebay.ts`.
 
-- [ ] B1 `list_reddit_leads` ← `GET /api/leads/reddit` (`leads`), with the
+- [x] B1 `list_reddit_leads` ← `GET /api/leads/reddit` (`leads`), with the
       attention count ← `/attention`. `get_reddit_lead` ← `/:username`.
       `list_reddit_buyers` ← `/buyers`. `get_reddit_buyer` ←
       `/buyers/:username`. Usernames may hold characters `segment()` refuses:
       check what Reddit allows and widen the check only inside your file, not
       in `bridge.ts`.
-- [ ] B2 `list_tracker_matches` ← `GET /api/tracker/matches`.
+- [x] B2 `list_tracker_matches` ← `GET /api/tracker/matches`.
       `get_tracker_stats` ← `/stats` + `/analytics`. Both `{ external: true }`.
       Read `tracker.ts` for the query params it forwards. Test them with the
       tracker unreachable: they must come back `isError` with a clear message,
       not hang.
-- [ ] B3 `get_fb_chat_summary` ← `GET /api/fb-chat/summary`.
+- [x] B3 `get_fb_chat_summary` ← `GET /api/fb-chat/summary`.
       `list_fb_chat_threads` ← `/threads` (`account`, `filter`, `q`).
       `get_fb_chat_thread` ← `/threads/:id/messages`. Leave out media URLs, or
       say in the description that they need a browser session.
-- [ ] B4 `list_ebay_listings` ← `GET /api/ebay/listings` (cursor, `rows`; `q`,
+- [x] B4 `list_ebay_listings` ← `GET /api/ebay/listings` (cursor, `rows`; `q`,
       `status`). `get_ebay_listing` ← `/listings/:id`. `list_ebay_sales` ←
       `/sales` (`status`).
-- [ ] B5 `tests/mcp-leads.test.ts`: each non-external tool answers, external
+- [x] B5 `tests/mcp-leads.test.ts`: each non-external tool answers, external
       ones fail cleanly, and a bad id is rejected.
-- [ ] B6 Commit on your branch.
+- [x] B6 Commit on your branch.
 
 ## WP-C: `ops:read` + sell-order extras
 
@@ -153,31 +153,31 @@ Routes: `routes/actions.ts`, `routes/activity.ts`, `routes/home.ts`,
 `routes/fleet.ts`, `routes/sellOrders.ts`. Put the ops tools in
 `bridgedOps.ts` and the sell-order ones in `bridgedSales.ts`.
 
-- [ ] C1 `list_actions` ← `GET /api/actions` (`assignee`, `q`; `items`) with
+- [x] C1 `list_actions` ← `GET /api/actions` (`assignee`, `q`; `items`) with
       `/counts`. `list_archived_actions` ← `/archive` (cursor). `get_action` ←
       `/:id`. `get_actions_for_record` ← `/by-record` (`type`, `id`).
-- [ ] C2 `list_activity` ← `GET /api/activity` (cursor, `events`; `area`,
+- [x] C2 `list_activity` ← `GET /api/activity` (cursor, `events`; `area`,
       `areas`, `actor`, `action`, `since`, `q`). The audit trail: who changed
       what, when.
-- [ ] C3 `get_home_summary` ← `GET /api/home`.
-- [ ] C4 `get_fleet_stats` ← `GET /api/fleet/health`, `/stats/funnel`,
+- [x] C3 `get_home_summary` ← `GET /api/home`.
+- [x] C4 `get_fleet_stats` ← `GET /api/fleet/health`, `/stats/funnel`,
       `/stats/engine-loss`, `/stats/cohorts`. First confirm these read the
       ERP's own tables. If any proxies to the coordinator, mark that part
       `external` or drop it.
-- [ ] C5 (`sellorder:read`, `bridgedSales.ts`) `get_sell_order_stats` ←
+- [x] C5 (`sellorder:read`, `bridgedSales.ts`) `get_sell_order_stats` ←
       `GET /api/sell-orders/stats` (`includeArchived`).
       `get_sell_order_history` ← `/:id/events`. `get_sell_order_packing_list` ←
       `/:id/packing-list` (`groupBy`, `warehouse`). Don't duplicate
       `list_sell_orders` or `get_sell_order` (`mcp/tools/sellOrders.ts`).
-- [ ] C6 `tests/mcp-ops.test.ts`: each tool answers for a manager, the
+- [x] C6 `tests/mcp-ops.test.ts`: each tool answers for a manager, the
       paging is complete, and a bad id is rejected.
-- [ ] C7 Commit on your branch.
+- [x] C7 Commit on your branch.
 
 ## WP-D: `erp:sql` (read-only SQL)
 
 The one non-bridged tool. Security matters more than features here.
 
-- [ ] D1 **Migration `0295_mcp_reader_role.sql`:**
+- [x] D1 **Migration `0295_mcp_reader_role.sql`:**
   - Create `NOLOGIN` role `mcp_reader` if it is missing, and
     `GRANT mcp_reader TO CURRENT_USER` so the app can `SET ROLE` to it.
   - Wrap everything so a database user without `CREATEROLE` logs a NOTICE
@@ -193,7 +193,7 @@ The one non-bridged tool. Security matters more than features here.
     privileges.
   - Update `docs/DATABASE.md` (*System* or *SQL functions*: the role and its
     rule) and its *As of* line. This one shared doc is yours for this purpose.
-- [ ] D2 **`mcp/tools/sql.ts`**:
+- [x] D2 **`mcp/tools/sql.ts`**:
   - `erp_sql_query({ sql })` runs inside `sql.begin`, in this order:
     `SET TRANSACTION READ ONLY`, `SET LOCAL statement_timeout = '10s'`,
     `SET LOCAL ROLE mcp_reader`.
@@ -210,11 +210,11 @@ The one non-bridged tool. Security matters more than features here.
     commission.
   - If the role is missing, both answer `isError` with "the read-only role is
     not set up on this database".
-- [ ] D3 Register both in `mcp/server.ts` `TOOLS` under scope `erp:sql`, and
+- [x] D3 Register both in `mcp/server.ts` `TOOLS` under scope `erp:sql`, and
       add their defs to `ALL_TOOLS`. Touch only those lines.
-- [ ] D4 On `pages/Authorize.tsx`, leave `erp:sql` **unticked by default**
+- [x] D4 On `pages/Authorize.tsx`, leave `erp:sql` **unticked by default**
       when a client requests it (the other scopes stay ticked).
-- [ ] D5 `tests/mcp-sql.test.ts`. It must show that:
+- [x] D5 `tests/mcp-sql.test.ts`. It must show that:
   - a SELECT works;
   - `UPDATE`, `DELETE`, `INSERT`, `CREATE`, `SET ROLE` and multiple
     statements are refused;
@@ -223,18 +223,36 @@ The one non-bridged tool. Security matters more than features here.
   - the row cap holds;
   - `get_erp_schema` lists `orders` but not `refresh_tokens`;
   - a token without `erp:sql` can't see the tools.
-- [ ] D6 Commit on your branch.
+- [x] D6 Commit on your branch.
 
 ## Lead: integration and release
 
-- [ ] L1 Merge the four branches into `feat/mcp-erp-read-tools-2`; resolve
+- [x] L1 Merge the four branches into `feat/mcp-erp-read-tools-2`; resolve
       conflicts.
-- [ ] L2 Full backend suite, frontend suite, `pnpm typecheck`.
-- [ ] L3 Review each tool's description against its route (spot-check), and
+- [x] L2 Full backend suite, frontend suite, `pnpm typecheck`.
+- [x] L3 Review each tool's description against its route (spot-check), and
       review WP-D's grants line by line.
-- [ ] L4 Update `docs/mcp.md` (tool table), `docs/FEATURES.md`, the
+- [x] L4 Update `docs/mcp.md` (tool table), `docs/FEATURES.md`, the
       `CHANGELOG.md` section and `package.json` version (minor), and
       `apps/backend/AGENTS.md` if a rule changed. Close the RS-685 part-2
       notes.
 - [ ] L5 Once #1345 is merged, rebase onto `dev`, push, open the PR to `dev`,
       and squash-merge when CI is green.
+
+## Outcome
+
+| Package | Tools | Commit (rebased on dev) |
+| --- | --- | --- |
+| WP-A `crm:read` | 9 | `ddccd98e` |
+| WP-B `leads:read` | 13 | `4a7fd07c` |
+| WP-C `ops:read` + `sellorder:read` | 7 + 3 | `d03026c1` |
+| WP-D `erp:sql` | 2 | `a9f8966e`, reworked in `93fedfeb` |
+
+The agents could not switch into their own worktrees: the harness pinned them
+to the lead's. They shared one working tree and committed through private
+indexes onto their own branches, which merged without conflicts.
+
+WP-D found that `SET ROLE` on the shared pool doesn't contain a query, because
+the pool's session user is a superuser and `set_config('role', …)` switches
+back. So the SQL tool logs in as `mcp_reader` on its own pool instead. The
+lead also took proxy and exit-IP tables off its grants.
