@@ -39,6 +39,12 @@ export type MarketValueRow = {
   last_price_at: Date | null;
   last_price_source: string | null;
   recent_prices: { ts: string; price: number }[] | null;
+  ebay_price: number | null;
+  ebay_item_url: string | null;
+  ebay_item_title: string | null;
+  ebay_listed_at: Date | null;
+  ebay_checked_at: Date | null;
+  ebay_skip: 'empty' | 'note' | 'no_match' | null;
 };
 
 export type MarketValue = {
@@ -80,6 +86,16 @@ export type MarketValue = {
   lastPriceAt: string | null;
   lastPriceSource: string | null;
   recentPrices: { ts: string; price: number }[];
+  // The newest matching eBay Buy It Now listing (ebay/marketPrices.ts). An
+  // asking price, shown for reference; maxBuy never reads it.
+  ebay: {
+    price: number | null;
+    url: string | null;
+    title: string | null;
+    listedAt: string | null;
+    checkedAt: string | null;
+    skip: 'empty' | 'note' | 'no_match' | null;
+  };
 };
 
 export function maxBuyFor(basis: number | null, targetMargin: number): number | null {
@@ -128,6 +144,14 @@ export function formatRefPrice(r: MarketValueRow, targetMargin: number): MarketV
     lastPriceAt: r.last_price_at ? r.last_price_at.toISOString() : null,
     lastPriceSource: r.last_price_source,
     recentPrices: r.recent_prices ?? [],
+    ebay: {
+      price: r.ebay_price === null ? null : +r.ebay_price.toFixed(2),
+      url: r.ebay_item_url,
+      title: r.ebay_item_title,
+      listedAt: r.ebay_listed_at ? r.ebay_listed_at.toISOString() : null,
+      checkedAt: r.ebay_checked_at ? r.ebay_checked_at.toISOString() : null,
+      skip: r.ebay_skip,
+    },
   };
 }
 
@@ -172,6 +196,8 @@ export function marketValueSelect(
            rp.last_price::float AS last_price,
            rp.last_price_at AS last_price_at,
            rp.last_price_source AS last_price_source,
+           rp.ebay_price::float AS ebay_price, rp.ebay_item_url, rp.ebay_item_title,
+           rp.ebay_listed_at, rp.ebay_checked_at, rp.ebay_skip,
            rec.recent AS recent_prices
     FROM ref_prices rp
     LEFT JOIN internal_sales ils

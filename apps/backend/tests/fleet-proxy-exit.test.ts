@@ -4,7 +4,7 @@ import net from 'node:net';
 import type { FleetProxy, FleetProxyHealthAnswer } from '@recycle-erp/shared';
 import { api, testEnv } from './helpers/app';
 import { ALEX, loginAs } from './helpers/auth';
-import { getTestDb, resetDb } from './helpers/db';
+import { endFleetRests, getTestDb, resetDb } from './helpers/db';
 import { poolKey, seal } from '../src/lib/sealed';
 import { exitAlertText, exitMoved, latestProxyExit, type PendingChange } from '../src/fleet/proxyExit';
 import { recordExitChanges } from '../src/fleet/proxyExit';
@@ -86,6 +86,7 @@ describe('exit tracking', () => {
       RETURNING no`;
     const res = await api('POST', '/api/fleet/slots', { token, body: { account_no: a.no, proxy_id: proxyId } });
     expect(res.status).toBe(201);
+    await endFleetRests();
     return a.no;
   }
 

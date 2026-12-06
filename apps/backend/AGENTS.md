@@ -167,6 +167,21 @@ together with its other side (root AGENTS.md → *Contracts*).
   entry pairs a tool's scope with its handler) and filters both
   `tools/list` and `tools/call`.  A connector that seems to be missing tools is
   a scope problem, not a missing-tool one.
+- **Read tools go through the route bridge** (`src/mcp/bridge.ts`,
+  registry `src/mcp/tools/bridged.ts`).  A bridged tool calls the SPA's own
+  GET handler in-process as the token's user, so its numbers are the UI's.
+  Don't hand-write SQL for a read the UI already serves.  Identity rides a
+  `WeakMap<Request, User>` that `authMiddleware` checks before the cookie;
+  only the bridge builds those Requests, so nothing on the wire can claim it.
+  The bridge issues GETs only, and only to paths a registry entry names.
+  Never add a generic "call any path" tool: tracker secrets, AI keys and the
+  Facebook pool are GETs too.  The bridge forwards `PROXY_SECRET`, or the
+  origin lockdown would 403 it.
+- **Settings ▸ Connectors lists the tools from the same registry**
+  (`GET /api/me/mcp-tools` → `mcpToolCatalog(role)`), filtered by
+  `restrictScopesToRole`.  A new tool or scope shows up there with no
+  frontend change.  A new scope's label still needs `lib/connectorScopes.ts`
+  and both i18n files.
 - **The public origin in every OAuth document comes from `resolvePublicOrigin`**
   (`src/oauth/metadata.ts`), which needs the Cloudflare Worker to forward
   `X-Public-Host` **and** the hostname to be in `CORS_ALLOWED_ORIGINS`.

@@ -70,6 +70,7 @@ import clientErrorRoutes from './routes/clientErrors';
 import clientTimingRoutes from './routes/clientTimings';
 import wellKnown, { oauth as oauthRoutes, oauthAdmin } from './oauth/server';
 import { handleMcp } from './mcp/server';
+import { setBridgeApp } from './mcp/bridge';
 import { bearerGuard } from './oauth/guard';
 import type { Env, User } from './types';
 
@@ -575,5 +576,7 @@ app.onError((err, c) => {
 });
 
 app.notFound((c) => c.json({ error: 'Not found' }, 404));
+
+setBridgeApp(app);
 
 export default app;

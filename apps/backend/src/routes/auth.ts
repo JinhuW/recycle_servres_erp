@@ -58,13 +58,14 @@ auth.post('/login', async (c) => {
         id: string; email: string; name: string; initials: string;
         role: string; team: string | null; language: string;
         defaultWarehouseId: string | null;
-        preferences: Record<string, unknown>; password_hash: string;
+        preferences: Record<string, unknown>; ebayAccess: boolean; password_hash: string;
         credential_version: number;
       }[]
     >`
       SELECT id, email, name, initials, role, team, language,
              default_warehouse_id AS "defaultWarehouseId",
              COALESCE(preferences, '{}'::jsonb) AS preferences,
+             (role = 'purchaser' AND ebay_access) AS "ebayAccess",
              password_hash, credential_version
       FROM users
       WHERE email = ${email} AND active = TRUE
@@ -96,6 +97,7 @@ auth.post('/login', async (c) => {
         role: u.role, team: u.team, language: u.language,
         defaultWarehouseId: u.defaultWarehouseId,
         preferences: u.preferences ?? {},
+        ebayAccess: u.ebayAccess,
       },
     });
   } finally {

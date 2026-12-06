@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-03:** ERP migration `0289`, Reddit tracker migration `0016`,
+**As of 2026-12-05:** ERP migration `0294`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -225,6 +225,7 @@ One row per staff member who can sign in: a manager, a purchaser or the eBay ope
 | `default_warehouse_id` | `text` |  |  | → warehouses. The member's home warehouse; new POs filed for them default to it. |
 | `tokens_valid_after` | `timestamptz` |  |  | The second of the last password change or reset; cookie and OAuth tokens issued earlier are refused. NULL = never changed. |
 | `credential_version` | `integer` | ✓ | `1` | Bumped by every password change, reset or deactivation; a token carries the version it was minted under and is refused once this moves. |
+| `ebay_access` | `boolean` | ✓ | `false` | A purchaser who also works the eBay desk, set on Settings → Members (0294). Read only as `role = 'purchaser' AND ebay_access`; cleared when the role moves off purchaser. |
 
 - **Primary key:** `id`
 - **References:** `default_warehouse_id` → `warehouses.id` (on delete set null)
@@ -2040,9 +2041,15 @@ One row per tracked part on Market values: identifying specs, the scraper's pric
 | `last_price` | `numeric(12,2)` |  |  | Newest recorded price, USD, denormalised from ref_price_events; the basis for max buy = basis × (1 − target_margin). |
 | `last_price_at` | `timestamptz` |  |  | When last_price was recorded; more than 5 days old reads as stale. |
 | `last_price_source` | `text` |  |  | Source tag of that reading (see ref_price_events.source). |
+| `ebay_price` | `numeric(12,2)` |  |  | Price of the newest eBay Buy It Now listing (EBAY_US) whose title names this part number, USD, as the eBay price refresh last found it (`ebay/marketPrices.ts`). NULL when none matched or the part number was skipped. Not a sold price and never the max-buy basis. |
+| `ebay_item_url` | `text` |  |  | That listing's eBay link. |
+| `ebay_item_title` | `text` |  |  | That listing's title, so a wrong match can be spotted. |
+| `ebay_listed_at` | `timestamptz` |  |  | When that listing went up on eBay. |
+| `ebay_checked_at` | `timestamptz` |  |  | When the refresh last looked at this row; NULL rows go first, then the oldest. |
+| `ebay_skip` | `text` |  |  | Why there is no eBay price: empty (no part number), note (the part number reads as a note or placeholder), no_match (eBay had no listing naming it). NULL when a price was found. |
 
 - **Primary key:** `id`
-- **Indexes:** `ref_prices_canon_part_idx` (upper(regexp_replace(regexp_replace(COALESCE(part_number, ''), '^[[:space:]]*(P[[:space:]]*/?[[:space:]]*N|S[[:space:]]*/?[[:space:]]*N|PART[[:space:]]*(NO|NUMBER)?)([[:space:]]*[:#][[:space:]]*|[[:space:]]+)', '', 'i'), '[[:space:]_-]+', '', 'g'))); `ref_prices_category_idx` (category); `ref_prices_last_price_at_idx` (last_price_at DESC)
+- **Indexes:** `ref_prices_canon_part_idx` (upper(regexp_replace(regexp_replace(COALESCE(part_number, ''), '^[[:space:]]*(P[[:space:]]*/?[[:space:]]*N|S[[:space:]]*/?[[:space:]]*N|PART[[:space:]]*(NO|NUMBER)?)([[:space:]]*[:#][[:space:]]*|[[:space:]]+)', '', 'i'), '[[:space:]_-]+', '', 'g'))); `ref_prices_category_idx` (category); `ref_prices_ebay_checked_idx` (ebay_checked_at NULLS FIRST); `ref_prices_last_price_at_idx` (last_price_at DESC)
 
 part_number is matched in canonical form (P/N or S/N prefix stripped, spaces, _ and - removed, upper-cased) through an expression index that must stay byte-identical to PART_PREFIX_RE in lib/part-number.ts. It is not unique: rows in different categories may share one, and writes pick the most recently updated.
 
@@ -2685,6 +2692,7 @@ Production also still has the retired seller columns `role`, `agent_on` and `age
 | `quarantine_evidence` | `jsonb` | | | Rule, search count, cities and latest result that justified quarantine. |
 | `proxy_id` | `integer` | | | → fleet_proxies. The listed proxy the slot was made on (0213); NULL for a seeded slot or once the proxy is removed, when `proxy_url` keeps its copy. |
 | `note` | `text` | ✓ | `''` | Free text for managers. |
+| `rest_until` | `timestamptz` | | | Set by Add to fleet to now plus the `new_account_rest_days` setting (0291, RS-682): until then no worker claims the slot and no host counts it, so a new account isn't logged in at once. NULL for slots made before 0291. |
 
 A slot made on the Account pool tab (`POST /api/fleet/slots`) gets a generated `device`: no user agent (`native: ["user_agent"]`, Chromium's own), a common desktop screen and scale picked from the account number, a viewport of the screen less the browser chrome, the proxy's timezone and `en-US`.
 
@@ -2744,6 +2752,7 @@ One row per worker container that has claimed a slot, kept current by its heartb
 | `resume_delivered_at` | `timestamptz` |  |  | When a heartbeat handed the `resume` directive over; null while it waits. A heartbeat delivers it once. |
 | `state_since` | `timestamptz` |  |  | When the reported state last changed: how long a park has lasted. Null after a fresh claim until the first heartbeat. Migration 0222. |
 | `auto_resumes` | `integer` | ✓ | `0` | Resumes the ERP sent by itself (`resume_requested_by` = `auto`) to a DEAD `connect_failed` park in this run, on the back-off `FLEET_AUTO_RESUME_MINUTES` (10, 30, then 60 min, 8 tries). Back to 0 after an hour of HEALTHY and on a fresh claim. Migration 0222. |
+| `created_at` | `timestamptz` | ✓ | `now()` | The worker's first claim; a later claim keeps it. Rows from before migration 0290 were dated by their earliest `fb_worker_accounts` stint or state event, else their last heartbeat. |
 
 - **Primary key:** `worker_id`
 - **References:** `account_no` → `fb_pool_accounts.no` (on delete set null); `host_id` → `fleet_hosts.host_id` (on delete cascade)

@@ -664,6 +664,9 @@ export type FleetSlot = {
   /** Held for its stopped worker's replacement until this instant (a host's
    *  `stopped` with `restart`); null when not reserved. Not a park: it lapses. */
   reserved_until: string | null;
+  /** Added to the fleet less than `new_account_rest_days` ago: no worker
+   *  claims it, so nothing logs it in, until this instant; null once over. */
+  rest_until: string | null;
   /** The account's last known state: its worker's report for this lease,
    *  else its latest state event; null for none or a worker still booting. */
   account_state: string | null;
@@ -795,6 +798,8 @@ export type FleetWorker = {
   /** A manager's re-login, in the manager's views only (the worker never reads it). */
   relogin?: FleetWorkerRelogin | null;
   resume?: FleetWorkerResume | null;
+  /** The worker's first claim (estimated for workers older than migration 0290). */
+  created_at?: string | null;
 };
 
 /** The latest re-login a manager queued for a worker. `delivered_at` is null
@@ -837,6 +842,8 @@ export type FleetSettings = {
   cloak_enabled: boolean;
   /** Slots that may run CloakBrowser at once: the license's session limit. */
   cloak_max_slots: number;
+  /** Days an account added to the fleet waits before any worker may claim it (and log in). */
+  new_account_rest_days: number;
   search: FleetSearchSettings;
 };
 
@@ -856,6 +863,7 @@ export const FLEET_SETTINGS_DEFAULTS: Omit<FleetSettings, 'search'> = {
   pace_percent: 0,
   cloak_enabled: false,
   cloak_max_slots: 1,
+  new_account_rest_days: 1,
 };
 
 /** What a worker token says about its bearer. `exp` is Unix seconds. The

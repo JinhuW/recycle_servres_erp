@@ -119,7 +119,7 @@ export function Sidebar({ view, folded, onToggleFold }: Props) {
         </button>
       </div>
 
-      {shownNav(user.role, view).map(group => (
+      {shownNav(user.role, view, !!user.ebayAccess).map(group => (
         <div key={group.tKey} className="nav-group">
           <div className="nav-section">{t(group.tKey)}</div>
           {group.items.map(item => {

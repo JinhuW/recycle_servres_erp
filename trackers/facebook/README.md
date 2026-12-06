@@ -718,6 +718,15 @@ nor the VM has ImageMagick, vncsnapshot or PIL.
 The session is shared, so anything you click goes to the same browser the
 scraper is using. Watch; do not drive, unless you are clearing a checkpoint.
 
+**A tab that spins forever on google.com** (or on an address-bar search) is
+the driver, not the proxy. On images before 0.18.2, Playwright parks a request
+that Chrome restarts behind an authenticated proxy, and that tab then loads
+nothing. Press Stop (X) to drop the stuck navigation, and type full
+`https://www.facebook.com/...` URLs. From 0.18.2 the image patches the driver
+(`deploy/patch-playwright-driver.py`); `scripts/driver-restart-repro.py` checks
+an image without an account. See
+[the debug note](docs/debug-notes/2026-12-04-watch-tab-hangs-on-a-restarted-request.md).
+
 **There is no web UI.** The compose files publish 8467 and set
 `AIMM_WEBUI_HOST=0.0.0.0`, and that combination *prevents* the UI from
 starting — aimm refuses a non-loopback bind without credentials, logging one

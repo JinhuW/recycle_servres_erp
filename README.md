@@ -177,7 +177,7 @@ key to `OAUTH_SIGNING_KEY_PREVIOUS` first, then write a new value to
 
 For the full setup walkthrough (deployment, Caddy config, scraper
 integration, troubleshooting, security model), see
-[docs/market-value-mcp.md](docs/market-value-mcp.md).
+[docs/mcp.md](docs/mcp.md).
 
 ## Environment
 

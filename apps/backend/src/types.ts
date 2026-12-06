@@ -176,6 +176,9 @@ export type User = {
   language: 'en' | 'zh';
   defaultWarehouseId: string | null;
   preferences: Record<string, unknown>;
+  // A purchaser a manager gave the eBay desk to (lib/role.ts → mayUseEbayDesk).
+  // Always false for the other roles.
+  ebayAccess: boolean;
 };
 
 export type LineCategory = 'RAM' | 'SSD' | 'HDD' | 'Other';
@@ -189,6 +192,9 @@ export const OAUTH_SCOPES = [
   'sellorder:write',
   'wechat:read',
   'wechat:write',
+  'finance:read',
+  'po:read',
+  'inventory:read',
   'fleet:read',
   'pool:write',
   'fbchat:write',

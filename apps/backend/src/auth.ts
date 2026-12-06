@@ -13,6 +13,7 @@ import { setCookie, deleteCookie, getCookie } from 'hono/cookie';
 import type postgres from 'postgres';
 import { getDb, type SqlLike } from './db';
 import { addLogContext } from './lib/log';
+import { bridgedUser } from './mcp/bridge';
 import type { Env, User } from './types';
 
 const isProd = (env: Env) => env.NODE_ENV === 'production';
@@ -126,6 +127,18 @@ export const authMiddleware: MiddlewareHandler<{
   Bindings: Env;
   Variables: { user: User };
 }> = async (c, next) => {
+  // An MCP tool reading through a GET handler (mcp/bridge.ts). bearerGuard
+  // already checked the token, its client and the user; only that module can
+  // put a Request in this map.
+  const bridged = bridgedUser(c.req.raw);
+  if (bridged) {
+    c.set('user', bridged);
+    addLogContext({ userId: bridged.id });
+    if (bridged.role === 'ebay' && !ebayRoleMayCall(c.req.method, c.req.path)) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+    return next();
+  }
   const token = getCookie(c, 'at') || '';
   if (!token) return c.json({ error: 'Missing auth token' }, 401);
 
@@ -137,6 +150,7 @@ export const authMiddleware: MiddlewareHandler<{
     SELECT id, email, name, initials, role, team, language,
            default_warehouse_id AS "defaultWarehouseId",
            COALESCE(preferences, '{}'::jsonb) AS preferences,
+           (role = 'purchaser' AND ebay_access) AS "ebayAccess",
            ((tokens_valid_after IS NOT NULL
               AND to_timestamp(${payload.iat}) < tokens_valid_after)
             OR (${payload.cv ?? null}::int IS NOT NULL

@@ -57,6 +57,8 @@ export type FleetRow = {
   budget: number | null;
   epoch: number | null;
   leaseExpires: string | null;
+  /** The worker's first claim; the coordinator keeps no such date. */
+  createdAt: string | null;
   version: string | null;
   /** The release version a replaced worker comes back on. */
   replacingTo: string | null;
@@ -135,6 +137,7 @@ function erpRow(worker: FleetWorker, slot: FleetSlot | null, release: FleetRelea
     budget: slot && (holds || !slot.worker_id) ? slot.budget_minutes : null,
     epoch: holds ? slot.epoch : null,
     leaseExpires: running && holds && leaseLive(slot, now) ? slot.lease_expires_at : null,
+    createdAt: worker.created_at ?? null,
     version: worker.version ?? null,
     replacingTo: replacing ? release?.version ?? null : null,
     operator: worker.detail?.operator === true,
@@ -175,6 +178,7 @@ function coordinatorRow(w: FleetAccount, parked: ReadonlySet<string>, pool: Flee
     budget,
     epoch: null,
     leaseExpires: null,
+    createdAt: null,
     version: h?.version ?? null,
     replacingTo: null,
     operator: false,
@@ -240,8 +244,8 @@ export function fleetRows(input: FleetRowsInput, now: number = Date.now()): Flee
   return rows.sort((x, y) => Number(y.running) - Number(x.running) || naturally(x.workerId, y.workerId));
 }
 
-export type FleetRowSortCol = 'worker' | 'host' | 'account' | 'state' | 'now' | 'today' | 'lease' | 'version';
-export const FLEET_ROW_SORT_COLS: readonly FleetRowSortCol[] = ['worker', 'host', 'account', 'state', 'now', 'today', 'lease', 'version'];
+export type FleetRowSortCol = 'worker' | 'host' | 'account' | 'state' | 'now' | 'today' | 'lease' | 'created' | 'version';
+export const FLEET_ROW_SORT_COLS: readonly FleetRowSortCol[] = ['worker', 'host', 'account', 'state', 'now', 'today', 'lease', 'created', 'version'];
 
 const KIND_ORDER: Record<FleetRowKind, number> = { healthy: 0, parked: 1 };
 
@@ -254,6 +258,7 @@ function sortValue(col: FleetRowSortCol, r: FleetRow): string | number | null {
     case 'now': return r.now ? r.now.cityName ?? r.now.city : null;
     case 'today': return r.minutes;
     case 'lease': return r.leaseExpires ? Date.parse(r.leaseExpires) : null;
+    case 'created': return r.createdAt ? Date.parse(r.createdAt) : null;
     case 'version': return r.version;
   }
 }

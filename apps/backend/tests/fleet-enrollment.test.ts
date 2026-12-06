@@ -6,7 +6,7 @@ import {
   fleetCloakFor, fleetDeviceFor, FLEET_CLOAK_MIN_WORKER_VERSION, FLEET_EXIT_FRESH_MS,
   type ClaimAnswer, type FleetProxy, type FleetProxyHealthAnswer, type FleetSettings, type FleetSlot,
 } from '@recycle-erp/shared';
-import { getTestDb, resetDb } from './helpers/db';
+import { endFleetRests, getTestDb, resetDb } from './helpers/db';
 import { api, testEnv } from './helpers/app';
 import { ALEX, loginAs } from './helpers/auth';
 import { sha256hex } from '../src/fleet/sql';
@@ -53,7 +53,7 @@ const measure = (proxyId: number, ip: string | null, o: { ok?: boolean; agoMs?: 
   VALUES ('http://isp.example.net', 'erp', ${proxyId}, NOW() - make_interval(secs => ${(o.agoMs ?? 0) / 1000}), ${o.ok ?? true}, 300, ${ip},
           ${o.zone === undefined ? (ip && (o.ok ?? true) ? 'America/New_York' : null) : o.zone})`;
 
-const add = (body: Record<string, unknown>) => api<Added>('POST', '/api/fleet/slots', { token, body });
+const add = (body: Record<string, unknown>) => api<Added>('POST', '/api/fleet/slots', { token, body }).then(async (r) => { await endFleetRests(); return r; });
 const enroll = (no: number, proxyId: number, arm: 'cloak' | 'stock' = 'cloak', pilot = 'wave-1') =>
   add({ account_no: no, proxy_id: proxyId, pilot, arm });
 const setSettings = async (body: Partial<FleetSettings>) =>

@@ -164,3 +164,11 @@ export async function resetDb(): Promise<void> {
 export async function closeTestDb(): Promise<void> {
   if (sql) { await sql.end({ timeout: 1 }); sql = null; }
 }
+
+/**
+ * Ends every new fleet account's rest, for tests that add an account through
+ * the API and then want a worker to claim it at once.
+ */
+export async function endFleetRests(): Promise<void> {
+  await getTestDb()`UPDATE fleet_slots SET rest_until = NULL`;
+}

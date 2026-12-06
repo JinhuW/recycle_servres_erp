@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { fleetDeviceFor, FLEET_SCREENS, type ClaimAnswer, type FleetProxy, type FleetSlot } from '@recycle-erp/shared';
-import { getTestDb, resetDb } from './helpers/db';
+import { endFleetRests, getTestDb, resetDb } from './helpers/db';
 import { api, testEnv } from './helpers/app';
 import { ALEX, MARCUS, loginAs } from './helpers/auth';
 import { sha256hex } from '../src/fleet/sql';
@@ -35,7 +35,7 @@ async function account(n: number, o: { status?: string; holder?: string | null; 
 
 const addProxy = (body: unknown) => api<FleetProxy & Err>('POST', '/api/fleet/proxies', { token, body });
 const listProxies = async () => (await api<FleetProxy[]>('GET', '/api/fleet/proxies', { token })).body;
-const addSlot = (body: unknown) => api<{ slot: SlotView } & Err>('POST', '/api/fleet/slots', { token, body });
+const addSlot = (body: unknown) => api<{ slot: SlotView } & Err>('POST', '/api/fleet/slots', { token, body }).then(async (r) => { await endFleetRests(); return r; });
 const removeSlot = (no: number) => api<{ ok: true; pool_status: string } & Err>('POST', `/api/fleet/slots/${no}/remove`, { token });
 const pool = async (no: number) =>
   (await getTestDb()<{ status: string; holder_name: string | null }[]>`SELECT status, holder_name FROM fb_pool_accounts WHERE no = ${no}`)[0];
@@ -190,6 +190,40 @@ describe('add to fleet', () => {
     expect(del.status).toBe(409);
     expect(del.body).toMatchObject({ error: 'in_use' });
     expect(del.body.detail).toContain(`#${no}`);
+  });
+
+  it('rests a newly added account before any worker claims it, as long as the setting says', async () => {
+    const db = getTestDb();
+    await db`INSERT INTO fleet_hosts (host_id, token_hash, capacity, authoritative) VALUES ('lab', ${sha256hex(HOST_TOKEN)}, 4, TRUE)`;
+    for (const bad of [0, 31]) {
+      expect((await api('PUT', '/api/fleet/settings', { token, body: { new_account_rest_days: bad } })).status).toBe(422);
+    }
+    expect((await api('PUT', '/api/fleet/settings', { token, body: { new_account_rest_days: 2 } })).status).toBe(200);
+    const no = await account(1);
+    // Not through addSlot, which ends the rest.
+    const r = await api<{ slot: SlotView }>('POST', '/api/fleet/slots', { token, body: { account_no: no, proxy_id: proxyId } });
+    expect(r.status).toBe(201);
+    const restMs = new Date(r.body.slot.rest_until!).getTime() - Date.now();
+    expect(restMs).toBeGreaterThan(47 * 3600_000);
+    expect(restMs).toBeLessThanOrEqual(48 * 3600_000);
+    const hostAuth = { Authorization: `Bearer ${HOST_TOKEN}` };
+    const claimNow = () => api<ClaimAnswer & Err>('POST', '/api/fleet/worker/claim', {
+      headers: hostAuth, body: { host_id: 'lab', worker_id: 'lab-1', version: '0.14.6', vnc_port: 5901 },
+    });
+    // Resting: no worker is started for it, and one already up gets nothing.
+    expect((await api<{ count: number }>('GET', '/api/fleet/hosts/lab/desired', { headers: hostAuth })).body.count).toBe(0);
+    const early = await claimNow();
+    expect(early.status).toBe(409);
+    expect(early.body.error).toBe('no_slot');
+    expect(await pool(no)).toEqual({ status: 'fleet', holder_name: 'ERP fleet' });
+
+    await db`UPDATE fleet_slots SET rest_until = NOW() - interval '1 second' WHERE account_no = ${no}`;
+    const listed = await api<{ slots: SlotView[] }>('GET', '/api/fleet/slots', { token });
+    expect(listed.body.slots[0].rest_until).toBeNull();
+    expect((await api<{ count: number }>('GET', '/api/fleet/hosts/lab/desired', { headers: hostAuth })).body.count).toBe(1);
+    const claimed = await claimNow();
+    expect(claimed.status).toBe(200);
+    expect(await pool(no)).toMatchObject({ holder_name: 'lab-1' });
   });
 
   it('refuses an account that is held, missing, or lacks a password or 2FA key', async () => {

@@ -47,7 +47,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 type SlotRow = {
   account_no: number; worker_id: string | null; host_id: string | null; last_host_id: string | null; epoch: number;
   lease_expires_at: Date | null; proxy_url: string | null; proxy_id: number | null; device: unknown;
-  quarantined_until: Date | null; note: string; parked: boolean; reserved_until: Date | null;
+  quarantined_until: Date | null; note: string; parked: boolean; reserved_until: Date | null; rest_until: Date | null;
   uid: string | null; pool_status: string; minutes_today: number; account_state: string | null; has_session: boolean; fleet_held: boolean;
   profile_first_launched_at: Date | null; profile_fingerprint: string | null; profile_build: string | null; profile_changed: boolean; profile_changed_build: string | null;
 };
@@ -57,7 +57,7 @@ type WorkerRow = {
   version: string | null; last_heartbeat_at: Date | null; vnc_port: number | null; detail: unknown;
   relogin_id: string | null; relogin_requested_at: Date | null; relogin_requested_by: string | null; relogin_delivered_at: Date | null;
   resume_id: string | null; resume_requested_at: Date | null; resume_requested_by: string | null; resume_delivered_at: Date | null;
-  state_since: Date | null; auto_resumes: number;
+  state_since: Date | null; auto_resumes: number; created_at: Date;
 };
 
 function reloginOf(w: WorkerRow): FleetWorkerRelogin | null {
@@ -107,6 +107,7 @@ const SLOT_SELECT = (sql: SqlLike) => sql`
          s.quarantined_until, s.note,
          (s.lease_expires_at IS NOT DISTINCT FROM 'infinity'::timestamptz) AS parked,
          CASE WHEN s.reserved_until > NOW() THEN s.reserved_until END AS reserved_until,
+         CASE WHEN s.rest_until > NOW() THEN s.rest_until END AS rest_until,
          a.uid, a.status AS pool_status,
          a.profile_first_launched_at, a.profile_fingerprint, a.profile_launch->>'build' AS profile_build, a.profile_launch_changed->>'build' AS profile_changed_build,
          a.profile_launch_changed IS NOT NULL AS profile_changed,
@@ -135,6 +136,7 @@ async function workerViews(sql: SqlLike): Promise<Map<string, WorkerView>> {
     detail: isRecord(w.detail) ? w.detail : null,
     state_since: iso(w.state_since),
     auto_resumes: w.auto_resumes,
+    created_at: iso(w.created_at),
     relogin: reloginOf(w),
     resume: resumeOf(w),
     task: byWorker.get(w.worker_id) ?? null,
@@ -164,6 +166,7 @@ function slotView(r: SlotRow, budget: number, workersById: Map<string, WorkerVie
     note: r.note,
     parked: r.parked,
     reserved_until: iso(r.reserved_until),
+    rest_until: iso(r.rest_until),
     account_state: r.account_state,
     has_session: r.has_session,
     fleet_held: r.fleet_held,
@@ -413,9 +416,12 @@ slots.post('/', async (c) => {
     } else if (enrolled) {
       await recordEnrolledExit(tx, no, exitIp!, measuredZone);
     }
+    // A new account's first login waits out the rest, so it isn't signed in
+    // minutes after the seller handed it over.
+    const restDays = (await loadSettings(tx)).new_account_rest_days;
     await tx`
-      INSERT INTO fleet_slots (account_no, proxy_url, proxy_id, device)
-      VALUES (${no}, ${proxy.url_enc}, ${proxyId}, ${tx.json(device)})`;
+      INSERT INTO fleet_slots (account_no, proxy_url, proxy_id, device, rest_until)
+      VALUES (${no}, ${proxy.url_enc}, ${proxyId}, ${tx.json(device)}, NOW() + ${`${restDays} days`}::interval)`;
     return { exit: exitName, device: `${device.screen![0]}x${device.screen![1]}@${device.device_scale_factor}`, exitIp };
   });
   if (isRefusal(out)) return c.json(out.body, out.status);

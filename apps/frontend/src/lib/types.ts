@@ -22,6 +22,8 @@ export type User = {
   language: Lang;
   defaultWarehouseId?: string | null;
   preferences?: Record<string, unknown>;
+  // A purchaser a manager gave the eBay desk to; false for the other roles.
+  ebayAccess?: boolean;
 };
 
 export type Warehouse = {
@@ -447,6 +449,14 @@ export type RefPrice = {
   lastPriceAt: string | null;
   lastPriceSource: string | null;
   recentPrices: { ts: string; price: number }[];
+  ebay: {
+    price: number | null;
+    url: string | null;
+    title: string | null;
+    listedAt: string | null;
+    checkedAt: string | null;
+    skip: 'empty' | 'note' | 'no_match' | null;
+  };
 };
 
 export type Notification = {

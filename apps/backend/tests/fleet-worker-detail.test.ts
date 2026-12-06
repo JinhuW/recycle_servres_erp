@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import type { ClaimAnswer, FleetWorkerDetail, NextTaskAnswer } from '@recycle-erp/shared';
-import { getTestDb, resetDb } from './helpers/db';
+import { endFleetRests, getTestDb, resetDb } from './helpers/db';
 import { api, testEnv } from './helpers/app';
 import { ALEX, MARCUS, loginAs } from './helpers/auth';
 import { sha256hex } from '../src/fleet/sql';
@@ -36,6 +36,7 @@ async function seed(): Promise<{ no: number; proxyId: number }> {
   expect(proxy.status).toBe(201);
   const slot = await api('POST', '/api/fleet/slots', { token: manager, body: { account_no: a.no, proxy_id: proxy.body.id } });
   expect(slot.status).toBe(201);
+  await endFleetRests();
   return { no: a.no, proxyId: proxy.body.id };
 }
 

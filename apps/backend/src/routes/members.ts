@@ -25,13 +25,20 @@ const VALID_ROLES: MemberRole[] = ['manager', 'purchaser', 'ebay'];
 
 const TEXT_FIELDS = ['name', 'team', 'phone', 'title'] as const;
 
+// A manager has the eBay desk already and the eBay operator has nothing else.
+const EBAY_ACCESS_PURCHASERS_ONLY = 'Only a purchaser can be given the eBay desk';
+
 // Shared field validation for create/update. Returns an error string for the
 // first invalid field, or null when every supplied field is acceptable.
 // Fields are only checked when present so a partial PATCH stays valid.
 function validateMemberFields(f: {
   email?: unknown; role?: unknown; password?: unknown; active?: unknown;
+  ebayAccess?: unknown;
   name?: unknown; team?: unknown; phone?: unknown; title?: unknown;
 }): string | null {
+  if (f.ebayAccess !== undefined && typeof f.ebayAccess !== 'boolean') {
+    return 'ebayAccess must be true or false';
+  }
   if (f.email !== undefined && (typeof f.email !== 'string' || !isEmail(f.email.trim()))) {
     return 'email is not a valid address';
   }
@@ -106,12 +113,16 @@ members.post('/', async (c) => {
   }
   const invalid = validateMemberFields(body);
   if (invalid) return c.json({ error: invalid }, 400);
+  if (body.ebayAccess === true && body.role !== 'purchaser') {
+    return c.json({ error: EBAY_ACCESS_PURCHASERS_ONLY }, 400);
+  }
   const sql = getDb(c.env);
   try {
     const r = await createMember(sql, {
       email: body.email,
       name: body.name,
       role: body.role as MemberRole,
+      ebayAccess: body.ebayAccess,
       team: body.team,
       phone: body.phone,
       title: body.title,
@@ -152,9 +163,12 @@ members.patch('/:id', async (c) => {
   if (body.password !== undefined && id === c.var.user.id) {
     return c.json({ error: 'Change your own password from your profile' }, 400);
   }
-  if (deactivating || demoting) {
+  if (deactivating || demoting || body.ebayAccess === true) {
     const target = await getMemberStatus(sql, id);
     if (!target) return c.json({ error: 'Member not found' }, 404);
+    if (body.ebayAccess === true && (body.role ?? target.role) !== 'purchaser') {
+      return c.json({ error: EBAY_ACCESS_PURCHASERS_ONLY }, 400);
+    }
     const lastManager = await lastManagerError(sql, id, target);
     if (lastManager) return c.json({ error: lastManager }, 400);
   }

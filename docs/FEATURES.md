@@ -47,6 +47,13 @@ been placed through it.
   and the few calls the app shell makes on boot answers 403, including routes
   added later — and it gets no MCP scopes. Listing data never carries cost,
   supplier, purchaser or PO money.
+- **A purchaser with the eBay desk** (v1.509.0, RS-686). A manager can turn
+  on *eBay desk* for a purchaser on Settings → Members (Role tab; the list
+  marks them "+ eBay"). They keep every purchaser page and get the eBay page
+  besides, with the eBay operator's rights there: Send to eBay, cancelling,
+  ending without eBay and the eBay connection stay manager-only. Turning it
+  off closes the desk on their next request. Only a purchaser can have it,
+  and moving a member to another role clears it.
 
 - Managers see everything. Purchasers see the buying side — Home, Analysis, submit,
   history, shipping, clients, market, settings — and their own POs.
@@ -2574,7 +2581,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 ## eBay
 
 Desktop only (v1.476.0). Managers send stock to eBay; the eBay role (or a
-manager) posts it, records what sold, and ends what didn't. The page is built
+manager, or a purchaser given the desk, v1.509.0) posts it, records what sold, and ends what didn't. The page is built
 around checking inventory, not shipping: no buyer, shipping or fee details are
 shown.
 
@@ -2629,6 +2636,14 @@ shown.
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
   opens the item on eBay), with an All / On eBay / Not on eBay filter. A PO
   line held by a listing reads "On eBay · EB-n".
+- **Market eBay price keys** (v1.507.0, managers). A second card on
+  Settings ▸ eBay takes the eBay app's production Client ID and Client Secret,
+  which the Market page's eBay price searches with (no seller sign-in needed).
+  Save tests them with eBay first, seals the secret, and shows only its last
+  four; the card also counts the parts priced, unmatched, skipped and not yet
+  checked. A production `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` pair stands in
+  while nothing is saved. The prod → dev copy blanks the saved secret, so dev
+  needs its own keys.
 - **eBay connection** (v1.477.0, managers). Settings ▸ eBay connects the
   seller account through eBay's consent page; the refresh token is sealed
   (`EBAY_KEY`) and never returned. Listings use the account's default
@@ -3350,6 +3365,19 @@ over MCP.
   as sources in its confidence note. It says "no cost data" and "no feed
   connected" instead, and counts only the team's own sales.
 - A line can be priced while the buy can still change (v1.54.0).
+- **eBay price** (v1.507.0). A column beside Max buy shows the price of the
+  newest Buy It Now listing on eBay US whose title names the part number,
+  linked to the listing, with when it was listed; it sorts like the other
+  columns, and the phone card lists it when there is one. It is an asking
+  price, not a sale, and never moves max buy. A background pass looks each part
+  up about once a day (25 parts every 10 minutes). Lot and multi-unit listings,
+  and titles naming another part, don't count; a part number with a trailing
+  revision (`HMA81GU6CJR8N-XN N0 AD`) is also searched by its first word. A
+  blank part number, or one that reads as a note — a `MIXED_*` lot, `n/a`,
+  `None`, a row number, a code with no digit, CJK text, brackets, `&`, more
+  than three words — is passed over without a call, and the cell says so. A
+  manager's ↻ on the row looks the part up now. It needs the eBay app keys on
+  Settings ▸ eBay; without them the column stays empty.
 - **Phone Market value cards** headline the sell price that Max buy is
   computed from (the last price, else the average sell), labelled and shown
   to the cent. When an average sell price exists and differs, the expanded
@@ -4283,7 +4311,12 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   for the account (Chromium's own user agent, a common screen and scale
   picked from the account number, the proxy's timezone). The account turns
   *fleet* under "ERP fleet" and reads "waiting for a worker" until one claims
-  it. **Remove from fleet** takes back an account no worker holds (park it on
+  it. Since v1.506.0 (RS-682) a newly added account first rests: no worker
+  claims it, and no host starts a worker for it, until the **New account
+  rest** on Settings ▸ Workers has passed (in days, 1 to 30, default 1). Its
+  Runs on cell reads "resting until …" meanwhile, and the dialog says how long
+  the rest is. A change to the setting applies to accounts added after it;
+  Unpark and Change proxy start no rest, and Remove then Add starts a new one. **Remove from fleet** takes back an account no worker holds (park it on
   the Fleet tab first) and returns it to Available. Removing a proxy an
   active account uses is refused. Since v1.415.0, RS-521, **Change proxy** on an
   ERP-fleet worker's page moves its account to another listed proxy. Full and
@@ -4376,6 +4409,11 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     kind is gone. A row whose account another worker now holds shows no minutes.
     Since v1.382.0 (RS-460) every column title sorts the table (descending,
     ascending, then its own order; empty cells last).
+    Since v1.505.0 (RS-681) a **Created** column, between Lease and Version,
+    shows the day an ERP worker first claimed a slot (its age below, the full
+    time on hover; workers older than that release are dated by their first
+    recorded stint or state change), and the Lease title explains on hover
+    that the epoch counts the slot's claims and each heartbeat renews it.
     Since v1.391.0 (RS-475) hovering or focusing the account opens a brief:
     pool status, when it was imported (date and age) and its batch, its note,
     the worker it is on and since when, its last 7 days of searches (searches,
@@ -5107,8 +5145,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
 ## MCP and OAuth connectors
 
 `/api/mcp` is Bearer-only and CSRF-exempt. Tools: market read/write, sellable
-inventory search, sell-order reads, sell-order draft creation, and the WeChat
-market report.
+inventory search, sell-order reads, sell-order draft creation, the WeChat
+market report, and reads of the dashboard, accounting, banking, purchase
+orders and inventory. `docs/mcp.md` is the setup guide.
 
 - Connectable from both Claude and ChatGPT (v1.46.0).
 - **Interactive consent lets the user choose which permissions a connector
@@ -5131,6 +5170,30 @@ market report.
     line, in USD and the order's currency.
   - `search_sellable_inventory` returns every match unless the caller passes
     `limit` (before v1.504.0: 20 by default, at most 100).
+- **The ERP's books over MCP** (v1.508.0, `mcp/bridge.ts`,
+  `mcp/tools/bridged.ts`). Three manager-only scopes open 22 read-only tools
+  that answer through the UI's own GET routes, as the connector's user, so an
+  assistant's figures match the screens:
+  - `finance:read`: the dashboard (realized revenue, cost, profit, commission),
+    the accounting ledger and its summary, bank and PayPal transactions with
+    their reconciliation, internal transfers, FX rates, and the ledger and
+    payments behind one PO or sell order.
+  - `po:read`: purchase orders, one PO in full with its history and review
+    checks, and inbound packages.
+  - `inventory:read`: inventory lots and products, a part's history, the event
+    feed, transfer orders and the reference lists.
+
+  List tools follow every page themselves and return the whole list. Only past
+  ~300 KB do they stop, saying so and giving the cursor to resume from. A
+  manager's "preview as purchaser" setting doesn't carry over to the
+  connector. Connectors that registered with every scope got the three
+  added (migration 0293), so reconnecting is enough.
+- **Settings ▸ Connectors lists the MCP tools you can use** (v1.508.0). Every
+  role sees a reference grouped by permission, with each tool's description,
+  as the agent reads it, and its parameters. It is built from the server's
+  own registry and filtered by what that role's consent can grant. A manager
+  sees every tool, a purchaser only the two market-price tools, and the eBay
+  operator none.
 - `wechat:write` (v1.312.0) is for memtrade's service client, which pushes the
   WeChat market report. Self-registration never grants it, even to a client
   that names no scope; a manager mints it under Settings → Connectors.

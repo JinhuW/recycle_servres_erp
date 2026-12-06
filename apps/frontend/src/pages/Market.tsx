@@ -161,6 +161,14 @@ export function Market() {
                         <span className="mono">{fmtUSD(r.avgSell, locale)}</span>
                       </div>
                     )}
+                    {r.ebay.price != null && r.ebay.url && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                        <span style={{ color: 'var(--fg-muted)' }}>{t('mktColEbayPrice')}</span>
+                        <a className="mono" href={r.ebay.url} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()}>
+                          {fmtUSD(r.ebay.price, locale)}
+                        </a>
+                      </div>
+                    )}
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
                       <span style={{ color: 'var(--fg-muted)' }}>{t('rangeSeen')}</span>
                       <span className="mono">{fmtUSD0(r.low, locale)} – {fmtUSD0(r.high, locale)}</span>

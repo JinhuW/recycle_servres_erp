@@ -8,6 +8,7 @@ import { escapeLike } from '../lib/pagination';
 import { canonPartCol, canonPartNumberJs } from '../lib/part-number';
 import { convertToUsd, getLatestRateToUsd, isSupportedCurrency } from '../lib/fx';
 import { bearerGuard } from '../oauth/guard';
+import { browseClient, findEbayPrice, saveEbayPrice } from '../ebay/marketPrices';
 import { readPriceSheetUpload, type SheetPriceRow } from '../services/priceSheet';
 import type { Env, User } from '../types';
 
@@ -48,6 +49,8 @@ market.get('/', async (c) => {
     // factor doesn't change the order, so sort on the basis directly.
     : sortParam === 'maxbuy-high' ? sql`COALESCE(rp.last_price, rp.avg_sell) DESC NULLS LAST`
     : sortParam === 'maxbuy-low'  ? sql`COALESCE(rp.last_price, rp.avg_sell) ASC NULLS LAST`
+    : sortParam === 'ebay-high' ? sql`rp.ebay_price DESC NULLS LAST`
+    : sortParam === 'ebay-low'  ? sql`rp.ebay_price ASC NULLS LAST`
     : sortParam === 'paid-high' ? sql`rp.target DESC NULLS LAST`
     : sortParam === 'paid-low'  ? sql`rp.target ASC NULLS LAST`
     : sortParam === 'oldest' ? sql`rp.updated_at ASC`
@@ -475,6 +478,28 @@ market.post('/:id/manual-price', async (c) => {
   });
   if (!ev) return c.json({ error: 'not_found' }, 404);
   return c.json({ lastPrice: ev.price, lastPriceAt: ev.createdAt.toISOString() });
+});
+
+// Looks one part up on eBay now, rather than waiting for the loop
+// (ebay/marketPrices.ts). Manager-only, like a manual price.
+market.post('/:id/ebay-refresh', async (c) => {
+  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+  const id = c.req.param('id');
+  const sql = getDb(c.env);
+  const [row] = await sql<{ part_number: string | null }[]>`SELECT part_number FROM ref_prices WHERE id = ${id}`;
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  const client = await browseClient(sql, c.env);
+  if (!client) return c.json({ error: 'ebay_keys_missing' }, 409);
+  let found;
+  try {
+    found = await findEbayPrice(client, row.part_number);
+  } catch (err) {
+    return c.json({ error: 'ebay_failed', message: err instanceof Error ? err.message : String(err) }, 502);
+  }
+  await saveEbayPrice(sql, id, found);
+  const [r] = await marketValueSelect(sql, sql`rp.id = ${id}`, sql``, sql`FALSE`);
+  const margin = await getWorkspaceSetting(sql, 'target_margin', 0.30);
+  return c.json(formatRefPrice(r, margin));
 });
 
 // Scraper push surface. Bearer-only (no cookie/CSRF). Batch capped at 500 rows
