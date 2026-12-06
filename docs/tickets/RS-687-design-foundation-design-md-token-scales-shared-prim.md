@@ -2,12 +2,12 @@
 id: RS-687
 title: Design foundation: DESIGN.md, token scales, shared primitives
 type: task
-status: in-review
+status: done
 priority: P2
 created: 2026-12-06
 reporter: jinhu
 branch: feat/design-foundation
-pr:
+pr: "#1351"
 version: 1.510.0
 related: []
 ---
