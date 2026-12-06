@@ -1,7 +1,15 @@
--- 0295: mcp_reader, the role the erp:sql MCP tools (src/mcp/tools/sql.ts) run
--- a manager's ad-hoc query as. The app runs each query in a READ ONLY
--- transaction with SET LOCAL ROLE mcp_reader, so the query can read only the
--- tables and columns granted here.
+-- 0295: mcp_reader, the login the erp:sql MCP tools (src/mcp/tools/sql.ts) run
+-- a manager's ad-hoc query as. The app opens its own small pool that logs in
+-- as mcp_reader and runs each query in a READ ONLY transaction, so the query
+-- can read only the tables and columns granted here. It logs in itself rather
+-- than SET ROLE from the app's user: that user is a superuser, and a query
+-- could set_config('role', ...) straight back to it.
+--
+-- The role: LOGIN, no superuser, CREATEDB, CREATEROLE, REPLICATION or
+-- BYPASSRLS, at most 5 connections (the app's pool holds 2; two instances
+-- overlap in a deploy), and read-only with a 10 s statement timeout by
+-- default. No password here: the app derives one from JWT_SECRET and sets it
+-- as a SCRAM verifier with ALTER ROLE before its first query.
 --
 -- Everything lives in mcp_reader_grants(), which this migration calls once.
 -- The nightly dev sync restores prod with pg_dump --no-privileges, which drops
@@ -12,8 +20,8 @@
 -- The function never fails the migration on missing privileges: a database
 -- user without CREATEROLE, or one that can't grant, gets a NOTICE, boot goes
 -- on, and the tools answer "the read-only role is not set up on this database".
--- Only privilege errors and the race of two databases in one cluster creating
--- the role at once (parallel test workers) are caught. Any other error, such
+-- Only privilege errors and the races of two databases in one cluster making
+-- or altering the role at once (parallel test workers) are caught. Any other error, such
 -- as a misspelt table, fails the migration in the tests first.
 --
 -- The grants are an allowlist. The function first revokes everything the role
@@ -49,12 +57,9 @@
 --   Facebook chat hub: fb_chat_accounts, fb_chat_buyers, fb_chat_threads,
 --     fb_chat_messages, fb_chat_events
 --   Facebook pool / fleet, no credential in them: fb_pool_events (detail names
---     a secret field, never its value), fb_worker_accounts and fb_ip_accounts
---     (proxy_url is scheme://host:port, no login), fb_proxies (same form),
---     fb_ip_resets, fleet_cities, fleet_items, fleet_tasks,
---     fleet_task_attempts, fleet_task_events, fleet_worker_state_events,
---     fleet_proxy_checks, fleet_proxy_exit_changes, fleet_proxy_rounds,
---     fleet_minutes (view)
+--     a secret field, never its value), fleet_cities, fleet_items,
+--     fleet_tasks, fleet_task_attempts, fleet_task_events,
+--     fleet_worker_state_events, fleet_minutes (view)
 --   Leads / actions: reddit_leads, reddit_lead_buyers, reddit_lead_trades,
 --     reddit_lead_events, action_items, action_item_events, notifications
 --
@@ -72,10 +77,10 @@
 --     email and recovery_email, cookie_uid, note (free text, may hold a
 --     login), or the anti-detect profile (cloak_*, profile_*).
 --   fleet_hosts: no token_hash and no report (the agent's raw container list).
---   fleet_proxies: no url_enc (sealed proxy login).
+--   fb_worker_accounts: no proxy_url or exit_ip.
 --   fleet_slots: no proxy_url (sealed scheme://user:pass@host:port).
 --   fleet_workers: no vnc_port.
---   fleet_pilot_enrollments: no seed (cloak fingerprint seed).
+--   fleet_pilot_enrollments: no seed (cloak fingerprint seed) or exit_ip.
 --
 -- Never granted:
 --   Sign-in and connectors: refresh_tokens, login_attempts, oauth_clients,
@@ -93,6 +98,10 @@
 --     sell_order_attachments, sell_order_status_attachments,
 --     accounting_entry_attachments, web_submission_photos, label_scans,
 --     fb_chat_media, fb_photos.
+--   Proxies and exit IPs (no business question needs them, and a query's rows
+--     go to the AI provider): fb_proxies, fb_ip_accounts, fb_ip_resets,
+--     fleet_proxies, fleet_proxy_checks, fleet_proxy_exit_changes,
+--     fleet_proxy_rounds.
 --   Plumbing: schema_migrations, id_counters, mail_sync_state,
 --     public_form_reservations (sender rate-limit keys),
 --     supplier_suggestion_dismissals (UI state).
@@ -102,7 +111,8 @@ LANGUAGE plpgsql AS $fn$
 BEGIN
   BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader') THEN
-      CREATE ROLE mcp_reader NOLOGIN;
+      CREATE ROLE mcp_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+        NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5;
     END IF;
   EXCEPTION
     -- Another database in the same cluster created it a moment ago.
@@ -112,13 +122,32 @@ BEGIN
       RETURN;
   END;
 
-  -- So the app's user can SET ROLE mcp_reader. A superuser can anyway.
+  -- Bring a role made before (NOLOGIN in an early draft) or by hand to the
+  -- same attributes and defaults. Each ALTER runs only when something
+  -- differs: the role row is shared by every database in the cluster, and two
+  -- of them altering it at once fail with "tuple concurrently updated".
   BEGIN
-    EXECUTE format('GRANT mcp_reader TO %I', current_user);
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader'
+                AND NOT (rolcanlogin AND NOT rolsuper AND NOT rolcreatedb
+                         AND NOT rolcreaterole AND NOT rolreplication
+                         AND NOT rolbypassrls AND rolconnlimit = 5)) THEN
+      ALTER ROLE mcp_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+        NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader'
+                    AND rolconfig @> ARRAY['default_transaction_read_only=on']) THEN
+      ALTER ROLE mcp_reader SET default_transaction_read_only = on;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader'
+                    AND rolconfig @> ARRAY['statement_timeout=10s']) THEN
+      ALTER ROLE mcp_reader SET statement_timeout = '10s';
+    END IF;
   EXCEPTION
-    WHEN unique_violation OR duplicate_object THEN NULL;
-    WHEN insufficient_privilege OR invalid_grant_operation THEN
-      RAISE NOTICE 'mcp_reader: cannot grant the role to % (%)', current_user, SQLERRM;
+    WHEN insufficient_privilege THEN
+      RAISE NOTICE 'mcp_reader: % cannot alter the role (%)', current_user, SQLERRM;
+    -- XX000 "tuple concurrently updated": another database did the same.
+    WHEN internal_error THEN
+      RAISE NOTICE 'mcp_reader: the role changed under us (%)', SQLERRM;
   END;
 
   BEGIN
@@ -147,10 +176,9 @@ BEGIN
       fb_agent_eval_runs,
       fb_chat_accounts, fb_chat_buyers, fb_chat_threads, fb_chat_messages,
       fb_chat_events,
-      fb_pool_events, fb_worker_accounts, fb_ip_accounts, fb_proxies,
-      fb_ip_resets, fleet_cities, fleet_items, fleet_tasks, fleet_task_attempts,
-      fleet_task_events, fleet_worker_state_events, fleet_proxy_checks,
-      fleet_proxy_exit_changes, fleet_proxy_rounds, fleet_minutes,
+      fb_pool_events, fleet_cities, fleet_items, fleet_tasks,
+      fleet_task_attempts, fleet_task_events, fleet_worker_state_events,
+      fleet_minutes,
       reddit_leads, reddit_lead_buyers, reddit_lead_trades, reddit_lead_events,
       action_items, action_item_events, notifications
     TO mcp_reader;
@@ -202,9 +230,9 @@ BEGIN
       created_at, agent_instance, agent_daemon, agent_seen_at)
       ON fleet_hosts TO mcp_reader;
 
-    GRANT SELECT (id, label, host, port, timezone, note, created_by, created_at,
-      replaced_exit)
-      ON fleet_proxies TO mcp_reader;
+    GRANT SELECT (id, worker_id, account_no, uid, proxy_known, started_at,
+      ended_at, outcome)
+      ON fb_worker_accounts TO mcp_reader;
 
     GRANT SELECT (account_no, worker_id, host_id, last_host_id, epoch,
       lease_expires_at, device, home_cities, quarantined_until, note, claim_id,
@@ -219,7 +247,7 @@ BEGIN
       state_since, auto_resumes, created_at)
       ON fleet_workers TO mcp_reader;
 
-    GRANT SELECT (account_no, uid, batch, pilot_id, arm, exit_ip, enrolled_at,
+    GRANT SELECT (account_no, uid, batch, pilot_id, arm, enrolled_at,
       first_claimed_at, enrolled_by, first_login_at, exit_timezone)
       ON fleet_pilot_enrollments TO mcp_reader;
   EXCEPTION WHEN insufficient_privilege THEN
@@ -233,6 +261,6 @@ $fn$;
 REVOKE EXECUTE ON FUNCTION mcp_reader_grants() FROM PUBLIC;
 
 COMMENT ON FUNCTION mcp_reader_grants() IS
-  'Creates the mcp_reader role if missing and grants it SELECT on the erp:sql allowlist (0295). Rerun after a restore without privileges.';
+  'Creates or converges the mcp_reader login role and grants it SELECT on the erp:sql allowlist (0295). Rerun after a restore without privileges.';
 
 SELECT mcp_reader_grants();

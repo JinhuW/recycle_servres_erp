@@ -2,28 +2,30 @@
 // answers. Manager-only, and unticked by default on the consent page.
 //
 // The walls, strongest first:
-//   1. The query runs as mcp_reader (SET LOCAL ROLE), which holds SELECT on an
-//      allowlist of tables and columns (migration 0295) and nothing else.
-//   2. The transaction is READ ONLY, has a 10 s statement timeout, and is
-//      always rolled back, so even a session-level setting a query manages to
-//      change dies with it.
+//   1. The query runs on its own connection that logs in AS mcp_reader
+//      (sqlReader below): a LOGIN role that is no superuser, is a member of
+//      no other role, and holds SELECT on an allowlist of tables and columns
+//      (migration 0295). There is no superuser in the session to switch back
+//      to, so set_config('role', ...) and SET SESSION AUTHORIZATION fail on
+//      privileges.
+//   2. The transaction is BEGIN READ ONLY with a 10 s statement timeout (also
+//      the role's defaults), and is always rolled back, so a session setting a
+//      query manages to change dies with it.
 //   3. The query is sent alone over the extended protocol, which refuses a
 //      second statement, wrapped as SELECT * FROM (<q>) AS q LIMIT 2001, which
 //      refuses anything but a query.
 //   4. A lexical first filter (checkQuery): one statement, no comments,
 //      balanced parentheses, a query keyword first, and none of the functions
-//      below.
-//
-// Why 4 also names functions: the app's session user is a superuser in prod
-// (Railway's postgres) and in the tests. SET ROLE only changes current_user,
-// so set_config('role', …) or set_config('session_authorization', …) inside
-// the query could switch back to the superuser, and a function that runs SQL
-// from a string (query_to_xml, ts_stat) would then read any table. Those are
-// refused by name, and the identity is checked again after the query runs.
+//      in DENIED_FUNCTIONS. Defence in depth only: walls 1 to 3 hold without it
+//      (tests/mcp-sql.test.ts, "under the lexical filter"). It gives the model
+//      a clear refusal and keeps it off functions it has no use for.
 
-import type postgres from 'postgres';
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
+import postgres from 'postgres';
 import type { Sql } from 'postgres';
+import { getDb } from '../../db';
 import { log } from '../../lib/log';
+import type { Env } from '../../types';
 
 const sqlLog = log.child({ module: 'mcp-sql' });
 
@@ -81,8 +83,8 @@ export const SQL_TOOL_DEFS = [
   },
 ];
 
-// Refused anywhere in the text, string literals included, since a literal is
-// how query_to_xml and ts_stat take their SQL. Identifiers can't be spelled
+// Defence in depth (wall 4): refused anywhere in the text, string literals
+// included, since a literal is how query_to_xml and ts_stat take their SQL. Identifiers can't be spelled
 // another way once U& escapes are refused: unquoted ones fold to lower case,
 // and a quoted one still contains the name.
 const DENIED_FUNCTIONS = new RegExp(
@@ -177,12 +179,6 @@ export function checkQuery(raw: unknown): string {
 // refused already, but a -- that got through could not reach the wrapper.
 export const wrapQuery = (query: string) => `SELECT * FROM (\n${query}\n) AS q LIMIT ${ROW_CAP + 1}`;
 
-const quoteIdent = (name: string) => `"${name.replace(/"/g, '""')}"`;
-
-async function roleExists(sql: Sql, role: string): Promise<boolean> {
-  return (await sql`SELECT 1 FROM pg_roles WHERE rolname = ${role}`).length > 0;
-}
-
 function jsonValue(v: unknown): unknown {
   if (Buffer.isBuffer(v)) return `\\x${v.toString('hex')}`;
   if (Array.isArray(v)) return v.map(jsonValue);
@@ -196,14 +192,135 @@ export type SqlResult = {
   truncated: boolean;
 };
 
+// ---- The reader's own connection ------------------------------------------
+//
+// The one pool besides db.ts's shared one, on purpose: it logs in AS
+// mcp_reader, so its sessions have no superuser behind them to switch back to.
+// Two connections at most (the role's CONNECTION LIMIT is 5, for two
+// instances overlapping in a deploy).
+
+// The password is derived, not stored: every instance computes the same one
+// from JWT_SECRET, so no env var is added and nothing is written down. Hex, so
+// SASLprep leaves it as it is.
+export function readerPassword(jwtSecret: string): string {
+  return createHmac('sha256', jwtSecret).update('mcp_reader/v1').digest('hex');
+}
+
+// A SCRAM-SHA-256 verifier (RFC 5802 §3, RFC 7677), in the form Postgres
+// stores in pg_authid.rolpassword. ALTER ROLE … PASSWORD takes it as it is,
+// so the plaintext never reaches a statement, the server or its log.
+export function scramVerifier(password: string, salt: Buffer = randomBytes(16), iterations = 4096): string {
+  const salted = pbkdf2Sync(password, salt, iterations, 32, 'sha256');
+  const clientKey = createHmac('sha256', salted).update('Client Key').digest();
+  const storedKey = createHash('sha256').update(clientKey).digest();
+  const serverKey = createHmac('sha256', salted).update('Server Key').digest();
+  return `SCRAM-SHA-256$${iterations}:${salt.toString('base64')}$${storedKey.toString('base64')}:${serverKey.toString('base64')}`;
+}
+
+type ReaderEnv = Pick<Env, 'DATABASE_URL' | 'JWT_SECRET'>;
+type Reader = { pool: Sql; ready: Promise<void> | null };
+const readers = new Map<string, Reader>();
+
+function readerUrl(databaseUrl: string, role: string, password: string): string {
+  // Same host, database and query string (sslmode) as the shared pool; only
+  // the login changes.
+  const u = new URL(databaseUrl);
+  u.username = role;
+  u.password = password;
+  return u.toString();
+}
+
+const code = (e: unknown) => (e as { code?: string })?.code;
+
+// Sets the role's password through the shared pool. 42501: this database
+// user may not alter the role; 42704: the role doesn't exist.
+async function setReaderPassword(main: Sql, role: string, password: string): Promise<void> {
+  if ((await main`SELECT 1 FROM pg_roles WHERE rolname = ${role}`).length === 0) throw new Error(NOT_SET_UP);
+  const verifier = scramVerifier(password);
+  // Utility statements take no parameters. The verifier is base64, digits and
+  // $ : only, checked here, so it can sit in a literal.
+  if (!/^SCRAM-SHA-256\$\d+:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/.test(verifier)) {
+    throw new Error('bad SCRAM verifier');
+  }
+  try {
+    await main.unsafe(`ALTER ROLE "${role.replace(/"/g, '""')}" PASSWORD '${verifier}'`);
+  } catch (e) {
+    const c = code(e);
+    if (c === '42501' || c === '42704') throw new Error(NOT_SET_UP);
+    throw e;
+  }
+}
+
+// The reader pool, once its password is set: once per process (and per
+// database URL and secret). A failure is forgotten, so the next call retries.
+// `role` is for the tests, which point it at a role that doesn't exist.
+export async function sqlReader(env: ReaderEnv, role: string = SQL_ROLE): Promise<Sql> {
+  if (!env.DATABASE_URL || !env.JWT_SECRET) throw new Error(NOT_SET_UP);
+  const password = readerPassword(env.JWT_SECRET);
+  const key = `${env.DATABASE_URL}\0${role}\0${password}`;
+  let r = readers.get(key);
+  if (!r) {
+    r = {
+      pool: postgres(readerUrl(env.DATABASE_URL, role, password), {
+        max: 2,
+        idle_timeout: 20,
+        connect_timeout: 10,
+        prepare: false,
+        onnotice: () => {},
+        connection: { application_name: 'erp-mcp-sql', idle_in_transaction_session_timeout: 15_000 },
+      }),
+      ready: null,
+    };
+    readers.set(key, r);
+  }
+  const reader = r;
+  reader.ready ??= setReaderPassword(getDb(env as Env), role, password)
+    .catch((e: unknown) => { reader.ready = null; throw e; });
+  await reader.ready;
+  return reader.pool;
+}
+
+// For shutdown and the tests.
+export async function closeSqlReaders(): Promise<void> {
+  const all = [...readers.values()];
+  readers.clear();
+  await Promise.all(all.map(r => r.pool.end({ timeout: 5 }).catch(() => { /* already closed */ })));
+}
+
+// A login that fails (28P01) means another instance, or a JWT_SECRET
+// rotation, set a different password: set ours again and retry once. A login
+// that still fails, or a role that may not log in (28000), is "not set up".
+async function withReader<T>(env: ReaderEnv, role: string, run: (pool: Sql) => Promise<T>): Promise<T> {
+  const loginFailed = (e: unknown) => {
+    const c = code(e);
+    return c === '28P01' || c === '28000'
+      ? new Error(`${NOT_SET_UP}: ${role} could not log in (${(e as Error).message})`)
+      : e;
+  };
+  try {
+    return await run(await sqlReader(env, role));
+  } catch (e) {
+    if (code(e) !== '28P01') throw loginFailed(e);
+    for (const r of readers.values()) r.ready = null;
+    try {
+      return await run(await sqlReader(env, role));
+    } catch (again) {
+      throw loginFailed(again);
+    }
+  }
+}
+
+// ---- Running a query -------------------------------------------------------
+
 // Thrown to roll the transaction back once the rows are in hand.
 class Rollback extends Error {
   constructor(readonly result: SqlResult) { super('rollback'); }
 }
 
-// `role` is for the tests, which point it at a role that doesn't exist.
-export async function runErpSql(sql: Sql, rawQuery: unknown, opts: { role?: string } = {}): Promise<SqlResult> {
-  return execReadOnly(sql, wrapQuery(checkQuery(rawQuery)), opts.role ?? SQL_ROLE);
+export async function runErpSql(env: ReaderEnv, rawQuery: unknown, opts: { role?: string } = {}): Promise<SqlResult> {
+  const wrapped = wrapQuery(checkQuery(rawQuery));
+  const role = opts.role ?? SQL_ROLE;
+  return withReader(env, role, pool => execReadOnly(pool, wrapped, role));
 }
 
 // postgres.js types leave `simple` out of UnsafeQueryOptions, but unsafe()
@@ -212,25 +329,20 @@ export async function runErpSql(sql: Sql, rawQuery: unknown, opts: { role?: stri
 // protocol, which runs as many statements as it is given.
 const EXTENDED_PROTOCOL = { simple: false } as unknown as postgres.UnsafeQueryOptions;
 
-// Walls 1 to 3 without the lexical filter. Exported so the tests can show they
-// hold on their own; everything else goes through runErpSql.
-export async function execReadOnly(sql: Sql, wrapped: string, role: string): Promise<SqlResult> {
-  if (!(await roleExists(sql, role))) throw new Error(NOT_SET_UP);
+// Walls 1 to 3 without the lexical filter: `statement` goes to the reader's
+// connection as it is. Exported so the tests can show they hold on their own;
+// everything else goes through runErpSql, which checks and wraps it first.
+export async function execReadOnly(pool: Sql, statement: string, role: string = SQL_ROLE): Promise<SqlResult> {
   try {
-    await sql.begin(async (tx: postgres.TransactionSql) => {
-      await tx.unsafe('SET TRANSACTION READ ONLY');
+    await pool.begin('read only', async (tx: postgres.TransactionSql) => {
       await tx.unsafe(`SET LOCAL statement_timeout = '${TIMEOUT}'`);
-      const [{ su }] = await tx<{ su: string }[]>`SELECT session_user AS su`;
-      try {
-        await tx.unsafe(`SET LOCAL ROLE ${quoteIdent(role)}`);
-      } catch (e) {
-        throw notSetUpOr(e);
-      }
-      const res = await tx.unsafe(wrapped, [], EXTENDED_PROTOCOL).values();
+      const res = await tx.unsafe(statement, [], EXTENDED_PROTOCOL).values();
+      // Can't differ on a login session that holds no other role; checked
+      // anyway, and the rows are dropped if it ever does.
       const [who] = await tx<{ cu: string; su: string }[]>`SELECT current_user AS cu, session_user AS su`;
-      if (who.cu !== role || who.su !== su) throw new Error('the query changed the role it runs as, so its rows were discarded');
+      if (who.cu !== role || who.su !== role) throw new Error('the query changed the role it runs as, so its rows were discarded');
 
-      const cols = (res as any).columns as { name: string; type: number }[];
+      const cols = ((res as any).columns ?? []) as { name: string; type: number }[];
       const oids = [...new Set(cols.map(c => c.type))];
       const typeRows = oids.length
         ? await tx<{ oid: number; name: string }[]>`
@@ -262,16 +374,10 @@ export async function execReadOnly(sql: Sql, wrapped: string, role: string): Pro
   throw new Error('the query returned nothing');
 }
 
-function notSetUpOr(e: unknown): unknown {
-  // 42501: may not SET ROLE to it; 22023 / 42704: no such role.
-  const code = (e as { code?: string })?.code;
-  return code === '42501' || code === '22023' || code === '42704' ? new Error(NOT_SET_UP) : e;
-}
-
 function explain(e: unknown): unknown {
   const err = e as { code?: string; message?: string };
   if (err?.code === '57014') return new Error(`the query ran past the ${TIMEOUT} limit and was cancelled; narrow it or aggregate`);
-  if (err?.code === '42501' && err.message && !err.message.includes('set role')) {
+  if (err?.code === '42501' && err.message && /permission denied for (table|view|column|relation)/.test(err.message)) {
     return new Error(`${err.message}: erp_sql_query reads only what get_erp_schema lists (name the columns where selectStar is false)`);
   }
   return e;
@@ -282,15 +388,14 @@ type SchemaRow = {
   col: string; type: string; nullable: boolean; ccomment: string | null;
 };
 
-export async function getErpSchema(sql: Sql, opts: { role?: string } = {}) {
+// Read as mcp_reader itself, over its own connection: the answer is what that
+// login can read, and a role that can't log in fails here as in the query tool.
+export async function getErpSchema(env: ReaderEnv, opts: { role?: string } = {}) {
   const role = opts.role ?? SQL_ROLE;
-  if (!(await roleExists(sql, role))) throw new Error(NOT_SET_UP);
-  // has_*_privilege answers for the named role whoever asks, so this doesn't
-  // need to run as it.
-  const rows = await sql<SchemaRow[]>`
+  const rows = await withReader(env, role, pool => pool.begin('read only', tx => tx<SchemaRow[]>`
     SELECT c.relname AS table,
            CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END AS kind,
-           has_table_privilege(${role}, c.oid, 'SELECT') AS star,
+           has_table_privilege(c.oid, 'SELECT') AS star,
            obj_description(c.oid, 'pg_class') AS tcomment,
            a.attname AS col,
            format_type(a.atttypid, a.atttypmod) AS type,
@@ -300,12 +405,12 @@ export async function getErpSchema(sql: Sql, opts: { role?: string } = {}) {
       JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
      WHERE c.relnamespace = 'public'::regnamespace
        AND c.relkind IN ('r', 'p', 'v', 'm')
-       AND has_schema_privilege(${role}, 'public', 'USAGE')
-       AND has_column_privilege(${role}, c.oid, a.attnum, 'SELECT')
-     ORDER BY c.relname, a.attnum`;
+       AND has_schema_privilege('public', 'USAGE')
+       AND has_column_privilege(c.oid, a.attnum, 'SELECT')
+     ORDER BY c.relname, a.attnum`));
   if (rows.length === 0) {
-    // The role exists but reads nothing: a restore without privileges (the
-    // nightly dev sync) took its grants. SELECT mcp_reader_grants() restores them.
+    // The role exists but reads nothing: a restore without privileges took
+    // its grants. SELECT mcp_reader_grants() puts them back (the dev sync does).
     throw new Error(`${NOT_SET_UP}: the role holds no grants here`);
   }
   const tables = new Map<string, {
@@ -330,12 +435,12 @@ function onlyArgs(args: unknown, known: string[]) {
 
 // Every query is logged with the client that sent it: the one audit trail of
 // what was read. Rows are not logged.
-export async function callErpSqlQuery(sql: Sql, args: any, clientId?: string): Promise<SqlResult> {
+export async function callErpSqlQuery(env: ReaderEnv, args: any, clientId?: string): Promise<SqlResult> {
   onlyArgs(args, ['sql']);
   const text = typeof args?.sql === 'string' ? args.sql.slice(0, 4000) : null;
   const started = Date.now();
   try {
-    const r = await runErpSql(sql, args?.sql);
+    const r = await runErpSql(env, args?.sql);
     sqlLog.info('erp_sql_query', { clientId, sql: text, rows: r.rowCount, truncated: r.truncated, ms: Date.now() - started });
     return r;
   } catch (e) {
@@ -344,7 +449,7 @@ export async function callErpSqlQuery(sql: Sql, args: any, clientId?: string): P
   }
 }
 
-export async function callGetErpSchema(sql: Sql, args: any) {
+export async function callGetErpSchema(env: ReaderEnv, args: any) {
   onlyArgs(args, []);
-  return getErpSchema(sql);
+  return getErpSchema(env);
 }

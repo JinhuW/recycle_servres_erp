@@ -68,8 +68,8 @@ const TOOLS: Record<string, { scope: OAuthScope; call: ToolCall }> = {
   wechat_get_line_history: { scope: 'wechat:read', call: (sql, args) => callLineHistory(sql, args) },
   wechat_get_line_posts: { scope: 'wechat:read', call: (sql, args) => callLinePosts(sql, args) },
   wechat_get_activity: { scope: 'wechat:read', call: (sql, args) => callActivity(sql, args) },
-  erp_sql_query: { scope: 'erp:sql', call: (sql, args, ctx) => callErpSqlQuery(sql, args, ctx.clientId) },
-  get_erp_schema: { scope: 'erp:sql', call: (sql, args) => callGetErpSchema(sql, args) },
+  erp_sql_query: { scope: 'erp:sql', call: (_sql, args, ctx, env) => callErpSqlQuery(env, args, ctx.clientId) },
+  get_erp_schema: { scope: 'erp:sql', call: (_sql, args, _ctx, env) => callGetErpSchema(env, args) },
   ...Object.fromEntries(BRIDGED_TOOLS.map(t => [t.def.name, {
     scope: t.scope,
     call: async (sql: Sql, args: any, ctx: OAuthCtx, env: Env) => {

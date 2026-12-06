@@ -1,10 +1,14 @@
 import postgres from 'postgres';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { resetDb, getTestDb, TEST_DATABASE_URL } from './helpers/db';
+import { closeSharedDb } from '../src/db';
 import { createOAuthClient } from '../src/oauth/clients';
 import { signAccessToken, generateSigningKey, restrictScopesToRole } from '../src/oauth/tokens';
-import { NOT_SET_UP, SQL_ROLE, checkQuery, execReadOnly, getErpSchema, runErpSql } from '../src/mcp/tools/sql';
-import { api } from './helpers/app';
+import {
+  NOT_SET_UP, SQL_ROLE, checkQuery, closeSqlReaders, execReadOnly, getErpSchema, readerPassword, runErpSql,
+  scramVerifier, sqlReader,
+} from '../src/mcp/tools/sql';
+import { api, testEnv } from './helpers/app';
 import { loginAs, ALEX } from './helpers/auth';
 
 async function rpc(bearer: string, method: string, params: Record<string, unknown> = {}) {
@@ -43,6 +47,7 @@ describe('erp:sql MCP tools', () => {
     withSql = await signAccessToken(env, { clientId: client.clientId, userId: alex.user.id, scopes: ['erp:sql'] });
     withoutSql = await signAccessToken(env, { clientId: client.clientId, userId: alex.user.id, scopes: ['market:read'] });
   });
+  afterAll(async () => { await closeSqlReaders(); });
 
   describe('scope', () => {
     it('shows both tools only to a token holding erp:sql', async () => {
@@ -209,60 +214,129 @@ describe('erp:sql MCP tools', () => {
       expect(users?.columns.map((c: any) => c.name)).toContain('email');
       expect(users?.columns.map((c: any) => c.name)).not.toContain('password_hash');
       expect(byName.get('fleet_minutes')?.kind).toBe('view');
+      const workers = byName.get('fb_worker_accounts')?.columns.map((c: any) => c.name);
+      expect(workers).toContain('account_no');
+      expect(workers).not.toContain('proxy_url');
+      expect(workers).not.toContain('exit_ip');
       for (const hidden of ['refresh_tokens', 'oauth_clients', 'oauth_refresh_tokens', 'login_attempts',
         'ai_provider_keys', 'ebay_app_keys', 'schema_migrations', 'workspace_settings', 'tracker_secrets',
-        'fb_chat_telegram_settings']) {
+        'fb_chat_telegram_settings', 'fb_proxies', 'fb_ip_accounts', 'fb_ip_resets', 'fleet_proxies',
+        'fleet_proxy_checks', 'fleet_proxy_exit_changes', 'fleet_proxy_rounds']) {
         expect(byName.has(hidden), hidden).toBe(false);
       }
       for (const t of r.json.tables) {
-        for (const c of t.columns) expect(c.name, `${t.name}.${c.name}`).not.toMatch(/(_hash|_enc|password|secret)$/);
+        for (const c of t.columns) {
+          expect(c.name, `${t.name}.${c.name}`).not.toMatch(/(_hash|_enc|password|secret|proxy_url|exit_ip)$/);
+        }
       }
     });
   });
 
-  describe('without the role', () => {
-    it('both tools answer that the role is not set up', async () => {
-      const db = getTestDb();
-      await expect(runErpSql(db, 'SELECT 1', { role: 'mcp_reader_absent' })).rejects.toThrow(NOT_SET_UP);
-      await expect(getErpSchema(db, { role: 'mcp_reader_absent' })).rejects.toThrow(NOT_SET_UP);
+  describe('the role', () => {
+    it('is a plain login that is a member of nothing, read-only with a 10 s timeout by default', async () => {
+      const [role] = await getTestDb()<any[]>`
+        SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls,
+               rolconnlimit, rolconfig,
+               (SELECT count(*)::int FROM pg_auth_members m WHERE m.member = r.oid) AS member_of
+          FROM pg_roles r WHERE rolname = ${SQL_ROLE}`;
+      expect(role).toMatchObject({
+        rolcanlogin: true, rolsuper: false, rolcreatedb: false, rolcreaterole: false,
+        rolreplication: false, rolbypassrls: false, rolconnlimit: 5, member_of: 0,
+      });
+      expect(role.rolconfig).toEqual(expect.arrayContaining(['default_transaction_read_only=on', 'statement_timeout=10s']));
+    });
+
+    it('gets a SCRAM verifier, never the password, and logs in with it', async () => {
+      await sqlReader(testEnv);
+      const [{ pw }] = await getTestDb()<{ pw: string }[]>`SELECT rolpassword AS pw FROM pg_authid WHERE rolname = ${SQL_ROLE}`;
+      expect(pw).toMatch(/^SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/);
+      expect(pw).not.toContain(readerPassword(testEnv.JWT_SECRET));
+      // The test server's pg_hba says md5, which Postgres turns into a SCRAM
+      // exchange for a SCRAM verifier: this login proves the verifier.
+      const r = await execReadOnly(await sqlReader(testEnv), 'SELECT current_user, session_user');
+      expect(r.rows).toEqual([[SQL_ROLE, SQL_ROLE]]);
+    });
+
+    it('builds the verifier per RFC 5802 (fixed salt)', () => {
+      const v = scramVerifier('pencil', Buffer.from('W22ZaJ0SNY7soEsUEjb6gQ==', 'base64'), 4096);
+      expect(v.startsWith('SCRAM-SHA-256$4096:W22ZaJ0SNY7soEsUEjb6gQ==$')).toBe(true);
+      expect(scramVerifier('pencil', Buffer.from('W22ZaJ0SNY7soEsUEjb6gQ==', 'base64'), 4096)).toBe(v);
+      expect(scramVerifier('pencil')).not.toBe(v);
     });
   });
 
-  describe('session hygiene', () => {
-    let one: postgres.Sql;
-    beforeAll(() => { one = postgres(TEST_DATABASE_URL, { max: 1, onnotice: () => {} }); });
-    afterAll(async () => { await one.end({ timeout: 5 }); });
+  describe('not set up', () => {
+    it('both tools say so when the role is missing', async () => {
+      await expect(runErpSql(testEnv, 'SELECT 1', { role: 'mcp_reader_absent' })).rejects.toThrow(NOT_SET_UP);
+      await expect(getErpSchema(testEnv, { role: 'mcp_reader_absent' })).rejects.toThrow(NOT_SET_UP);
+    });
 
-    it('leaves the pooled connection as it found it', async () => {
-      await runErpSql(one, 'SELECT 1');
-      await expect(runErpSql(one, 'SELECT pg_sleep(0) FROM refresh_tokens')).rejects.toThrow(/permission denied/);
-      const [row] = await one<{ cu: string; ro: string; to: string }[]>`
-        SELECT current_user AS cu, current_setting('transaction_read_only') AS ro,
-               current_setting('statement_timeout') AS to`;
-      expect(row.cu).not.toBe('mcp_reader');
-      expect(row.ro).toBe('off');
-      expect(row.to).not.toBe('10s');
+    it('both tools say so when the app\'s user may not set the password', async () => {
+      const plain = 'mcp_sql_test_plain';
+      const db = getTestDb();
+      await db.unsafe(`DROP ROLE IF EXISTS ${plain}`);
+      await db.unsafe(`CREATE ROLE ${plain} LOGIN PASSWORD 'plain-test-pw'`);
+      try {
+        const u = new URL(TEST_DATABASE_URL);
+        u.username = plain;
+        u.password = 'plain-test-pw';
+        const env = { DATABASE_URL: u.toString(), JWT_SECRET: 'another-secret', DB_POOL_MAX: '1' } as any;
+        await expect(runErpSql(env, 'SELECT 1')).rejects.toThrow(NOT_SET_UP);
+        await expect(getErpSchema(env)).rejects.toThrow(NOT_SET_UP);
+      } finally {
+        await closeSharedDb();
+        await db.unsafe(`DROP ROLE IF EXISTS ${plain}`);
+      }
     });
   });
 
   // What holds when the lexical filter is fooled: the statement goes straight
-  // to execReadOnly, as a parser bug would let it.
+  // to the reader's connection, as a parser bug would let it.
   describe('under the lexical filter', () => {
-    const raw = (stmt: string) => execReadOnly(getTestDb(), stmt, SQL_ROLE);
+    const raw = async (stmt: string) => execReadOnly(await sqlReader(testEnv), stmt);
+
+    it('runs as mcp_reader for both current_user and session_user', async () => {
+      expect((await raw('SELECT current_user, session_user')).rows).toEqual([[SQL_ROLE, SQL_ROLE]]);
+    });
+
+    it('cannot switch to the superuser', async () => {
+      await expect(raw("SELECT set_config('role', 'recycle', true)")).rejects.toThrow(/permission denied/);
+      await expect(raw("SELECT set_config('session_authorization', 'recycle', true)")).rejects.toThrow(/permission denied/);
+      await expect(raw('SET SESSION AUTHORIZATION recycle')).rejects.toThrow(/permission denied/);
+      await expect(raw('SET ROLE recycle')).rejects.toThrow(/permission denied/);
+    });
+
+    it('cannot read past its grants through SQL in a string, or reach the server\'s files', async () => {
+      await expect(raw("SELECT query_to_xml('select password_hash from users', true, false, '')"))
+        .rejects.toThrow(/permission denied/);
+      await expect(raw("SELECT pg_read_file('/etc/passwd')")).rejects.toThrow(/permission denied/);
+      await expect(raw("SELECT lo_import('/etc/passwd')")).rejects.toThrow(/permission denied|read-only/);
+      await expect(raw('SELECT password_hash FROM users')).rejects.toThrow(/permission denied/);
+      await expect(raw('SELECT * FROM refresh_tokens')).rejects.toThrow(/permission denied/);
+    });
 
     it('sends one statement only: the extended protocol refuses a second', async () => {
-      await expect(raw('SELECT 1; RESET ROLE; SELECT password_hash FROM users'))
-        .rejects.toThrow(/multiple commands/);
+      await expect(raw('SELECT 1; SELECT password_hash FROM users')).rejects.toThrow(/multiple commands/);
     });
 
-    it('discards the rows of a query that switched its role back', async () => {
-      await expect(raw("SELECT set_config('role', session_user, true) AS r"))
-        .rejects.toThrow(/changed the role/);
-    });
-
-    it('still reads only as mcp_reader and only read-only', async () => {
-      await expect(raw('SELECT password_hash FROM users')).rejects.toThrow(/permission denied/);
+    it('writes nothing', async () => {
       await expect(raw("UPDATE item_types SET name = 'x'")).rejects.toThrow(/read-only|permission denied/);
+      await expect(raw('CREATE TABLE mcp_sql_probe (a int)')).rejects.toThrow(/read-only|permission denied/);
+    });
+
+    it('leaves its session as it found it', async () => {
+      await sqlReader(testEnv);
+      const u = new URL(TEST_DATABASE_URL);
+      u.username = SQL_ROLE;
+      u.password = readerPassword(testEnv.JWT_SECRET);
+      const one = postgres(u.toString(), { max: 1, onnotice: () => {} });
+      try {
+        await execReadOnly(one, "SELECT set_config('application_name', 'poisoned', false)");
+        const r = await execReadOnly(one, "SELECT current_setting('application_name') <> 'poisoned', current_setting('transaction_read_only')");
+        expect(r.rows).toEqual([[true, 'on']]);
+      } finally {
+        await one.end({ timeout: 5 });
+      }
     });
   });
 
