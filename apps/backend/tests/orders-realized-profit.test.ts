@@ -136,7 +136,7 @@ describe('realized profit on POs', () => {
     expect(fromList.realized).toEqual(r);
     // The projection is a different figure and is not touched by sales.
     expect(fromList.profit).toBeCloseTo(
-      (4 - 1) * (120 - 78.5) + 2 * (60 - 40) - FEES, 2,
+      4 * (120 - 78.5) + 2 * (60 - 40) - FEES, 2,
     );
   });
 

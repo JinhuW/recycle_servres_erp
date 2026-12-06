@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-687](./RS-687-po-shows-and-edits-the-purchased-qty-not-what-is-lef.md) | done | bug | P2 | PO shows and edits the purchased qty, not what is left after sales | — |
 | [RS-686](./RS-686-let-a-purchaser-also-work-the-ebay-desk.md) | done | story | P2 | Let a purchaser also work the eBay desk | 1.509.0 |
 | [RS-685](./RS-685-expose-erp-data-over-mcp-and-show-a-per-role-mcp-too.md) | in-progress | story | P2 | Expose ERP data over MCP and show a per-role MCP tool reference in Settings | 1.508.0 |
 | [RS-684](./RS-684-show-each-market-part-s-newest-ebay-listing-price.md) | in-progress | story | P2 | Show each Market part's newest eBay listing price | — |

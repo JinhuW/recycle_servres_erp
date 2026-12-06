@@ -385,6 +385,13 @@ A purchaser can drag only their own Draft.
   manager previewing as purchaser get neither the column nor the value, and
   since v1.177.1 not even the `finalSellPrice` / `finalSoldQty` keys in the
   API response.
+- **A PO keeps what was bought** (v1.509.1). A sale takes units off the stock
+  line but leaves the PO alone: the PO page, its unit total, the list's units,
+  revenue and profit, and the PO's change log all read the bought quantity
+  (`qty_purchased` once part of a line has sold). A qty edit on the PO sets
+  what was bought and moves the stock left by the same amount. It can't go
+  below what has sold, and a sold-out line's qty can't change. The inventory
+  page edits the stock on hand.
 - **Purchasers edit until the review closes.** A material edit sends the PO
   back to Draft and raises a change-review dialog for the manager, showing the
   full field and line diff (v1.97.0). Notes, photos and attachments don't
