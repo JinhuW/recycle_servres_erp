@@ -300,10 +300,12 @@ describe('erp:sql MCP tools', () => {
     });
 
     it('cannot switch to the superuser', async () => {
-      await expect(raw("SELECT set_config('role', 'recycle', true)")).rejects.toThrow(/permission denied/);
-      await expect(raw("SELECT set_config('session_authorization', 'recycle', true)")).rejects.toThrow(/permission denied/);
-      await expect(raw('SET SESSION AUTHORIZATION recycle')).rejects.toThrow(/permission denied/);
-      await expect(raw('SET ROLE recycle')).rejects.toThrow(/permission denied/);
+      // The test database's own login: recycle locally, postgres in CI.
+      const [{ su }] = await getTestDb()<{ su: string }[]>`SELECT session_user AS su`;
+      await expect(raw(`SELECT set_config('role', '${su}', true)`)).rejects.toThrow(/permission denied/);
+      await expect(raw(`SELECT set_config('session_authorization', '${su}', true)`)).rejects.toThrow(/permission denied/);
+      await expect(raw(`SET SESSION AUTHORIZATION "${su}"`)).rejects.toThrow(/permission denied/);
+      await expect(raw(`SET ROLE "${su}"`)).rejects.toThrow(/permission denied/);
     });
 
     it('cannot read past its grants through SQL in a string, or reach the server\'s files', async () => {
