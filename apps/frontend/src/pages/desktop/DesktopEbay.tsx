@@ -19,16 +19,17 @@ import { useT } from '../../lib/i18n';
 import { normalizeEbayOrderId, parseEbayListingRef } from '@recycle-erp/shared';
 import { ebayListingPath, matchEbayListing, navigate, useRoute } from '../../lib/route';
 import { SplitListingDialog } from './ebay/ListingRows';
+import { BatchesPanel } from './ebay/BatchesPanel';
 import '../../styles/ebay.css';
 
 type Toast = (msg: string, kind?: 'success' | 'error') => void;
 
 const TAB_STATUS: Partial<Record<EbayTab, EbayListingStatus>> = { post: 'Queued', live: 'Listed', ended: 'Ended' };
 const TAB_LABEL: Record<EbayTab, string> = {
-  post: 'ebTabPost', confirm: 'ebTabConfirm', live: 'ebTabLive', sold: 'ebTabSold', ended: 'ebTabEnded',
+  batches: 'ebTabBatches', post: 'ebTabPost', confirm: 'ebTabConfirm', live: 'ebTabLive', sold: 'ebTabSold', ended: 'ebTabEnded',
 };
 const STATUS_CHIP: Record<EbayListingStatus, [string, string]> = {
-  Queued: ['ebTabPost', 'warn'], Listed: ['ebTabLive', 'info'], Sold: ['ebTabSold', 'pos'], Ended: ['ebTabEnded', 'muted'],
+  Offered: ['ebTabBatches', 'warn'], Queued: ['ebTabPost', 'warn'], Listed: ['ebTabLive', 'info'], Sold: ['ebTabSold', 'pos'], Ended: ['ebTabEnded', 'muted'],
 };
 const END_REASONS: readonly EbayEndReason[] = ['no_buyer', 'damaged', 'sold_elsewhere', 'other'];
 const CONDITIONS = ['Used', 'Seller refurbished', 'New other', 'For parts'] as const;
@@ -71,6 +72,8 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
   const [syncing, setSyncing] = useState(false);
   // Sales to confirm can show what was dismissed instead, to restore one.
   const [showDismissed, setShowDismissed] = useState(false);
+  // Whose listings: '' every one the viewer may see, 'me', or 'none' (the shared desk).
+  const [assignee, setAssignee] = useState('');
 
   // Only managers may read the connection; the operator's desk works without it.
   useEffect(() => {
@@ -130,6 +133,7 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
     const p = new URLSearchParams();
     p.set('status', TAB_STATUS[tab!]!);
     if (q) p.set('q', q);
+    if (assignee) p.set('assignee', assignee);
     p.set('limit', String(PAGE));
     if (cursor) p.set('cursor', cursor);
     return p.toString();
@@ -142,7 +146,14 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
     const g = ++gen.current;
     setLoaded(false);
     const status = TAB_STATUS[tab];
-    if (status) {
+    if (tab === 'batches') {
+      // The panel loads its own batches; the tab bar still wants fresh counts.
+      listEbayListings('limit=1').then(r => {
+        if (g !== gen.current) return;
+        setCounts(r.counts);
+        setLoaded(true);
+      }).catch(handleFetchError);
+    } else if (status) {
       listEbayListings(query(null)).then(r => {
         if (g !== gen.current) return;
         setRows(r.rows);
@@ -162,7 +173,7 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
         }).catch(handleFetchError);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, q, reload, showDismissed]);
+  }, [tab, q, reload, showDismissed, assignee]);
 
   const loadMore = () => {
     if (!nextCursor || !tab) return;
@@ -266,6 +277,16 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
             );
           })}
         </div>
+        {tab && TAB_STATUS[tab] && (
+          <select
+            className="input" style={{ width: 'auto' }} aria-label={t('ebDeskFilter')}
+            value={assignee} onChange={e => setAssignee(e.target.value)}
+          >
+            <option value="">{t('ebDeskAll')}</option>
+            {!isManager && <option value="me">{t('ebDeskMine')}</option>}
+            <option value="none">{t('ebDeskShared')}</option>
+          </select>
+        )}
         <label className="eb-search">
           <span style={{ position: 'absolute', left: -9999 }}>{t('ebSearch')}</span>
           <span style={{ position: 'relative', width: '100%', maxWidth: 340 }}>
@@ -279,6 +300,8 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
         <section className="card eb-main">
           {!tab || !loaded ? (
             <div className="eb-empty">…</div>
+          ) : tab === 'batches' ? (
+            <BatchesPanel userId={user?.id ?? ''} isManager={isManager} onToast={onToast} onChanged={refresh} />
           ) : tab === 'confirm' ? (
             <div className="eb-cards">
               <label className="eb-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -395,7 +418,7 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
                       <th>{t('ebColItem')}</th><th>{t('ebColListing')}</th>
                       <th style={{ textAlign: 'right' }}>{t('ebColQty')}</th>
                       <th style={{ textAlign: 'right' }}>{t('ebColAsking')}</th>
-                      <th>{t('ebColSentBy')}</th><th>{t('ebColWaiting')}</th>
+                      <th>{t('ebColSentBy')}</th><th>{t('ebColDesk')}</th><th>{t('ebColWaiting')}</th>
                     </tr>
                   ) : tab === 'live' ? (
                     <tr>
@@ -434,6 +457,7 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
                           <td className="mono" style={{ textAlign: 'right' }}>{r.qty}</td>
                           <td className="mono" style={{ textAlign: 'right' }}>{fmtUSD(r.listPrice, locale)}</td>
                           <td>{r.createdBy?.name ?? '—'}</td>
+                          <td style={{ color: r.assignee ? undefined : 'var(--fg-muted)' }}>{r.assignee?.name ?? t('ebDeskSharedShort')}</td>
                           <td style={{ color: 'var(--fg-muted)' }}>
                             {r.daysWaiting ? t('ebDays', { n: r.daysWaiting }) : t('ebToday')}
                           </td>
@@ -886,5 +910,7 @@ function eventText(e: EbayEvent, t: T, locale: string): string | null {
       return d.via === 'sync'
         ? t('ebEvEndedBySync', { n: Number(d.returnedQty ?? 0) })
         : t('ebEvEnded', { who, reason: t('ebReason_' + String(d.reason)), n: Number(d.returnedQty ?? 0) });
+    case 'accepted':
+      return t('ebEvAccepted', { who, batch: String(d.batchId ?? '') });
   }
 }

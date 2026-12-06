@@ -777,9 +777,9 @@ function DetailsPanel({
 // Every eBay listing made from this lot, ended ones included: where its units went.
 function LotEbayCard({ listings }: { listings: LotEbayListing[] }) {
   const { t, locale } = useT();
-  const tone: Record<LotEbayListing['status'], string> = { Queued: 'warn', Listed: 'info', Sold: 'pos', Ended: 'muted' };
+  const tone: Record<LotEbayListing['status'], string> = { Offered: 'warn', Queued: 'warn', Listed: 'info', Sold: 'pos', Ended: 'muted' };
   const label: Record<LotEbayListing['status'], string> = {
-    Queued: 'ebTabPost', Listed: 'ebTabLive', Sold: 'ebTabSold', Ended: 'ebTabEnded',
+    Offered: 'ebTabBatches', Queued: 'ebTabPost', Listed: 'ebTabLive', Sold: 'ebTabSold', Ended: 'ebTabEnded',
   };
   return (
     <div className="card">

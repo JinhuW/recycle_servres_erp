@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Modal } from '../../../components/Modal';
-import { api, createEbayListings } from '../../../lib/api';
+import { api, createEbayBatch, createEbayListings, ebayBatchAssignees } from '../../../lib/api';
 import { handleFetchError } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
 import '../../../styles/ebay.css';
@@ -12,9 +12,15 @@ type Row = BulkEbayLot & { free: number | null; qty: string; priceText: string; 
 const isWhole = (s: string) => /^\d+$/.test(s.trim());
 const isPrice = (s: string) => s.trim() !== '' && Number.isFinite(Number(s)) && Number(s) >= 0;
 
+// The assignee picker's value for "no one in particular": listings go to the
+// shared desk straight away, one call per lot, as before batches.
+const SHARED = '';
+
 /**
- * The lots picked on Inventory, one eBay listing each. A lot with mixed specs
- * is split later on the eBay page, or sent from its own row.
+ * The lots picked on Inventory, one eBay listing each. Sent to a worker they
+ * form one batch, which waits for that worker to check and confirm it; sent to
+ * the shared desk they are listed at once. A lot with mixed specs is split
+ * later on the eBay page, or sent from its own row.
  */
 export function BulkSendToEbayDialog({ lots, onClose, onSent }: {
   lots: BulkEbayLot[];
@@ -28,6 +34,19 @@ export function BulkSendToEbayDialog({ lots, onClose, onSent }: {
   })));
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
+  const [assignees, setAssignees] = useState<{ id: string; name: string }[] | null>(null);
+  const [assigneeId, setAssigneeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    ebayBatchAssignees().then(r => {
+      if (!alive) return;
+      setAssignees(r.assignees);
+      // One worker is the usual case: they are the obvious pick.
+      setAssigneeId(cur => cur ?? (r.assignees.length === 1 ? r.assignees[0].id : null));
+    }).catch(handleFetchError);
+    return () => { alive = false; };
+  }, []);
 
   // What each lot still has free: its qty less what sell orders and eBay hold.
   useEffect(() => {
@@ -52,12 +71,34 @@ export function BulkSendToEbayDialog({ lots, onClose, onSent }: {
   const sendable = rows.filter(r => r.free && isWhole(r.qty) && Number(r.qty) > 0);
   const bad = (r: Row) => r.free !== null && r.free > 0 && (
     !isWhole(r.qty) || Number(r.qty) > r.free || (Number(r.qty) > 0 && !isPrice(r.priceText)));
-  const ok = loaded && sendable.length > 0 && !rows.some(bad);
+  const ok = loaded && sendable.length > 0 && !rows.some(bad) && assigneeId !== null;
   const units = sendable.reduce((a, r) => a + Number(r.qty), 0);
 
   const send = async () => {
     if (!ok || sending) return;
     setSending(true);
+    if (assigneeId) {
+      // A batch is all or nothing: the lot that refused is marked and nothing is sent.
+      try {
+        const res = await createEbayBatch({
+          assigneeId,
+          note: note.trim() || null,
+          lines: sendable.map(r => ({
+            inventoryId: r.id, qty: Number(r.qty),
+            listPrice: Math.round(Number(r.priceText) * 100) / 100, spec: r.specText.trim() || null,
+          })),
+        });
+        setSending(false);
+        onSent(res.listingIds, sendable.map(r => r.id), true);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        const lotId = (e as { body?: { inventoryId?: string } }).body?.inventoryId;
+        if (lotId) setRows(prev => prev.map(x => (x.id === lotId ? { ...x, error: msg } : x)));
+        else handleFetchError(e);
+        setSending(false);
+      }
+      return;
+    }
     const ids: string[] = [];
     const sentLots: string[] = [];
     // One call per lot: each lot's free qty is checked on its own, so one
@@ -131,6 +172,18 @@ export function BulkSendToEbayDialog({ lots, onClose, onSent }: {
           <span>{t('ebBulkTotal', { n: sendable.length, units })}</span>
           <span>{t('ebBulkSkipHint')}</span>
         </div>
+        <label className="eb-field">
+          {t('ebBatchAssignee')}
+          <select
+            className="input" value={assigneeId ?? '-'} disabled={assignees === null}
+            onChange={e => setAssigneeId(e.target.value === '-' ? null : e.target.value)}
+          >
+            <option value="-" disabled>{assignees === null ? '…' : t('ebBatchAssigneePick')}</option>
+            {(assignees ?? []).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            <option value={SHARED}>{t('ebBatchAssigneeShared')}</option>
+          </select>
+          <span className="help">{t(assigneeId ? 'ebBatchAssigneeHelp' : 'ebBatchAssigneeSharedHelp')}</span>
+        </label>
         <label className="eb-field">
           {t('ebSendNote')}
           <textarea

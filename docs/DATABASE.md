@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-05:** ERP migration `0294`, Reddit tracker migration `0016`,
+**As of 2026-12-06:** ERP migration `0295`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -120,7 +120,7 @@ isolation boundary (`trackers/facebook/infra/README.md`).
   - 39 tables use `uuid` keys (`gen_random_uuid()`).
   - Business records people quote use `text` keys allocated by `lib/id-seq.ts`
     from `id_counters`, never by counting rows. These are `orders`,
-    `sell_orders`, `transfer_orders`, `after_sales_cases`, `ebay_listings`,
+    `sell_orders`, `transfer_orders`, `after_sales_cases`, `ebay_listings`, `ebay_batches`,
     `accounting_entries` and `web_submissions`.
   - 14 more tables use other `text` keys:
     - slugs, for the lookups `categories`, `warehouses`, `price_sources`,
@@ -1391,7 +1391,7 @@ A row counts only while its fingerprint matches the order's current one, so an e
 
 After-sales cases (AS-n) record a customer coming back about goods on a sell order. Each has a snapshot of the affected lines and a timeline. eBay listings (EB-n) are stock offered on eBay, and their sales become sell orders. The group also holds inbound shipping: `packages` tracks boxes sellers ship to us through Shippo until each becomes a PO. `shipments` is the unread remainder of the removed prepaid-label flow.
 
-Tables: [`after_sales_cases`](#erp-after-sales-cases), [`after_sales_case_lines`](#erp-after-sales-case-lines), [`after_sales_case_events`](#erp-after-sales-case-events), [`ebay_listings`](#erp-ebay-listings), [`ebay_sales`](#erp-ebay-sales), [`ebay_listing_events`](#erp-ebay-listing-events), [`ebay_connection`](#erp-ebay-connection), [`ebay_oauth_states`](#erp-ebay-oauth-states), [`shipments`](#erp-shipments), [`packages`](#erp-packages)
+Tables: [`after_sales_cases`](#erp-after-sales-cases), [`after_sales_case_lines`](#erp-after-sales-case-lines), [`after_sales_case_events`](#erp-after-sales-case-events), [`ebay_listings`](#erp-ebay-listings), [`ebay_batches`](#erp-ebay-batches), [`ebay_sales`](#erp-ebay-sales), [`ebay_listing_events`](#erp-ebay-listing-events), [`ebay_connection`](#erp-ebay-connection), [`ebay_oauth_states`](#erp-ebay-oauth-states), [`shipments`](#erp-shipments), [`packages`](#erp-packages)
 
 ```mermaid
 erDiagram
@@ -1400,6 +1400,7 @@ erDiagram
   sell_order_lines |o--o{ after_sales_case_lines : "sell_order_line_id"
   after_sales_cases ||--o{ after_sales_case_events : "case_id"
   order_lines |o--o{ ebay_listings : "inventory_id"
+  ebay_batches |o--o{ ebay_listings : "batch_id"
   ebay_listings ||--o{ ebay_sales : "listing_id"
   sell_orders |o--o{ ebay_sales : "sell_order_id"
   ebay_listings ||--o{ ebay_listing_events : "listing_id"
@@ -1499,25 +1500,50 @@ Part of an inventory lot offered on eBay (migration 0254), numbered EB-n. A mana
 | `spec` | `text` |  |  | Which part of the lot this item is, e.g. "16GB 2Rx8 DDR4-2666". Goes on the sell-order line as its sub-label when a sale is confirmed. |
 | `condition` | `text` |  |  | The eBay condition. |
 | `notes` | `text` |  |  | The manager's note to the operator. |
-| `status` | `text` | ✓ | `'Queued'` | Queued (to post), Listed (on eBay), Sold (every unit sold) or Ended (taken down; the remainder went back to stock). Final for the desk; closing the sell order of a Sold listing's sale puts it back to Listed. |
+| `status` | `text` | ✓ | `'Queued'` | Offered (a line of a Pending batch, migration 0295: holds its units, only the batch moves it), Queued (to post), Listed (on eBay), Sold (every unit sold) or Ended (taken down; the remainder went back to stock). Final for the desk; closing the sell order of a Sold listing's sale puts it back to Listed. |
 | `ebay_sku` | `text` |  |  | Generated: 'RS-' ‖ id. The SKU the ERP publishes under, so a synced eBay order finds its listing. Unique. |
 | `ebay_offer_id` | `text` |  |  | eBay's offer id. Saved on the still-Queued row before the offer is published, so a Queued listing that has one may be live on eBay: End, Split and the order sync ask eBay before treating it as not posted. NULL for a listing linked by hand. |
 | `ebay_item_id` | `text` |  |  | eBay's item number. Setting it on a Queued listing makes it Listed. Unique where set. |
 | `ebay_url` | `text` |  |  | The item page; derived from the item number when only that was given. |
-| `end_reason` | `text` |  |  | Set exactly when Ended: no_buyer, damaged, sold_elsewhere, other, or cancelled (a manager took back a Queued listing). |
+| `end_reason` | `text` |  |  | Set exactly when Ended: no_buyer, damaged, sold_elsewhere, other, cancelled (a manager took back a Queued listing or a Pending batch), or rejected (the batch's worker turned the line down). |
 | `end_note` | `text` |  |  |  |
 | `created_by` | `uuid` |  |  | → users: the manager who sent it. |
 | `listed_at` | `timestamptz` |  |  | When it went Listed; the start of its shelf time. |
 | `ended_at` | `timestamptz` |  |  | Set exactly when Ended. |
 | `sold_out_at` | `timestamptz` |  |  | Set exactly when Sold. |
+| `batch_id` | `text` |  |  | → ebay_batches: the batch it came in (0295); NULL for a listing sent straight to the shared desk. A split copies it. |
+| `assignee_id` | `uuid` |  |  | → users: whose desk it is on (0295). NULL is the shared desk; otherwise only that worker and managers see or act on it. A split copies it. |
 | `ebay_recheck` | `boolean` | ✓ | `false` | Set when closing a sale's sell order puts a sold-out, API-published listing back to Listed (migration 0265): eBay may have taken the item down when it sold out. The order sync asks eBay and either clears the flag or ends the listing. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
 
 - **Primary key:** `id`
-- **References:** `created_by` → `users.id` (on delete set null); `inventory_id` → `order_lines.id` (on delete set null)
-- **Checks:** `qty > 0`; `list_price >= 0`; `status IN ('Queued', 'Listed', 'Sold', 'Ended')`; `end_reason IN ('no_buyer', 'damaged', 'sold_elsewhere', 'other', 'cancelled')`; `(status = 'Ended') = (end_reason IS NOT NULL)`; `(status = 'Ended') = (ended_at IS NOT NULL)`; `(status = 'Sold') = (sold_out_at IS NOT NULL)`
-- **Indexes:** `ebay_listings_ebay_sku_key` (ebay_sku) unique; `ebay_listings_item_id_key` (ebay_item_id) unique where `ebay_item_id IS NOT NULL`; `ebay_listings_inventory_id_idx` (inventory_id); `ebay_listings_created_by_idx` (created_by); `ebay_listings_recheck_idx` (id) where `ebay_recheck`; `ebay_listings_status_created_idx` (status, created_at DESC, id DESC)
+- **References:** `created_by` → `users.id` (on delete set null); `inventory_id` → `order_lines.id` (on delete set null); `batch_id` → `ebay_batches.id` (on delete set null); `assignee_id` → `users.id` (on delete set null)
+- **Checks:** `qty > 0`; `list_price >= 0`; `status IN ('Offered', 'Queued', 'Listed', 'Sold', 'Ended')`; `status <> 'Offered' OR batch_id IS NOT NULL`; `end_reason IN ('no_buyer', 'damaged', 'sold_elsewhere', 'other', 'cancelled', 'rejected')`; `(status = 'Ended') = (end_reason IS NOT NULL)`; `(status = 'Ended') = (ended_at IS NOT NULL)`; `(status = 'Sold') = (sold_out_at IS NOT NULL)`
+- **Indexes:** `ebay_listings_ebay_sku_key` (ebay_sku) unique; `ebay_listings_item_id_key` (ebay_item_id) unique where `ebay_item_id IS NOT NULL`; `ebay_listings_inventory_id_idx` (inventory_id); `ebay_listings_created_by_idx` (created_by); `ebay_listings_recheck_idx` (id) where `ebay_recheck`; `ebay_listings_status_created_idx` (status, created_at DESC, id DESC); `ebay_listings_batch_id_idx` (batch_id); `ebay_listings_assignee_id_idx` (assignee_id)
+
+<a id="erp-ebay-batches"></a>
+
+#### `ebay_batches`
+
+Lots a manager handed to one eBay worker to check (migration 0295), numbered EBB-n. Each line is an `ebay_listings` row with `batch_id` set, Offered while the batch is Pending. The worker accepts lines (they become Queued listings on their desk) and rejects the rest with a reason (Ended, `end_reason` rejected). `services/ebayBatches.ts` makes every move.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `text` | ✓ |  | Human id 'EBB-n' from id_counters row 'EBB'; the first batch is EBB-101. |
+| `assignee_id` | `uuid` | ✓ |  | → users: the worker who checks it, an eBay operator or a purchaser with the desk. |
+| `created_by` | `uuid` |  |  | → users: the manager who sent it. |
+| `status` | `text` | ✓ | `'Pending'` | Pending (waiting for the worker), Confirmed (at least one line accepted), Rejected (every line turned down) or Cancelled (a manager took it back). |
+| `note` | `text` |  |  | The manager's note to the worker. |
+| `reject_note` | `text` |  |  | Why the worker turned lines down, when any were. |
+| `decided_by` | `uuid` |  |  | → users: who answered or cancelled it. |
+| `decided_at` | `timestamptz` |  |  | Set exactly when no longer Pending. |
+| `created_at` | `timestamptz` | ✓ | `now()` |  |
+
+- **Primary key:** `id`
+- **References:** `assignee_id` → `users.id` (on delete restrict); `created_by` → `users.id` (on delete set null); `decided_by` → `users.id` (on delete set null)
+- **Checks:** `status IN ('Pending', 'Confirmed', 'Rejected', 'Cancelled')`; `(status = 'Pending') = (decided_at IS NULL)`
+- **Indexes:** `ebay_batches_assignee_status_idx` (assignee_id, status); `ebay_batches_created_by_idx` (created_by); `ebay_batches_decided_by_idx` (decided_by); `ebay_batches_status_created_idx` (status, created_at DESC, id DESC)
 
 <a id="erp-ebay-sales"></a>
 
@@ -1557,7 +1583,7 @@ Timeline of a listing, written by routes/ebay.ts in the same transaction as the 
 | --- | --- | :-: | --- | --- |
 | `id` | `uuid` | ✓ | `gen_random_uuid()` |  |
 | `listing_id` | `text` | ✓ |  |  |
-| `kind` | `text` | ✓ |  | created (also each part a split makes, with detail.splitFrom), edited ({changes}; a split's {split: new ids}; ebayRepriced when the price was revised on eBay), listed ({itemId, url}; offerId and via 'api' when published through the API), sale_detected (written by the sync: {saleId, qty, unitPrice, ebayOrderId, via 'sync'}), sale_confirmed ({saleId, qty, unitPrice, sellOrderId, remaining}), sale_dismissed (by hand, by a closed sell order, or by the sync when eBay cancelled the order: note 'cancelled on eBay'), sold, ended ({reason, returnedQty}; ebayWithdrawn when the item was taken down on eBay). |
+| `kind` | `text` | ✓ |  | created (also each part a split makes, with detail.splitFrom), edited ({changes}; a split's {split: new ids}; ebayRepriced when the price was revised on eBay), listed ({itemId, url}; offerId and via 'api' when published through the API), sale_detected (written by the sync: {saleId, qty, unitPrice, ebayOrderId, via 'sync'}), sale_confirmed ({saleId, qty, unitPrice, sellOrderId, remaining}), sale_dismissed (by hand, by a closed sell order, or by the sync when eBay cancelled the order: note 'cancelled on eBay'), sold, ended ({reason, returnedQty}; ebayWithdrawn when the item was taken down on eBay; batchId for a batch line rejected or cancelled), accepted (a batch line its worker took: Offered → Queued, {batchId}). A batch line's created event goes to Offered with {batchId, assignee}. |
 | `from_status` | `text` |  |  |  |
 | `to_status` | `text` |  |  |  |
 | `note` | `text` |  |  |  |
@@ -1567,7 +1593,7 @@ Timeline of a listing, written by routes/ebay.ts in the same transaction as the 
 
 - **Primary key:** `id`
 - **References:** `actor_id` → `users.id` (on delete set null); `listing_id` → `ebay_listings.id` (on delete cascade)
-- **Checks:** `kind IN ('created', 'edited', 'listed', 'sale_detected', 'sale_confirmed', 'sale_dismissed', 'sold', 'ended')`
+- **Checks:** `kind IN ('created', 'edited', 'listed', 'sale_detected', 'sale_confirmed', 'sale_dismissed', 'sold', 'ended', 'accepted')`
 - **Indexes:** `ebay_listing_events_listing_idx` (listing_id, created_at); `ebay_listing_events_actor_id_idx` (actor_id); `ebay_listing_events_feed_idx` (created_at DESC, id DESC)
 - **Triggers:** `ebay_listing_events_no_update`, `ebay_listing_events_no_delete` → `ebay_listing_events_lock()`
 

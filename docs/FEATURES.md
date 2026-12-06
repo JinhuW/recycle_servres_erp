@@ -2593,6 +2593,19 @@ shown.
   as one listing per spec. The rows must fit the lot's sellable qty. Each
   listing is `EB-n` and starts **To post**. A To post listing can be **split**
   further from the desk.
+- **Batches to check** (v1.510.0, RS-687). The bulk Send to eBay has a
+  **Send to** picker: an eBay operator or a purchaser with the desk, or
+  *Shared desk (no check)* for the old behaviour. Sent to a worker, the lots
+  form one batch `EBB-n` (all lots or none; the lot that refused is marked).
+  Its lines hold their units at once. The worker is notified, gets a badge on
+  the eBay item in the sidebar and a **To check** tab, ticks what is really
+  there and confirms: ticked lines become To post listings on **their desk**;
+  unticked ones need a reason and go back to stock. A manager sees every
+  batch, can answer for the worker or take a waiting batch back, and is told
+  the outcome. A listing on someone's desk is theirs alone: other desk
+  members don't see or work it (a split keeps it on the same desk). The To
+  post table shows each listing's desk, and a desk filter (All / Mine /
+  Shared) narrows the listing tabs.
 - **Units on an active listing are held** for eBay through `committedQtySql`, so
   the sellable picker, transfers, sell orders, PO stage moves, lot removal and
   PO archive all treat them as taken. Ending a listing returns its unsold

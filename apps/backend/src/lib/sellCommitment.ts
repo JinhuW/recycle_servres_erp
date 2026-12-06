@@ -60,12 +60,13 @@ export function sellableLineStatuses(): string[] {
 
 type SqlFragment = postgres.PendingQuery<postgres.Row[]>;
 
-// An eBay listing reserves what it still offers while Queued or Listed: its qty
+// An eBay listing reserves what it still offers while Offered (a batch line
+// its worker hasn't taken yet), Queued or Listed: its qty
 // less the sales already Confirmed, whose units the sell order each one became
 // holds instead (counted above with the sell orders, so not twice). Sold and
 // Ended listings hold nothing. A Detected sale reserves nothing of its own: its
 // units are still inside the listing's remainder until someone confirms it.
-const ACTIVE_EBAY_STATUSES = ['Queued', 'Listed'] as const;
+const ACTIVE_EBAY_STATUSES = ['Offered', 'Queued', 'Listed'] as const;
 
 export function activeEbayStatuses(): string[] {
   return [...ACTIVE_EBAY_STATUSES];

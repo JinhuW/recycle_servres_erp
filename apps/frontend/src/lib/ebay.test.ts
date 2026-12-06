@@ -5,11 +5,12 @@ import {
   type PartRow,
 } from './ebay';
 
-const counts = (c: Partial<Record<'Queued' | 'Listed' | 'Sold' | 'Ended' | 'ToConfirm', number>>) =>
-  ({ Queued: 0, Listed: 0, Sold: 0, Ended: 0, ToConfirm: 0, ...c });
+const counts = (c: Partial<Record<'Queued' | 'Listed' | 'Sold' | 'Ended' | 'ToConfirm' | 'Batches', number>>) =>
+  ({ Queued: 0, Listed: 0, Sold: 0, Ended: 0, ToConfirm: 0, Batches: 0, ...c });
 
 describe('firstTabWithWork', () => {
   it('opens on To post, then Sales to confirm, then Live', () => {
+    expect(firstTabWithWork(counts({ Batches: 1, Queued: 2, ToConfirm: 1 }))).toBe('batches');
     expect(firstTabWithWork(counts({ Queued: 2, ToConfirm: 1, Listed: 5 }))).toBe('post');
     expect(firstTabWithWork(counts({ ToConfirm: 1, Listed: 5 }))).toBe('confirm');
     expect(firstTabWithWork(counts({ Listed: 5, Sold: 3 }))).toBe('live');
@@ -17,6 +18,7 @@ describe('firstTabWithWork', () => {
   });
 
   it('maps each status to the tab that lists it', () => {
+    expect(tabForStatus('Offered')).toBe('batches');
     expect(tabForStatus('Queued')).toBe('post');
     expect(tabForStatus('Listed')).toBe('live');
     expect(tabForStatus('Sold')).toBe('sold');

@@ -1,9 +1,51 @@
 import type postgres from 'postgres';
 import type { SqlLike } from '../db';
-import { activeEbayStatuses, committedQtySql, ebayRemainingSql } from '../lib/sellCommitment';
+import {
+  activeEbayStatuses, committedClaimsByLine, committedQtySql, ebayRemainingSql, isSellableLineStatus,
+} from '../lib/sellCommitment';
 
 // eBay listings as the inventory pages see them. The desk itself is
 // routes/ebay.ts.
+
+/** A lot that can't give what a new listing asks of it. */
+export class LotRefusal extends Error {
+  constructor(readonly status: 400 | 404, message: string, readonly inventoryId: string) {
+    super(message);
+    this.name = 'LotRefusal';
+  }
+}
+
+/**
+ * Locks each lot and checks it can give the units asked of it on top of what
+ * sell orders and eBay already hold. The row lock is the one validateSellLines
+ * takes, so a sell order being promoted and a listing being created can't both
+ * count the same units. Lots are locked in id order, so two callers naming the
+ * same lots can't deadlock.
+ */
+export async function checkLotsFreeTx(tx: SqlLike, wanted: ReadonlyMap<string, number>): Promise<void> {
+  for (const inventoryId of [...wanted.keys()].sort()) {
+    const line = (await tx<{
+      id: string; order_id: string; product_no: number; qty: number; status: string; archived_at: Date | null;
+    }[]>`
+      SELECT l.id, l.order_id, l.product_no, l.qty, l.status, o.archived_at
+      FROM order_lines l JOIN orders o ON o.id = l.order_id
+      WHERE l.id = ${inventoryId} FOR UPDATE OF l
+    `)[0];
+    if (!line) throw new LotRefusal(404, 'inventory lot not found', inventoryId);
+    const ref = `${line.order_id} #${line.product_no}`;
+    if (!isSellableLineStatus(line.status)) {
+      throw new LotRefusal(400, `${ref} is not sellable (status=${line.status})`, inventoryId);
+    }
+    if (line.archived_at !== null) throw new LotRefusal(400, `${ref} is on an archived order`, inventoryId);
+    const held = (await committedClaimsByLine(tx, [inventoryId])).get(inventoryId)?.qty ?? 0;
+    const free = line.qty - held;
+    const want = wanted.get(inventoryId)!;
+    if (want > free) {
+      throw new LotRefusal(400, `${want} units asked for but only ${free} of ${ref} are free`
+        + (held > 0 ? ` — ${held} are already on sell orders or eBay listings` : ''), inventoryId);
+    }
+  }
+}
 
 /** Every listing ever made from a lot, newest first: the lot page's "On eBay" card. */
 export async function lotListings(sql: SqlLike, inventoryId: string) {
