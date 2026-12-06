@@ -150,6 +150,7 @@ export const authMiddleware: MiddlewareHandler<{
     SELECT id, email, name, initials, role, team, language,
            default_warehouse_id AS "defaultWarehouseId",
            COALESCE(preferences, '{}'::jsonb) AS preferences,
+           (role = 'purchaser' AND ebay_access) AS "ebayAccess",
            ((tokens_valid_after IS NOT NULL
               AND to_timestamp(${payload.iat}) < tokens_valid_after)
             OR (${payload.cv ?? null}::int IS NOT NULL

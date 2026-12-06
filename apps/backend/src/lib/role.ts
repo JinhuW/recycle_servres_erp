@@ -36,3 +36,18 @@ export function requireRole(...roles: Role[]): MiddlewareHandler<{
     return next();
   };
 }
+
+// The eBay desk: a manager, the eBay operator, or a purchaser a manager gave
+// the desk to on Settings → Members. That purchaser works it as the operator
+// does; the manager-only actions inside it still check `role`.
+export function mayUseEbayDesk(user: User): boolean {
+  return user.role === 'manager' || user.role === 'ebay' || user.ebayAccess;
+}
+
+export const requireEbayDesk: MiddlewareHandler<{
+  Bindings: Env;
+  Variables: { user: User };
+}> = async (c, next) => {
+  if (!mayUseEbayDesk(c.var.user)) return c.json({ error: 'Forbidden' }, 403);
+  return next();
+};

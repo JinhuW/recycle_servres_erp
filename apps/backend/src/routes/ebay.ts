@@ -7,7 +7,7 @@ import { nextHumanId } from '../lib/id-seq';
 import { getLatestRateToUsd } from '../lib/fx';
 import { inventoryLabel, inventorySpec } from '../lib/inventoryLabel';
 import { linePhotos, type LinePhoto } from '../lib/linePhotos';
-import { requireRole } from '../lib/role';
+import { requireEbayDesk } from '../lib/role';
 import { committedClaimsByLine, ebayRemainingSql, isSellableLineStatus } from '../lib/sellCommitment';
 import {
   clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, UUID_RE,
@@ -30,7 +30,7 @@ import type { Env, User } from '../types';
 // path as for any other sale. Listing JSON never carries cost, supplier or
 // purchaser: the operator's role exists to keep those out of reach.
 const ebay = new Hono<{ Bindings: Env; Variables: { user: User } }>()
-  .use('*', requireRole('manager', 'ebay'));
+  .use('*', requireEbayDesk);
 
 type ListingStatus = 'Queued' | 'Listed' | 'Sold' | 'Ended';
 const LISTING_STATUSES: readonly ListingStatus[] = ['Queued', 'Listed', 'Sold', 'Ended'];

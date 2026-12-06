@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-686](./RS-686-let-a-purchaser-also-work-the-ebay-desk.md) | done | story | P2 | Let a purchaser also work the eBay desk | 1.509.0 |
 | [RS-685](./RS-685-expose-erp-data-over-mcp-and-show-a-per-role-mcp-too.md) | in-progress | story | P2 | Expose ERP data over MCP and show a per-role MCP tool reference in Settings | 1.508.0 |
 | [RS-684](./RS-684-show-each-market-part-s-newest-ebay-listing-price.md) | in-progress | story | P2 | Show each Market part's newest eBay listing price | — |
 | [RS-683](./RS-683-fleet-watch-tab-hangs-when-chrome-restarts-a-request.md) | in-review | bug | P2 | Fleet Watch tab hangs when Chrome restarts a request behind the proxy | n/a — tracker 0.18.2 (facebook-tracker/v0.18.2) |

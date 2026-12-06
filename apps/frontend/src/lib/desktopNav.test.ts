@@ -153,6 +153,17 @@ describe('the eBay role', () => {
     expect(desktopViewFor('manager', 'ebay')).toBe('ebay');
     expect(desktopViewFor('purchaser', 'ebay')).toBe('home');
   });
+
+  it('opens to a purchaser given the eBay desk, on top of the purchaser pages', () => {
+    const ids = (ebayAccess: boolean) => shownNav('purchaser', 'home', ebayAccess)
+      .flatMap(g => g.items).flatMap(i => (i.kind === 'leaf' ? [i.leaf.id] : i.children.map(c => c.leaf.id)));
+    expect(ids(false)).not.toContain('ebay');
+    expect(ids(true)).toContain('ebay');
+    expect(ids(true).filter(id => id !== 'ebay')).toEqual(ids(false));
+    expect(desktopViewFor('purchaser', 'ebay', true)).toBe('ebay');
+    expect(desktopViewFor('purchaser', 'inventory', true)).toBe('home');
+    expect(ALL_VIEWS.filter(v => roleMayOpen('ebay', v, true))).toEqual(['ebay']);
+  });
 });
 
 describe('Inventory', () => {

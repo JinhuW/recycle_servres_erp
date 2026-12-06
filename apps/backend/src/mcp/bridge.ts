@@ -45,7 +45,8 @@ export async function loadBridgeUser(sql: Sql, ctx: OAuthCtx): Promise<User> {
   const rows = await sql<User[]>`
     SELECT id, email, name, initials, role, team, language,
            default_warehouse_id AS "defaultWarehouseId",
-           COALESCE(preferences, '{}'::jsonb) AS preferences
+           COALESCE(preferences, '{}'::jsonb) AS preferences,
+           (role = 'purchaser' AND ebay_access) AS "ebayAccess"
     FROM users WHERE id = ${ctx.userId} AND active = TRUE LIMIT 1
   `;
   if (rows.length === 0) throw new Error('the connector\'s user is no longer active');

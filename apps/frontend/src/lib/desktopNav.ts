@@ -116,23 +116,29 @@ export interface ShownGroup {
   items: (ShownLeaf | ShownParent)[];
 }
 
-function showLeaves(leaves: readonly NavLeaf[], role: Role, view: DesktopViewId): ShownLeaf[] {
+// A purchaser given the eBay desk on Settings → Members (`User.ebayAccess`)
+// opens it on top of everything a purchaser opens.
+function opensView(roles: readonly Role[], id: DesktopViewId, role: Role, ebayAccess: boolean): boolean {
+  return roles.includes(role) || (ebayAccess && role === 'purchaser' && id === 'ebay');
+}
+
+function showLeaves(leaves: readonly NavLeaf[], role: Role, view: DesktopViewId, ebayAccess: boolean): ShownLeaf[] {
   return leaves
-    .filter(l => l.roles.includes(role))
+    .filter(l => opensView(l.roles, l.id, role, ebayAccess))
     .map(l => ({ kind: 'leaf', leaf: l, active: l.id === view || !!l.alsoActiveOn?.includes(view) }));
 }
 
 /** The sidebar as one role sees it on one view. */
-export function shownNav(role: Role, view: DesktopViewId): ShownGroup[] {
+export function shownNav(role: Role, view: DesktopViewId, ebayAccess = false): ShownGroup[] {
   const groups: ShownGroup[] = [];
   for (const g of DESKTOP_NAV) {
     const items: (ShownLeaf | ShownParent)[] = [];
     for (const item of g.items) {
       if (!('children' in item)) {
-        items.push(...showLeaves([item], role, view));
+        items.push(...showLeaves([item], role, view, ebayAccess));
         continue;
       }
-      const children = showLeaves(item.children, role, view);
+      const children = showLeaves(item.children, role, view, ebayAccess);
       if (!children.length) continue;
       items.push({
         kind: 'parent',
@@ -159,8 +165,8 @@ const LEAF_ROLES = new Map<DesktopViewId, readonly Role[]>(
     .map(l => [l.id, l.roles]),
 );
 
-export function roleMayOpen(role: Role, view: DesktopViewId): boolean {
-  return (LEAF_ROLES.get(view) ?? UNLISTED_VIEW_ROLES[view] ?? []).includes(role);
+export function roleMayOpen(role: Role, view: DesktopViewId, ebayAccess = false): boolean {
+  return opensView(LEAF_ROLES.get(view) ?? UNLISTED_VIEW_ROLES[view] ?? [], view, role, ebayAccess);
 }
 
 /**
@@ -168,8 +174,8 @@ export function roleMayOpen(role: Role, view: DesktopViewId): boolean {
  * when its role may open it, else the role's home. The eBay operator's home
  * is the eBay desk.
  */
-export function desktopViewFor(role: Role, view: DesktopViewId): DesktopViewId {
-  if (roleMayOpen(role, view)) return view;
+export function desktopViewFor(role: Role, view: DesktopViewId, ebayAccess = false): DesktopViewId {
+  if (roleMayOpen(role, view, ebayAccess)) return view;
   if (role === 'ebay') return 'ebay';
   return 'home';
 }
