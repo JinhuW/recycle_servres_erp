@@ -3,68 +3,18 @@
 // reads. Only GET paths named here are reachable; there is no generic
 // "call any route" tool, by design.
 
-import type { OAuthScope, User, Env } from '../../types';
-import { bridgeGet, bridgeList, segment } from '../bridge';
+import { segment } from '../bridge';
+import { type BridgedTool, B, DATE, PAGING_NOTE, S, flag, str, tool } from './bridgeKit';
+import { CRM_TOOLS } from './bridgedCrm';
+import { LEADS_TOOLS } from './bridgedLeads';
+import { OPS_TOOLS } from './bridgedOps';
+import { SALES_TOOLS } from './bridgedSales';
 
-type Args = Record<string, unknown>;
-type Reader = {
-  get: (path: string, query?: Record<string, string | undefined>) => Promise<any>;
-  list: (path: string, listKey: string, query?: Record<string, string | undefined>) => Promise<any>;
-};
-
-export type BridgedTool = {
-  scope: OAuthScope;
-  def: {
-    name: string;
-    description: string;
-    inputSchema: { type: 'object'; properties: Record<string, any>; required?: string[]; additionalProperties: false };
-    annotations: { title: string; readOnlyHint: true; openWorldHint: false };
-  };
-  run: (r: Reader, args: Args) => Promise<unknown>;
-};
-
-export function readerFor(env: Env, user: User): Reader {
-  return {
-    get: (path, query) => bridgeGet(env, user, path, query),
-    list: (path, listKey, query) => bridgeList(env, user, path, listKey, query),
-  };
-}
-
-const str = (a: Args, k: string): string | undefined => {
-  const v = a[k];
-  if (v === undefined || v === null) return undefined;
-  if (typeof v === 'string') return v;
-  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
-  throw new Error(`${k} must be a string`);
-};
-const flag = (a: Args, k: string, on: string): string | undefined => (a[k] === true ? on : undefined);
-
-const S = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
-const B = (description: string) => ({ type: 'boolean', description });
-const DATE = (what: string) => S(`${what}, YYYY-MM-DD`);
-
-const PAGING_NOTE =
-  'Returns the COMPLETE list: the tool follows every page itself, and `count` is the number of rows returned. ' +
-  'Only if `complete` is false did it stop at its size cap; then call again passing `cursor` for the rest. ' +
-  'When the user asks for all rows, show all of them.';
-
-const tool = (
-  scope: OAuthScope, name: string, title: string, description: string,
-  properties: Record<string, any>, run: BridgedTool['run'], required?: string[],
-): BridgedTool => ({
-  scope,
-  def: {
-    name,
-    description: `Read-only. ${description} Requires the ${scope} scope.`,
-    inputSchema: { type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false },
-    annotations: { title, readOnlyHint: true, openWorldHint: false },
-  },
-  run,
-});
+export { readerFor, type BridgedTool } from './bridgeKit';
 
 const RECORD_KINDS = { po: 'purchase order (e.g. "PO-1234")', sell_order: 'sell order (e.g. "SO-1234")' };
 
-export const BRIDGED_TOOLS: BridgedTool[] = [
+const CORE_TOOLS: BridgedTool[] = [
   // ── finance:read ──────────────────────────────────────────────────────────
   tool('finance:read', 'get_dashboard', 'Business dashboard',
     'The manager dashboard, exactly as the ERP shows it, for a reporting window. kpis: count, cost (purchase spend ' +
@@ -308,4 +258,8 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
       warehouses: await r.get('/api/warehouses'),
       members: await r.get('/api/members/names'),
     })),
+];
+
+export const BRIDGED_TOOLS: BridgedTool[] = [
+  ...CORE_TOOLS, ...SALES_TOOLS, ...CRM_TOOLS, ...LEADS_TOOLS, ...OPS_TOOLS,
 ];

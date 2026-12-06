@@ -8,6 +8,9 @@ import { api } from './helpers/app';
 import { loginAs, ALEX, MARCUS } from './helpers/auth';
 
 const NEW_SCOPES = ['finance:read', 'po:read', 'inventory:read'] as const;
+// Every scope a bridged tool needs, so the smoke tests below cover each tool
+// any domain file adds.
+const BRIDGED_SCOPES = [...new Set(BRIDGED_TOOLS.map(t => t.scope))] as any[];
 
 async function rpc(bearer: string, method: string, params: Record<string, unknown> = {}) {
   const r = await api('POST', '/api/mcp', {
@@ -44,13 +47,13 @@ describe('MCP route bridge', () => {
     alexCookie = alex.token;
     const client = await createOAuthClient(sql, {
       name: 'bridge', redirectUris: [], grantTypes: ['client_credentials'],
-      scopes: [...NEW_SCOPES], createdBy: alex.user.id, public: false,
+      scopes: BRIDGED_SCOPES, createdBy: alex.user.id, public: false,
     });
-    manager = await signAccessToken(env, { clientId: client.clientId, userId: alex.user.id, scopes: [...NEW_SCOPES] });
+    manager = await signAccessToken(env, { clientId: client.clientId, userId: alex.user.id, scopes: BRIDGED_SCOPES });
     // A purchaser can never be granted these through consent; the token is
     // minted directly to prove the routes' own role checks still run.
-    purchaser = await signAccessToken(env, { clientId: client.clientId, userId: marcus.user.id, scopes: [...NEW_SCOPES] });
-    service = await signAccessToken(env, { clientId: client.clientId, userId: null, scopes: [...NEW_SCOPES] });
+    purchaser = await signAccessToken(env, { clientId: client.clientId, userId: marcus.user.id, scopes: BRIDGED_SCOPES });
+    service = await signAccessToken(env, { clientId: client.clientId, userId: null, scopes: BRIDGED_SCOPES });
   });
 
   it('lists every bridged tool for a token holding the new scopes', async () => {
@@ -113,7 +116,7 @@ describe('MCP route bridge', () => {
 
   it('every tool without required arguments answers for a manager', async () => {
     for (const t of BRIDGED_TOOLS) {
-      if (t.def.inputSchema.required?.length) continue;
+      if (t.def.inputSchema.required?.length || t.external) continue;
       const r = await call(manager, t.def.name, {});
       expect({ tool: t.def.name, isError: r.isError, text: r.isError ? r.text : '' })
         .toEqual({ tool: t.def.name, isError: false, text: '' });
@@ -139,7 +142,7 @@ describe('MCP route bridge', () => {
     }
   });
 
-  it('migration 0293 widens self-registered connectors, not service clients', async () => {
+  it('migrations 0293 and 0294 widen self-registered connectors, not service clients', async () => {
     const sql = getTestDb();
     const owner = (await sql<{ id: string }[]>`SELECT id FROM users WHERE role = 'manager' LIMIT 1`)[0].id;
     const old = ['market:read', 'market:write', 'sellorder:read', 'sellorder:write', 'wechat:read'];
@@ -151,12 +154,15 @@ describe('MCP route bridge', () => {
       name: 'svc', redirectUris: [], grantTypes: ['client_credentials'],
       scopes: ['sellorder:read'], createdBy: owner, public: false,
     });
-    const file = readFileSync(new URL('../migrations/0293_oauth_erp_read_scopes.sql', import.meta.url), 'utf8');
-    await sql.unsafe(file);
-    await sql.unsafe(file); // idempotent: a second run adds nothing
+    for (const name of ['0293_oauth_erp_read_scopes.sql', '0294_oauth_crm_leads_ops_scopes.sql']) {
+      const file = readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8');
+      await sql.unsafe(file);
+      await sql.unsafe(file); // idempotent: a second run adds nothing
+    }
     const scopesOf = async (id: string) =>
       (await sql<{ scopes: string[] }[]>`SELECT scopes FROM oauth_clients WHERE id = ${id}`)[0].scopes;
-    expect(await scopesOf(connector.clientId)).toEqual([...old, ...NEW_SCOPES]);
+    // erp:sql is opt-in: never added to an existing connector.
+    expect(await scopesOf(connector.clientId)).toEqual([...old, ...NEW_SCOPES, 'crm:read', 'leads:read', 'ops:read']);
     expect(await scopesOf(svc.clientId)).toEqual(['sellorder:read']);
   });
 
