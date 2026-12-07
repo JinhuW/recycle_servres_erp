@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActionItem, ActionStatus } from '@recycle-erp/shared';
 import {
-  actionsApi, applyOrder, linkPath, matchesAssignee, moveCard, pollIsFresh, sendMove, slotFromRects, toColumns, undoMove, upsertCard,
+  actionsApi, applyOrder, archiveAfterChange, linkPath, matchesAssignee, moveCard, pollIsFresh, sendMove, slotFromRects, toColumns, undoMove, upsertCard,
 } from './actions';
 import { ApiError } from './api';
 import { matchActionCard, pathToDesktopView } from './route';
@@ -165,7 +165,7 @@ describe('sendMove', () => {
   it('leaves the board alone after moving a card outside its filter', async () => {
     const move = stubServer(async () => ({ ok: true, order }));
     const h = hooks();
-    await sendMove('x', 'done', null, { onBoard: false, belongs: false }, h);
+    expect(await sendMove('x', 'done', null, { onBoard: false, belongs: false }, h)).toBe(true);
     expect(move).toHaveBeenCalledOnce();
     expect(h.reload).not.toHaveBeenCalled();
   });
@@ -183,10 +183,30 @@ describe('sendMove', () => {
     const gone = new ApiError(404, 'gone');
     stubServer(async () => { throw gone; });
     const h = hooks();
-    await sendMove('x', 'todo', null, { onBoard: false, belongs: true }, h);
+    expect(await sendMove('x', 'todo', null, { onBoard: false, belongs: true }, h)).toBe(false);
     expect(h.failed).toHaveBeenCalledWith(gone);
     expect(h.revert).not.toHaveBeenCalled();
     expect(h.reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('archiveAfterChange', () => {
+  const archive = [card('a', 'done', 0), card('b', 'done', 1), card('c', 'done', 2)];
+
+  it('drops a card moved out of Done and keeps the rest in order', () => {
+    const next = archiveAfterChange(archive, card('b', 'todo', 0));
+    expect(next.map(i => i.id)).toEqual(['a', 'c']);
+  });
+
+  it('redraws a card still done in place', () => {
+    const next = archiveAfterChange(archive, card('b', 'done', 1, { title: 'renamed' }));
+    expect(next.map(i => i.id)).toEqual(['a', 'b', 'c']);
+    expect(next[1]!.title).toBe('renamed');
+  });
+
+  it('adds nothing for a card it did not hold', () => {
+    expect(archiveAfterChange(archive, card('z', 'done', 0))).toEqual(archive);
+    expect(archiveAfterChange(archive, card('z', 'todo', 0))).toEqual(archive);
   });
 });
 
