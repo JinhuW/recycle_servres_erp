@@ -1524,8 +1524,10 @@ inventory.patch('/:id', async (c) => {
         qty         = COALESCE(${body.qty ?? null}, qty),
         -- A partly sold line keeps what was bought in qty_purchased; a recount
         -- moves both by the same amount, so the units already sold stay sold.
+        -- Nothing of it sold: the two agree, and qty_purchased goes back to NULL.
         qty_purchased = CASE WHEN qty_purchased IS NULL OR ${body.qty ?? null}::int IS NULL
                              THEN qty_purchased
+                             WHEN qty_purchased <= qty THEN NULL
                              ELSE qty_purchased + (${body.qty ?? null}::int - qty) END,
         condition   = COALESCE(${body.condition ?? null}, condition),
         part_number = COALESCE(${body.partNumber ?? null}, part_number),
