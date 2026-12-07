@@ -25,7 +25,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-687](./RS-687-design-foundation-design-md-token-scales-shared-prim.md) | done | task | P2 | Design foundation: DESIGN.md, token scales, shared primitives | 1.510.0 |
 | [RS-686](./RS-686-let-a-purchaser-also-work-the-ebay-desk.md) | done | story | P2 | Let a purchaser also work the eBay desk | 1.509.0 |
 | [RS-685](./RS-685-expose-erp-data-over-mcp-and-show-a-per-role-mcp-too.md) | done | story | P2 | Expose ERP data over MCP and show a per-role MCP tool reference in Settings | 1.511.0 |
-| [RS-684](./RS-684-show-each-market-part-s-newest-ebay-listing-price.md) | in-progress | story | P2 | Show each Market part's newest eBay listing price | — |
+| [RS-684](./RS-684-show-each-market-part-s-newest-ebay-listing-price.md) | done | story | P2 | Show each Market part's newest eBay listing price | 1.507.0, 1.511.8 |
 | [RS-683](./RS-683-fleet-watch-tab-hangs-when-chrome-restarts-a-request.md) | in-review | bug | P2 | Fleet Watch tab hangs when Chrome restarts a request behind the proxy | n/a — tracker 0.18.2 (facebook-tracker/v0.18.2) |
 | [RS-682](./RS-682-new-fleet-accounts-rest-at-least-a-day-before-their.md) | done | story | P2 | New fleet accounts rest at least a day before their first login | 1.506.0 |
 | [RS-681](./RS-681-show-when-each-fleet-worker-was-created.md) | done | story | P2 | Show when each fleet worker was created | 1.505.0 |
@@ -33,7 +33,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-679](./RS-679-read-sell-orders-over-mcp-full-lists.md) | done | story | P2 | Read sell orders over MCP, full lists | 1.504.0 |
 | [RS-678](./RS-678-tie-ip-usage-to-the-proxy-row-fewer-proxy-states-a-r.md) | done | story | P2 | Tie IP usage to the proxy row; fewer proxy states; a Rotate IP label | 1.503.1 |
 | [RS-677](./RS-677-limit-how-many-accounts-may-ever-use-one-exit-ip-wit.md) | done | story | P2 | Limit how many accounts may ever use one exit IP, with a Facebook Settings tab | 1.503.0 |
-| [RS-676](./RS-676-account-pool-opens-on-available.md) | in-review | story | P3 | Account pool opens on Available | 1.502.2 |
+| [RS-676](./RS-676-account-pool-opens-on-available.md) | done | story | P3 | Account pool opens on Available | 1.502.2 |
 | [RS-675](./RS-675-fleet-banner-calls-a-hand-parked-worker-waiting-for.md) | done | bug | P3 | Fleet banner calls a hand-parked worker 'waiting for a person' | 1.502.1 |
 | [RS-674](./RS-674-fleet-status-drops-free-account-pool-opens-on-health.md) | done | story | P2 | Fleet status drops Free; Account pool opens on Healthy | 1.502.0 |
 | [RS-673](./RS-673-fix-the-v1-501-0-release-review-findings.md) | done | bug | P1 | Fix the v1.501.0 release-review findings | 1.501.2 |
