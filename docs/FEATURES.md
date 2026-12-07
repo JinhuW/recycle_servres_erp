@@ -3664,7 +3664,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   redditapis.com key is pasted there (`/api/tracker/secrets/redditapis_key`):
   it is tested against the vendor, stored encrypted in `tracker_secrets`,
   pushed to the tracker, and shown again only as its last four characters,
-  with Remove and Retry sync as on Settings ▸ AI models. Without a key the
+  with Remove and Retry sync as on Settings ▸ AI models. Remove is refused
+  while the tracker polls by webhook (vNEXT, RS-701), since the webhook needs
+  the key; switch the poll source to Reddit first. Without a key the
   tracker's sync idles and the bar says so. A tracker older than the sync
   shows the page as before. The nightly prod→dev copy empties the key.
   Fleet shows the worker legend, workers table and recent matches.
