@@ -16,7 +16,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-696](./RS-696-market-ebay-price-matches-the-wrong-part.md) | backlog | bug | P2 | Market eBay price matches the wrong part | — |
 | [RS-695](./RS-695-ebay-relink-and-cancellations-lose-track-of-items-st.md) | backlog | bug | P1 | eBay relink and cancellations lose track of items still selling | — |
 | [RS-694](./RS-694-changing-a-card-s-status-from-the-actions-drawer-doe.md) | done | bug | P2 | Changing a card's status from the Actions drawer does nothing off-board | 1.511.1 |
-| [RS-693](./RS-693-telegram-hub-replays-old-posts-to-buyers-when-it-fal.md) | backlog | bug | P1 | Telegram hub replays old posts to buyers when it falls back to the bot | — |
+| [RS-693](./RS-693-telegram-hub-replays-old-posts-to-buyers-when-it-fal.md) | done | bug | P1 | Telegram hub replays old posts to buyers when it falls back to the bot | 1.511.4 |
 | [RS-692](./RS-692-design-token-rework-regressions-hover-contrast-focus.md) | done | bug | P2 | Design-token rework regressions: hover contrast, focus ring, touch targets | 1.511.2 |
 | [RS-691](./RS-691-mcp-bridged-tools-leak-data-outside-the-token-s-gran.md) | backlog | bug | P1 | MCP bridged tools leak data outside the token's granted scopes | — |
 | [RS-690](./RS-690-harden-erp-sql-memory-limits-opt-in-enforced-on-the.md) | backlog | bug | P1 | Harden erp:sql: memory limits, opt-in enforced on the server, no fleet fingerprints | — |

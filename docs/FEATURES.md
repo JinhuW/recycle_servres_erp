@@ -1614,7 +1614,10 @@ The sidebar row shows the number of unread chats.
   seconds with no deploy: a new group, account or token reconnects, and a new
   lead chat or reply list applies to the running connection. On a new group,
   replies are read from its newest message and each thread opens a new topic
-  there (v1.501.0). **Send a test
+  there (v1.501.0). From v1.511.4 (RS-693) api_id takes digits only, so a typo
+  is refused instead of clearing the stored account, and a switch from the
+  account to the bot, or to another group, starts the bot from the newest
+  message: nothing posted before the switch is typed to buyers. **Send a test
   message** posts to the group and the lead chat and says which worked. A bot
   token is checked with Telegram before it is stored; a session is not, since
   checking it is a second sign-in. The old `FB_CHAT_TELEGRAM_*` and
