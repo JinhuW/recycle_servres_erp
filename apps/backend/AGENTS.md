@@ -177,6 +177,22 @@ together with its other side (root AGENTS.md → *Contracts*).
   Never add a generic "call any path" tool: tracker secrets, AI keys and the
   Facebook pool are GETs too.  The bridge forwards `PROXY_SECRET`, or the
   origin lockdown would 403 it.
+  Each scope's tools live in their own file (`bridgedCrm.ts`, `bridgedLeads.ts`,
+  `bridgedOps.ts`, `bridgedSales.ts`, helpers in `bridgeKit.ts`); a tool whose
+  route answers from an outside service is marked `external`.
+- **`erp:sql` runs on its own login, never on the shared pool**
+  (`src/mcp/tools/sql.ts`, migration 0296).  It is the one sanctioned exception
+  to "one shared pool": the query must run in a session whose *session user*
+  is `mcp_reader`, because on the shared pool (a superuser on Railway)
+  `SET ROLE` is undone by `set_config('role', …)`.  Don't move it back to
+  `SET ROLE`.  Its grants are an allowlist in `mcp_reader_grants()`: a new
+  table is invisible to it until added there, which is the point.  Never add
+  `*_hash`, `*_enc`, sign-in, OAuth, key, settings, proxy or anti-detect
+  profile (`fleet_slots.device`) columns, and take a table or column out of
+  the list (CREATE OR REPLACE, then call it) before a migration drops it.
+  Its answer is capped in Postgres, not after the fact: keep the cursor and
+  `wrapSized`, and keep `erp:sql` opt-in on the server (`optIn`) and off
+  `client_credentials` clients.
 - **Settings ▸ Connectors lists the tools from the same registry**
   (`GET /api/me/mcp-tools` → `mcpToolCatalog(role)`), filtered by
   `restrictScopesToRole`.  A new tool or scope shows up there with no

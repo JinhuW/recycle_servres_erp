@@ -3,9 +3,11 @@ import { Hono } from 'hono';
 import type { FleetIpAccount, FleetIpPort, FleetIpUsage, FleetIpUsageAnswer, FleetProxySource } from '@recycle-erp/shared';
 import { getDb, type SqlLike } from '../db';
 import { log } from '../lib/log';
+import { unseal } from '../lib/sealed';
 import { managerOnly, type ManagerEnv } from './auth';
 import { loadSettings } from './cities';
-import { exitIpForStint, hostPort, latestExitOf } from './proxyExit';
+import { ENGINE_LOCK } from './profile';
+import { exitIpForStint, hostPort, latestExitOf, proxyWithoutLogin } from './proxyExit';
 import { conflict, iso, type Refusal } from './sql';
 
 // ─── How many accounts an IP has carried ──────────────────────────────────────
@@ -19,30 +21,52 @@ import { conflict, iso, type Refusal } from './sql';
 const ilog = log.child({ module: 'fleet' });
 
 /**
+ * Held from the IP gate to the write that records the account there, by the
+ * claim and Assign, the two that record one: without it two of them can each
+ * read the IP one short of the limit and both go on. Take it before any row
+ * lock, as a claim holds it while it locks pool and slot rows. Add to fleet,
+ * Unpark and Change proxy count the slots waiting on an IP, so a claim of one
+ * changes nothing they read; they serialise with Assign on the engine lock.
+ */
+export async function lockIpUse(tx: SqlLike): Promise<void> {
+  await tx`SELECT pg_advisory_xact_lock(hashtext('fleet-ip-use'))`;
+}
+
+/** Open stints whose account is going out through `w.exit_ip` now. A parked slot's account is going out through nothing. */
+const onIpNow = (sql: SqlLike) => sql`
+  w.ended_at IS NULL AND w.exit_ip IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM fleet_slots s
+    WHERE s.account_no = w.account_no AND s.lease_expires_at = 'infinity'::timestamptz)`;
+
+/**
  * Notes every open stint's account as on its stint's IP now. Called wherever a
  * stint's IP is set: the claim, Assign, and each health round both before and
  * after it moves the open stints to their ports' new IPs, so the IP left behind
- * is kept. A parked slot's account is going out through nothing.
+ * is kept.
  */
 export async function recordIpUse(tx: SqlLike, accountNo?: number): Promise<void> {
   await tx`
     INSERT INTO fb_ip_accounts AS a (exit_ip, account_no, uid, proxy_url)
     SELECT w.exit_ip, w.account_no, w.uid, w.proxy_url
     FROM fb_worker_accounts w
-    WHERE w.ended_at IS NULL AND w.exit_ip IS NOT NULL
+    WHERE ${onIpNow(tx)}
       ${accountNo === undefined ? tx`` : tx`AND w.account_no = ${accountNo}`}
-      AND NOT EXISTS (
-        SELECT 1 FROM fleet_slots s
-        WHERE s.account_no = w.account_no AND s.lease_expires_at = 'infinity'::timestamptz)
     ON CONFLICT (exit_ip, account_no) DO UPDATE SET
       last_seen_at = NOW(), uid = EXCLUDED.uid, proxy_url = COALESCE(EXCLUDED.proxy_url, a.proxy_url)`;
 }
 
-/** The accounts each IP counts: seen there since its last Mark reusable. */
+/**
+ * The accounts each IP counts: seen there since its last Mark reusable, and
+ * any on it right now. A reset doesn't take an account off its IP, and the
+ * round that sees it again is up to five minutes away.
+ */
 const counted = (sql: SqlLike) => sql`
   SELECT a.exit_ip, a.account_no FROM fb_ip_accounts a
   LEFT JOIN fb_ip_resets r ON r.exit_ip = a.exit_ip
-  WHERE a.last_seen_at > COALESCE(r.reset_at, '-infinity'::timestamptz)`;
+  WHERE a.last_seen_at > COALESCE(r.reset_at, '-infinity'::timestamptz)
+  UNION
+  SELECT w.exit_ip, w.account_no FROM fb_worker_accounts w WHERE ${onIpNow(sql)}`;
 
 /** Non-parked ERP slots by the IP their listed proxy last exited from: they will sign in there. */
 const reserved = (sql: SqlLike) => sql`
@@ -77,18 +101,40 @@ export async function ipUsedUpRefusal(tx: SqlLike, proxyId: number, name: string
     `${name} exits from ${out.ip}, which ${out.used} accounts have used (the limit is ${out.limit}); mark it reusable on Facebook ▸ Proxies, rotate its IP, or pick another proxy`);
 }
 
-/** The same for a homelab worker's port, `scheme://host:port`, by whichever side last measured it. */
-export async function ipUsedUpOnExit(sql: SqlLike, url: string, no: number): Promise<UsedUp | null> {
-  const ip = await exitIpForStint(sql, url);
-  return ip ? usedUpFor(sql, ip, no) : null;
+/**
+ * The same for a homelab worker's port, `scheme://host:port`, by whichever side
+ * last measured it: Assign's gate and record in one. Under the lock, it refuses
+ * account `no` when the IP `url` exits from is used up, and otherwise, with
+ * `record`, notes the account there at once, since the login Assign is about to
+ * queue can't wait for the stint. `inserted` says the row is new, for the
+ * caller to take back if nothing reached the worker after all.
+ */
+export async function takeIpOnExit(
+  tx: SqlLike, url: string, no: number, uid: string, record: boolean,
+): Promise<{ usedUp: UsedUp } | { ip: string; inserted: boolean } | null> {
+  await tx`SELECT pg_advisory_xact_lock(hashtext(${ENGINE_LOCK}))`;
+  await lockIpUse(tx);
+  const ip = await exitIpForStint(tx, url);
+  if (!ip) return null;
+  const usedUp = await usedUpFor(tx, ip, no);
+  if (usedUp) return { usedUp };
+  if (!record) return null;
+  const [row] = await tx<{ inserted: boolean }[]>`
+    INSERT INTO fb_ip_accounts AS a (exit_ip, account_no, uid, proxy_url) VALUES (${ip}, ${no}, ${uid}, ${url})
+    ON CONFLICT (exit_ip, account_no) DO UPDATE SET last_seen_at = NOW(), uid = EXCLUDED.uid
+    RETURNING (xmax = 0) AS inserted`;
+  return { ip, inserted: row.inserted };
 }
 
 /**
  * The slots no worker may claim: ones whose proxy exits from an IP that has
  * counted max_accounts_per_ip accounts, none of them this slot's. The claim is
- * a login, and this one would be a new account on that IP.
+ * a login, and this one would be a new account on that IP. A slot whose proxy
+ * isn't listed (seeded before linking, or its proxy removed while parked) is
+ * judged by the IP its own URL last exited from, unsealed with `key`; one never
+ * measured has nothing to judge it by.
  */
-export async function ipWaitingSlots(tx: SqlLike): Promise<number[]> {
+export async function ipWaitingSlots(tx: SqlLike, key: Buffer | null): Promise<number[]> {
   const limit = (await loadSettings(tx)).max_accounts_per_ip;
   if (limit === 0) return [];
   const rows = await tx<{ account_no: number }[]>`
@@ -99,7 +145,20 @@ export async function ipWaitingSlots(tx: SqlLike): Promise<number[]> {
     JOIN full_ips f ON f.exit_ip = latest.exit_ip
     WHERE s.proxy_id IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM c WHERE c.exit_ip = latest.exit_ip AND c.account_no = s.account_no)`;
-  return rows.map((r) => r.account_no);
+  const waiting = rows.map((r) => r.account_no);
+  if (!key) return waiting;
+  const unlisted = await tx<{ account_no: number; proxy_url: string }[]>`
+    SELECT account_no, proxy_url FROM fleet_slots WHERE proxy_id IS NULL AND proxy_url IS NOT NULL`;
+  for (const slot of unlisted) {
+    const exit = proxyWithoutLogin(unseal(slot.proxy_url, key));
+    const ip = exit ? await exitIpForStint(tx, exit) : null;
+    if (!ip) continue;
+    const [row] = await tx<{ n: number; mine: boolean }[]>`
+      WITH c AS (${counted(tx)})
+      SELECT COUNT(*)::int AS n, COALESCE(BOOL_OR(account_no = ${slot.account_no}), FALSE) AS mine FROM c WHERE exit_ip = ${ip}`;
+    if (!row.mine && row.n >= limit) waiting.push(slot.account_no);
+  }
+  return waiting;
 }
 
 type PortRow = {
@@ -136,12 +195,13 @@ export async function ipUsage(sql: SqlLike): Promise<FleetIpUsageAnswer> {
   const ports = [...erp, ...homelab.filter((p) => { const { host, port } = hostPort(p.exit); return !listed.has(`${host.toLowerCase()}:${port}`); })];
 
   const accounts = await sql<AccountRow[]>`
-    SELECT a.exit_ip, a.account_no, a.uid, a.proxy_url, a.first_seen_at, a.last_seen_at,
-           a.last_seen_at <= COALESCE(r.reset_at, '-infinity'::timestamptz) AS before_reset,
-           EXISTS (SELECT 1 FROM fb_worker_accounts w
-                   WHERE w.account_no = a.account_no AND w.ended_at IS NULL AND w.exit_ip = a.exit_ip) AS on_now
-    FROM fb_ip_accounts a LEFT JOIN fb_ip_resets r ON r.exit_ip = a.exit_ip
-    ORDER BY a.last_seen_at DESC, a.account_no`;
+    SELECT x.*, x.seen_before_reset AND NOT x.on_now AS before_reset FROM (
+      SELECT a.exit_ip, a.account_no, a.uid, a.proxy_url, a.first_seen_at, a.last_seen_at,
+             a.last_seen_at <= COALESCE(r.reset_at, '-infinity'::timestamptz) AS seen_before_reset,
+             EXISTS (SELECT 1 FROM fb_worker_accounts w
+                     WHERE w.account_no = a.account_no AND w.exit_ip = a.exit_ip AND ${onIpNow(sql)}) AS on_now
+      FROM fb_ip_accounts a LEFT JOIN fb_ip_resets r ON r.exit_ip = a.exit_ip) x
+    ORDER BY x.last_seen_at DESC, x.account_no`;
   const slots = await sql<{ exit_ip: string; account_no: number }[]>`${reserved(sql)}`;
   const resets = await sql<{ exit_ip: string; reset_at: Date; reset_by_name: string | null }[]>`
     SELECT exit_ip, reset_at, reset_by_name FROM fb_ip_resets`;
@@ -186,10 +246,15 @@ export async function ipUsage(sql: SqlLike): Promise<FleetIpUsageAnswer> {
   return { limit, ips: answer };
 }
 
-/** Each IP's count and whether it is used up, for the Proxies tab's rows. */
-export async function ipCounts(sql: SqlLike): Promise<Map<string, { used: number; used_up: boolean }>> {
+export type IpCount = { used: number; used_up: boolean; counted: number[]; reserved: number[]; limit: number };
+
+/** Each IP's count, whether it is used up and who it counts, for the Proxies tab's rows and the proxy pickers. */
+export async function ipCounts(sql: SqlLike): Promise<Map<string, IpCount>> {
   const { ips } = await ipUsage(sql);
-  return new Map(ips.map((u) => [u.ip, { used: u.used, used_up: u.used_up }]));
+  return new Map(ips.map((u) => [u.ip, {
+    used: u.used, used_up: u.used_up, reserved: u.reserved, limit: u.limit,
+    counted: [...new Set(u.accounts.filter((a) => !a.before_reset).map((a) => a.account_no))].sort((a, b) => a - b),
+  }]));
 }
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
@@ -200,7 +265,7 @@ ips.get('/', async (c) => c.json(await ipUsage(getDb(c.env))));
 
 // After the manager judges the IP safe again, as when Facebook took nothing
 // from it for a while: accounts seen there before now stop counting. Ones still
-// on it are seen again at the next round, so they count again.
+// on it keep counting.
 ips.post('/:ip/reusable', async (c) => {
   const ip = c.req.param('ip');
   if (!isIP(ip)) return c.json({ error: 'bad_request', detail: 'not an IP address' }, 422);

@@ -535,6 +535,12 @@ describe('slots and workers', () => {
     const claimOpts = { headers: bearer(HOST_TOKEN), body: { host_id: 'lab', worker_id: 'lab-9', version: '0.14.0', vnc_port: null } };
     await api('POST', `/api/fleet/slots/${idle}/park`, { token, body: {} });
     expect((await api('POST', '/api/fleet/worker/claim', claimOpts)).status).toBe(409);
+    // Unpark wants the slot's proxy on the list; the seeded slot names only its URL.
+    expect((await api<{ error: string }>('POST', `/api/fleet/slots/${running}/unpark`, { token, body: {} })).body.error).toBe('proxy_unlisted');
+    const [listed] = await db<{ id: number }[]>`
+      INSERT INTO fleet_proxies (label, url_enc, host, port, timezone)
+      SELECT 'Exit', proxy_url, 'exit.example', 1, 'America/New_York' FROM fleet_slots WHERE account_no = ${running} RETURNING id`;
+    await db`UPDATE fleet_slots SET proxy_id = ${listed.id} WHERE account_no = ${running}`;
     const unparked = await api<{ slot: SlotView }>('POST', `/api/fleet/slots/${running}/unpark`, { token, body: {} });
     expect(unparked.body.slot).toMatchObject({ parked: false, lease_expires_at: null });
     const got = await api<ClaimAnswer>('POST', '/api/fleet/worker/claim', claimOpts);
@@ -877,7 +883,11 @@ describe('handoff reservations', () => {
     let [slot] = await getTestDb()`SELECT reserved_until, handoff_epoch, worker_id FROM fleet_slots WHERE account_no = ${no}`;
     expect(slot).toEqual({ reserved_until: null, handoff_epoch: null, worker_id: null });
     expect((await claimAs('lab-1', { handoff_epoch: 4 })).status).toBe(409);
-    await getTestDb()`UPDATE fleet_slots SET handoff_epoch = 4 WHERE account_no = ${no}`;
+    // Unpark wants the slot's proxy on the list; the seeded slot names only its URL.
+    const [listed] = await getTestDb()<{ id: number }[]>`
+      INSERT INTO fleet_proxies (label, url_enc, host, port, timezone)
+      SELECT 'Exit', proxy_url, 'exit.example', 1, 'America/New_York' FROM fleet_slots WHERE account_no = ${no} RETURNING id`;
+    await getTestDb()`UPDATE fleet_slots SET handoff_epoch = 4, proxy_id = ${listed.id} WHERE account_no = ${no}`;
     await api('POST', `/api/fleet/slots/${no}/unpark`, { token, body: {} });
     [slot] = await getTestDb()`SELECT reserved_until, handoff_epoch, lease_expires_at FROM fleet_slots WHERE account_no = ${no}`;
     expect(slot).toEqual({ reserved_until: null, handoff_epoch: null, lease_expires_at: null });

@@ -5,7 +5,7 @@ import { formatRefPrice, marketValueSelect, maxBuyFor } from '../lib/market';
 import { applyMarketWrites } from '../lib/marketWrite';
 import { appendPriceEvent, appendPriceEvents } from '../lib/refPriceEvents';
 import { escapeLike } from '../lib/pagination';
-import { canonPartCol, canonPartNumberJs } from '../lib/part-number';
+import { canonPartArg, canonPartCol, canonPartNumberJs } from '../lib/part-number';
 import { convertToUsd, getLatestRateToUsd, isSupportedCurrency } from '../lib/fx';
 import { bearerGuard } from '../oauth/guard';
 import { browseClient, findEbayPrice, saveEbayPrice } from '../ebay/marketPrices';
@@ -497,7 +497,12 @@ market.post('/:id/ebay-refresh', async (c) => {
     return c.json({ error: 'ebay_failed', message: err instanceof Error ? err.message : String(err) }, 502);
   }
   await saveEbayPrice(sql, id, found);
-  const [r] = await marketValueSelect(sql, sql`rp.id = ${id}`, sql``, sql`FALSE`);
+  // The row as the page shows it, its internal sales included: the page
+  // replaces its copy with this one.
+  const [r] = await marketValueSelect(
+    sql, sql`rp.id = ${id}`, sql``,
+    sql`${canonPartCol(sql, sql`l.part_number`)} = ${canonPartArg(sql, row.part_number ?? '')}`,
+  );
   const margin = await getWorkspaceSetting(sql, 'target_margin', 0.30);
   return c.json(formatRefPrice(r, margin));
 });

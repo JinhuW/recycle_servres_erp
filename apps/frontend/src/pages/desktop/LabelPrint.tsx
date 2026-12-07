@@ -4,7 +4,7 @@ import { Icon } from '../../components/Icon';
 import { showWarnToast } from '../../lib/errorToast';
 import { useT } from '../../lib/i18n';
 import {
-  labelJob, labelPrinter, PRINTER_DPI, printerReady, toRaster, useLabelPrinter, type PrinterLanguage, type PrinterStatus, type TsplStock,
+  labelJob, labelPrinter, PRINTER_DPI, printerReady, toRaster, UNCONFIRMED, useLabelPrinter, type PrinterLanguage, type PrinterStatus, type TsplStock,
 } from '../../lib/labelPrinter';
 import { usePreference, type PrefMap } from '../../lib/preferences';
 import { useEscapeKey } from '../../lib/useEscapeKey';
@@ -335,7 +335,8 @@ export function useLabelPrint(autoKey: 'pack.labelAuto' | 'review.labelAuto', on
         onPrinted(text.name);
       }
     } catch (e) {
-      showWarnToast(t('pkLabelPrintFailed', { msg: e instanceof Error ? e.message : String(e) }));
+      if (e instanceof Error && e.message === UNCONFIRMED) showWarnToast(t('pkLabelUnconfirmed'));
+      else showWarnToast(t('pkLabelPrintFailed', { msg: e instanceof Error ? e.message : String(e) }));
     }
   };
 

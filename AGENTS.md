@@ -316,6 +316,9 @@ Four things worth knowing:
 - What shipped when: `CHANGELOG.md` — one section per `v*` tag.
 - Per-feature design docs: `docs/superpowers/specs/`.
 - Implementation plans (in-flight and finished): `docs/superpowers/plans/`.
+- Changes to what the Facebook fleet searches and when, with the baseline
+  numbers and the queries that judge them: `docs/fleet-tuning-log.md`. Add an
+  entry there whenever the fleet's settings or cities change.
 - Debug notes for the ERP and this repo's tooling: `docs/debug-notes/`. Search
   it before debugging something that looks familiar.
 - The fleet agent's manual: `apps/fleet-agent/README.md`. Fleet hosts, the

@@ -200,6 +200,8 @@ type Message = {
   message_thread_id?: number;
   is_topic_message?: boolean;
   chat: { id: number };
+  /** Unix seconds. Absent from the account's history reads. */
+  date?: number;
   from?: { id: number; is_bot: boolean; first_name?: string; last_name?: string; username?: string };
   text?: string;
   caption?: string;
@@ -225,7 +227,32 @@ export class Budget {
   }
 }
 
+/**
+ * Moves the bot's offset past every update Telegram still holds, handling
+ * none: `offset -1` answers the newest and confirms all before it.
+ */
+async function placeBotCursor(sql: postgres.Sql, cfg: FbChatTelegramConfig): Promise<void> {
+  const newest = await cfg.call<Update[]>('getUpdates', { offset: -1, timeout: 0, limit: 1, allowed_updates: ['message'] });
+  const last = newest.at(-1);
+  await sql`
+    UPDATE fb_chat_telegram_state
+       SET bot_cursor_placed = TRUE${last ? sql`, "offset" = ${last.update_id + 1}` : sql``}`;
+  flog.info('fb chat telegram bot cursor placed; earlier updates are not replies', { offset: last ? last.update_id + 1 : null });
+}
+
 async function pollUpdates(sql: postgres.Sql, cfg: FbChatTelegramConfig): Promise<number> {
+  let notBefore: number | null = null;
+  if (cfg.mode === 'bot') {
+    const [bot] = await sql<{ placed: boolean; since: Date | null }[]>`
+      SELECT bot_cursor_placed AS placed, bot_mode_since AS since FROM fb_chat_telegram_state`;
+    if (!bot!.placed) {
+      await placeBotCursor(sql, cfg);
+      return 0;
+    }
+    // Belt and braces for whatever the placement did not cover: nothing
+    // written before the bot took over is a reply to it.
+    if (bot!.since) notBefore = Math.floor(bot!.since.getTime() / 1000);
+  }
   const column = cfg.mode === 'user' ? 'user_last_message_id' : 'offset';
   const [state] = await sql<{ cursor: string }[]>`SELECT ${sql(column)} AS cursor FROM fb_chat_telegram_state`;
   let cursor = Number(state!.cursor);
@@ -236,7 +263,7 @@ async function pollUpdates(sql: postgres.Sql, cfg: FbChatTelegramConfig): Promis
   const done = new Set<number>();
   let queued = 0;
   for (const unit of units) {
-    const n = await handleUnit(sql, cfg, unit);
+    const n = await handleUnit(sql, cfg, unit, notBefore);
     // The photo store is busy: this and everything after it waits for the next tick.
     if (n === 'later') break;
     queued += n;
@@ -358,7 +385,9 @@ async function storeTelegramFile(
 }
 
 /** One reply: a text message, or a photo or album with its caption. Answers how many were queued. */
-async function handleUnit(sql: postgres.Sql, cfg: FbChatTelegramConfig, unit: Update[]): Promise<number | 'later'> {
+async function handleUnit(
+  sql: postgres.Sql, cfg: FbChatTelegramConfig, unit: Update[], notBefore: number | null,
+): Promise<number | 'later'> {
   const u = unit[0]!;
   const m = u.message;
   // Every message the pass passes over says why, without its text: a reply
@@ -373,6 +402,7 @@ async function handleUnit(sql: postgres.Sql, cfg: FbChatTelegramConfig, unit: Up
   };
   if (!m) return skip('not a message');
   if (String(m.chat.id) !== cfg.chatId) return skip('another chat');
+  if (notBefore !== null && m.date !== undefined && m.date < notBefore) return skip('before the bot took over');
   if (!m.from) return skip('no sender');
   if (m.from.is_bot) return skip('own post');
   // General and service messages carry no topic; a reply belongs to a buyer.
@@ -410,9 +440,10 @@ async function handleUnit(sql: postgres.Sql, cfg: FbChatTelegramConfig, unit: Up
   }
   const who = [m.from.first_name, m.from.last_name].filter(Boolean).join(' ') || m.from.username || String(m.from.id);
   const rows = await sql`
-    INSERT INTO fb_chat_messages (thread_id, direction, source, body, media, send_state, tg_message_id, tg_user_id, tg_user_name, mirrored_at)
-    VALUES (${thread.id}, 'out', 'telegram', ${body}, ${sql.json(media)}, 'queued', ${m.message_id}, ${m.from.id}, ${who}, NOW())
-    ON CONFLICT (thread_id, tg_message_id) DO NOTHING
+    INSERT INTO fb_chat_messages (
+      thread_id, direction, source, body, media, send_state, tg_chat_id, tg_message_id, tg_user_id, tg_user_name, mirrored_at)
+    VALUES (${thread.id}, 'out', 'telegram', ${body}, ${sql.json(media)}, 'queued', ${cfg.chatId}, ${m.message_id}, ${m.from.id}, ${who}, NOW())
+    ON CONFLICT (thread_id, tg_chat_id, tg_message_id) DO NOTHING
     RETURNING id`;
   if (rows.length) {
     if (media.length) flog.info('fb chat telegram photo reply queued', { messageId: m.message_id, photos: media.length });
@@ -792,7 +823,7 @@ async function ackReplies(sql: postgres.Sql, cfg: FbChatTelegramConfig, budget: 
       FROM fb_chat_messages m JOIN fb_chat_threads t ON t.id = m.thread_id
       LEFT JOIN users u ON u.id = m.erp_user_id
      WHERE m.send_state IN ('sent','failed','uncertain') AND m.acked_at IS NULL
-       AND (m.tg_message_id IS NOT NULL OR (m.source = 'erp' AND m.mirrored_at IS NOT NULL))
+       AND ((m.tg_message_id IS NOT NULL AND m.tg_chat_id = ${cfg.chatId}) OR (m.source = 'erp' AND m.mirrored_at IS NOT NULL))
      ORDER BY m.id LIMIT 10`;
   for (const r of rows) {
     if (r.tg_message_id === null) {
@@ -856,11 +887,18 @@ let adoptedChat: string | null = null;
  * last id, and threads would post to the old group's topic ids: both start
  * over. The account cursor also starts over after the hub ran as the bot,
  * which moves only its own offset: the account would otherwise read the bot's
- * posts since as replies.
+ * posts since as replies. The bot, entering from either, places its cursor
+ * past what it missed (placeBotCursor), and replies still unacknowledged in
+ * the old group are left there: their ids mean nothing in the new one.
  */
 async function adoptGroup(sql: postgres.Sql, chatId: string, mode: FbChatTelegramConfig['mode']): Promise<void> {
   const key = `${chatId}|${mode}`;
   if (adoptedChat === key) return;
+  // Into bot mode from the account, or from another group. NULLs are a first
+  // run, which has nothing to skip.
+  const entering = mode === 'bot'
+    ? sql`((cursor_chat_id IS NOT NULL AND cursor_chat_id <> ${chatId}) OR (cursor_mode IS NOT NULL AND cursor_mode <> 'bot'))`
+    : sql`FALSE`;
   // One statement, so it is atomic without holding a transaction open (an
   // account's pass runs without one). NULL is the first run: adopt, reset nothing.
   const [r] = await sql<{ was: string | null }[]>`
@@ -870,6 +908,11 @@ async function adoptGroup(sql: postgres.Sql, chatId: string, mode: FbChatTelegra
        WHERE (SELECT was FROM s) IS NOT NULL AND (SELECT was FROM s) <> ${chatId}
          AND (telegram_topic_id IS NOT NULL OR header_sent_at IS NOT NULL)
     ),
+    a AS (
+      UPDATE fb_chat_messages SET acked_at = NOW()
+       WHERE (SELECT was FROM s) IS NOT NULL AND (SELECT was FROM s) <> ${chatId}
+         AND acked_at IS NULL AND tg_message_id IS NOT NULL AND tg_chat_id IS DISTINCT FROM ${chatId}
+    ),
     u AS (
       UPDATE fb_chat_telegram_state
          SET cursor_chat_id = ${chatId},
@@ -877,7 +920,9 @@ async function adoptGroup(sql: postgres.Sql, chatId: string, mode: FbChatTelegra
              user_last_message_id = CASE
                WHEN cursor_chat_id IS NOT NULL AND cursor_chat_id <> ${chatId} THEN 0
                WHEN cursor_mode IS NOT NULL AND cursor_mode <> ${mode} THEN 0
-               ELSE user_last_message_id END
+               ELSE user_last_message_id END,
+             bot_cursor_placed = CASE WHEN ${entering} THEN FALSE ELSE bot_cursor_placed END,
+             bot_mode_since = CASE WHEN ${entering} THEN NOW() ELSE bot_mode_since END
        WHERE cursor_chat_id IS DISTINCT FROM ${chatId} OR cursor_mode IS DISTINCT FROM ${mode}
     )
     SELECT was FROM s`;

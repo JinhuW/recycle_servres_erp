@@ -88,7 +88,13 @@ interface ProviderBlock {
   keyId: string;
 }
 
-const providerBlocks = new Map<Provider, ProviderBlock>();
+/**
+ * Keyed by `provider:<p>` when the live model was refused, and by
+ * `model:<ref>` when a candidate was: a candidate's 402 can be its own (a
+ * dearer model, a request too large for the credit left), and blocking its
+ * whole provider would stop the live verdicts buyers wait on.
+ */
+const providerBlocks = new Map<string, ProviderBlock>();
 /** When each refusal was last reported, by provider and class. */
 const fatalReportedAt = new Map<string, number>();
 
@@ -102,21 +108,36 @@ function keyId(key: string | undefined): string {
   return createHash('sha256').update(key ?? '').digest('hex').slice(0, 12);
 }
 
-/** True while `model`'s provider is blocked for the key now stored. */
-function isBlocked(keys: LlmKeys, model: string, now = Date.now()): boolean {
-  const {provider} = parseModelRef(model);
-  const block = providerBlocks.get(provider);
+type BlockScope = 'provider' | 'model';
+
+function blockKey(scope: BlockScope, model: string): string {
+  const {provider, model: id} = parseModelRef(model);
+  return scope === 'provider' ? `provider:${provider}` : `model:${provider}:${id}`;
+}
+
+function blockHolds(key: string, provider: Provider, keys: LlmKeys, now: number): boolean {
+  const block = providerBlocks.get(key);
   if (!block) return false;
   if (now >= block.until || block.keyId !== keyId(keys[provider])) {
-    providerBlocks.delete(provider);
+    providerBlocks.delete(key);
     return false;
   }
   return true;
 }
 
+/** True while `model` or its provider is blocked for the key now stored. */
+function isBlocked(keys: LlmKeys, model: string, now = Date.now()): boolean {
+  const {provider} = parseModelRef(model);
+  // Both are checked so a lapsed or voided entry is cleared either way.
+  const byProvider = blockHolds(blockKey('provider', model), provider, keys, now);
+  const byModel = blockHolds(blockKey('model', model), provider, keys, now);
+  return byProvider || byModel;
+}
+
 /**
- * Blocks the provider and reports the refusal, at most once per interval: an
- * error line reaches the ops group, and the loop comes back every few seconds.
+ * Blocks the provider (or only the model, for `scope` 'model') and reports the
+ * refusal, at most once per interval: an error line reaches the ops group, and
+ * the loop comes back every few seconds.
  */
 function noteFatal(
   logger: Logger,
@@ -125,11 +146,12 @@ function noteFatal(
   model: string,
   fatal: FatalKind,
   error: string,
+  scope: BlockScope,
   now = Date.now(),
 ): void {
   const {provider} = parseModelRef(model);
-  providerBlocks.set(provider, {until: now + PROVIDER_BLOCK_MS, keyId: keyId(keys[provider])});
-  const throttleKey = `${provider}:${fatal}`;
+  providerBlocks.set(blockKey(scope, model), {until: now + PROVIDER_BLOCK_MS, keyId: keyId(keys[provider])});
+  const throttleKey = `${setting}:${provider}:${fatal}`;
   if (now - (fatalReportedAt.get(throttleKey) ?? -Infinity) < NO_KEY_WARN_INTERVAL_MS) return;
   fatalReportedAt.set(throttleKey, now);
   logger.error(fatal === 'auth' ? 'provider key refused' : 'provider account out of credit', {
@@ -212,7 +234,7 @@ export async function evaluateOnce(deps: EvaluateDeps): Promise<boolean> {
     const result = await evaluatePost(input, {keys, maxTokens: settings.llmMaxTokens, ...live});
 
     if (result.kind === 'error' && result.fatal) {
-      noteFatal(logger, keys, 'llm_model', live.model, result.fatal, result.message);
+      noteFatal(logger, keys, 'llm_model', live.model, result.fatal, result.message, 'provider');
       // This post and the unjudged rest of the batch go back without an
       // attempt counted: the fault is the account's, not theirs.
       for (const waiting of posts.slice(i)) {
@@ -248,8 +270,10 @@ export async function evaluateOnce(deps: EvaluateDeps): Promise<boolean> {
         candidateVerdict = trial.evaluation;
         await recordCandidateVerdict(sql, post.reddit_id, candidateVersionId, candidateVerdict);
       } else if (trial.fatal) {
-        // The trial stands down for the block; the live verdict goes on.
-        noteFatal(logger, keys, 'candidate_llm_model', candidate.model, trial.fatal, trial.message);
+        // The trial stands down for the block; the live verdict goes on, even
+        // on the same provider, so only the candidate's model is blocked.
+        noteFatal(
+          logger, keys, 'candidate_llm_model', candidate.model, trial.fatal, trial.message, 'model');
         candidate = null;
       } else {
         // Not retried: a missing candidate verdict costs one comparison, and

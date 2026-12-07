@@ -29,7 +29,7 @@ import { AccountEditor } from './accountPool/AccountEditor';
 import { AccountImport } from './accountPool/AccountImport';
 import { CookieLabel, PoolCode, STATUS_KEYS, StatusChip } from './accountPool/shared';
 import { isQuarantined, leaseLive } from './fleet/fleetBoard';
-import { fleetRows, healthyAccountNos } from './fleet/fleetRows';
+import { fleetRowCounts, fleetRows, healthyAccountNos } from './fleet/fleetRows';
 import { fleetRowAction } from './fleet/proxyRules';
 import { AddToFleetDialog, RemoveFromFleetDialog, useFleetProxies } from './fleet/FleetProxies';
 import { ReleaseQuarantineButton, UnparkDialog, useFleetMirror, workerStateLabel } from './fleet/shared';
@@ -157,10 +157,11 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
   const parked = useMemo(() => parkedWorkers(challenges), [challenges]);
   // The Fleet tab's own rows, so the two Healthy counts agree. Null until the
   // fleet answers: Healthy then shows everything rather than nothing.
-  const healthy = useMemo(() => slots === null || fleetWorkers === null
-    ? null
-    : healthyAccountNos(fleetRows({ slots, workers: fleetWorkers, release: null, coordinator: fleet, challenges, pool: accounts })),
-  [slots, fleetWorkers, fleet, challenges, accounts]);
+  const healthy = useMemo(() => {
+    if (slots === null || fleetWorkers === null) return null;
+    const rows = fleetRows({ slots, workers: fleetWorkers, release: null, coordinator: fleet, challenges, pool: accounts });
+    return { nos: healthyAccountNos(rows), count: fleetRowCounts(rows).healthy };
+  }, [slots, fleetWorkers, fleet, challenges, accounts]);
   const shown = filter === 'healthy' && !healthy ? 'all' : filter;
   const workerOf = (a: PoolAccount) =>
     a.status === 'fleet' && a.holder ? workers.get(a.holder) : undefined;
@@ -244,7 +245,7 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
           >
             <i className="fp-dot" />
             <span>{t('fpHealthy')}</span>
-            <b>{healthy.size}</b>
+            <b>{healthy.count}</b>
           </button>
         )}
         {POOL_STATUSES.map((status) => (
@@ -293,7 +294,7 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
   const visible = accounts
     .filter(
       (a) =>
-        (shown === 'all' || (shown === 'healthy' ? !!healthy?.has(a.no) : a.status === shown)) &&
+        (shown === 'all' || (shown === 'healthy' ? !!healthy?.nos.has(a.no) : a.status === shown)) &&
         [a.no, a.uid, a.email, a.recovery, a.note, a.holder, a.batch]
           .join(' ')
           .toLowerCase()

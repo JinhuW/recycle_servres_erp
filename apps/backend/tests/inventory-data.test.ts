@@ -206,6 +206,16 @@ describe('GET /api/inventory/data', () => {
     expect(closed.sold_units).toBe(before.sold_units);
   });
 
+  it('counts units listed on eBay as still on hand', async () => {
+    const { token } = await loginAs(ALEX);
+    const line = await freeSellableLine(token, 2);
+    const before = (await api<Data>('GET', '/api/inventory/data', { token })).body.totals;
+    await getTestDb()`
+      INSERT INTO ebay_listings (id, qty, list_price, title, spec, status, inventory_id)
+      VALUES ('EB-9101', 1, 35.00, 'x', 'x', 'Listed', ${line.id})`;
+    expect((await api<Data>('GET', '/api/inventory/data', { token })).body.totals).toEqual(before);
+  });
+
   it('counts a new PO at qty × unit cost, and leaves it out once archived', async () => {
     const { token: pur } = await loginAs(MARCUS);
     const { token: mgr } = await loginAs(ALEX);

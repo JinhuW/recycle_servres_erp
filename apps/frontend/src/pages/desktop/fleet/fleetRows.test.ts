@@ -45,6 +45,12 @@ describe('fleetRows', () => {
     const row = fleetRows({ ...input, slots: parkedSlots }, NOW).find(r => r.key === 'erp:homelab-1');
     expect(row).toMatchObject({ kind: 'parked', running: true, state: 'HEALTHY' });
   });
+  it('reads a running worker as parked once a manager parks its slot, which clears the slot\'s worker', () => {
+    const parkedSlots = SLOTS.map(s => s.account_no === 4 ? { ...s, parked: true, worker_id: null, host_id: null } : s);
+    const parked = fleetRows({ ...input, slots: parkedSlots }, NOW);
+    expect(parked.find(r => r.key === 'erp:homelab-1')).toMatchObject({ kind: 'parked', running: true, no: 4 });
+    expect(healthyAccountNos(parked).has(4)).toBe(false);
+  });
   it('keeps a silent worker as parked for a week, then drops it', () => {
     const silent = { ...WORKERS[4], worker_id: 'worker-60-14-2', account_no: 33, task: null, last_heartbeat_at: ago(120) };
     const gone = { ...WORKERS[4], worker_id: 'worker-60-14-3', account_no: 40, task: null, last_heartbeat_at: ago(60 * 24 * 8) };

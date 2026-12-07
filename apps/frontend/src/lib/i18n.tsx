@@ -1364,6 +1364,9 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     webSubEmail: 'Email',
     webSubCustomer: 'Customer',
     webSubSaveCustomer: 'Save as customer',
+    webSubLinkCustomer: 'Link to {name}',
+    webSubEmailMatch: 'Email matches',
+    webSubEmailMatchValue: '{name} (not verified: the sender typed this email)',
     webSubCustomerSaved: 'Linked to customer {name}',
     webSubPhone: 'Phone',
     webSubHandoff: 'Hand-off',
@@ -1628,9 +1631,17 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     connectorsScopeFinanceRead: 'Read the dashboard, accounting and bank transactions (finance:read)',
     connectorsScopePoRead: 'Read purchase orders and inbound packages (po:read)',
     connectorsScopeInventoryRead: 'Read inventory, part history and transfers (inventory:read)',
-    connectorsScopeFinanceReadDetail: 'Read the dashboard (revenue, cost, profit, commission), the accounting ledger and its balances, bank and PayPal transactions with their reconciliation, internal transfers and FX rates. No changes.',
-    connectorsScopePoReadDetail: 'Read every purchase order in full, with its lines, costs, history and review checks, and the packages on their way in. No changes.',
-    connectorsScopeInventoryReadDetail: 'Read inventory lots and products with cost, price and warehouse, each part\'s history, transfers between warehouses, and the reference lists. No changes.',
+    connectorsScopeFinanceReadDetail: 'Read the dashboard (revenue, cost, profit, commission), the accounting ledger and its balances, bank and PayPal transactions with their reconciliation, internal transfers and FX rates. It also opens the accounting entries in the activity log and the bank, ledger and commission figures in the home summary. No changes.',
+    connectorsScopePoReadDetail: 'Read every purchase order in full, with its lines, costs, history and review checks, and the packages on their way in. It also opens purchase-order edits in the activity log, the commission owed in the home summary, and what each supplier was paid (spend and PO totals). No changes.',
+    connectorsScopeInventoryReadDetail: "Read inventory lots and products with cost, price and warehouse, each part's history, transfers between warehouses, and the reference lists (warehouses, catalog options, staff names). A lot's sell orders need sellorder:read and its eBay listings leads:read. No changes.",
+    connectorsScopeCrmRead: 'Read customers, suppliers, after-sales and website enquiries (crm:read)',
+    connectorsScopeLeadsRead: 'Read Reddit leads, Facebook chats and eBay (leads:read)',
+    connectorsScopeOpsRead: 'Read actions, the activity log and fleet stats (ops:read)',
+    connectorsScopeErpSql: 'Run read-only SQL queries on the ERP database (erp:sql)',
+    connectorsScopeCrmReadDetail: "Read customers with their sales totals, suppliers with their notes and health, after-sales cases, and the enquiries sent from the websites with their messages. These carry names, emails and phone numbers. A supplier's spend and PO totals need po:read. No changes.",
+    connectorsScopeLeadsReadDetail: 'Read Reddit leads and buyers, the Reddit tracker\'s matches and stats, Facebook Marketplace chat threads and their messages, and eBay listings and sales. Chats carry buyers\' names. No changes.',
+    connectorsScopeOpsReadDetail: "Read actions (tasks) and their notes, the activity log of who changed what, the home summary and the Facebook fleet's stats. The activity log shows each kind of record only with the scope that reads it (purchase orders po:read, sell orders sellorder:read, inventory inventory:read, prices market:read, accounting finance:read, eBay leads:read); the home summary leaves out bank and ledger figures without finance:read, and commission owed without finance:read or po:read. No changes.",
+    connectorsScopeErpSqlDetail: 'Run SELECT queries on the ERP database as a read-only role that cannot see passwords, tokens or sealed secrets, with a 10-second limit. For questions the other tools can\'t answer; profit and cost should still come from the dashboard tools.',
     connectorsToolsTitle: 'MCP tools available to you',
     connectorsToolsSub: 'The {n} tools an agent you connect can call. The list follows your role.',
     connectorsToolsCount: '{n} tools',
@@ -1671,6 +1682,8 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     remove: 'Remove',
     update: 'Update',
     aiScanAlt: 'AI scan',
+    devEnvBarTitle: 'Dev environment —',
+    devEnvBarBody: 'everything you do here is overwritten with production data every night.',
     previewingAsPurchaser: "Previewing as Purchaser — you're seeing what {name} sees with restricted access.",
 
     // Lifecycle status names (used by SellOrderHistory & other timeline views)
@@ -2352,6 +2365,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     invDataFilterPurchaser: 'Purchaser',
     invDataFilterAge: 'Age',
     invDataAll: 'All',
+    invDataArchivedWarehouse: '{name} (archived)',
     invDataReset: 'Reset filters',
     invDataTotalCost: 'Cost of stock on hand',
     invDataTotalCostFiltered: 'Cost of stock on hand, for these filters',
@@ -3859,6 +3873,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     pkLabelDialogHint: 'For a printer the Mac knows that this page can\'t connect to.',
     pkLabelPrinted: 'Label for {id} sent to the printer',
     pkLabelPrintFailed: 'The label didn\'t print: {msg}',
+    pkLabelUnconfirmed: 'The tab with the printer stopped answering after it took the label. It may have printed: check the printer before printing it again.',
     pkLabelNotReady: 'The printer says: {state}. Fix it, then print the label.',
     pkPrinterUnsupported: 'No Bluetooth in this browser',
     pkPrinterOff: 'Label printer off',
@@ -4674,6 +4689,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     fbcs_tgUserIdsSub: "Telegram user ids, separated by commas. Empty: any member.",
     fbcs_tgAccount: "Telegram account",
     fbcs_tgAccountSub: "Posts as an ordinary account. Make the session with scripts/telegram-session.ts, and use it on this ERP only.",
+    fbcs_tgApiIdInvalid: "api_id is a number, digits only. Fix it before saving.",
     fbcs_tgSession: "Session",
     fbcs_tgSessionSub: "Full access to the account. It is stored sealed and never shown again.",
     fbcs_tgBotMode: "Or a bot",
@@ -6224,7 +6240,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     fleetIpReusableHint: "Restart this IP's count from now",
     fleetIpReusableTitle: "Mark {ip} reusable?",
     fleetIpReusableBody: "The {n} accounts counted on this IP stop counting, and new accounts may go on it again until the limit is reached. Their history stays on record.",
-    fleetIpReusableStill: "{n} accounts are on this IP now or waiting to sign in there. They count again from the next health check.",
+    fleetIpReusableStill: "{n} accounts are on this IP now or waiting to sign in there. They keep counting.",
     fleetIpReusableDone: "{ip} is reusable",
     fleetColFirstSeen: "First seen",
     fleetColLastSeen: "Last seen",
@@ -6818,19 +6834,25 @@ export function setFollowsSystemLang(on: boolean): void {
   try { localStorage.setItem(LANG_FOLLOW_SYSTEM_KEY, on ? '1' : '0'); } catch { /* ignore */ }
 }
 
-export function LangProvider({ children }: { children: ReactNode }) {
+// `device`: the page speaks the device's language and leaves the signed-in
+// user's profile alone, neither read nor written. The public shop is one: a
+// manager opens it in a signed-in tab, and its language is not their choice.
+export function LangProvider({ children, device = false }: { children: ReactNode; device?: boolean }) {
   const { user, setLanguage } = useAuth();
   // Initialize from the user profile when it loads — or from the device,
   // when the user asked to follow it.
-  const [lang, setLangLocal] = useState<Lang>('en');
+  const [lang, setLangLocal] = useState<Lang>(() => (device ? systemLang() : 'en'));
   useEffect(() => {
-    if (user?.language) setLangLocal(followsSystemLang() ? systemLang() : user.language);
-  }, [user?.language]);
+    if (!device && user?.language) setLangLocal(followsSystemLang() ? systemLang() : user.language);
+  }, [device, user?.language]);
   useEffect(() => {
-    const onChange = () => { if (followsSystemLang()) setLangLocal(systemLang()); };
+    const onChange = () => { if (device || followsSystemLang()) setLangLocal(systemLang()); };
     window.addEventListener('languagechange', onChange);
     return () => window.removeEventListener('languagechange', onChange);
-  }, []);
+  }, [device]);
+  useEffect(() => {
+    if (device) document.documentElement.setAttribute('lang', lang);
+  }, [device, lang]);
 
   // Non-English tables are separate chunks. Until one lands t() falls through
   // to English, which is what already happened on first paint: lang starts
@@ -6846,7 +6868,7 @@ export function LangProvider({ children }: { children: ReactNode }) {
 
   const setLang = (l: Lang) => {
     setLangLocal(l);
-    if (user) setLanguage(l);
+    if (user && !device) setLanguage(l);
     document.documentElement.setAttribute('lang', l);
   };
 

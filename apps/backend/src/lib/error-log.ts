@@ -37,14 +37,16 @@ export interface ErrorRecord {
 // vendor portal's token (/api/public/vendor/<token>/…), still redacted because
 // old links outlive the route; the Shippo webhook's secret (/api/public/shippo/<secret>),
 // which is the whole credential — Shippo publishes no signature to verify
-// against; and the seller-fill link (/api/public/shipping/<token>), whose own
-// header says outright that the token in the URL *is* the credential. None may
-// reach the durable log, where it would be replayable.
+// against; the seller-fill link (/api/public/shipping/<token>), whose own
+// header says outright that the token in the URL *is* the credential; and the
+// buyer catalog's one shareable link (/api/public/catalog/<token>/…), which
+// only rotating takes back. None may reach the durable log, where it would be
+// replayable.
 //
 // Not anchored: this also runs over preformatted request lines, where the path
 // sits mid-string. Lives here rather than beside app.onError because every
 // writer into this sink needs it, not just the unhandled-500 path.
-const PUBLIC_SECRET_PREFIX = String.raw`(\/api\/public\/(?:vendor|shippo|shipping)\/)`;
+const PUBLIC_SECRET_PREFIX = String.raw`(\/api\/public\/(?:vendor|shippo|shipping|catalog)\/)`;
 const PUBLIC_SECRET_PATH_RE = new RegExp(String.raw`${PUBLIC_SECRET_PREFIX}[^/\s?]+`);
 
 export function redactSensitivePath(pathname: string): string {
@@ -66,11 +68,12 @@ const SENSITIVE_QUERY_KEYS = new Set([
 //     every report to "https://host/", destroying the field's whole point.
 //
 // Redacts the portal tokens a browser may still carry in the SPA path (/v/<t>
-// from the retired vendor portal, /s/<t>) as well as the API routes above, and sweeps
+// from the retired vendor portal, /s/<t>, the buyer catalog's /shop/<t>) as
+// well as the API routes above, and sweeps
 // sensitive query keys anywhere in the string, including inside the fragment.
 // Stops at `#` too, unlike the path form: an href carries a fragment.
 const PUBLIC_SECRET_HREF_RE = new RegExp(String.raw`${PUBLIC_SECRET_PREFIX}[^/?#\s]+`, 'g');
-const PORTAL_PATH_RE = /(\/[vs]\/)[^/?#\s]+/g;
+const PORTAL_PATH_RE = /(\/(?:[vs]|shop)\/)[^/?#\s]+/g;
 const SENSITIVE_QUERY_RE = new RegExp(
   `([?&#](?:${[...SENSITIVE_QUERY_KEYS].join('|')})=)[^&#\\s]*`,
   'gi',

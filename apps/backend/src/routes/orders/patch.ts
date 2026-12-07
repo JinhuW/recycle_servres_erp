@@ -43,7 +43,8 @@ patchRoutes.patch('/:id', async (c) => {
 
   const body = (await c.req.json().catch(() => null)) as
     | {
-        lines?: LinePatch[];
+        // `expectQty` is the bought qty the page loaded, sent with a qty edit.
+        lines?: (LinePatch & { expectQty?: number })[];
         addLines?: (LineFields & { category?: string })[];
         removeLineIds?: string[];
         totalCost?: number | null;
@@ -181,6 +182,9 @@ patchRoutes.patch('/:id', async (c) => {
   for (const l of body.lines ?? []) {
     const e = validateLineInput(l as Record<string, unknown>, 'patch', { allowZeroQty: true });
     if (e) return c.json({ error: e }, 400);
+    if (l.expectQty !== undefined && (typeof l.expectQty !== 'number' || !Number.isInteger(l.expectQty) || l.expectQty < 0)) {
+      return c.json({ error: 'expectQty must be a whole number of 0 or more' }, 400);
+    }
   }
   // A new line through PATCH has the INSERT's defaults (qty 1, cost 0) for
   // what it leaves out, so only what it carries is checked.
@@ -583,7 +587,8 @@ patchRoutes.patch('/:id', async (c) => {
         // that commits while this waits is seen by the check below rather
         // than having its lot deleted out from under it.
         const doomed = await tx`
-          SELECT id, product_no, category, scan_image_id, part_number, qty, unit_cost::float AS unit_cost FROM order_lines
+          SELECT id, product_no, category, scan_image_id, part_number,
+                 COALESCE(qty_purchased, qty) AS qty, unit_cost::float AS unit_cost FROM order_lines
           WHERE order_id = ${id} AND id = ANY(${body.removeLineIds}::uuid[])
           ORDER BY id
           FOR UPDATE
@@ -673,11 +678,47 @@ patchRoutes.patch('/:id', async (c) => {
         ` as StoredLine[];
         for (const r of lockedRows) lockedById.set(r.id, r);
 
+        // A PO names what was bought. A partial sale took units off the stock
+        // column and kept the original in qty_purchased, so a new bought qty
+        // moves the stock by the same amount and the sold units stay sold.
+        const belowSold: { no: number; sold: number; soldOut: boolean }[] = [];
+        const stale: number[] = [];
+        const lines = body.lines.map(({ expectQty, ...l }) => {
+          const stored = lockedById.get(l.id.toLowerCase());
+          if (l.qty == null || !stored) return l;
+          const bought = stored.qty_purchased ?? stored.stock_qty;
+          // The editors echo the qty back with every other field.
+          if (Number(l.qty) === bought) return { ...l, qty: undefined };
+          // A sold-out line keeps its last sale's size in qty, not stock, and
+          // one sold out in a single sale never set qty_purchased.
+          if (stored.status === 'Sold') {
+            belowSold.push({ no: stored.product_no, soldOut: true, sold: bought });
+            return l;
+          }
+          const nothingSold = stored.qty_purchased == null || stored.qty_purchased <= stored.stock_qty;
+          // Until this qty meant what was bought it meant the stock left, and
+          // a page loaded then still sends that. The two agree while nothing
+          // has sold; once something has, only a qty naming the bought qty it
+          // was edited from can be read safely.
+          if (expectQty === undefined ? !nothingSold : expectQty !== bought) {
+            stale.push(stored.product_no);
+            return l;
+          }
+          if (nothingSold) return l;
+          const stock = stored.stock_qty + Number(l.qty) - bought;
+          if (stock < 0) {
+            belowSold.push({ no: stored.product_no, soldOut: false, sold: bought - stored.stock_qty });
+          }
+          return { ...l, qty: stock };
+        });
+        if (stale.length) throw new OrderRefusal({ kind: 'qtyStale', nos: stale });
+        if (belowSold.length) throw new OrderRefusal({ kind: 'qtyBelowSold', lines: belowSold });
+
         // A qty edit may not drop below what committed sell orders hold: the
         // order would go on consuming units the line no longer has. Only this
         // PO's lines: another order's id is a no-op in the UPDATE below, so it
         // can't be what refuses the patch.
-        const qtyEdits = body.lines.filter(l => l.qty !== undefined && l.qty !== null
+        const qtyEdits = lines.filter(l => l.qty !== undefined && l.qty !== null
           && lockedById.has(l.id.toLowerCase()));
         if (qtyEdits.length) {
           const claims = await committedClaimsByLine(tx, qtyEdits.map(l => l.id));
@@ -694,7 +735,7 @@ patchRoutes.patch('/:id', async (c) => {
           }
         }
 
-        for (let l of body.lines) {
+        for (let l of lines) {
           const stored = lockedById.get(l.id);
           // Clear-then-apply. A line moving to a new category first has the old
           // category's spec columns NULLed (the COALESCE update below can only
@@ -763,8 +804,11 @@ patchRoutes.patch('/:id', async (c) => {
               qty            = COALESCE(${l.qty ?? null}, qty),
               -- A partly sold line keeps what was bought in qty_purchased; a
               -- recount moves both by the same amount, so the sold units stay sold.
+              -- Once nothing of it is sold the two agree, and qty_purchased goes
+              -- back to NULL rather than tracking qty down to its CHECK (> 0).
               qty_purchased  = CASE WHEN qty_purchased IS NULL OR ${l.qty ?? null}::int IS NULL
                                     THEN qty_purchased
+                                    WHEN qty_purchased <= qty THEN NULL
                                     ELSE qty_purchased + (${l.qty ?? null}::int - qty) END,
               unit_cost      = COALESCE(${l.unitCost ?? null}, unit_cost),
               -- The fields the line editors own take a sentinel, not COALESCE:

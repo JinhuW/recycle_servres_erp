@@ -596,7 +596,15 @@ function Shell() {
           // toAddLine reads a 0 qty as 1, as a new line must; an existing
           // order's line may stand at 0.
           const qty = editingId ? Number(line.qty) || 0 : fields.qty;
-          await api.patch('/api/orders/' + orderId, { lines: [{ id: line.id, ...fields, qty }] });
+          // An existing order's qty goes only when it changed, with the
+          // bought qty it was changed from: a line part of which has sold
+          // can't be read safely without it.
+          const loaded = editingId && editingLineIdx != null ? capture.lines[editingLineIdx]?.qty : undefined;
+          const { qty: _sent, ...rest } = fields;
+          void _sent;
+          const qtyPart = loaded === undefined ? { qty }
+            : qty === Number(loaded) ? {} : { qty, expectQty: Number(loaded) };
+          await api.patch('/api/orders/' + orderId, { lines: [{ id: line.id, ...rest, ...qtyPart }] });
           await flushLinePhotos(line, orderId, line.id);
           if (backToDetail) doneToDetail();
           else markDirty(line, false);

@@ -460,6 +460,49 @@ describe('a provider that refuses the account', () => {
     expect(error.mock.calls[0]![1]).toMatchObject({setting: 'candidate_llm_model', provider: 'openai'});
   });
 
+  it('blocks only a refused candidate model, so live verdicts on the same provider go on', async () => {
+    await setSetting('candidate_eval_prompt', CANDIDATE);
+    await setSetting('candidate_llm_model', 'openrouter:openai/o1-pro');
+    await fourPosts();
+    const spy = vi.fn().mockImplementation(async (_url: string | URL, init: RequestInit) => {
+      const {model} = JSON.parse(init.body as string) as {model: string};
+      return model === 'openai/o1-pro'
+        ? new Response(JSON.stringify({error: {message: 'Insufficient credits', code: 402}}), {status: 402})
+        : new Response(JSON.stringify({choices: [{message: {content: JSON.stringify(VERDICT)}}]}), {status: 200});
+    });
+    vi.stubGlobal('fetch', spy);
+    const logger = createLogger('worker-1', 'error');
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const deps = {...evaluateDeps(), logger};
+    const trialCalls = () => spy.mock.calls
+      .filter(([, init]) => JSON.parse((init as RequestInit).body as string).model === 'openai/o1-pro');
+
+    expect(await evaluateOnce(deps)).toBe(true);
+    expect(await evaluateOnce(deps)).toBe(true);
+
+    expect((await rows()).map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected', 'rejected']);
+    // Tried once, then left out until the block lapses.
+    expect(trialCalls()).toHaveLength(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]![1]).toMatchObject({setting: 'candidate_llm_model', provider: 'openrouter'});
+  });
+
+  it('defers posts when OpenRouter refuses a spent key limit with a 403', async () => {
+    await fourPosts();
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+      error: {message: 'Key limit exceeded', code: 403, metadata: {limit_source: 'openrouter_key_limit'}},
+    }), {status: 403})));
+    const logger = createLogger('worker-1', 'error');
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    expect(await evaluateOnce({...evaluateDeps(), logger})).toBe(false);
+
+    expect(error.mock.calls[0]![0]).toBe('provider account out of credit');
+    expect(warn).not.toHaveBeenCalled();
+    expect((await rows()).every((r) => r.status === 'new' && r.attempts === 0)).toBe(true);
+  });
+
   it('sends the configured llm_max_tokens', async () => {
     await setSetting('llm_max_tokens', 1024);
     await insertNewPosts(db.sql, [post()]);

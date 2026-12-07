@@ -21,7 +21,9 @@ export function suggestedSell(m: ResolvedMarketValue | null | undefined): SellSu
   return null;
 }
 
-export type PricedLine = { id: string; qty: number; unitCost: number; sellPrice: number | null };
+// `stockQty`: what is left after any sale. Approve zeroes the stock, so a
+// line part of which sold keeps that part.
+export type PricedLine = { id: string; qty: number; stockQty?: number; unitCost: number; sellPrice: number | null };
 
 export type ReviewMoneyInput = {
   lines: readonly PricedLine[];
@@ -57,7 +59,7 @@ export type ReviewMoney = {
 // The Commission tab's formula, over the PO as Approve will leave it.
 export function reviewMoney(o: ReviewMoneyInput): ReviewMoney {
   const zeroed = o.zeroed ?? new Set<string>();
-  const qtyOf = (l: PricedLine) => (zeroed.has(l.id) ? 0 : l.qty);
+  const qtyOf = (l: PricedLine) => (zeroed.has(l.id) ? l.qty - (l.stockQty ?? l.qty) : l.qty);
   const savedSubtotal = o.lines.reduce((s, l) => s + l.qty * l.unitCost, 0);
   const lineSubtotal = o.lines.reduce((s, l) => s + qtyOf(l) * l.unitCost, 0);
   // A pinned lot price stays whatever the count; a mirror follows the lines.

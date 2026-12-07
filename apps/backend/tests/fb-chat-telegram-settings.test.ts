@@ -195,6 +195,9 @@ describe('the chat hub’s Telegram settings', () => {
         [{ userIds: ['seven'] }, /numbers/],
         [{ userIds: '7' }, /numbers/],
         [{ apiId: 1.5 }, /positive number/],
+        [{ apiId: '1234567a' }, /positive number/],
+        [{ apiId: true }, /positive number/],
+        [{ apiId: '' }, /positive number/],
         [{ botToken: 'nope' }, /bot token/],
         [{ chatId: 12 }, /must be text/],
         [[], /object/],
@@ -204,6 +207,14 @@ describe('the chat hub’s Telegram settings', () => {
         expect(answer.body.detail).toMatch(reason);
       }
       expect(await row()).toMatchObject({ chat_id: null, api_hash_enc: null, session_enc: null });
+    });
+
+    it('PUT keeps a stored api_id when the one sent is not a number, and clears it only on null', async () => {
+      await put({ chatId: CHAT, apiId: 123, apiHash: HASH, session: SESSION });
+      expect((await put({ apiId: 'l23' })).status).toBe(400);
+      expect(await row()).toMatchObject({ api_id: 123 });
+      expect((await put({ apiId: '456' })).body).toMatchObject({ apiId: 456, mode: 'account' });
+      expect((await put({ apiId: null })).body).toMatchObject({ apiId: null, mode: null });
     });
 
     it('PUT asks Telegram about a bot token before storing it, and never about a session', async () => {

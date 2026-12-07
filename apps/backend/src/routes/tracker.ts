@@ -210,13 +210,29 @@ tracker.put(`/secrets/${SECRET}`, async (c) => {
 // Pushed first: with the row gone, nothing would say the tracker still holds
 // the key. So a removal the tracker didn't take keeps the row, to try again.
 tracker.delete(`/secrets/${SECRET}`, async (c) => {
+  const sql = getDb(c.env);
+  // The key this removal is about: one saved while the push is out is newer,
+  // and its row stays.
+  const [before] = await sql<{ value_enc: string }[]>`
+    SELECT value_enc FROM tracker_secrets WHERE name = ${SECRET}`;
   const sync = await pushSecretToTracker(c.env, SECRET, null);
+  if (sync.inUse) {
+    // The tracker's post source runs on this key; its reason says what to change.
+    return c.json({ error: `The tracker still needs this key: ${sync.trackerError}`, code: 'inUse' }, 409);
+  }
   const hasTracker = !!c.env.TRACKER_API_URL && !!c.env.TRACKER_API_TOKEN;
   if (hasTracker && !sync.trackerSynced) {
     return c.json({ error: `The tracker still holds the key (${sync.trackerError}). Try again in a minute.` }, 502);
   }
-  await getDb(c.env)`DELETE FROM tracker_secrets WHERE name = ${SECRET}`;
-  rlog.info('redditapis key removed');
+  const removed = before
+    ? await sql`DELETE FROM tracker_secrets WHERE name = ${SECRET} AND value_enc = ${before.value_enc} RETURNING name`
+    : [];
+  if (removed.length === 0) {
+    // A key saved meanwhile owns the row, and the removal may have reached the
+    // tracker after its push: have the page offer that push again.
+    await sql`UPDATE tracker_secrets SET tracker_synced = FALSE WHERE name = ${SECRET}`;
+  }
+  rlog.info('redditapis key removed', { supersededBySave: removed.length === 0 && !!before });
   return c.json({ ok: true });
 });
 

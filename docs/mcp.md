@@ -22,12 +22,16 @@ table is the overview.
 |---|---|---|
 | `market:read` | any role | `list_market_values`, `get_market_value` |
 | `market:write` | manager | `set_market_price` |
-| `sellorder:read` | manager | `search_sellable_inventory`, `list_sell_orders`, `get_sell_order` |
+| `sellorder:read` | manager | `search_sellable_inventory`, `list_sell_orders`, `get_sell_order`, `get_sell_order_stats`, `get_sell_order_history`, `get_sell_order_packing_list` |
 | `sellorder:write` | manager | `create_sell_order_draft` |
 | `wechat:read` | manager | `wechat_list_report_days`, `wechat_get_market_day`, `wechat_market_movers`, `wechat_get_line_history`, `wechat_get_line_posts`, `wechat_get_activity` |
 | `finance:read` | manager | `get_dashboard`, `get_accounting_summary`, `list_accounting_entries`, `get_accounting_entry`, `get_accounting_for_record`, `list_bank_transactions`, `get_bank_transaction_stats`, `get_payments_for_record`, `list_internal_transactions`, `get_fx_rates` |
 | `po:read` | manager | `list_purchase_orders`, `get_purchase_order`, `get_purchase_order_history`, `get_purchase_order_checks`, `list_inbound_packages` |
 | `inventory:read` | manager | `search_inventory`, `get_inventory_item`, `list_inventory_products`, `get_part_history`, `list_inventory_events`, `list_transfer_orders`, `get_reference_data` |
+| `crm:read` | manager | `list_customers`, `list_suppliers`, `get_supplier`, `list_after_sales`, `get_after_sales_summary`, `get_after_sales`, `get_after_sales_for_sell_order`, `list_web_submissions`, `get_web_submission` |
+| `leads:read` | manager | `list_reddit_leads`, `get_reddit_lead`, `list_reddit_buyers`, `get_reddit_buyer`, `list_tracker_matches`, `get_tracker_stats`, `get_fb_chat_summary`, `list_fb_chat_accounts`, `list_fb_chat_threads`, `get_fb_chat_thread`, `list_ebay_listings`, `get_ebay_listing`, `list_ebay_sales` |
+| `ops:read` | manager | `list_actions`, `list_archived_actions`, `get_action`, `get_actions_for_record`, `list_activity`, `get_home_summary`, `get_fleet_stats` |
+| `erp:sql` | manager, opt-in | `erp_sql_query`, `get_erp_schema` |
 
 The MCP server is mounted at `/api/mcp` and protected by OAuth 2.1 Bearer
 tokens. The mount requires only a **valid** token — per-tool scope gating lives
@@ -35,6 +39,20 @@ in `TOOL_SCOPES` (`src/mcp/server.ts`), which filters both `tools/list` and
 `tools/call`. A token therefore only ever sees the tools its scopes permit, so
 a connector that looks like it "only has two tools" is a scope problem, not a
 missing-tool one.
+
+**A tool leaves out what another scope guards.** Bridged tools get the token's
+scopes and drop data whose own scope is missing, before it leaves the tool:
+
+| Tool | Left out without |
+|---|---|
+| `list_activity` | each ledger without the scope that reads its records: `po` po:read, `so` sellorder:read, `inv` inventory:read, `price` market:read, `acct` finance:read, `ebay` leads:read (`withheldAreas` names them) |
+| `get_home_summary` | `bank`, `rmb`, `cashFlow` without finance:read; `readyToPay.commission` without finance:read or po:read (`withheld` names them) |
+| `list_suppliers`, `get_supplier` | `spendTotal`, `spendRecent`, each order's `total_cost` and `sold[].spend` without po:read |
+| `get_inventory_item` | `sellOrders` without sellorder:read; `ebayListings` without leads:read |
+
+Each `tools/call` logs one `tool call` line (`module: mcp`, tool, clientId,
+ms), and each route a bridged tool reads logs one `bridged read` line (tool,
+clientId, path, query), so a connector's reads can be traced to it.
 
 **A connector keeps the scopes it registered with.** Claude.ai and ChatGPT
 self-register (DCR), and their client record stores the scope list from that
@@ -45,9 +63,61 @@ and reconnecting is enough: tick the new scopes on the consent page. A
 connector that registered asking for fewer scopes has to be removed and added
 again.
 
+### Read-only SQL (`erp:sql`)
+
+`erp_sql_query` runs one `SELECT` for questions the other tools can't answer;
+`get_erp_schema` lists what it can see. Its walls, strongest first:
+
+1. **It logs in as `mcp_reader`**, a `LOGIN NOSUPERUSER` role that belongs to
+   no other role, through its own two-connection pool (`src/mcp/tools/sql.ts`).
+   No superuser is in the session, so `set_config('role', …)` and
+   `SET SESSION AUTHORIZATION` have nothing to switch back to. The password is
+   HMAC(`JWT_SECRET`, `mcp_reader/v1`), set once per process as a SCRAM
+   verifier, so the plaintext never appears in a statement.
+2. **Grants are an allowlist** (migrations 0296 and 0297,
+   `mcp_reader_grants()`), with column lists where a table holds secrets.
+   Sign-in, OAuth, keys, settings, files, proxies, exit IPs and the fleet's
+   anti-detect profiles (`fleet_slots.device`) are never granted, and there
+   are no default privileges, so a new table stays hidden until someone grants
+   it.
+3. **Read-only transaction, 10 s timeout, 4 MB `work_mem`, extended protocol**
+   (one statement). The role's `temp_file_limit` is 256 MB, a superuser-only
+   setting it can't raise, so a query that spills fails instead of filling
+   the disk. The query is wrapped in a `SELECT` that numbers its columns and
+   keeps a running byte count of the rows (`octet_length` of each row's
+   text) inside Postgres: a row past ~1 MB comes back as NULLs, and the rows
+   are read through a cursor 100 at a time, so the backend never holds more
+   than about 1 MB of one answer. 2,000 rows or ~1 MB at most; a single row
+   over 1 MB is refused with an error rather than returned.
+4. A lexical filter refusing role and system functions, and the functions
+   that build one unbounded value (`repeat`, `lpad`, `rpad`, `array_fill`,
+   `ARRAY(subquery)`, `array_agg`, `json_agg`, `jsonb_agg`,
+   `json_object_agg`, `jsonb_object_agg`, `json_arrayagg`, `json_objectagg`,
+   `string_agg`, `xmlagg`). Defence in depth only, except for `work_mem`:
+   Postgres lets any session change it, so `set_config` being refused here is
+   what keeps it at 4 MB.
+
+Every query is logged whole (`erp_sql_query` log lines, with the client id):
+it is the one record of what was read.
+
+`erp:sql` is opt-in, and the server enforces it. The consent page leaves it
+unticked, and `POST /oauth/authorize/consent` grants it only when the body's
+`optIn` list names it as well as `scopes`; the page sends `optIn` only for a
+ticked box. A body with no `scopes` grants everything parked except opt-in
+scopes. So an old consent page (a stale service-worker shell, or a frontend
+deploy behind the backend) can't grant it by Approve alone. Migrations 0295
+and 0297 never add it to existing connectors. A service client
+(`client_credentials`) can't hold it: its tokens have no user, so no role
+check. The clients route refuses it and the token endpoint won't mint it. If
+the database user can't manage the role, both tools answer "the read-only role
+is not set up on this database".
+The nightly prod→dev copy restores without privileges, so
+`deploy/railway-sync/sync.sh` runs `mcp_reader_grants()` afterwards.
+
 ### Read tools that reuse the UI's routes
 
-The `finance:read`, `po:read` and `inventory:read` tools (`src/mcp/tools/bridged.ts`)
+Every tool except the SQL ones and the hand-written market, sell-order and
+WeChat tools (`src/mcp/tools/bridged*.ts`)
 call the same GET handler the SPA calls, in-process, as the connector's user
 (`src/mcp/bridge.ts`). An agent therefore gets exactly the UI's numbers:
 profit, cost and commission are computed in route SQL, and a tool with its own
@@ -234,6 +304,9 @@ For a client that wants an explicit OAuth client ID, or when DCR is off.
 
 The separate **"Add a service client"** card is for non-interactive
 integrations (the scraper): `client_credentials`, no redirect URI, no user.
+It doesn't offer `erp:sql`, which needs a user. A token with no user also
+doesn't list the bridged read tools (the ones that call the UI's routes as
+the token's user), since every call would fail.
 
 ### Allowed values
 

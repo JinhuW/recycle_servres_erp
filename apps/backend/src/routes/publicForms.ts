@@ -202,8 +202,11 @@ export function email(v: unknown): string | null {
 // held. `website` is the name older site bundles send.
 const TRAP_FIELDS = ['rs_hp', 'website'] as const;
 const TRAP_MAX = 200;
-// Kept for review, so a flood of them must not fill the table.
+// Kept for review, so a flood of them must not fill the table. Each address
+// gets a small share of the day's cap, or one bot would use it up and a
+// customer whose autofill filled the field would be dropped for the day.
 const TRAPPED_DAILY_MAX = 50;
+const TRAPPED_PER_ADDRESS = 3;
 
 export function trapValue(b: Record<string, unknown>): string | null {
   for (const k of TRAP_FIELDS) {
@@ -356,7 +359,7 @@ publicForms.use('/quote', limit);
 
 // The answer a caught bot has always had. Still given to a trapped
 // submission that is not kept: one that fails validation, or one past the
-// day's cap.
+// day's cap or its sender's share of it.
 export const TRAP_DROPPED = { ref: null } as const;
 
 export type TrappedRow = {
@@ -368,20 +371,26 @@ export type TrappedRow = {
 
 /**
  * Keeps a trapped submission as spam: no photos, no notification, no
- * Telegram alert. Answers its ref, or null when today's cap is used up.
- * Trapped rows stay out of the daily budget, so a bot cannot close the
- * forms to customers; the cap here is theirs alone, under the budget's lock.
+ * Telegram alert. Answers its ref, or null when today's cap, or the
+ * sender's share of it, is used up. Trapped rows stay out of the daily
+ * budget, so a bot cannot close the forms to customers; the cap here is
+ * theirs alone, under the budget's lock. As with the budget, the share only
+ * applies when the Worker named the sender.
  */
 export async function storeTrapped(
   c: HeaderReader & { env: Env }, row: TrappedRow, trap: string,
 ): Promise<string | null> {
   const from = storedAddress(c);
+  const address = namedSender(c);
   return getDb(c.env).begin(async (tx): Promise<string | null> => {
     await tx`SELECT pg_advisory_xact_lock(hashtext('public-form-budget'))`;
-    const [{ n }] = await tx<{ n: number }[]>`
-      SELECT COUNT(*)::int AS n FROM web_submissions
+    const [{ n, mine }] = await tx<{ n: number; mine: number }[]>`
+      SELECT COUNT(*)::int AS n,
+             COUNT(*) FILTER (WHERE ${address}::text IS NOT NULL
+                                AND COALESCE(ip_key, ip) = ${address}::text)::int AS mine
+        FROM web_submissions
        WHERE honeypot IS NOT NULL AND created_at >= date_trunc('day', NOW(), 'UTC')`;
-    if (n >= TRAPPED_DAILY_MAX) return null;
+    if (n >= TRAPPED_DAILY_MAX || mine >= TRAPPED_PER_ADDRESS) return null;
     const id = await nextHumanId(tx, 'WS', 'WS');
     await tx`
       INSERT INTO web_submissions

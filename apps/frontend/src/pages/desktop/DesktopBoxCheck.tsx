@@ -13,8 +13,8 @@ import { SerialCheckDialog, type SerialLineIssue } from '../../components/Serial
 import { api, ApiError, rawFetch } from '../../lib/api';
 import { applyPatch, canApply, openIssuesByLine, settledBy, useAiReview, type AiFinding } from '../../lib/aiReview';
 import {
-  checkBody, countOf, emptyCheck, entryAnswerFor, filterScan, isAbsentChecked, isShortChecked, lineState, matchScan, nextOpenAfter,
-  orderLines, partsNamed, readStageMoved, reviewedCounts, stashEntryAnswer, tally,
+  boughtForCount, checkBody, countOf, emptyCheck, entryAnswerFor, filterScan, isAbsentChecked, isShortChecked, lineState, matchScan, nextOpenAfter,
+  orderLines, partsNamed, readStageMoved, reviewedCounts, shelfQty, stashEntryAnswer, tally,
   type ChecksResponse, type LineCheck,
 } from '../../lib/boxCheck';
 import { handleFetchError, showErrorDialog } from '../../lib/errorToast';
@@ -147,8 +147,9 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
   // A qty the Edit drawer just saved, read before the reload brings it: the
   // count reset it sends is clamped to the line's qty.
   const editedQty = useRef(new Map<string, number>());
+  const shelfOf = (l: OrderLine | undefined) => (l ? shelfQty(l) : undefined);
   const bodyOf = (c: LineCheck) => checkBody(
-    c, editedQty.current.get(c.lineId) ?? lineByIdRef.current.get(c.lineId)?.qty ?? c.counted);
+    c, editedQty.current.get(c.lineId) ?? shelfOf(lineByIdRef.current.get(c.lineId)) ?? c.counted);
   const { checks, loadState, reload, save, flush } = useLineSaveQueue<ChecksResponse>({
     read: () => api.get<ChecksResponse>(`/api/orders/${order.id}/checks`),
     send: c => api.put<ChecksResponse>(url(c.lineId), bodyOf(c)),
@@ -196,7 +197,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
   useEffect(() => () => { if (undoTimer.current) clearTimeout(undoTimer.current); }, []);
 
   const checkOf = useCallback(
-    (id: string) => checks.get(id) ?? emptyCheck(id, lineById.get(id)?.qty ?? 0),
+    (id: string) => checks.get(id) ?? emptyCheck(id, shelfOf(lineById.get(id)) ?? 0),
     [checks, lineById],
   );
 
@@ -213,9 +214,9 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
     // A held line's count is locked for the keys as well as the stepper.
     if (!ready || lineShippedOn(l).length) return;
     const prev = checkOf(l.id);
-    const counted = Math.max(0, Math.min(l.qty, n));
+    const counted = Math.max(0, Math.min(shelfQty(l), n));
     if (counted === prev.counted) return;
-    save({ ...prev, counted, checkedAt: counted < l.qty ? null : prev.checkedAt });
+    save({ ...prev, counted, checkedAt: counted < shelfQty(l) ? null : prev.checkedAt });
   };
 
   const check = (l: OrderLine) => {
@@ -225,7 +226,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
     // A line found missing has nothing to label.
     const counted = countOf(l, next);
     if (counted > 0) void label.printToPrinter([lineLabelText(l, counted)]);
-    flashUndo({ kind: 'check', lineId: l.id, prev, msg: t('bcCheckedToast', { pn: l.partNumber ?? lineLabel(l), n: countOf(l, prev), of: l.qty }) });
+    flashUndo({ kind: 'check', lineId: l.id, prev, msg: t('bcCheckedToast', { pn: l.partNumber ?? lineLabel(l), n: countOf(l, prev), of: shelfQty(l) }) });
     setSelectedId(nextOpenAfter(lines, new Map(checks).set(l.id, next), l.id)?.id ?? l.id);
   };
 
@@ -255,7 +256,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
   // manager's to say, and the server refuses a qty the serials don't match.
   const appliable = (l: OrderLine) => {
     const n = countOf(l, checkOf(l.id));
-    return n > 0 && n < l.qty && lineShippedOn(l).length === 0;
+    return n > 0 && n < shelfQty(l) && lineShippedOn(l).length === 0;
   };
   const viaDrawer = (l: OrderLine) => parseSerials(l.serialNumber).length > 0;
 
@@ -273,7 +274,8 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
         return { line: l, check: { ...c, counted: countOf(l, c), checkedAt: c.checkedAt ?? now } };
       });
       await api.patch(`/api/orders/${order.id}`, {
-        expectStage: order.lifecycle, lines: next.map(x => ({ id: x.line.id, qty: x.check.counted })),
+        expectStage: order.lifecycle,
+        lines: next.map(x => ({ id: x.line.id, qty: boughtForCount(x.line, x.check.counted), expectQty: x.line.qty })),
       });
       for (const x of next) {
         editedQty.current.set(x.line.id, x.check.counted);
@@ -299,7 +301,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
     if (!viaDrawer(l)) { void applyCounts([l]); return; }
     setSelectedId(l.id);
     const original = orderLineToEditLine(l, lines.indexOf(l));
-    setEditing({ line: { ...original, qty: countOf(l, checkOf(l.id)), _dirty: true }, original });
+    setEditing({ line: { ...original, qty: boughtForCount(l, countOf(l, checkOf(l.id))), _dirty: true }, original });
   };
 
   // A cost is owed only once the line is touched, as on the PO page: legacy
@@ -332,11 +334,14 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
     // It replaces whatever was waiting for the line and goes out with the
     // rest before the reload: the remount reads the count straight back.
     // A lowered qty keeps the count it was lowered to, tick included.
+    // The drawer edits what was bought; the count is of the stock, which
+    // moves by the same amount.
     if (Number(l.qty) !== Number(o.qty)) {
-      const q = Number(l.qty);
+      const before = lineById.get(id);
+      const q = Math.max(0, Number(l.qty) - (before ? before.qty - shelfQty(before) : 0));
       const prev = checkOf(id);
       editedQty.current.set(id, q);
-      save(q < Number(o.qty) ? { ...prev, counted: Math.min(prev.counted, q) } : emptyCheck(id, q));
+      save(Number(l.qty) < Number(o.qty) ? { ...prev, counted: Math.min(prev.counted, q) } : emptyCheck(id, q));
     }
     await flush();
     showToast(t('bcLineSaved', { n }), 'success');
@@ -594,7 +599,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
     // Short lines are left for their own tick; everything still at its full
     // count is ticked, a line already at qty 0 included — there is nothing of
     // it to count. Staggered stamps keep the batch in PO order inside Checked.
-    const ticked = ordered.open.filter(l => l.qty === 0 || lineState(l, checks.get(l.id)) === 'open');
+    const ticked = ordered.open.filter(l => shelfQty(l) === 0 || lineState(l, checks.get(l.id)) === 'open');
     ticked.forEach((l, i) => save({ ...checkOf(l.id), checkedAt: new Date(now - i).toISOString() }));
     void label.printToPrinter(ticked
       .map(l => ({ l, n: countOf(l, checks.get(l.id)) }))
@@ -640,7 +645,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
     // A scan says the part is here, and a tick at 0 would confirm it isn't —
     // Approve would then set the line to 0. A line already at qty 0 has no
     // count to raise; only an edit can put units back on it.
-    if (hit.qty === 0) {
+    if (shelfQty(hit) === 0) {
       setScanMsg({ tone: 'neg', text: t('bcScanZeroQty', { pn }) });
       return;
     }
@@ -685,7 +690,8 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
       // unless the PO is still at Reviewing, like the move after it.
       if (toZero.length) {
         await api.patch(`/api/orders/${order.id}`, {
-          expectStage: 'reviewing', lines: toZero.map(l => ({ id: l.id, qty: 0 })),
+          expectStage: 'reviewing',
+          lines: toZero.map(l => ({ id: l.id, qty: boughtForCount(l, 0), expectQty: l.qty })),
         });
         zeroed = true;
       }
@@ -808,7 +814,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
   // What Approve still has to set to 0: a line already there needs nothing,
   // and one held for a shipped sell order is that sale's record — its count
   // here is a box check, never a recount.
-  const toZero = absent.filter(l => l.qty > 0 && lineShippedOn(l).length === 0);
+  const toZero = absent.filter(l => shelfQty(l) > 0 && lineShippedOn(l).length === 0);
   // The Finish card lists what Approve zeroes apart from the absent lines it leaves.
   const zeroing = atReviewing && toZero.length > 0;
   const absentKept = zeroing ? absent.filter(l => !toZero.includes(l)) : absent;
@@ -825,7 +831,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
       {ls.map(l => (
         <li key={l.id}>
           <span className="mono">#{lineNo(l)} {l.partNumber ?? lineLabel(l)}</span>
-          {' · '}{t('bcShortNote', { n: 0, of: l.qty })}
+          {' · '}{t('bcShortNote', { n: 0, of: shelfQty(l) })}
         </li>
       ))}
     </ul>
@@ -836,7 +842,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
   // the payment gap above reads by.
   const selfReimbursed = costReimbursedToOwner(order.payment, order.paidBy?.id, order.userId);
   const moneyAt = (sellPrice: (l: OrderLine) => number | null) => reviewMoney({
-    lines: lines.map(l => ({ id: l.id, qty: l.qty, unitCost: l.unitCost, sellPrice: sellPrice(l) })),
+    lines: lines.map(l => ({ id: l.id, qty: l.qty, stockQty: l.stockQty, unitCost: l.unitCost, sellPrice: sellPrice(l) })),
     totalCost: order.totalCost, goodsFollowsLines: order.goodsFollowsLines, otherFees: order.otherFees,
     commissionRate: rate, selfReimbursed,
     zeroed: new Set(atReviewing ? toZero.map(l => l.id) : []),
@@ -944,17 +950,17 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
                 <b>
                   <CountField
                     value={countOf(l, c)}
-                    max={l.qty}
-                    disabled={!ready || held || l.qty === 0}
+                    max={shelfQty(l)}
+                    disabled={!ready || held || shelfQty(l) === 0}
                     label={t('bcCountInput', { pn })}
                     onFocus={() => setSelectedId(l.id)}
                     onCommit={n => setCount(l, n)}
                     onScanKey={startScan}
                   />
-                </b><span className="muted"> / {l.qty}</span>
+                </b><span className="muted"> / {shelfQty(l)}</span>
               </span>
               <button type="button" className="btn ghost icon-only sm" aria-label={t('bcCountMore')}
-                disabled={!ready || held || countOf(l, c) >= l.qty} onClick={() => { setSelectedId(l.id); setCount(l, countOf(l, c) + 1); }}>
+                disabled={!ready || held || countOf(l, c) >= shelfQty(l)} onClick={() => { setSelectedId(l.id); setCount(l, countOf(l, c) + 1); }}>
                 <Icon name="plus" size={13} />
               </button>
             </div>
@@ -1408,7 +1414,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
                 <div className="card-sub">{lineLabel(selected)}</div>
                 <dl className="bc-kv">
                   <dt>{t('bcColCondition')}</dt><dd>{selected.condition}</dd>
-                  <dt>{t('bcExpected')}</dt><dd className="mono">{selected.qty}</dd>
+                  <dt>{t('bcExpected')}</dt><dd className="mono">{shelfQty(selected)}</dd>
                   <dt>{t('bcColCounted')}</dt><dd className="mono">{countOf(selected, selCheck)}</dd>
                   <dt>{t('unitCost')}</dt><dd className="mono">{fmtUSD(selected.unitCost, locale)}</dd>
                   <dt>{t('sellUnit')}</dt>
@@ -1554,7 +1560,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
                         {short.map(l => (
                           <li key={l.id}>
                             <span className="mono">#{lineNo(l)} {l.partNumber ?? lineLabel(l)}</span>
-                            {' · '}{t('bcShortNote', { n: countOf(l, checks.get(l.id)), of: l.qty })}
+                            {' · '}{t('bcShortNote', { n: countOf(l, checks.get(l.id)), of: shelfQty(l) })}
                           </li>
                         ))}
                       </ul>

@@ -24,6 +24,16 @@ const CODE_TTL_SEC = 600;
 // client that names no scope.
 const SERVICE_ONLY = new Set<string>(['wechat:write', 'fleet:read', 'pool:write', 'fbchat:write']);
 const DCR_SCOPES = new Set<string>(OAUTH_SCOPES.filter(s => !SERVICE_ONLY.has(s)));
+// Scopes a consent grants only when the person ticked them on the consent
+// page, which says so in the POST's optIn list. Enforced here, not only by
+// the page's initial ticks: a stale consent page (an old service-worker shell,
+// or a frontend deploy behind the backend's) ticks every requested scope.
+// erp:sql runs the app's own SQL over the database.
+const OPT_IN_SCOPES = new Set<string>(['erp:sql']);
+// Scopes a token with no user behind it may not hold. erp:sql is manager-only
+// through the consent's role check, and a client_credentials token has no
+// user, so no role to check.
+const USER_ONLY_SCOPES = new Set<string>(['erp:sql']);
 // The interactive code flow is role-ceilinged: a manager's consent can grant
 // any scope; a non-manager's yields market:read only (price lookup — their MCP
 // use case; sell-order data stays manager-only). Service clients still get any
@@ -350,14 +360,19 @@ function finishRedirect(
 }
 
 oauth.post('/authorize/consent', authMiddleware, async (c) => {
-  const body = (await c.req.json().catch(() => null)) as null | { req?: string; scopes?: string[] };
+  const body = (await c.req.json().catch(() => null)) as null | {
+    req?: string; scopes?: string[]; optIn?: string[];
+  };
   if (!body?.req) return c.json({ error: 'invalid_request', detail: 'req required' }, 400);
   // Capture into a local so the narrowed string survives the async closure.
   const reqHandle = body.req;
   // The consent screen lets the user tick a subset. Absent means "everything
   // parked at /authorize" — the old all-or-nothing behaviour, kept so a client
-  // that posts only { req } still works.
+  // that posts only { req } still works — except the opt-in scopes.
   const chosen = Array.isArray(body.scopes) ? body.scopes : null;
+  // An opt-in scope is granted only when it is named here as well: the page
+  // sends it only for a box the person ticked.
+  const optIn = Array.isArray(body.optIn) ? body.optIn : [];
   const sql = getDb(c.env);
   const user = c.var.user;
 
@@ -390,7 +405,8 @@ oauth.post('/authorize/consent', authMiddleware, async (c) => {
     // Intersect, never union: the user can only narrow what /authorize already
     // parked, so a tampered request body can't widen the grant past what the
     // client asked for or past what the role permits.
-    const scopes = chosen ? allowed.filter(s => chosen.includes(s)) : allowed;
+    const scopes = (chosen ? allowed.filter(s => chosen.includes(s)) : allowed)
+      .filter(s => !OPT_IN_SCOPES.has(s) || optIn.includes(s));
     if (scopes.length === 0) return { ok: false, status: 400, error: 'invalid_scope' };
     const code = randomBytes(32).toString('base64url');
     const expires = new Date(Date.now() + CODE_TTL_SEC * 1000);
@@ -673,7 +689,7 @@ oauth.post('/token', async (c) => {
       return fail('client_credentials', { error: 'invalid_scope' }, 400);
     }
     for (const s of requested) {
-      if (!client.scopes.includes(s)) {
+      if (!client.scopes.includes(s) || USER_ONLY_SCOPES.has(s)) {
         return fail('client_credentials', { error: 'invalid_scope' }, 400);
       }
     }
@@ -822,6 +838,9 @@ export const oauthAdmin = new Hono<{ Bindings: Env; Variables: { user: User } }>
     for (const s of scopes) {
       if (!OAUTH_SCOPES.includes(s as OAuthScope)) {
         return c.json({ error: `invalid scope: ${s}` }, 400);
+      }
+      if (grantTypes.includes('client_credentials') && USER_ONLY_SCOPES.has(s)) {
+        return c.json({ error: `${s} needs a person behind the token: a client_credentials client cannot hold it` }, 400);
       }
     }
     // Same allowlist DCR enforces — being a manager shouldn't buy the ability to

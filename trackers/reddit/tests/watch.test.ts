@@ -34,7 +34,7 @@ beforeEach(async () => {
   await db.sql`DELETE FROM subreddits`;
   await db.sql`UPDATE vendor_sync_state
                   SET monitor_id = NULL, requested_at = NULL, last_run_at = NULL,
-                      last_ok_at = NULL, last_error = NULL`;
+                      last_ok_at = NULL, last_error = NULL, failing_since = NULL`;
   resetLlmHealth();
   await db.sql`UPDATE settings SET value = to_jsonb(60) WHERE key = 'eval_stall_alert_min'`;
   await db.sql`UPDATE settings SET value = to_jsonb('reddit'::text) WHERE key = 'poll_source'`;
@@ -589,7 +589,8 @@ describe('vendor monitor', () => {
     await key(600);
     await sub('homelabsales', 'synced', 600);
     await db.sql`UPDATE vendor_sync_state
-                    SET last_ok_at = NOW() - INTERVAL '50 minutes', last_error = 'GET list → HTTP 401'`;
+                    SET last_ok_at = NOW() - INTERVAL '50 minutes', last_error = 'GET list → HTTP 401',
+                        failing_since = NOW() - INTERVAL '50 minutes'`;
 
     await watch();
 
@@ -602,7 +603,21 @@ describe('vendor monitor', () => {
     await sub('homelabsales', 'synced', 600);
     await sub('parked', null, 600, false);
     await db.sql`UPDATE vendor_sync_state
-                    SET last_ok_at = NOW() - INTERVAL '20 minutes', last_error = 'HTTP 503'`;
+                    SET last_ok_at = NOW() - INTERVAL '20 minutes', last_error = 'HTTP 503',
+                        failing_since = NOW() - INTERVAL '20 minutes'`;
+
+    await watch();
+
+    expect(vendorAlerts()).toEqual([]);
+  });
+
+  it('times a failure from its start, not from a good pass before an idle gap', async () => {
+    await key(600);
+    await sub('homelabsales', 'synced', 600);
+    // The sync idled for three hours (reddit mode), then its first pass failed.
+    await db.sql`UPDATE vendor_sync_state
+                    SET last_ok_at = NOW() - INTERVAL '3 hours', last_error = 'HTTP 503',
+                        failing_since = NOW() - INTERVAL '1 minute'`;
 
     await watch();
 

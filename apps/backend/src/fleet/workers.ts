@@ -542,11 +542,17 @@ slots.post('/:no/unpark', async (c) => {
     await tx`SELECT no FROM fb_pool_accounts WHERE no = ${no} FOR NO KEY UPDATE`;
     // The engine lock holds every proxy change off, so this proxy is the
     // slot's until the end of the transaction.
-    const [slot] = await tx<{ proxy_id: number | null; parked: boolean }[]>`
-      SELECT proxy_id, lease_expires_at IS NOT DISTINCT FROM 'infinity'::timestamptz AS parked
+    const [slot] = await tx<{ proxy_id: number | null; has_proxy: boolean; parked: boolean }[]>`
+      SELECT proxy_id, proxy_url IS NOT NULL AS has_proxy, lease_expires_at IS NOT DISTINCT FROM 'infinity'::timestamptz AS parked
       FROM fleet_slots WHERE account_no = ${no}`;
     if (!slot) return notFound(`slot #${no}`);
     if (!slot.parked) return null;
+    // Its proxy is not on the list, usually because it was removed while the
+    // slot was parked: nothing measures where that URL exits now, so neither
+    // limit can judge it, and the account would sign in through an IP nobody checked.
+    if (slot.proxy_id === null && slot.has_proxy) {
+      return conflict('proxy_unlisted', `#${no}'s proxy is not on the proxy list; change its proxy first`);
+    }
     if (slot.proxy_id !== null) {
       const [proxy] = await tx<{ host: string; port: number }[]>`
         SELECT host, port FROM fleet_proxies WHERE id = ${slot.proxy_id} FOR UPDATE`;

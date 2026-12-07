@@ -80,6 +80,7 @@ checksRoutes.put('/:id/checks/:lineId', async (c) => {
   const body = (await c.req.json().catch(() => null)) as
     { counted?: unknown; checked?: unknown; flagReason?: unknown; flagNote?: unknown } | null;
   if (!body) return c.json({ error: 'invalid body' }, 400);
+  // The stock column, not what was bought: units already sold aren't in the box.
   const line = (await sql<{ qty: number }[]>`
     SELECT qty FROM order_lines WHERE id = ${lineId} AND order_id = ${id} LIMIT 1`)[0];
   if (!line) return c.json({ error: 'Not found' }, 404);

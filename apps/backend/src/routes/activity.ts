@@ -4,6 +4,7 @@ import {
   type ActivityAction, type ActivityArea,
 } from '@recycle-erp/shared';
 import { getDb } from '../db';
+import { isIsoInstant } from '../lib/isoInstant';
 import { restageSoldEvent, soldSettleEventSql } from '../services/orderSold';
 import { clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor } from '../lib/pagination';
 import type { Env, User } from '../types';
@@ -58,6 +59,7 @@ activity.get('/', async (c) => {
 
   const actor = c.req.query('actor') || null;
   const since = c.req.query('since') || null;   // ISO timestamp, inclusive
+  if (since && !isIsoInstant(since)) return c.json({ error: 'since must be an ISO date or timestamp' }, 400);
   const search = c.req.query('q')?.toLowerCase().trim() || null;
   const limit = clampLimit(c.req.query('limit'), 50, 200);
   const cursor = decodeCursor(c.req.query('cursor'));

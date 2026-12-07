@@ -65,8 +65,14 @@ export function parseReportingWindow(
 }
 
 /** The instant a business-zone calendar day begins, as a timestamptz. */
-function dayStart(sql: SqlLike, d: IsoDate, tz: string): postgres.Fragment {
+export function dayStart(sql: SqlLike, d: IsoDate, tz: string = REPORTING_TZ): postgres.Fragment {
   return sql`(${d}::date::timestamp AT TIME ZONE ${tz})`;
+}
+
+/** The business day a timestamptz falls on. The session zone is UTC, so a bare
+ *  ::date puts a Denver evening on the next day. */
+export function businessDay(sql: SqlLike, ts: postgres.Fragment): postgres.Fragment {
+  return sql`(${ts} AT TIME ZONE ${REPORTING_TZ})::date`;
 }
 
 /** Half-open bounds for the window and the one before it. */

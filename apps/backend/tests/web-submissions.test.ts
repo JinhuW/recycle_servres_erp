@@ -214,6 +214,27 @@ describe('POST /api/public/intake', () => {
       expect((await submit({ email: 'pat@example.com', source: 'web', lines: [ramLine] })).status).toBe(201);
     });
 
+    it('gives each named sender a small share of the trapped cap', async () => {
+      const bot = { 'X-Client-IP': '192.0.2.10' };
+      for (let i = 0; i < 3; i++) {
+        expect((await submit({ email: 'bot@example.com', rs_hp: 'x', source: 'web', lines: [ramLine] }, bot)).status).toBe(201);
+      }
+      const fourth = await submit({ email: 'bot@example.com', rs_hp: 'x', source: 'web', lines: [ramLine] }, bot);
+      expect(fourth.status).toBe(200);
+      expect(fourth.body.ref).toBeNull();
+      // An IPv6 sender's share covers its whole /64.
+      const v6 = (n: number) => ({ 'X-Client-IP': `2001:db8:1:2::${n}` });
+      for (let i = 1; i <= 3; i++) {
+        expect((await submitQuote({ ...quote, rs_hp: 'x' }, v6(i))).status).toBe(201);
+      }
+      expect((await submitQuote({ ...quote, rs_hp: 'x' }, v6(4))).body).toEqual({ ref: null });
+      // Someone else's autofilled form is still kept.
+      const other = await submit({ email: 'pat@example.com', rs_hp: 'x', source: 'web', lines: [ramLine] },
+        { 'X-Client-IP': '192.0.2.11' });
+      expect(other.status).toBe(201);
+      expect(await rows()).toHaveLength(7);
+    });
+
     it('does not count trapped rows against the daily budget', async () => {
       const sql = getTestDb();
       await sql`

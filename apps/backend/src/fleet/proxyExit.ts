@@ -57,6 +57,16 @@ export const latestExitIpOf = (sql: SqlLike, url: ReturnType<SqlLike>) => sql`
      ORDER BY c.checked_at DESC, c.id DESC LIMIT 1)
   ) x ORDER BY x.checked_at DESC LIMIT 1`;
 
+/** `scheme://host:port` of a proxy URL, the login cut out, as fb_worker_accounts names it. */
+export function proxyWithoutLogin(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return null;
+  }
+}
+
 /** The IP to stamp on a stint going out through `url`, or null if it was never measured. */
 export async function exitIpForStint(sql: SqlLike, url: string): Promise<string | null> {
   const [row] = await sql<{ exit_ip: string }[]>`${latestExitIpOf(sql, sql`${url}::text`)}`;
@@ -100,7 +110,7 @@ export const exitUnknown = (sql: SqlLike) => sql`(
  * waits for the rotation.
  */
 export const slotWaits = (sql: SqlLike, exhausted: readonly number[], ipWaiting: readonly number[]) => sql`(
-  s.proxy_id = ANY(${exhausted as number[]}::int[]) OR s.account_no = ANY(${ipWaiting as number[]}::int[])
+  COALESCE(s.proxy_id = ANY(${exhausted as number[]}::int[]), FALSE) OR s.account_no = ANY(${ipWaiting as number[]}::int[])
   OR COALESCE(s.rest_until > NOW(), FALSE) OR ${firstLoginHeld(sql)} OR ${exitUnknown(sql)})`;
 
 export function hostPort(exit: string): { host: string; port: number } {
@@ -207,6 +217,9 @@ export async function recordExitChanges(tx: SqlLike, rows: ProxyCheckRow[], at: 
   // counts against that IP. This also fills in a stint the claim couldn't, on a
   // URL edited and not yet measured. Each account is noted on the IP it leaves
   // first, since the stint forgets it, then on the one it is on now.
+  // The stints are locked before fb_ip_accounts, the order a claim and Assign
+  // write them in, or the two can deadlock.
+  await tx`SELECT id FROM fb_worker_accounts WHERE ended_at IS NULL ORDER BY id FOR UPDATE`;
   await recordIpUse(tx);
   if (readings.length) {
     await tx`

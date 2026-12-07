@@ -116,7 +116,9 @@ function erpRow(worker: FleetWorker, slot: FleetSlot | null, release: FleetRelea
   const holds = !!slot && slot.worker_id === worker.worker_id;
   const replacing = running && release?.state === 'rolling' && release.current?.worker_id === worker.worker_id;
   // A manager's park holds the slot whatever state the worker still reports.
-  const kind: FleetRowKind = running && !fleetStateParked(worker.state) && !(holds && !!slot && slot.parked) ? 'healthy' : 'parked';
+  // The park also clears the slot's worker, so the worker it took the account
+  // from no longer holds it, and still reports for up to 15 minutes.
+  const kind: FleetRowKind = running && !fleetStateParked(worker.state) && !slot?.parked ? 'healthy' : 'parked';
   const task = running ? worker.task ?? null : null;
   const no = slot?.account_no ?? worker.account_no ?? null;
   return {
@@ -294,8 +296,9 @@ export function fleetRowCounts(rows: readonly FleetRow[]): Record<FleetRowKind |
   return out;
 }
 
-/** The accounts a healthy worker runs: the Account pool tab's Healthy filter,
- *  read off the same rows so its count is the Fleet tab's. */
+/** The accounts a healthy worker runs: the Account pool tab's Healthy filter.
+ *  Its chip counts with fleetRowCounts, as the Fleet tab does, so the two
+ *  numbers agree even when a healthy worker's login is not a pool account. */
 export function healthyAccountNos(rows: readonly FleetRow[]): Set<number> {
   return new Set(rows.flatMap(r => r.kind === 'healthy' && r.no !== null ? [r.no] : []));
 }

@@ -3,13 +3,29 @@ import type {CompletionRequest, CompletionResult, FatalKind} from './index.ts';
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
 /**
- * 401 is a key OpenRouter does not know and 402 an empty balance. 403 is left
- * out on purpose: it is moderation of this one post's text.
+ * 401 is a key OpenRouter does not know and 402 an empty balance. A 403 is
+ * either moderation of this one post's text, which stays that post's own
+ * failure, or a spent key limit, workspace budget or guardrail budget. The
+ * budget refusals name their limit in `error.metadata.limit_source`
+ * (`openrouter_key_limit`, `workspace_budget`, `guardrail_budget`) and fail
+ * every post alike, so they are billing.
  */
-function fatalFor(status: number): FatalKind | undefined {
+function fatalFor(status: number, body: string): FatalKind | undefined {
   if (status === 401) return 'auth';
   if (status === 402) return 'billing';
+  if (status === 403 && limitSource(body)) return 'billing';
   return undefined;
+}
+
+/** The `error.metadata.limit_source` of an OpenRouter error body, if any. */
+function limitSource(body: string): string | undefined {
+  try {
+    const parsed = JSON.parse(body) as {error?: {metadata?: {limit_source?: unknown}}};
+    const source = parsed.error?.metadata?.limit_source;
+    return typeof source === 'string' && source !== '' ? source : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function completeOpenRouter(req: CompletionRequest): Promise<CompletionResult> {
@@ -44,8 +60,9 @@ export async function completeOpenRouter(req: CompletionRequest): Promise<Comple
   }
 
   if (!response.ok) {
-    const detail = (await response.text().catch(() => '')).slice(0, 300);
-    const fatal = fatalFor(response.status);
+    const body = await response.text().catch(() => '');
+    const detail = body.slice(0, 300);
+    const fatal = fatalFor(response.status, body);
     return {
       kind: 'error',
       message: `OpenRouter HTTP ${response.status}: ${detail}`,

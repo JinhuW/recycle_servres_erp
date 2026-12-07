@@ -472,9 +472,10 @@ export const packageFromJson = (p: PackageJson | null) => p && {
 // The columns the audit diffs a line on, read the same way before and after a
 // PATCH writes it. NUMERIC is cast to float so the diff compares numbers, not
 // "120.00" string forms.
+// qty is what was bought: a sale lowers the stock column, not the PO.
 export function lineAuditCols(sql: SqlLike) {
   return sql`
-    id, product_no, status, qty, category, brand, capacity, type, generation, classification,
+    id, product_no, status, COALESCE(qty_purchased, qty) AS qty, category, brand, capacity, type, generation, classification,
     rank, speed, interface, form_factor, description, item_type, part_number,
     serial_number, chip_number, condition, rpm,
     unit_cost::float AS unit_cost,
@@ -715,7 +716,12 @@ export type StoredLine = {
   product_no: number;
   category: string | null;
   generation: string | null;
+  // What was bought, the qty a PO patch names; `stock_qty` and
+  // `qty_purchased` are the columns a partial sale split it into.
   qty: number;
+  stock_qty: number;
+  qty_purchased: number | null;
+  status: string;
   serial_number: string | null;
   item_type: string | null;
   part_number: string | null;
@@ -732,6 +738,7 @@ export type StoredLine = {
 };
 export function storedLineCols(sql: SqlLike) {
   return sql`
-    id, product_no, category, generation, qty, serial_number, item_type, part_number,
+    id, product_no, category, generation, COALESCE(qty_purchased, qty) AS qty,
+    qty AS stock_qty, qty_purchased, status, serial_number, item_type, part_number,
     chip_number, brand, capacity, interface, form_factor, speed, rpm, type, classification, rank`;
 }

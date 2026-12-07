@@ -2,13 +2,13 @@
 id: RS-684
 title: Show each Market part's newest eBay listing price
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-04
 reporter: jinhu
 branch: session/20261204-131638
-pr:
-version:
+pr: "#1343, #1365"
+version: 1.507.0, 1.511.8
 related: []
 ---
 

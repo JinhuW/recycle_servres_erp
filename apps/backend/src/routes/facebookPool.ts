@@ -29,7 +29,7 @@ import { bearerGuard } from '../oauth/guard';
 import type { Env, OAuthCtx, User } from '../types';
 import { dropSlot, sealSessionView, sessionView } from '../fleet/claim';
 import { exitIpForStint } from '../fleet/proxyExit';
-import { ipUsedUpOnExit, recordIpUse } from '../fleet/ipUsage';
+import { recordIpUse, takeIpOnExit } from '../fleet/ipUsage';
 import { proxyMarks, workerIpGroups } from '../fleet/proxyMarks';
 import { ACCOUNT_ID, WORKER_ID, callFacade } from './coordinator';
 
@@ -707,13 +707,19 @@ pool.post('/:no/assign', async (c) => {
   // has burned more than FB_PROXY_EXHAUSTED_AFTER is the next one it burns.
   const proxy = await workerProxy(c.env, worker);
   const checked = proxy.known ? proxy.url : await lastProxy(sql, worker);
+  // The account is noted on a known proxy's IP as it passes the gate, under
+  // the claim's lock: the login goes out before the stint can record it.
+  let taken: { ip: string; inserted: boolean } | null = null;
   if (checked) {
     const [mark] = await proxyMarks(sql, checked);
     if (mark?.exhausted)
       return c.json({ error: `${worker}'s proxy ${checked} is exhausted: ${mark.failed} accounts failed on its IP`, code: 'fpProxyExhausted' }, 409);
-    const usedUp = await ipUsedUpOnExit(sql, checked, no);
-    if (usedUp)
+    const gate = await sql.begin((tx) => takeIpOnExit(tx, checked, no, row.uid, proxy.known));
+    if (gate && 'usedUp' in gate) {
+      const { usedUp } = gate;
       return c.json({ error: `${worker}'s proxy ${checked} exits from ${usedUp.ip}, which ${usedUp.used} accounts have used (the limit is ${usedUp.limit})`, code: 'fpIpUsedUp' }, 409);
+    }
+    taken = gate;
   }
   const cookie = unsealOrEmpty(row.cookie_enc, key);
   // Cookie-first: a cookie that is this account's own (its c_user matches) can
@@ -744,7 +750,11 @@ pool.post('/:no/assign', async (c) => {
     },
     ...legacyDevice(cookie, row.cookie_uid, row.uid),
   });
-  if (write.error) return c.json({ error: write.error }, write.status);
+  if (write.error) {
+    // Nothing reached the worker, so the account was never on that IP.
+    if (taken?.inserted) await sql`DELETE FROM fb_ip_accounts WHERE exit_ip = ${taken.ip} AND account_no = ${no}`;
+    return c.json({ error: write.error }, write.status);
+  }
 
   let mode: 'cookie' | 'password' = cookieFirst ? 'cookie' : 'password';
   if (cookieFirst) {

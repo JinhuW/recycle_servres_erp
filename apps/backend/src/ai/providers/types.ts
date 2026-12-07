@@ -35,7 +35,7 @@ export interface AiModel {
 export interface LlmProvider {
   id: AiProviderId;
   /** One model turn. Throws on HTTP errors; EmptyAnswerError on no content. */
-  complete(apiKey: string, req: CompleteRequest): Promise<{ text: string; usage?: AiUsage }>;
+  complete(apiKey: string, req: CompleteRequest): Promise<{ text: string; usage?: AiUsage; sources?: string[] }>;
   /**
    * Its models for the picker, ids already prefixed. Also how a pasted key is
    * tested: it costs no tokens and fails on a bad key.
@@ -73,6 +73,12 @@ export class IncompleteTurnError extends Error {
     super(`${provider}: the answer was cut short (${reason})`);
     this.name = 'IncompleteTurnError';
   }
+}
+
+/** The usage an error carries for turns already billed, if it carries any. */
+export function usageOf(e: unknown): AiUsage | undefined {
+  const usage = (e as { usage?: unknown } | null)?.usage as Partial<AiUsage> | undefined;
+  return usage && typeof usage.costUsd === 'number' ? usage as AiUsage : undefined;
 }
 
 export function sniffMime(b: Uint8Array): 'image/png' | 'image/webp' | 'image/jpeg' {

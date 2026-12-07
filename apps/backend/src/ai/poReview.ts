@@ -5,7 +5,7 @@
 // than failing the PO over one photo.
 
 import type { Env, LineCategory } from '../types';
-import { aiJson, aiScan, type AiCallOptions } from './llm';
+import { aiJsonWithSources, aiScan, type AiCallOptions } from './llm';
 import { EXPECTED_FIELDS_BY_CATEGORY, partLookupPrompt } from './prompts';
 import { normalizeFields } from './normalize';
 
@@ -63,7 +63,7 @@ export async function rereadLabel(
 export async function lookUpPartNumber(
   env: Env, category: LineCategory, partNumber: string, opts: AiCallOptions & { model: string },
 ): Promise<{ specs: Record<string, string>; sourceUrls: string[] } | null> {
-  const json = await aiJson(env, partLookupPrompt(category, partNumber), [], {
+  const { json, sources } = await aiJsonWithSources(env, partLookupPrompt(category, partNumber), [], {
     ...opts,
     webSearch: true,
     timeoutMs: LOOKUP_TIMEOUT_MS,
@@ -73,8 +73,15 @@ export async function lookUpPartNumber(
     Object.entries(raw).filter(([, v]) => typeof v === 'string' || typeof v === 'number').map(([k, v]) => [k, String(v)]),
   );
   // A lookup that cites nothing is the model's memory, not the web.
+  // Nor is a URL the search never returned: the model can write a plausible
+  // one from memory. Only a provider that reports its search's pages can
+  // check this; for the others the model's list stands.
+  const fetched = new Set(sources.map(sameUrl));
   const sourceUrls = Array.isArray(json.sourceUrls)
-    ? json.sourceUrls.filter((u): u is string => typeof u === 'string' && /^https?:\/\//.test(u)).slice(0, 5)
+    ? json.sourceUrls
+      .filter((u): u is string => typeof u === 'string' && /^https?:\/\//.test(u))
+      .filter((u) => fetched.size === 0 || fetched.has(sameUrl(u)))
+      .slice(0, 5)
     : [];
   // A listing's brand is often the server maker's (HPE, Dell) for a module
   // or drive someone else built, and no catalog brand: it witnesses nothing.
@@ -82,4 +89,15 @@ export async function lookUpPartNumber(
   const specs = category === 'Other' ? strs : keep(category, strs);
   if (sourceUrls.length === 0 || Object.keys(specs).length === 0) return null;
   return { specs, sourceUrls };
+}
+
+/** A URL as compared with the search's pages: no fragment, no trailing slash. */
+function sameUrl(url: string): string {
+  try {
+    const u = new URL(url.trim());
+    u.hash = '';
+    return u.href.replace(/\/$/, '');
+  } catch {
+    return url.trim();
+  }
 }

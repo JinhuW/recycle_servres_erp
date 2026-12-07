@@ -677,6 +677,56 @@ describe('/oauth/authorize/consent', () => {
     expect(body.redirectUri.startsWith('https://example.com/cb')).toBe(true);
     expect(body.redirectUri).toContain('code=');
   });
+
+  describe('opt-in scopes (erp:sql)', () => {
+    // Parks a manager's request for market:read + erp:sql and posts `body`
+    // with its req; answers the scopes on the code it got.
+    async function consentWith(body: Record<string, unknown>): Promise<string[]> {
+      const sql = getTestDb();
+      const u = (await sql<{ id: string }[]>`SELECT id FROM users WHERE active LIMIT 1`)[0].id;
+      const { createOAuthClient } = await import('../src/oauth/clients');
+      const c = await createOAuthClient(sql, {
+        name: 'consent-opt-in', redirectUris: ['https://example.com/cb'],
+        grantTypes: ['authorization_code', 'refresh_token'], scopes: ['market:read', 'erp:sql'],
+        createdBy: u, public: false,
+      });
+      const { token } = await loginAs(ALEX);
+      const start = await api('GET',
+        `/oauth/authorize?response_type=code&client_id=${c.clientId}&redirect_uri=https://example.com/cb`
+        + '&code_challenge=ch&code_challenge_method=S256&scope=market:read erp:sql',
+        { token },
+      );
+      const req = new URL(start.headers.get('location')!, 'http://localhost').searchParams.get('req')!;
+      const r = await api('POST', '/oauth/authorize/consent', {
+        body: { req, ...body }, token, headers: { Accept: 'application/json' },
+      });
+      expect(r.status).toBe(200);
+      const code = new URL((r.body as any).redirectUri).searchParams.get('code')!;
+      const { createHash } = await import('node:crypto');
+      return (await sql<{ scopes: string[] }[]>`
+        SELECT scopes FROM oauth_authorization_codes
+        WHERE code_hash = ${createHash('sha256').update(code).digest('hex')}
+      `)[0].scopes;
+    }
+
+    it('a bare { req } grants everything parked except erp:sql', async () => {
+      expect(await consentWith({})).toEqual(['market:read']);
+    });
+
+    it('erp:sql in scopes alone, as a stale consent page sends it, is not granted', async () => {
+      expect(await consentWith({ scopes: ['market:read', 'erp:sql'] })).toEqual(['market:read']);
+    });
+
+    it('erp:sql in optIn too, as the page sends a ticked box, is granted', async () => {
+      expect(await consentWith({ scopes: ['market:read', 'erp:sql'], optIn: ['erp:sql'] }))
+        .toEqual(['market:read', 'erp:sql']);
+      expect(await consentWith({ optIn: ['erp:sql'] })).toEqual(['market:read', 'erp:sql']);
+    });
+
+    it('optIn cannot add what the user unticked', async () => {
+      expect(await consentWith({ scopes: ['market:read'], optIn: ['erp:sql'] })).toEqual(['market:read']);
+    });
+  });
 });
 
 describe('/oauth/token', () => {
@@ -982,6 +1032,26 @@ describe('/oauth/token', () => {
     expect((r.body as Record<string, unknown>).error).toBe('invalid_scope');
   });
 
+  it('client_credentials grant never mints erp:sql, which needs a user', async () => {
+    const sql = getTestDb();
+    const u = (await sql<{ id: string }[]>`SELECT id FROM users WHERE active LIMIT 1`)[0].id;
+    const { createOAuthClient } = await import('../src/oauth/clients');
+    // Made before the clients route refused it, or by hand.
+    const c = await createOAuthClient(sql, {
+      name: 'tk-cc-sql', redirectUris: [],
+      grantTypes: ['client_credentials'], scopes: ['market:read', 'erp:sql'],
+      createdBy: u, public: false,
+    });
+    const form = (scope: string) => ({
+      grant_type: 'client_credentials', scope,
+      client_id: c.clientId, client_secret: c.clientSecret!, // pragma: allowlist secret
+    });
+    const r = await api('POST', '/oauth/token', { form: form('market:read erp:sql') });
+    expect(r.status).toBe(400);
+    expect((r.body as Record<string, unknown>).error).toBe('invalid_scope');
+    expect((await api('POST', '/oauth/token', { form: form('market:read') })).status).toBe(200);
+  });
+
   it('authorization_code rejects code reuse', async () => {
     const sql = getTestDb();
     const u = (await sql<{ id: string }[]>`SELECT id FROM users WHERE active LIMIT 1`)[0].id;
@@ -1249,6 +1319,30 @@ describe('/api/oauth/clients (admin)', () => {
       body: { name: 'bad-grant', grantTypes: ['password'], scopes: ['market:read'] },
     });
     expect(r.status).toBe(400);
+  });
+
+  it('400s on erp:sql for a client that can use client_credentials', async () => {
+    const { token } = await loginAs(ALEX);
+    for (const grantTypes of [undefined, ['client_credentials'], ['authorization_code', 'client_credentials']]) {
+      const r = await api('POST', '/api/oauth/clients', {
+        token,
+        body: {
+          name: 'svc-sql', grantTypes, scopes: ['market:read', 'erp:sql'],
+          ...(grantTypes?.includes('authorization_code') ? { redirectUris: ['https://example.com/cb'] } : {}),
+        },
+      });
+      expect(r.status, JSON.stringify(grantTypes)).toBe(400);
+      expect((r.body as Record<string, unknown>).error).toMatch(/erp:sql needs a person behind the token/);
+    }
+    // A connector, whose tokens carry the consenting user, may hold it.
+    const ok = await api('POST', '/api/oauth/clients', {
+      token,
+      body: {
+        name: 'conn-sql', grantTypes: ['authorization_code', 'refresh_token'],
+        redirectUris: ['https://example.com/cb'], scopes: ['market:read', 'erp:sql'],
+      },
+    });
+    expect(ok.status).toBe(201);
   });
 
   it('400s on unknown scope', async () => {

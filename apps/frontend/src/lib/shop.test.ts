@@ -40,12 +40,14 @@ describe('photos', () => {
     expect(photoUrl('https://elsewhere.example/x.jpg', 160)).toBe('https://elsewhere.example/x.jpg');
   });
 
-  it('asks the catalog photo route for one of its two widths, or the original past them', () => {
+  it('always asks the catalog photo route for one of its widths, never the bare original', () => {
     const u = 'https://erp.example/api/public/catalog/AbC_def-123456789/photos/p0b4c2c64-4a8e-4c11-9f0e-1d2b3c4d5e6f';
     expect(photoUrl(u, 160)).toBe(`${u}?w=320`);
     expect(photoUrl(u, 320)).toBe(`${u}?w=320`);
     expect(photoUrl(u, 640)).toBe(`${u}?w=800`);
-    expect(photoUrl(u, 1600)).toBe(u);
+    expect(photoUrl(u, 1600)).toBe(`${u}?w=1600`);
+    expect(photoUrl(u, 3200)).toBe(`${u}?w=3200`);
+    expect(photoUrl(u, 5000)).toBe(`${u}?w=3200`);
     expect(photoUrl(`${u}?w=800`, 160)).toBe(`${u}?w=800`);
   });
 
