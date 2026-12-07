@@ -358,7 +358,7 @@ describe('POST /api/public/catalog/:token/offer', () => {
     expect(list.body.items.find((i) => i.id === r.body.ref)?.kind).toBe('catalog_offer');
   });
 
-  it('files no customer, but links one already on file under the email', async () => {
+  it('files and links no customer; one on file under the email is only an unverified hint', async () => {
     const sql = getTestDb();
     const { token } = await link();
     const [a] = await catalog(token);
@@ -375,13 +375,28 @@ describe('POST /api/public/catalog/:token/offer', () => {
 
     const [known] = await sql<{ id: string }[]>`
       INSERT INTO customers (name, contact_email) VALUES ('Rack Company LLC', 'pat@rack.example') RETURNING id`;
+    // Anyone can type a known buyer's address: the offer stays unlinked, and
+    // the alert and the lead only say the email matches.
     const second = await send({ email: 'PAT@rack.EXAMPLE' });
     expect(second.status).toBe(201);
-    const [w2] = await sql<{ customer_id: string }[]>`SELECT customer_id FROM web_submissions WHERE id = ${second.body.ref}`;
-    expect(w2.customer_id).toBe(known.id);
+    const [w2] = await sql<{ customer_id: string | null }[]>`SELECT customer_id FROM web_submissions WHERE id = ${second.body.ref}`;
+    expect(w2.customer_id).toBeNull();
     const [ev2] = await sql<{ alert: string }[]>`SELECT alert FROM fb_chat_events WHERE detail->>'submission_id' = ${second.body.ref}`;
-    expect(ev2.alert).toContain('Customer: Rack Company LLC (existing)');
+    expect(ev2.alert).toContain('Email matches customer Rack Company LLC (not verified)');
+    expect(ev2.alert).not.toContain('Customer:');
+    expect(ev2.alert).not.toContain('existing');
     expect(await sql`SELECT 1 FROM customers WHERE lower(contact_email) = 'pat@rack.example'`).toHaveLength(1);
+
+    type Sub = { customer: { id: string } | null; customerMatch: { id: string; name: string } | null };
+    const mgr = (await loginAs(ALEX)).token;
+    const lead = await api<{ submission: Sub }>('GET', `/api/web-submissions/${second.body.ref}`, { token: mgr });
+    expect(lead.body.submission.customer).toBeNull();
+    expect(lead.body.submission.customerMatch).toEqual({ id: known.id, name: 'Rack Company LLC' });
+    // A manager's Save as customer is what links it.
+    const linked = await api<{ submission: Sub }>('POST', `/api/web-submissions/${second.body.ref}/customer`, { token: mgr });
+    expect(linked.status).toBe(201);
+    expect(linked.body.submission.customer).toMatchObject({ id: known.id });
+    expect(linked.body.submission.customerMatch).toBeNull();
   });
 
   it('refuses more than is free with the available quantity', async () => {
@@ -478,13 +493,12 @@ describe('POST /api/web-submissions/:id/customer', () => {
     expect(c.notes).toContain(ref);
     expect((await api('POST', `/api/web-submissions/${ref}/customer`, { token: mgr })).status).toBe(409);
 
-    // A second offer under the same email is linked at once now; one from
-    // before it was filed links to the same customer, which staff renamed.
+    // A second offer under the same email waits for a manager too, and links
+    // to the same customer, which staff renamed.
     await sql`UPDATE customers SET name = 'Rack Company LLC', notes = 'net 30' WHERE id = ${r.body.customer.id}`;
     const later = await offer(token, a.key, { email: 'PAT@rack.EXAMPLE', company: undefined });
-    const [w] = await sql<{ customer_id: string }[]>`SELECT customer_id FROM web_submissions WHERE id = ${later}`;
-    expect(w.customer_id).toBe(r.body.customer.id);
-    await sql`UPDATE web_submissions SET customer_id = NULL WHERE id = ${later}`;
+    const [w] = await sql<{ customer_id: string | null }[]>`SELECT customer_id FROM web_submissions WHERE id = ${later}`;
+    expect(w.customer_id).toBeNull();
     const again = await api<Filed>('POST', `/api/web-submissions/${later}/customer`, { token: mgr });
     expect(again.status).toBe(201);
     expect(again.body.customer).toEqual({ id: r.body.customer.id, name: 'Rack Company LLC', created: false });

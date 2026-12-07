@@ -252,14 +252,15 @@ publicCatalog.post('/:token/offer', limiter(offerLimited, 'too many submissions,
     ref = await sql.begin(async (tx) => {
       const id = await nextHumanId(tx, 'WS', 'WS');
       const from = storedAddress(c);
-      // Linked only to a customer already on file: anyone can post here, so
-      // filing a new one waits for a manager (Leads ▸ Website).
-      const customer = await findCatalogCustomer(tx, payload.email);
+      // Anyone can post here under any address, so a customer on file under
+      // this email is only a hint for the alert; a manager links the offer
+      // (Leads ▸ Website ▸ Save as customer), never the sender.
+      const emailMatch = await findCatalogCustomer(tx, payload.email);
       await tx`
-        INSERT INTO web_submissions (id, site, kind, name, company, email, phone, notes, source, payload, ip, ip_key, user_agent, customer_id)
+        INSERT INTO web_submissions (id, site, kind, name, company, email, phone, notes, source, payload, ip, ip_key, user_agent)
         VALUES (${id}, 'recycleservers', 'catalog_offer', ${payload.name}, ${payload.company}, ${payload.email},
                 ${payload.phone}, ${payload.notes}, NULL, ${tx.json(payload as never)}, ${from.ip}, ${from.ipKey},
-                ${text(c.req.header('user-agent'), 300)}, ${customer?.id ?? null})
+                ${text(c.req.header('user-agent'), 300)})
       `;
       await notifyManagers(tx, {
         kind: 'web_submission',
@@ -268,7 +269,9 @@ publicCatalog.post('/:token/offer', limiter(offerLimited, 'too many submissions,
         title: `New inventory offer ${id} · catalog`,
         body: `${payload.name}${payload.company ? ` (${payload.company})` : ''} · ${payload.lines.length} item${payload.lines.length === 1 ? '' : 's'} · ${units} unit${units === 1 ? '' : 's'}`,
       });
-      await queueWebLeadAlert(tx, { kind: 'catalog_offer', ref: id, payload, customer: customer ?? undefined });
+      await queueWebLeadAlert(tx, {
+        kind: 'catalog_offer', ref: id, payload, emailMatch: emailMatch ? { name: emailMatch.name } : undefined,
+      });
       return id;
     });
   } finally {

@@ -49,6 +49,9 @@ export type WebSubmission = {
   handledBy: { id: string; name: string | null } | null;
   // The Customer a buyer-catalog offer filed its sender as; on the detail read only.
   customer?: { id: string; name: string } | null;
+  // A customer on file under the offer's email, while the offer is unlinked.
+  // The sender typed that address, so it is a hint until a manager links it.
+  customerMatch?: { id: string; name: string } | null;
   photoCount: number;
   createdAt: string;
   updatedAt: string;
@@ -398,7 +401,8 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
           )}
           {offer && !s.customer && (
             <button className="btn accent" disabled={busy} onClick={saveCustomer}>
-              <Icon name="plus" size={13} /> {t('webSubSaveCustomer')}
+              <Icon name="plus" size={13} />{' '}
+              {s.customerMatch ? t('webSubLinkCustomer', { name: s.customerMatch.name }) : t('webSubSaveCustomer')}
             </button>
           )}
           {s.orderId && (
@@ -420,6 +424,10 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
             {s.customer && (
               <Field label={t('webSubCustomer')}
                      value={<a href="#/settings?section=customers">{s.customer.name}</a>} />
+            )}
+            {!s.customer && s.customerMatch && (
+              <Field label={t('webSubEmailMatch')}
+                     value={t('webSubEmailMatchValue', { name: s.customerMatch.name })} />
             )}
             {sell && (
               <>
