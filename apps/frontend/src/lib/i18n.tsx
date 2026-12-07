@@ -2360,6 +2360,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     invDataFilterPurchaser: 'Purchaser',
     invDataFilterAge: 'Age',
     invDataAll: 'All',
+    invDataArchivedWarehouse: '{name} (archived)',
     invDataReset: 'Reset filters',
     invDataTotalCost: 'Cost of stock on hand',
     invDataTotalCostFiltered: 'Cost of stock on hand, for these filters',

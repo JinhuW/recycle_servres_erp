@@ -1,6 +1,8 @@
 // Inventory ▸ Data: the shapes of GET /api/inventory/data and the arithmetic
 // the page does on them.
 
+import { NO_WAREHOUSE } from '@recycle-erp/shared';
+
 export const INVENTORY_DATA_GROUPS = ['category', 'warehouse', 'status', 'brand', 'condition', 'purchaser', 'po'] as const;
 export type InventoryDataGroupBy = typeof INVENTORY_DATA_GROUPS[number];
 
@@ -54,6 +56,15 @@ export type InventoryDataFilters = {
 export const NO_INVENTORY_DATA_FILTERS: InventoryDataFilters = {
   category: 'all', warehouse: 'all', status: 'all', purchaser: 'all', age: 'all', search: '',
 };
+
+/**
+ * The warehouse the page is filtered to when the warehouse list leaves it out,
+ * an archived one stock still sits in; null otherwise, and while the list loads.
+ */
+export function unlistedWarehouse(filter: string, listed: readonly { id: string }[] | null): string | null {
+  if (!listed || filter === 'all' || filter === NO_WAREHOUSE) return null;
+  return listed.some(w => w.id === filter) ? null : filter;
+}
 
 /** The query string for one view of the page, in the list's own parameters. */
 export function inventoryDataQuery(f: InventoryDataFilters, groupBy: InventoryDataGroupBy): string {

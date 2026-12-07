@@ -1524,6 +1524,7 @@ const zh: Record<string, string> = {
   invDataFilterPurchaser: '采购员',
   invDataFilterAge: '库龄',
   invDataAll: '全部',
+  invDataArchivedWarehouse: '{name}（已归档）',
   invDataReset: '重置筛选',
   invDataTotalCost: '现有库存成本',
   invDataTotalCostFiltered: '现有库存成本（按当前筛选）',
