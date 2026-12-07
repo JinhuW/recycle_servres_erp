@@ -1260,7 +1260,7 @@ export function OrderDetail({
                 <button
                   type="button"
                   className="btn sm ghost"
-                  style={{ padding: '0 8px', height: 24, fontSize: 11.5 }}
+                  style={{ padding: '0 8px', minHeight: 0, height: 24, fontSize: 11.5 }}
                   disabled={followingLines}
                   onClick={() => { void followLines(); }}
                 >

@@ -72,8 +72,10 @@ elevation:
   --shadow-xs: active segment
   --shadow-sm: card lifting on hover
   --shadow-md: popovers, menus, toasts
-  --shadow-lg: modals, drawers
-  --focus-ring: 0 0 0 3px var(--accent-soft)
+  --shadow-lg: modals, drawers, .sel-bar
+  --shadow-sheet: bottom sheets (upward)
+  --focus-ring: 0 0 0 2px var(--bg-elev), 0 0 0 4px var(--accent)
+  --focus-ring-field: 0 0 0 3px var(--accent-soft)
 motion:
   --ease: cubic-bezier(0.2, 0, 0, 1)
   --dur-fast: 120ms
@@ -116,8 +118,9 @@ more than it is admired, so the design is **refine, not restyle**:
   thing you're on": active nav icon, active tab underline, focus border,
   checked toggle, positive money.
 - `--accent-strong` for accent **text** and hover ink; `--accent` is a fill.
-- `--accent-soft` for selected-row fill (`.table tr.row-selected`), focus
-  ring, AI-filled inputs.
+- `--accent-soft` for selected-row fill (`.table tr.row-selected`), a focused
+  field's halo, AI-filled inputs. Never the keyboard focus ring: on white it
+  is about 1.1:1.
 - No second brand colour. A new feature does not get its own hue.
 
 ### Surface
@@ -241,6 +244,7 @@ Borders carry structure; shadows only say "this floats".
 | active segment in `.seg` | `--shadow-xs` |
 | popover, menu, toast, combobox list | `--shadow-md` |
 | modal, drawer, `.sel-bar` | `--shadow-lg` |
+| phone bottom sheet (`PhSheet`, PWA intro) | `--shadow-sheet`, cast upward |
 
 - No shadow on inline elements, inputs, buttons or chips.
 - Backdrop: `.modal-backdrop` dims the page; don't stack a second dimmer.
@@ -268,8 +272,15 @@ shared stylesheet; don't fork a page-local look-alike.
 
 ### Buttons — `.btn`
 - Base `.btn`: `--bg-elev`, `--border-strong` outline, `--text-sm` medium,
-  `--radius-md`. Sizes: `.sm`, default, `.lg`; icon variants `.icon`,
-  `.icon-only` (+`.sm`, 28px).
+  `--radius-md`. Sizes by min-height: `.sm` 26px, default 32px, `.lg` 40px;
+  icon variants `.icon`, `.icon-only` (+`.sm`, 28px). `.btn.icon.sm` has no
+  min-height: it sits inside a chip or a line of text and takes the glyph's
+  size.
+- `tokens.css` loads after `desktop.css`, so a page class that changes a
+  button's size, padding or colour is written paired, `.btn.my-thing`, or it
+  loses to `.btn` on source order. The variant hovers (`.btn.primary`,
+  `.accent`, `.ghost`) are wrapped in `:where()` so they weigh no more than the
+  variant itself, and a page's own hover (`.sel-bar .btn.ghost:hover`) wins.
 - **One primary per view region** (page head, card head, modal foot, save
   bar): `.btn.primary`, near-black `--fg` with `--fg-on-inverse` ink.
 - **`.btn.accent` is reserved for money-positive commits**: record payment,
@@ -302,9 +313,13 @@ beyond the chart rule in §2.
 - Controls: `.input`, `.select` (custom chevron), `.textarea`, `.input.mono`
   for identifiers. Typeahead: `components/Combobox.tsx`. Toggles: `.toggle`
   (+ `.toggle-row`). Segmented choice: `.seg`.
-- **Focus = `--focus-ring` + `--accent` border.** Every focusable custom
-  element gets `:focus-visible` with `--focus-ring`; don't remove outlines
-  without replacing them.
+- **Focus.** A field (`.input`, `.select`, `.textarea`, a search box) on
+  `:focus` gets an `--accent` border plus `--focus-ring-field`. Every other
+  focusable element gets `:focus-visible` with `--focus-ring`: a 2px
+  surface-coloured gap, then a 2px `--accent` band (3.4:1 on white, so it
+  passes WCAG 1.4.11 on any surface and around a filled button). Write the
+  focus rule after any variant rule that resets `border-color` or
+  `box-shadow`. Don't remove outlines without replacing them.
 - AI-prefilled: `.ai-filled`; low confidence: `.ai-low-conf`. Required and
   blank: `.field.is-missing` (warn-strong label).
 - Edit pages with a dirty draft use the sticky `.save-bar` (`.save-bar-msg`,
