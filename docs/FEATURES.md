@@ -1750,7 +1750,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     once as *Sold, not closed out*. Units on an eBay listing are still stock.
     Sold and archived lots cannot be reached from the page.
     Filtering to an archived warehouse (from its row in the breakdown) shows
-    it in the Warehouse select as *<name> (archived)* (vNEXT).
+    it in the Warehouse select as *<name> (archived)* (v1.511.6).
   - Beside the total: cost and units on the shelf (Reviewing, Done) and on the
     way in (Draft, In Transit), and the average age in days since the PO,
     weighted by cost.
@@ -2554,7 +2554,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
       10 s late, so a label reported as failed is not printed afterwards.
       A label the owner had already taken before it went quiet fails as
       *may have printed* instead, with a note to check the printer before
-      printing it again (vNEXT, RS-704).
+      printing it again (v1.511.6, RS-704).
     - A label asked for while the printer is *Connecting…* waits for the
       connect. It goes over Bluetooth once the printer is on, or through the
       dialog if the connect fails (v1.332.2, RS-389); until then it was
