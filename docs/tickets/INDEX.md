@@ -20,7 +20,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-692](./RS-692-design-token-rework-regressions-hover-contrast-focus.md) | done | bug | P2 | Design-token rework regressions: hover contrast, focus ring, touch targets | 1.511.2 |
 | [RS-691](./RS-691-mcp-bridged-tools-leak-data-outside-the-token-s-gran.md) | backlog | bug | P1 | MCP bridged tools leak data outside the token's granted scopes | — |
 | [RS-690](./RS-690-harden-erp-sql-memory-limits-opt-in-enforced-on-the.md) | backlog | bug | P1 | Harden erp:sql: memory limits, opt-in enforced on the server, no fleet fingerprints | — |
-| [RS-689](./RS-689-po-line-qty-edits-and-box-check-use-the-wrong-basis.md) | backlog | bug | P1 | PO line qty edits and box check use the wrong basis after RS-688 | — |
+| [RS-689](./RS-689-po-line-qty-edits-and-box-check-use-the-wrong-basis.md) | done | bug | P1 | PO line qty edits and box check use the wrong basis after RS-688 | 1.511.5 |
 | [RS-688](./RS-688-po-shows-and-edits-the-purchased-qty-not-what-is-lef.md) | done | bug | P2 | PO shows and edits the purchased qty, not what is left after sales | 1.510.1 |
 | [RS-687](./RS-687-design-foundation-design-md-token-scales-shared-prim.md) | done | task | P2 | Design foundation: DESIGN.md, token scales, shared primitives | 1.510.0 |
 | [RS-686](./RS-686-let-a-purchaser-also-work-the-ebay-desk.md) | done | story | P2 | Let a purchaser also work the eBay desk | 1.509.0 |
