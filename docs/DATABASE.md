@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-06:** ERP migration `0299`, Reddit tracker migration `0016`,
+**As of 2026-12-06:** ERP migration `0299`, Reddit tracker migration `0017`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -3650,7 +3650,8 @@ One row: the state of the api's vendor sync (`src/loops/vendorSync.ts`, migratio
 | `requested_at` | `timestamptz` |  |  | When a sync was last asked for: a subreddit added, switched or deleted, the key stored, or "Sync now". |
 | `last_run_at` | `timestamptz` |  |  | When the last pass began, so a change made during it still counts as waiting. |
 | `last_ok_at` | `timestamptz` |  |  | When a pass last finished without an error. |
-| `last_error` | `text` |  |  | Why the last pass failed; NULL after a good one. The watch pages when it has stood for 45 minutes. |
+| `last_error` | `text` |  |  | Why the last pass failed, naming the subreddit when one addition or removal failed; NULL after a good one. A failed pass still writes the `vendor_status` it knows. |
+| `failing_since` | `timestamptz` |  |  | When the current run of failed passes began (migration 0017); NULL after a good one. The watch pages once it is 45 minutes old. `last_ok_at` was the clock before, and it stops moving while the sync idles. |
 
 - **Primary key:** `id`
 - **Checks:** `id`

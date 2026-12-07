@@ -170,13 +170,25 @@ describe('evaluatePost via OpenRouter', () => {
     expect(await evaluatePost(POST, OPTIONS)).toMatchObject({kind: 'error', fatal: 'billing'});
   });
 
-  it('leaves an OpenRouter 403 and a 500 per-post', async () => {
-    for (const status of [403, 500]) {
-      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
-        jsonResponse({error: {message: 'flagged', code: status}}, status)));
+  it('leaves an OpenRouter moderation 403 and a 500 per-post', async () => {
+    const moderation = {
+      message: 'Input was flagged',
+      code: 403,
+      metadata: {reasons: ['harassment'], flagged_input: 'x', provider_name: 'OpenAI', model_slug: 'm'},
+    };
+    for (const [error, status] of [[moderation, 403], [{message: 'flagged', code: 500}, 500]] as const) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({error}, status)));
       const result = await evaluatePost(POST, OPTIONS);
       expect(result.kind).toBe('error');
       expect(result).not.toHaveProperty('fatal');
+    }
+  });
+
+  it('marks an OpenRouter 403 for a spent key limit or budget as billing', async () => {
+    for (const source of ['openrouter_key_limit', 'workspace_budget', 'guardrail_budget']) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(
+        {error: {message: 'Key limit exceeded', code: 403, metadata: {limit_source: source}}}, 403)));
+      expect(await evaluatePost(POST, OPTIONS)).toMatchObject({kind: 'error', fatal: 'billing'});
     }
   });
 
