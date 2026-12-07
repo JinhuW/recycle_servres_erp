@@ -187,8 +187,9 @@ function sellerNameFrag(sql: SqlClient, legAlias: string, orderAlias = 'o') {
 }
 
 // What the bank has actually paid for a PO, as the Payments page counts it.
-// Signed, and one row per logical payment: a paired charge writes both legs,
-// so a pair reports only its PayPal leg, and a refund subtracts. Summing ABS()
+// Signed, and passthrough left out: a payment's link sits on every one of its
+// transactions, and the Mercury pull that funded a PayPal charge is the same
+// money again, so only what is not passthrough counts. A refund subtracts. Summing ABS()
 // over every leg reported a $1,000 paired payment as $2,000 and read a refunded
 // PO as fully paid. PayPal reverses a payment in place, keeping the transaction
 // id, so a linked row can turn into money that came back; failed and reversed
@@ -201,7 +202,7 @@ export function linkedPaidFrag(sql: SqlClient, orderAlias = 'o') {
   return sql`(
     SELECT -SUM(bt.amount) FROM bank_transactions bt
     WHERE bt.order_id = ${o}.id AND bt.link_kind <> 'commission' AND NOT bt.ignored
-      AND (bt.pair_id IS NULL OR bt.source = 'paypal')
+      AND NOT bt.passthrough
       AND bt.settle_status <> 'failed' AND bt.settle_status <> 'reversed'
   )`;
 }
@@ -260,8 +261,7 @@ export function openRowFrag(sql: SqlClient | TransactionSql, legAlias: string) {
     AND ${a}.settle_status <> 'failed' AND ${a}.settle_status <> 'reversed'`;
 }
 
-// What a logical payment's settlement state is, read from its feed row (the
-// PayPal leg, or a lone row). Dead-first: a reversed charge reads reversed
+// What a payment's settlement state is, read from its feed row. Dead-first: a reversed charge reads reversed
 // whatever its pull is doing, and stays out of the PO's paid total; otherwise
 // the group is pending until its last leg posts. The filter and the row's
 // badge both use this, so they cannot disagree about which rows are pending.
@@ -270,7 +270,7 @@ export function groupSettleFrag(sql: SqlClient, legAlias: string) {
   return sql`CASE
     WHEN ${a}.settle_status IN ('failed', 'reversed') THEN ${a}.settle_status
     WHEN EXISTS (SELECT 1 FROM bank_transactions l
-                 WHERE l.pair_id = ${a}.pair_id AND l.settle_status = 'pending') THEN 'pending'
+                 WHERE l.payment_id = ${a}.payment_id AND l.settle_status = 'pending') THEN 'pending'
     ELSE ${a}.settle_status END`;
 }
 

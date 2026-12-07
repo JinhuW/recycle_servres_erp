@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import {
   accountingEntryPath, afterSalesCasePath, ebayListingPath, matchEbayListing, afterSalesNewPath, FLEET_TABS, fleetRedirect, fleetTabPath, matchFleetTab, fleetWorkerPath, hrefFor, matchFleetWorker, matchPoCheck, matchPurchaseOrder, matchSellOrderPack, matchWebsiteLead, websiteLeadPath, navigate, navigateBack, onLinkClick,
-  knownDesktopView, parseShippingRoute, pathToDesktopView, pathToMobileView, poCheckPath, poLinePath, readPath, readPoLineQuery, readSafeNext,
+  knownDesktopView, parseShippingRoute, paymentPath, transactionPath, pathToDesktopView, pathToMobileView, poCheckPath, poLinePath, readPath, readPoLineQuery, readSafeNext,
   replaceRoute, sellOrderPackPath, splitHash, fbChatTabPath, fbChatThreadPath, matchFbChatRoute,
   type LinkClick,
 } from './route';
@@ -167,6 +167,11 @@ describe('parseShippingRoute', () => {
     // A PO's deep link is the payments list, focused — same view, same sidebar.
     expect(pathToDesktopView('/payments/po/PO-1372')).toBe('payments');
     expect(pathToDesktopView('/payments/so/SO-4089')).toBe('payments');
+    // One payment's own link, and the payment holding one transaction.
+    expect(paymentPath(42)).toBe('/payments/pay/PAY-42');
+    expect(pathToDesktopView(paymentPath(42))).toBe('payments');
+    expect(transactionPath(7)).toBe('/payments/tx/TX-7');
+    expect(pathToDesktopView(transactionPath(7))).toBe('payments');
   });
 
   // A client is a shareable link, so the detail path has to resolve too.

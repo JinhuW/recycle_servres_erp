@@ -2,10 +2,13 @@
 // manager-only, so the sub-app self-applies auth + the role gate (coordinator
 // pattern) and index.ts mounts it with a single app.route().
 //
-// The list serves LOGICAL payments: the PayPal charge and its Mercury
-// settlement of one payment share pair_id, and the PayPal leg is the display
-// row (it carries the counterparty detail). Every mutation writes all legs of
-// the group atomically so the legs never disagree about link state.
+// The list serves payments (bank_payments, PAY-<n>), each holding one or more
+// transactions (TX-<n>): a PayPal charge and the Mercury pull that funded it,
+// or whatever a manager put together. One transaction is the display row
+// (banktx/payments.ts displayLegFrag), and the payment reads as its total of
+// the transactions that are not passthrough. Every mutation writes all
+// transactions of the payment atomically, so they never disagree about link
+// state.
 
 import { Hono } from 'hono';
 import type { TransactionSql } from 'postgres';
@@ -17,6 +20,10 @@ import {
   type MatchLeg, type PairCandidate, type PairLeg,
 } from '../banktx/match';
 import { applyIgnoreRules, ignoreRuleMatchFrag, revertIgnoreRule } from '../banktx/ignoreRules';
+import {
+  displayLegFrag, mergePaymentsTx, paymentHasTxnNoFrag, paymentIsNoFrag, paymentTotalFrag,
+  resolvePaymentNo, splitIntoNewPaymentTx, spreadPaymentStateTx,
+} from '../banktx/payments';
 import { syncBankTransactions } from '../banktx/sync';
 import { SETTLE_DEAD, isDead } from '../banktx/types';
 import { actAsTx, getDb, type SqlLike } from '../db';
@@ -26,7 +33,7 @@ import { writeOrderEvent } from '../services/orderAudit';
 import { hasLiveCostPayment } from '../services/orderTxnRule';
 import { clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, parseSort, UUID_RE } from '../lib/pagination';
 import type { Env, User } from '../types';
-import { PAYMENT_NOTE_MAX } from '@recycle-erp/shared';
+import { PAYMENT_NOTE_MAX, PAYMENT_NO_PREFIX, parsePaymentNo, parseTxnNo, TXN_NO_PREFIX } from '@recycle-erp/shared';
 
 const bankTx = new Hono<{ Bindings: Env; Variables: { user: User } }>()
   .use('*', authMiddleware)
@@ -48,6 +55,10 @@ const SETTLE_FILTERS = ['all', 'settled', 'pending', 'failed', 'reversed'];
 
 type LegRow = {
   id: string;
+  txn_no: number;
+  payment_id: string;
+  passthrough: boolean;
+  passthrough_manual: boolean | null;
   source: string;
   external_id: string;
   posted_at: Date;
@@ -76,6 +87,7 @@ type LegRow = {
 function shapeLeg(l: LegRow) {
   return {
     id: l.id,
+    txnNo: Number(l.txn_no),
     source: l.source,
     externalId: l.external_id,
     postedAt: l.posted_at,
@@ -84,7 +96,31 @@ function shapeLeg(l: LegRow) {
     description: l.description,
     paypalTxnId: l.paypal_txn_id,
     settleStatus: l.settle_status,
+    passthrough: l.passthrough,
+    passthroughManual: l.passthrough_manual,
   };
+}
+
+// The TS twin of paymentTotalFrag, for a payment already read through groupOf.
+function paymentTotal(group: LegRow[]): number {
+  const counted = group.filter((l) => !l.passthrough);
+  const sum = counted.length ? counted.reduce((s, l) => s + Number(l.amount), 0) : Number(group[0].amount);
+  return Math.round(sum * 100) / 100;
+}
+
+// The TS twin of displayLegFrag.
+function displayOf(group: LegRow[]): LegRow {
+  return [...group].sort((x, y) =>
+    Number(x.passthrough) - Number(y.passthrough)
+    || Number(y.source === 'paypal') - Number(x.source === 'paypal')
+    || new Date(x.posted_at).getTime() - new Date(y.posted_at).getTime()
+    || (x.id < y.id ? -1 : 1))[0];
+}
+
+// The transactions that move together: a pair is the same money seen twice,
+// so it never splits across two payments.
+function withPairPartner(group: LegRow[], leg: LegRow): LegRow[] {
+  return leg.pair_id ? group.filter((l) => l.pair_id === leg.pair_id) : [leg];
 }
 
 // The one-click grouping suggestion, or nothing. Certainty has to hold on both
@@ -97,18 +133,19 @@ function soleCandidate(list: PairCandidate[] | undefined) {
   return shown;
 }
 
-// All legs of the logical payment `id` belongs to (1 row when unpaired). A
+// Every transaction of the payment `id` belongs to, `id` itself first. A
 // write reads it through its transaction after lockBankGroupTx.
 async function groupOf(sql: SqlLike, id: string): Promise<LegRow[]> {
+  if (!UUID_RE.test(id)) return [];
   return sql<LegRow[]>`
-    SELECT id, source, external_id, posted_at, amount::float AS amount, currency, counterparty,
+    SELECT id, txn_no, payment_id, passthrough, passthrough_manual, source, external_id, posted_at,
+           amount::float AS amount, currency, counterparty,
            description, paypal_txn_id, pair_id, order_id, sell_order_id, link_kind, link_auto,
            linked_by, linked_at, ignored, category, settle_status, internal_txn_id, assignee_id,
            note, note_by, note_at
     FROM bank_transactions
-    WHERE id = ${id}
-       OR pair_id = (SELECT pair_id FROM bank_transactions WHERE id = ${id} AND pair_id IS NOT NULL)
-    ORDER BY source DESC, id`;
+    WHERE payment_id = (SELECT payment_id FROM bank_transactions WHERE id = ${id})
+    ORDER BY (id = ${id}) DESC, source DESC, posted_at, id`;
 }
 
 // ─── List ─────────────────────────────────────────────────────────────────────
@@ -124,6 +161,18 @@ bankTx.get('/', async (c) => {
   // mentions the id.
   const orderId = c.req.query('orderId')?.trim() ?? '';
   const sellOrderId = c.req.query('sellOrderId')?.trim() ?? '';
+  // One payment, by its own number or by any of its transactions'. A PAY
+  // number folded into another payment still finds where it went.
+  const txnNoRaw = c.req.query('txnNo')?.trim() ?? '';
+  const txnNo = txnNoRaw ? parseTxnNo(txnNoRaw) : null;
+  if (txnNoRaw && txnNo === null) {
+    return c.json({ error: `txnNo must look like ${TXN_NO_PREFIX}123` }, 400);
+  }
+  const paymentNoRaw = c.req.query('paymentNo')?.trim() ?? '';
+  const paymentNo = paymentNoRaw ? parsePaymentNo(paymentNoRaw) : null;
+  if (paymentNoRaw && paymentNo === null) {
+    return c.json({ error: `paymentNo must look like ${PAYMENT_NO_PREFIX}123` }, 400);
+  }
   const assignee = c.req.query('assignee')?.trim() ?? '';
   if (assignee && assignee !== 'unassigned' && !UUID_RE.test(assignee)) {
     return c.json({ error: 'assignee must be a user id or "unassigned"' }, 400);
@@ -148,21 +197,30 @@ bankTx.get('/', async (c) => {
     : status === 'ignored' ? sql`bt.ignored`
     : status === 'transfer' ? sql`bt.category = 'transfer'`
     : sql`TRUE`;
-  // A paired payment involves both sources, so it matches either filter; the
-  // display leg of a pair is always the PayPal one.
-  const sourceFrag =
-    source === 'mercury' ? sql`(bt.source = 'mercury' OR bt.pair_id IS NOT NULL)`
-    : source === 'paypal' ? sql`bt.source = 'paypal'`
+  // A payment holding transactions from both sources matches either filter.
+  const sourceFrag = source === 'mercury' || source === 'paypal'
+    ? sql`EXISTS (SELECT 1 FROM bank_transactions sl
+                  WHERE sl.payment_id = bt.payment_id AND sl.source = ${source})`
     : sql`TRUE`;
+  const total = paymentTotalFrag(sql, 'bt');
   const directionFrag =
-    direction === 'out' ? sql`bt.amount < 0`
-    : direction === 'in' ? sql`bt.amount > 0`
+    direction === 'out' ? sql`${total} < 0`
+    : direction === 'in' ? sql`${total} > 0`
     : sql`TRUE`;
   const like = `%${escapeLike(q)}%`;
-  const qFrag = q
+  // Typed with its prefix it is a payment's or a transaction's number, matched
+  // exactly; a bare number stays a substring search, since it may be an
+  // amount or a PO's digits.
+  const qTxnNo = /^tx-?\d/i.test(q) ? parseTxnNo(q) : null;
+  const qPaymentNo = /^pay-?\d/i.test(q) ? parsePaymentNo(q) : null;
+  const qFrag = qTxnNo !== null
+    ? paymentHasTxnNoFrag(sql, 'bt', qTxnNo)
+    : qPaymentNo !== null
+    ? paymentIsNoFrag(sql, 'bt', qPaymentNo)
+    : q
     ? sql`(bt.order_id ILIKE ${like} OR bt.sell_order_id ILIKE ${like} OR EXISTS (
         SELECT 1 FROM bank_transactions ql
-        WHERE (ql.id = bt.id OR (bt.pair_id IS NOT NULL AND ql.pair_id = bt.pair_id))
+        WHERE ql.payment_id = bt.payment_id
           AND (ql.counterparty ILIKE ${like} OR ql.description ILIKE ${like}
                OR ql.paypal_txn_id ILIKE ${like} OR ql.external_id ILIKE ${like}
                OR ql.note ILIKE ${like})))`
@@ -183,6 +241,10 @@ bankTx.get('/', async (c) => {
   // themselves; COLLATE "C" keeps the chr(1) separator below every letter, where
   // a locale collation would ignore it.
   const postedKey = cursorTsSelect(sql, sql`bt.posted_at`);
+  const sourceLabelFrag = sql`CASE
+    WHEN (SELECT COUNT(DISTINCT sl.source) FROM bank_transactions sl
+          WHERE sl.payment_id = bt.payment_id) > 1 THEN 'paired'
+    ELSE bt.source END`;
   const textKey = (head: typeof postedKey) =>
     sql`((${head}) || chr(1) || ${postedKey}) COLLATE "C"`;
   // The rank follows the Status cell's own precedence: a sell order, then a
@@ -192,17 +254,17 @@ bankTx.get('/', async (c) => {
     WHEN bt.category = 'transfer' THEN '4' ELSE '5' END`;
   const sortExpr = {
     posted_at: sql`bt.posted_at`,
-    // The display source: a pair reads "Paired", not its PayPal leg.
-    source: textKey(sql`CASE WHEN bt.pair_id IS NOT NULL THEN 'paired' ELSE bt.source END`),
+    // The display source: a payment holding both reads "Paired".
+    source: textKey(sourceLabelFrag),
     counterparty: textKey(sql`lower(COALESCE(bt.counterparty, ''))`),
     // By size: the page defaults to money out, where every amount is negative
     // and a signed descending sort would list the smallest payment first.
-    amount: sql`abs(bt.amount)`,
+    amount: sql`abs(${total})`,
     owner: textKey(sql`lower(COALESCE(au.name, pou.name, ''))`),
     status: textKey(statusRank),
   }[sort.col]!;
   const sortVal = sort.col === 'posted_at' ? postedKey
-    : sort.col === 'amount' ? sql`abs(bt.amount)::text`
+    : sort.col === 'amount' ? sql`abs(${total})::text`
     : sortExpr;
   const afterTs = sort.col === 'posted_at' ? cursorTs(cursor)
     : sort.col === 'amount'
@@ -246,8 +308,9 @@ bankTx.get('/', async (c) => {
   // The join is aliased `po`, not `o`: `hasMatchFrag` lands in this WHERE
   // carrying its own `EXISTS (SELECT 1 FROM orders o …)`.
   const rows = await sql`
-    SELECT bt.id, bt.source, bt.external_id, bt.posted_at, ${sortVal} AS cursor_ts,
-           bt.amount::float AS amount, bt.currency,
+    SELECT bt.id, bp.payment_no, bt.txn_no, bt.payment_id, ${sourceLabelFrag} AS source_label,
+           bt.source, bt.external_id, bt.posted_at, ${sortVal} AS cursor_ts,
+           ${total}::float AS amount, bt.currency,
            bt.counterparty, bt.description, bt.paypal_txn_id, bt.pair_id,
            bt.order_id, bt.sell_order_id, bt.link_kind, bt.link_auto, bt.linked_at, bt.ignored,
            bt.category,
@@ -271,14 +334,17 @@ bankTx.get('/', async (c) => {
            bt.note, bt.note_at, nu.name AS note_by_name,
            COALESCE(NULLIF(ir.label, ''), ir.pattern) AS ignore_rule_label,
            (SELECT json_agg(json_build_object(
-              'id', l.id, 'source', l.source, 'externalId', l.external_id,
+              'id', l.id, 'txnNo', l.txn_no, 'source', l.source, 'externalId', l.external_id,
               'postedAt', l.posted_at, 'amount', l.amount::float,
               'counterparty', l.counterparty, 'description', l.description,
               'paypalTxnId', l.paypal_txn_id,
-              'settleStatus', l.settle_status) ORDER BY l.source DESC)
+              'settleStatus', l.settle_status, 'passthrough', l.passthrough,
+              'passthroughManual', l.passthrough_manual, 'paired', l.pair_id IS NOT NULL)
+              ORDER BY l.passthrough, l.source DESC, l.posted_at, l.id)
             FROM bank_transactions l
-            WHERE bt.pair_id IS NOT NULL AND l.pair_id = bt.pair_id) AS pair_legs
+            WHERE l.payment_id = bt.payment_id) AS legs
     FROM bank_transactions bt
+    JOIN bank_payments bp ON bp.id = bt.payment_id
     LEFT JOIN users u ON u.id = bt.linked_by
     LEFT JOIN orders po ON po.id = bt.order_id
     LEFT JOIN sell_orders so ON so.id = bt.sell_order_id
@@ -287,10 +353,12 @@ bankTx.get('/', async (c) => {
     LEFT JOIN internal_transactions it ON it.id = bt.internal_txn_id
     LEFT JOIN users nu ON nu.id = bt.note_by
     LEFT JOIN bank_ignore_rules ir ON ir.id = bt.ignore_rule_id
-    WHERE (bt.pair_id IS NULL OR bt.source = 'paypal')
+    WHERE ${displayLegFrag(sql, 'bt')}
       AND ${statusFrag} AND ${sourceFrag} AND ${directionFrag} AND ${qFrag}
       AND ${orderId ? sql`bt.order_id = ${orderId}` : sql`TRUE`}
       AND ${sellOrderId ? sql`bt.sell_order_id = ${sellOrderId}` : sql`TRUE`}
+      AND ${txnNo !== null ? paymentHasTxnNoFrag(sql, 'bt', txnNo) : sql`TRUE`}
+      AND ${paymentNo !== null ? paymentIsNoFrag(sql, 'bt', paymentNo) : sql`TRUE`}
       AND ${assigneeFrag} AND ${matchFrag} AND ${disputeFrag} AND ${settleFrag} ${cursorFrag}
     ORDER BY ${sortExpr} ${dirSql}, bt.id ${dirSql}
     LIMIT ${limit + 1}
@@ -325,8 +393,8 @@ bankTx.get('/', async (c) => {
   const pairLegs: PairLeg[] = slice
     // Same rule autoPair and pairEligibleFrag follow: pending is a real leg,
     // failed and reversed are records.
-    .filter((r) => !r.pair_id && !r.order_id && !r.sell_order_id && !r.ignored
-      && r.category === 'external' && !isDead(r) && r.currency === 'USD')
+    .filter((r) => !r.pair_id && (r.legs as unknown[]).length === 1 && !r.order_id && !r.sell_order_id
+      && !r.ignored && r.category === 'external' && !isDead(r) && r.currency === 'USD')
     .map((r) => ({
       id: r.id as string,
       source: r.source as string,
@@ -346,14 +414,15 @@ bankTx.get('/', async (c) => {
       id: r.id,
       match: matches.get(r.id as string) ?? null,
       pairCandidate: soleCandidate(pairs.get(r.id as string)),
-      source: r.pair_id ? 'paired' : r.source,
+      paymentNo: Number(r.payment_no),
+      source: r.source_label,
       postedAt: r.posted_at,
       amount: Number(r.amount),
       currency: r.currency,
       counterparty: r.counterparty,
       description: r.description,
       paypalTxnId: r.paypal_txn_id,
-      legs: (r.pair_legs as ReturnType<typeof shapeLeg>[] | null) ?? [shapeLeg(r as unknown as LegRow)],
+      legs: r.legs as ReturnType<typeof shapeLeg>[],
       orderId: r.order_id,
       orderCost: r.order_cost,
       sellOrderId: r.sell_order_id,
@@ -421,11 +490,11 @@ bankTx.get('/stats', async (c) => {
       COUNT(*) FILTER (WHERE bt.dispute IS NOT NULL AND bt.amount < 0)::int             AS dispute_count,
       COALESCE(SUM(ABS(bt.amount)) FILTER (WHERE bt.dispute IS NOT NULL AND bt.amount < 0), 0)::float AS dispute_amount
     FROM bank_transactions bt
-    WHERE bt.pair_id IS NULL OR bt.source = 'paypal'`;
+    WHERE ${displayLegFrag(sql, 'bt')}`;
   const [suggested] = await sql`
     SELECT COUNT(*)::int AS count
     FROM bank_transactions bt
-    WHERE (bt.pair_id IS NULL OR bt.source = 'paypal')
+    WHERE ${displayLegFrag(sql, 'bt')}
       AND ${openRowFrag(sql, 'bt')}
       AND ${hasMatchFrag(sql, 'bt')}
       ${dirFragBt}`;
@@ -477,36 +546,50 @@ bankTx.get('/by-order/:orderId', async (c) => {
   const sql = getDb(c.env);
   const orderId = c.req.param('orderId');
   const kindFrag = c.req.query('kind') === 'commission'
-    ? sql`link_kind = 'commission'`
-    : sql`link_kind <> 'commission'`;
-  return c.json(await ledgerOf(sql, sql`order_id = ${orderId} AND ${kindFrag}`));
+    ? sql`bt.link_kind = 'commission'`
+    : sql`bt.link_kind <> 'commission'`;
+  return c.json(await ledgerOf(sql, sql`bt.order_id = ${orderId} AND ${kindFrag}`));
 });
 
 bankTx.get('/by-sell-order/:sellOrderId', async (c) => {
   const sql = getDb(c.env);
   const sellOrderId = c.req.param('sellOrderId');
-  return c.json(await ledgerOf(sql, sql`sell_order_id = ${sellOrderId}`));
+  return c.json(await ledgerOf(sql, sql`bt.sell_order_id = ${sellOrderId}`));
 });
 
 async function ledgerOf(sql: SqlClient, targetFrag: ReturnType<SqlClient>) {
-  const rows = await sql<LegRow[]>`
-    SELECT id, source, external_id, posted_at, amount::float AS amount, currency, counterparty,
-           description, paypal_txn_id, pair_id, order_id, sell_order_id, link_kind, link_auto,
-           linked_by, linked_at, ignored, settle_status, internal_txn_id, assignee_id
-    FROM bank_transactions
-    WHERE ${targetFrag} AND (pair_id IS NULL OR source = 'paypal')
-    ORDER BY posted_at DESC, id DESC`;
+  const rows = await sql`
+    SELECT bt.id, bp.payment_no, bt.source, bt.external_id, bt.posted_at,
+           ${paymentTotalFrag(sql, 'bt')}::float AS amount, bt.counterparty, bt.description,
+           bt.paypal_txn_id, bt.settle_status, bt.link_kind, bt.link_auto,
+           (SELECT COUNT(DISTINCT l.source) FROM bank_transactions l
+            WHERE l.payment_id = bt.payment_id) > 1 AS mixed,
+           -- What counts toward the order: not passthrough, and not money that
+           -- never moved or came back. A payment can be reversed after it was
+           -- linked — PayPal reuses the transaction id — so the row stays on
+           -- the PO, listed and badged, but no longer counts.
+           (SELECT COALESCE(SUM(l.amount), 0) FROM bank_transactions l
+            WHERE l.payment_id = bt.payment_id AND NOT l.passthrough
+              AND l.settle_status <> 'failed' AND l.settle_status <> 'reversed')::float AS counted
+    FROM bank_transactions bt
+    JOIN bank_payments bp ON bp.id = bt.payment_id
+    WHERE ${targetFrag} AND ${displayLegFrag(sql, 'bt')}
+    ORDER BY bt.posted_at DESC, bt.id DESC`;
   const payments = rows.map((r) => ({
-    ...shapeLeg(r),
-    source: r.pair_id ? 'paired' : r.source,
-    linkKind: r.link_kind,
-    linkAuto: r.link_auto,
+    id: r.id as string,
+    paymentNo: Number(r.payment_no),
+    source: r.mixed ? 'paired' : r.source as string,
+    externalId: r.external_id as string,
+    postedAt: r.posted_at as Date,
+    amount: Number(r.amount),
+    counterparty: r.counterparty as string | null,
+    description: r.description as string | null,
+    paypalTxnId: r.paypal_txn_id as string | null,
+    settleStatus: r.settle_status as string,
+    linkKind: r.link_kind as string | null,
+    linkAuto: r.link_auto as boolean,
   }));
-  // A payment can be reversed after it was linked — PayPal reuses the
-  // transaction id — so the row stays on the PO, listed and badged, but the
-  // money it represents is no longer part of what the PO has been paid.
-  const net = payments.reduce(
-    (sum, p) => (SETTLE_DEAD.includes(p.settleStatus) ? sum : sum + p.amount), 0);
+  const net = rows.reduce((sum, r) => sum + Number(r.counted), 0);
   return { payments, net: Math.round(net * 100) / 100 };
 }
 
@@ -554,13 +637,11 @@ bankTx.post('/:id/link', async (c) => {
       if (group.some((l) => l.internal_txn_id)) {
         throw new BankRefusal(400, 'Remove the transaction from its internal transaction before linking it');
       }
-      // Money moved between our own accounts paid no one; the PayPal leg of the
-      // same payment is what links. A pair is judged by its PayPal leg, as the
-      // list and the tiles read it: a Mercury leg that PayPal pulled by ACH
-      // ("PAYPAL; PURCHASE") to fund this very payment is a transfer on the
-      // bank's side, and the payment it funded still has a PO.
-      const shown = group.find((l) => l.source === 'paypal') ?? group[0];
-      if (shown.category === 'transfer') {
+      // Money moved between our own accounts paid no one. A payment is a
+      // transfer only when all of it is: a Mercury leg that PayPal pulled by
+      // ACH ("PAYPAL; PURCHASE") to fund this very payment is a transfer on the
+      // bank's side, and the PayPal charge it funded still has a PO.
+      if (group.every((l) => l.category === 'transfer')) {
         throw new BankRefusal(400, 'A transfer cannot be linked to an order');
       }
 
@@ -592,7 +673,7 @@ bankTx.post('/:id/link', async (c) => {
 
       // A sell order reads by sign too: money in is the buyer's payment, money
       // out is our refund to them.
-      const out = group[0].amount < 0;
+      const out = paymentTotal(group) < 0;
       const kind = commission ? 'commission' : (orderId ? out : !out) ? 'payment' : 'refund';
       const txnId = group.find((l) => l.paypal_txn_id)?.paypal_txn_id ?? null;
       await tx`
@@ -736,47 +817,14 @@ bankTx.post('/:id/pair', async (c) => {
         throw new BankRefusal(400, 'A leg in an internal transaction cannot be paired with one linked to an order');
       }
 
-      const linked = isLinked(a) ? a : isLinked(b) ? b : null;
-      const assigned = a.assignee_id ? a : b.assignee_id ? b : null;
-      const filed = a.internal_txn_id ? a : b.internal_txn_id ? b : null;
-      const noted = a.note ? a : b.note ? b : null;
       const pairId = crypto.randomUUID();
       const paired = await tx`
         UPDATE bank_transactions SET pair_id = ${pairId}
         WHERE id IN (${a.id}, ${b.id}) AND pair_id IS NULL`;
       if (paired.count !== 2) throw new BankRefusal(409, 'Already paired');
-      if (noted) {
-        await tx`
-          UPDATE bank_transactions
-          SET note = ${noted.note}, note_by = ${noted.note_by}, note_at = ${noted.note_at}
-          WHERE pair_id = ${pairId} AND note IS NULL`;
-      }
-      if (filed) {
-        await tx`
-          UPDATE bank_transactions
-          SET internal_txn_id = ${filed.internal_txn_id},
-              category = 'transfer', category_manual = TRUE
-          WHERE pair_id = ${pairId} AND internal_txn_id IS NULL`;
-      }
-      if (linked) {
-        // Clears the owner in the same statement: the CHECK refuses a row that is
-        // both linked and assigned, so propagating the link onto an assigned leg
-        // would abort the transaction.
-        await tx`
-          UPDATE bank_transactions
-          SET order_id = ${linked.order_id}, sell_order_id = ${linked.sell_order_id},
-              link_kind = ${linked.link_kind},
-              link_auto = ${linked.link_auto}, linked_by = ${linked.linked_by},
-              linked_at = ${linked.linked_at},
-              assignee_id = NULL, assigned_by = NULL, assigned_at = NULL
-          WHERE pair_id = ${pairId} AND linked_at IS NULL`;
-      } else if (assigned) {
-        await tx`
-          UPDATE bank_transactions
-          SET assignee_id = ${assigned.assignee_id}, assigned_by = ${c.var.user.id},
-              assigned_at = NOW()
-          WHERE pair_id = ${pairId} AND assignee_id IS NULL`;
-      }
+      // A pair is one payment: the two payments become one, and a lone link,
+      // owner, note or internal transaction on either spreads across it.
+      await mergePaymentsTx(tx, a.payment_id, b.payment_id, c.var.user.id);
     });
   } catch (e) {
     if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
@@ -791,14 +839,17 @@ bankTx.post('/:id/unpair', async (c) => {
     await sql.begin(async (tx) => {
       await actAsTx(tx, c.var.user.id);
       await lockBankGroupTx(tx, [c.req.param('id')]);
-      const group = await groupOf(tx, c.req.param('id'));
-      if (group.length === 0) throw new BankRefusal(404, 'Not found');
-      if (!group[0].pair_id) throw new BankRefusal(400, 'Not paired');
-      // Pairing spread the link, the owner and the internal transaction onto every
-      // leg (/pair, autoPair). Ungrouping has to take them back off all but one, or
-      // two unpaired rows stay linked to one PO and its paid figure counts the
-      // payment twice. They stay on the PayPal leg, the one the feed shows for a
-      // pair and the one carrying the payee.
+      const all = await groupOf(tx, c.req.param('id'));
+      if (all.length === 0) throw new BankRefusal(404, 'Not found');
+      // Asked of the payment's row, ungroup the pair inside it.
+      const pairLeg = all[0].pair_id ? all[0] : all.find((l) => l.pair_id);
+      if (!pairLeg) throw new BankRefusal(400, 'Not paired');
+      const group = withPairPartner(all, pairLeg);
+      // The Mercury leg leaves the payment for one of its own. The link, the
+      // owner and the internal transaction stay with the payment, i.e. the
+      // PayPal leg, which carries the payee: kept on both, freed from its
+      // pair the Mercury leg would stop being passthrough and the PO's paid
+      // figure would count the payment twice.
       //
       // A Mercury leg parses the same PayPal id out of its description, so freed
       // like that the next sync's autoLink would hand it straight back to the PO.
@@ -809,8 +860,9 @@ bankTx.post('/:id/unpair', async (c) => {
       await tx`
         UPDATE bank_transactions
         SET pair_id = NULL, no_auto_pair = TRUE
-        WHERE id IN ${tx(group.map((l) => l.id))} AND pair_id = ${group[0].pair_id}`;
+        WHERE id IN ${tx(group.map((l) => l.id))} AND pair_id = ${pairLeg.pair_id}`;
       if (others.length) {
+        await splitIntoNewPaymentTx(tx, others);
         await tx`
           UPDATE bank_transactions
           SET order_id = NULL, sell_order_id = NULL, link_kind = NULL, link_auto = FALSE,
@@ -827,6 +879,154 @@ bankTx.post('/:id/unpair', async (c) => {
     throw e;
   }
   return c.json({ ok: true });
+});
+
+// ─── Payment membership ──────────────────────────────────────────────────────
+// A manager puts a transaction into a payment by its PAY number, takes it out
+// again, or overrides whether it counts toward the total. A pair moves as one,
+// since its two legs are the same money.
+
+// Why two payments can't become one, or null. The state every transaction of
+// a payment shares (link, owner, internal transaction, note, ignore) has to
+// agree: a lone value spreads, two different ones are the manager's to settle.
+function joinRefusal(a: LegRow, b: LegRow): string | null {
+  if (a.currency !== 'USD' || b.currency !== 'USD') return 'Only USD transactions can share a payment';
+  if (a.ignored !== b.ignored) return 'Unignore the transaction before adding it';
+  if (isLinked(a) && isLinked(b)
+    && (a.order_id !== b.order_id || a.sell_order_id !== b.sell_order_id || a.link_kind !== b.link_kind)) {
+    return 'The payments are linked to different orders — unlink one first';
+  }
+  if (a.assignee_id && b.assignee_id && a.assignee_id !== b.assignee_id) {
+    return 'The payments are assigned to different members — unassign one first';
+  }
+  if (a.internal_txn_id && b.internal_txn_id && a.internal_txn_id !== b.internal_txn_id) {
+    return 'The payments belong to different internal transactions — remove one first';
+  }
+  if ((a.internal_txn_id || b.internal_txn_id) && (isLinked(a) || isLinked(b))) {
+    return 'A payment in an internal transaction cannot take one linked to an order';
+  }
+  if (a.note && b.note && a.note !== b.note) return 'The payments carry different notes — clear one first';
+  return null;
+}
+
+bankTx.post('/:id/join', async (c) => {
+  const sql = getDb(c.env);
+  const body = await c.req.json<{ paymentNo?: unknown }>().catch(() => ({} as { paymentNo?: unknown }));
+  const no = typeof body.paymentNo === 'string' ? parsePaymentNo(body.paymentNo)
+    : typeof body.paymentNo === 'number' && Number.isInteger(body.paymentNo) && body.paymentNo > 0
+      ? body.paymentNo : null;
+  if (no === null) return c.json({ error: `paymentNo must look like ${PAYMENT_NO_PREFIX}123` }, 400);
+  const id = c.req.param('id');
+
+  let paymentNo: number;
+  try {
+    paymentNo = await sql.begin(async (tx) => {
+      await actAsTx(tx, c.var.user.id);
+      const targetId = await resolvePaymentNo(tx, no);
+      if (!targetId) throw new BankRefusal(404, 'Payment not found');
+      const targetLeg = await tx<{ id: string }[]>`
+        SELECT id FROM bank_transactions WHERE payment_id = ${targetId} LIMIT 1`;
+      if (targetLeg.length === 0) throw new BankRefusal(404, 'Payment not found');
+      await lockBankGroupTx(tx, [id, targetLeg[0].id]);
+      const from = await groupOf(tx, id);
+      if (from.length === 0) throw new BankRefusal(404, 'Not found');
+      const into = await groupOf(tx, targetLeg[0].id);
+      if (from[0].payment_id === into[0].payment_id) {
+        throw new BankRefusal(400, 'The transaction is already in this payment');
+      }
+      const moving = withPairPartner(from, from[0]);
+      if (moving.some(isDead)) throw new BankRefusal(400, 'A failed or reversed transaction cannot be added');
+      const refusal = joinRefusal(moving[0], into[0]);
+      if (refusal) throw new BankRefusal(400, refusal);
+
+      if (moving.length === from.length) {
+        await mergePaymentsTx(tx, into[0].payment_id, from[0].payment_id, c.var.user.id, into[0].payment_id);
+      } else {
+        // Part of a payment leaves it. What the old payment carried stays
+        // there, and the transactions arrive bare to take the new one's.
+        await tx`
+          UPDATE bank_transactions
+          SET payment_id = ${into[0].payment_id},
+              order_id = NULL, sell_order_id = NULL, link_kind = NULL, link_auto = FALSE,
+              linked_by = NULL, linked_at = NULL,
+              assignee_id = NULL, assigned_by = NULL, assigned_at = NULL,
+              internal_txn_id = NULL, note = NULL, note_by = NULL, note_at = NULL
+          WHERE id IN ${tx(moving.map((l) => l.id))}`;
+        await spreadPaymentStateTx(tx, into[0].payment_id, c.var.user.id);
+      }
+      const [p] = await tx<{ payment_no: string }[]>`
+        SELECT payment_no FROM bank_payments WHERE id = ${into[0].payment_id}`;
+      return Number(p.payment_no);
+    });
+  } catch (e) {
+    if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
+  return c.json({ ok: true, paymentNo });
+});
+
+bankTx.post('/:id/leave', async (c) => {
+  const sql = getDb(c.env);
+  const id = c.req.param('id');
+  let paymentNo: number;
+  try {
+    paymentNo = await sql.begin(async (tx) => {
+      await actAsTx(tx, c.var.user.id);
+      await lockBankGroupTx(tx, [id]);
+      const group = await groupOf(tx, id);
+      if (group.length === 0) throw new BankRefusal(404, 'Not found');
+      const moving = withPairPartner(group, group[0]);
+      if (moving.length === group.length) throw new BankRefusal(400, 'This is the only transaction in its payment');
+      const newId = await splitIntoNewPaymentTx(tx, moving.map((l) => l.id));
+      // The link stays with the payment. A transaction that left it carries
+      // the tombstone /unlink leaves, so the next sync's autoLink doesn't hand
+      // it straight back to the same order by its PayPal id.
+      await tx`
+        UPDATE bank_transactions
+        SET order_id = NULL, sell_order_id = NULL, link_kind = NULL, link_auto = FALSE,
+            linked_by = NULL, linked_at = NULL,
+            assignee_id = NULL, assigned_by = NULL, assigned_at = NULL,
+            internal_txn_id = NULL,
+            no_auto_link = no_auto_link OR linked_at IS NOT NULL
+        WHERE id IN ${tx(moving.map((l) => l.id))}`;
+      const [p] = await tx<{ payment_no: string }[]>`SELECT payment_no FROM bank_payments WHERE id = ${newId}`;
+      return Number(p.payment_no);
+    });
+  } catch (e) {
+    if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
+  return c.json({ ok: true, paymentNo });
+});
+
+// One transaction, not the payment: whether this money counts toward the
+// payment's total. null hands the call back to the automatic rule.
+bankTx.post('/:id/passthrough', async (c) => {
+  const sql = getDb(c.env);
+  const body = await c.req.json<{ passthrough?: unknown }>().catch(() => ({} as { passthrough?: unknown }));
+  if (body.passthrough !== null && typeof body.passthrough !== 'boolean') {
+    return c.json({ error: 'passthrough must be true, false or null' }, 400);
+  }
+  const value = body.passthrough as boolean | null;
+  const id = c.req.param('id');
+  let passthrough: boolean;
+  try {
+    passthrough = await sql.begin(async (tx) => {
+      await actAsTx(tx, c.var.user.id);
+      await lockBankGroupTx(tx, [id]);
+      const [leg] = await groupOf(tx, id);
+      if (!leg) throw new BankRefusal(404, 'Not found');
+      const [r] = await tx<{ passthrough: boolean }[]>`
+        UPDATE bank_transactions SET passthrough_manual = ${value}
+        WHERE id = ${leg.id}
+        RETURNING passthrough`;
+      return r.passthrough;
+    });
+  } catch (e) {
+    if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
+  return c.json({ ok: true, passthrough });
 });
 
 // ─── Ignore / unignore ───────────────────────────────────────────────────────
@@ -937,12 +1137,12 @@ bankTx.get('/ignore-rules/preview', async (c) => {
   const [agg] = await sql<{ count: number }[]>`
     SELECT COUNT(*)::int AS count FROM bank_transactions bt
     WHERE ${ignoreRuleMatchFrag(sql, 'bt', rule)} AND ${openRowFrag(sql, 'bt')} AND NOT bt.no_auto_ignore
-      AND (bt.pair_id IS NULL OR bt.source = 'paypal')`;
+      AND ${displayLegFrag(sql, 'bt')}`;
   const sample = await sql`
     SELECT bt.id, bt.source, bt.posted_at, bt.amount::float AS amount, bt.counterparty, bt.description
     FROM bank_transactions bt
     WHERE ${ignoreRuleMatchFrag(sql, 'bt', rule)} AND ${openRowFrag(sql, 'bt')} AND NOT bt.no_auto_ignore
-      AND (bt.pair_id IS NULL OR bt.source = 'paypal')
+      AND ${displayLegFrag(sql, 'bt')}
     ORDER BY bt.posted_at DESC, bt.id DESC
     LIMIT 5`;
   return c.json({
@@ -1194,8 +1394,17 @@ bankTx.post('/:id/note', async (c) => {
 
 bankTx.get('/:id/suggestions', async (c) => {
   const sql = getDb(c.env);
-  const [leg] = await groupOf(sql, c.req.param('id'));
-  if (!leg) return c.json({ error: 'Not found' }, 404);
+  const group = await groupOf(sql, c.req.param('id'));
+  if (group.length === 0) return c.json({ error: 'Not found' }, 404);
+  // Matched as the payment, whichever of its transactions was asked about:
+  // the display transaction's date and payee, any PayPal id it holds, and
+  // what it came to.
+  const shown = displayOf(group);
+  const leg = {
+    ...shown,
+    amount: paymentTotal(group),
+    paypal_txn_id: shown.paypal_txn_id ?? group.find((l) => l.paypal_txn_id)?.paypal_txn_id ?? null,
+  };
   const q = c.req.query('q')?.trim() ?? '';
   const target = c.req.query('target') ?? 'po';
   if (target === 'so') return c.json({ suggestions: await sellOrderCandidates(sql, leg, q) });
@@ -1319,7 +1528,7 @@ async function commissionCandidates(sql: SqlClient, leg: LegRow, q: string) {
            (GREATEST(rz.projected_profit, 0) * o.commission_rate)::float AS commission,
            COALESCE((SELECT -SUM(bt.amount) FROM bank_transactions bt
                      WHERE bt.order_id = o.id AND bt.link_kind = 'commission' AND NOT bt.ignored
-                       AND (bt.pair_id IS NULL OR bt.source = 'paypal')
+                       AND NOT bt.passthrough
                        AND bt.settle_status <> 'failed' AND bt.settle_status <> 'reversed'), 0)::float
              AS linked_total,
            ROUND((GREATEST(rz.projected_profit, 0) * o.commission_rate)::numeric, 2) = ${abs} AS exact

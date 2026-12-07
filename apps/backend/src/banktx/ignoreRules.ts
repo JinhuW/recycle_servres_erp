@@ -24,16 +24,16 @@ export function ignoreRuleMatchFrag(sql: Db, legAlias: string, rule: IgnoreRuleI
 }
 
 // Open rows only — the same set the Unlinked tile counts — minus rows a human
-// gave back (no_auto_ignore) and rows whose pair sibling is linked or was
-// given back (a group is one payment; ignoring half of it is the state
-// /ignore refuses, and the sibling's verdict is the payment's).
+// gave back (no_auto_ignore) and rows another transaction of whose payment is
+// linked or was given back (ignoring part of a payment is the state /ignore
+// refuses, and that transaction's verdict is the payment's).
 function eligibleFrag(sql: Db, legAlias: string) {
   const bt = sql(legAlias);
   return sql`
     ${openRowFrag(sql, legAlias)} AND NOT ${bt}.no_auto_ignore
     AND NOT EXISTS (
       SELECT 1 FROM bank_transactions sib
-      WHERE ${bt}.pair_id IS NOT NULL AND sib.pair_id = ${bt}.pair_id
+      WHERE sib.payment_id = ${bt}.payment_id AND sib.id <> ${bt}.id
         AND (sib.linked_at IS NOT NULL OR sib.no_auto_ignore))`;
 }
 
@@ -44,7 +44,7 @@ export async function applyIgnoreRules(tx: Db): Promise<number> {
     SET ignored = TRUE, ignore_rule_id = r.id
     FROM bank_ignore_rules r
     WHERE ${ignoreRuleMatchFrag(tx, 'bt', 'r')} AND ${eligibleFrag(tx, 'bt')}`;
-  // The other leg of a pair goes with it, under the same rule, even when the
+  // The rest of the payment goes with it, under the same rule, even when the
   // rule matched only the display leg (a Mercury settlement reads "PAYPAL …").
   // Not limited to this pass's rows: autoPair lets a rule-ignored charge pair
   // with a settlement that arrives syncs later, and that leg is taken here.
@@ -53,7 +53,7 @@ export async function applyIgnoreRules(tx: Db): Promise<number> {
     SET ignored = TRUE, ignore_rule_id = s.ignore_rule_id
     FROM bank_transactions s
     WHERE s.ignore_rule_id IS NOT NULL AND s.ignored
-      AND bt.pair_id = s.pair_id AND bt.id <> s.id
+      AND bt.payment_id = s.payment_id AND bt.id <> s.id
       AND NOT bt.ignored AND ${unlinkedFrag(tx, 'bt')} AND NOT bt.no_auto_ignore`;
   return hit.count + spread.count;
 }

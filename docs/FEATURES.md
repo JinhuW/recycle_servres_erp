@@ -2818,6 +2818,34 @@ it.
   loop behind a manager-only API (v1.91.0), and a Payments page (v1.92.0).
   Search waits 200 ms after typing stops; filter chips apply at once
   (v1.179.0).
+- **Payments and transactions** (v1.512.0, RS-689). Every Mercury or PayPal
+  row is a **transaction** with a permanent `TX-<n>`, and every transaction
+  belongs to a **payment**, `PAY-<n>`, which is what the page lists, links
+  and totals. A payment's amount is the sum of its transactions that are not
+  **passthrough**: money only passing through, counted once. A PayPal charge
+  and the Mercury pull that funded it are one payment, the pull passthrough
+  automatically, as are transfers. Existing groups were filed when the
+  release migrated: one payment per pair and one per lone row, so no PO's
+  paid figure moved.
+  - The first column is the Payment ID and links to `#/payments/pay/PAY-<n>`,
+    the page pinned to that payment and expanded; `#/payments/tx/TX-<n>`
+    opens the payment holding that transaction. A payment folded into
+    another keeps its number as a pointer, so an old link still opens it.
+    *Copy link* in the expanded row copies the address; searching `PAY-<n>`
+    or `TX-<n>` finds it exactly, and a bare number is still a text search.
+  - **Add to payment…** (expanded row) puts the transaction, with its pair if
+    it has one, into the payment a manager names by its PAY number. Its link,
+    owner, note and internal transaction must agree with the payment's, or
+    one is empty. A lone value spreads to the whole payment. Every
+    transaction of a payment then carries its link, and it counts toward the
+    PO's paid figure unless it is passthrough.
+  - In a payment of several transactions each one shows *Counts* or
+    *Passthrough*, which a manager can flip or hand back to *Automatic*, and
+    *Remove*, which takes it, bare, into a payment of its own. A pair's two
+    legs move together, so a payment that is one pair has no *Remove*;
+    *Ungroup* still splits it, the Mercury leg leaving for its own payment.
+  - A PO's and a sell order's payment ledger lists each payment once, with
+    its PAY number as a link and its total.
 - **The table sorts by Date, Source, Payee, Amount, Owner or Status**
   (v1.401.0). A header click sorts the whole filtered list on the server, not
   just the loaded rows: descending, then ascending, then back to newest first.

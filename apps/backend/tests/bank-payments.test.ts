@@ -1,0 +1,243 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { resetDb, getTestDb } from './helpers/db';
+import { api, testEnv } from './helpers/app';
+import { loginAs, ALEX } from './helpers/auth';
+import { NOW, DAY, fakeProvider } from './helpers/bankProvider';
+import { syncBankTransactions } from '../src/banktx/sync';
+import { formatPaymentNo, formatTxnNo, parsePaymentNo, parseTxnNo } from '@recycle-erp/shared';
+
+const TXN_A = '7AB12345CD678901E';
+
+type Leg = { id: string; txnNo: number; source: string; amount: number; passthrough: boolean };
+type Row = {
+  id: string;
+  paymentNo: number;
+  source: string;
+  amount: number;
+  orderId: string | null;
+  legs: Leg[];
+};
+
+// A PayPal charge and the Mercury pull that funded it (auto-paired), a wire,
+// and a payment made from the PayPal balance.
+async function seed(): Promise<void> {
+  await syncBankTransactions(testEnv, [
+    fakeProvider('paypal', [
+      { externalId: TXN_A, amount: -1240, counterparty: "John's Servers", postedAt: new Date(NOW - 3 * DAY) },
+      { externalId: '9PP00000AA000000B', amount: -75, counterparty: 'Balance-funded', postedAt: new Date(NOW - 4 * DAY) },
+    ]),
+    fakeProvider('mercury', [
+      { externalId: 'm-settle', amount: -1240, paypalTxnId: TXN_A, postedAt: new Date(NOW - 2 * DAY) },
+      { externalId: 'm-wire', amount: -560, counterparty: 'Reddit Seller', postedAt: new Date(NOW - 5 * DAY) },
+    ]),
+  ]);
+}
+
+async function leg(externalId: string): Promise<{ id: string; txnNo: number; paymentNo: number }> {
+  const [r] = await getTestDb()`
+    SELECT bt.id, bt.txn_no, bp.payment_no FROM bank_transactions bt
+    JOIN bank_payments bp ON bp.id = bt.payment_id
+    WHERE bt.external_id = ${externalId}`;
+  return { id: r.id as string, txnNo: Number(r.txn_no), paymentNo: Number(r.payment_no) };
+}
+
+async function list(token: string, query = '?status=all'): Promise<Row[]> {
+  const r = await api<{ rows: Row[] }>('GET', `/api/bank-transactions${query}`, { token });
+  expect(r.status).toBe(200);
+  return r.body.rows;
+}
+
+async function createPO(token: string): Promise<string> {
+  const r = await api<{ id: string }>('POST', '/api/orders', {
+    token,
+    body: { category: 'RAM', lines: [{ category: 'RAM', qty: 1, unitCost: 10, condition: 'New' }] },
+  });
+  expect(r.status).toBe(201);
+  return r.body.id;
+}
+
+async function linkedPaid(token: string, orderId: string): Promise<number | null> {
+  const r = await api<{ order: { linkedPaid: number | null } }>('GET', `/api/orders/${orderId}`, { token });
+  return r.body.order.linkedPaid;
+}
+
+describe('payments and their transactions', () => {
+  beforeEach(async () => { await resetDb(); });
+
+  it('parses and formats PAY and TX numbers', () => {
+    expect(formatPaymentNo(42)).toBe('PAY-42');
+    expect(formatTxnNo(42)).toBe('TX-42');
+    expect(parsePaymentNo('PAY-42')).toBe(42);
+    expect(parsePaymentNo('pay42')).toBe(42);
+    expect(parseTxnNo('TX-42')).toBe(42);
+    expect(parseTxnNo(' 42 ')).toBe(42);
+    expect(parsePaymentNo('TX-42')).toBeNull();
+    expect(parseTxnNo('PAY-0')).toBeNull();
+    expect(parseTxnNo('9'.repeat(20))).toBeNull();
+  });
+
+  it('every transaction gets a number and a payment, and a re-sync uses up neither', async () => {
+    await seed();
+    const db = getTestDb();
+    const before = await db`SELECT external_id, txn_no, payment_id FROM bank_transactions`;
+    expect(before.every((r) => r.txn_no !== null && r.payment_id !== null)).toBe(true);
+    expect(new Set(before.map((r) => r.txn_no)).size).toBe(4);
+    const [{ n: paymentsBefore }] = await db`SELECT COUNT(*)::int AS n FROM bank_payments`;
+
+    await seed();
+    await syncBankTransactions(testEnv, [
+      fakeProvider('mercury', [
+        { externalId: 'm-new', amount: -10, counterparty: 'Someone', postedAt: new Date(NOW - DAY) },
+      ]),
+    ]);
+    const after = await db`SELECT external_id, txn_no FROM bank_transactions`;
+    for (const b of before) {
+      expect(after.find((a) => a.external_id === b.external_id)!.txn_no).toBe(b.txn_no);
+    }
+    const max = Math.max(...before.map((r) => Number(r.txn_no)));
+    expect(Number(after.find((a) => a.external_id === 'm-new')!.txn_no)).toBe(max + 1);
+    const [{ n: paymentsAfter }] = await db`SELECT COUNT(*)::int AS n FROM bank_payments`;
+    expect(paymentsAfter).toBe(paymentsBefore + 1);
+  });
+
+  it('a paired PayPal charge and Mercury pull are one payment; the pull is passthrough', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const rows = await list(token);
+    expect(rows).toHaveLength(3);
+    const paired = rows.find((r) => r.source === 'paired')!;
+    const pp = await leg(TXN_A);
+    const m = await leg('m-settle');
+    expect(pp.paymentNo).toBe(m.paymentNo);
+    expect(paired.paymentNo).toBe(pp.paymentNo);
+    // Counted once: the pull is the same money on its way through.
+    expect(paired.amount).toBe(-1240);
+    expect(paired.legs.find((l) => l.source === 'mercury')!.passthrough).toBe(true);
+    expect(paired.legs.find((l) => l.source === 'paypal')!.passthrough).toBe(false);
+  });
+
+  it('a transaction joins a payment by its PAY number and counts toward its total and the PO', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const po = await createPO(token);
+    const pp = await leg(TXN_A);
+    expect((await api('POST', `/api/bank-transactions/${pp.id}/link`, { token, body: { orderId: po } })).status).toBe(200);
+    expect(await linkedPaid(token, po)).toBe(1240);
+
+    const wire = await leg('m-wire');
+    const joined = await api<{ paymentNo: number }>('POST', `/api/bank-transactions/${wire.id}/join`, {
+      token, body: { paymentNo: formatPaymentNo(pp.paymentNo) },
+    });
+    expect(joined.status).toBe(200);
+    expect(joined.body.paymentNo).toBe(pp.paymentNo);
+
+    const rows = await list(token);
+    expect(rows).toHaveLength(2);
+    const payment = rows.find((r) => r.paymentNo === pp.paymentNo)!;
+    expect(payment.legs).toHaveLength(3);
+    expect(payment.amount).toBe(-1800);
+    // The payment's link spread to the wire, and the PO's paid figure took it.
+    expect(payment.orderId).toBe(po);
+    expect(await linkedPaid(token, po)).toBe(1800);
+
+    // The wire's old PAY number still finds where it went.
+    const old = await list(token, `?paymentNo=${formatPaymentNo(wire.paymentNo)}`);
+    expect(old.map((r) => r.paymentNo)).toEqual([pp.paymentNo]);
+
+    // Marked passthrough, it stops counting; handed back to the rule, it counts again.
+    const pt = await api<{ passthrough: boolean }>('POST', `/api/bank-transactions/${wire.id}/passthrough`, {
+      token, body: { passthrough: true },
+    });
+    expect(pt.body.passthrough).toBe(true);
+    expect((await list(token, `?paymentNo=${pp.paymentNo}`))[0].amount).toBe(-1240);
+    expect(await linkedPaid(token, po)).toBe(1240);
+    await api('POST', `/api/bank-transactions/${wire.id}/passthrough`, { token, body: { passthrough: null } });
+    expect(await linkedPaid(token, po)).toBe(1800);
+
+    // Leaving takes it out bare, into a payment of its own.
+    const left = await api<{ paymentNo: number }>('POST', `/api/bank-transactions/${wire.id}/leave`, { token });
+    expect(left.status).toBe(200);
+    expect(left.body.paymentNo).not.toBe(pp.paymentNo);
+    expect(await linkedPaid(token, po)).toBe(1240);
+    const alone = await list(token, `?paymentNo=${left.body.paymentNo}`);
+    expect(alone).toHaveLength(1);
+    expect(alone[0].orderId).toBeNull();
+    expect(alone[0].amount).toBe(-560);
+  });
+
+  it('join refuses what cannot be combined', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const [poA, poB] = [await createPO(token), await createPO(token)];
+    const pp = await leg(TXN_A);
+    const wire = await leg('m-wire');
+    await api('POST', `/api/bank-transactions/${pp.id}/link`, { token, body: { orderId: poA } });
+    await api('POST', `/api/bank-transactions/${wire.id}/link`, { token, body: { orderId: poB } });
+    const r = await api('POST', `/api/bank-transactions/${wire.id}/join`, {
+      token, body: { paymentNo: pp.paymentNo },
+    });
+    expect(r.status).toBe(400);
+    expect((await api('POST', `/api/bank-transactions/${wire.id}/join`, {
+      token, body: { paymentNo: 'PAY-999999' },
+    })).status).toBe(404);
+    expect((await api('POST', `/api/bank-transactions/${wire.id}/join`, {
+      token, body: { paymentNo: 'nope' },
+    })).status).toBe(400);
+    expect((await api('POST', `/api/bank-transactions/${wire.id}/leave`, { token })).status).toBe(400);
+  });
+
+  it('ungrouping a pair takes the Mercury leg out into its own payment, counting again', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const pp = await leg(TXN_A);
+    expect((await api('POST', `/api/bank-transactions/${pp.id}/unpair`, { token })).status).toBe(200);
+    const m = await leg('m-settle');
+    expect(m.paymentNo).not.toBe(pp.paymentNo);
+    const rows = await list(token, `?paymentNo=${m.paymentNo}`);
+    expect(rows[0].legs.map((l) => l.passthrough)).toEqual([false]);
+  });
+
+  it('?txnNo and search find a payment by any of its transactions', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const pp = await leg(TXN_A);
+    const m = await leg('m-settle');
+    for (const n of [pp.txnNo, m.txnNo]) {
+      const rows = await list(token, `?txnNo=${formatTxnNo(n)}`);
+      expect(rows.map((r) => r.paymentNo)).toEqual([pp.paymentNo]);
+    }
+    const byTx = await list(token, `?q=${encodeURIComponent(formatTxnNo(m.txnNo))}`);
+    expect(byTx.map((r) => r.paymentNo)).toEqual([pp.paymentNo]);
+    const byPay = await list(token, `?q=${encodeURIComponent(formatPaymentNo(pp.paymentNo))}`);
+    expect(byPay.map((r) => r.paymentNo)).toEqual([pp.paymentNo]);
+    expect((await api('GET', '/api/bank-transactions?txnNo=PO-1', { token })).status).toBe(400);
+    expect((await api('GET', '/api/bank-transactions?paymentNo=PO-1', { token })).status).toBe(400);
+  });
+
+  it('a PO ledger lists each payment once, with its PAY number and total', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const po = await createPO(token);
+    const pp = await leg(TXN_A);
+    await api('POST', `/api/bank-transactions/${pp.id}/link`, { token, body: { orderId: po } });
+    const ledger = await api<{ payments: { paymentNo: number; amount: number }[]; net: number }>(
+      'GET', `/api/bank-transactions/by-order/${po}`, { token });
+    expect(ledger.body.payments).toEqual([expect.objectContaining({ paymentNo: pp.paymentNo, amount: -1240 })]);
+    expect(ledger.body.net).toBe(-1240);
+  });
+
+  it('a row inserted outside the sync is numbered and filed too', async () => {
+    const db = getTestDb();
+    const [acct] = await db`
+      INSERT INTO bank_accounts (source, external_id, name) VALUES ('mercury', 'acct-x', 'X')
+      RETURNING id`;
+    await db`
+      INSERT INTO bank_transactions (source, external_id, account_id, posted_at, amount, raw)
+      VALUES ('mercury', 'direct-1', ${acct.id}, NOW(), -5, '{}'::jsonb),
+             ('mercury', 'direct-2', ${acct.id}, NOW(), -6, '{}'::jsonb)`;
+    const rows = await db`
+      SELECT txn_no, payment_id FROM bank_transactions WHERE external_id LIKE 'direct-%'`;
+    expect(rows.every((r) => r.txn_no !== null && r.payment_id !== null)).toBe(true);
+    expect(new Set(rows.map((r) => r.payment_id)).size).toBe(2);
+  });
+});

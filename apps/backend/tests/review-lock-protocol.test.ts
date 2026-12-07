@@ -73,7 +73,7 @@ describe('payments: the legs are locked before they are judged', () => {
     await h.ready;
     const one = api('POST', `/api/bank-transactions/${ids[0]}/pair`, { token, body: { otherId: ids[1] } });
     const two = api('POST', `/api/bank-transactions/${ids[0]}/pair`, { token, body: { otherId: ids[2] } });
-    await waitBlocked('pair_id IN (SELECT pair_id FROM bank_transactions', 2);
+    await waitBlocked('payment_id IN (SELECT payment_id FROM bank_transactions', 2);
     h.release();
     await h.done;
     expect([(await one).status, (await two).status].sort()).toEqual([200, 400]);
@@ -95,7 +95,7 @@ describe('payments: the legs are locked before they are judged', () => {
     await h.ready;
     const link = api('POST', `/api/bank-transactions/${leg}/link`, { token, body: { orderId: made.body.id } });
     const ignore = api('POST', `/api/bank-transactions/${leg}/ignore`, { token });
-    await waitBlocked('pair_id IN (SELECT pair_id FROM bank_transactions', 2);
+    await waitBlocked('payment_id IN (SELECT payment_id FROM bank_transactions', 2);
     h.release();
     await h.done;
     expect([(await link).status, (await ignore).status].sort()).toEqual([200, 400]);
@@ -114,7 +114,7 @@ describe('payments: the legs are locked before they are judged', () => {
     await h.ready;
     const a = api('POST', `/api/internal-transactions/${recA.body.id}/members`, { token, body: { txnIds: [leg] } });
     const b = api('POST', `/api/internal-transactions/${recB.body.id}/members`, { token, body: { txnIds: [leg] } });
-    await waitBlocked('pair_id IN (SELECT pair_id FROM bank_transactions', 2);
+    await waitBlocked('payment_id IN (SELECT payment_id FROM bank_transactions', 2);
     h.release();
     await h.done;
     expect([(await a).status, (await b).status].sort()).toEqual([200, 400]);

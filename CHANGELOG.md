@@ -12,6 +12,7 @@ the era before the checks existed and are richer than the generated bullets.
 
 ## [1.513.0] - 2026-12-06
 
+<<<<<<< HEAD
 When a manager creates a commission payment on a PO at Ready to Pay, the ERP
 now asks whether to move the PO to Done (RS-706). The ask comes after a
 paid-out RMB Flow entry is created and after a Business Account transaction is
@@ -20,6 +21,35 @@ path as Mark as Done, so its checks still apply. The payment that was just
 recorded counts as Done's evidence, so the screenshot dialog does not open.
 **Not now** leaves the PO where it is. Editing an existing entry does not ask.
 
+=======
+The Payments page lists **payments**, and every Mercury or PayPal row is a
+**transaction** inside one (RS-689). Until now a payment was at most a
+PayPal charge paired with its Mercury settlement. It had no number, and
+nothing else could be grouped with it.
+- Every transaction has a permanent `TX-<n>`, and every payment a `PAY-<n>`.
+  The release filed what already existed: one payment per pair and one per
+  lone row, numbered oldest first. Links, notes and owners carried over, and
+  no PO's paid figure moved.
+- A payment's total counts only its transactions that are not
+  **passthrough**. The Mercury pull that funded a PayPal charge and
+  transfers between our own accounts are passthrough automatically, and a
+  manager can flip any transaction or hand it back to the rule. A PO's paid
+  figure, its ledgers and the commission picker's paid figure use the same
+  rule.
+- A manager puts a transaction into a payment by its PAY number (*Add to
+  payment…*) and takes one out (*Remove*). The payment's link spreads to
+  everything in it. Pairing merges two payments, and Ungroup splits the
+  Mercury leg back out.
+- `#/payments/pay/PAY-<n>` and `#/payments/tx/TX-<n>` open the page pinned to
+  that payment. A folded payment's number still resolves to where it went.
+  *Copy link*, search by `PAY-`/`TX-`, and the PAY number on PO and sell
+  order ledgers all point there. The expanded row's provider id is labelled
+  *Provider ID*.
+- `bank_payments` is new, `bank_transactions` gains `txn_no`, `payment_id`,
+  `passthrough` and `passthrough_manual` (migration 0300). A statement-level
+  trigger numbers and files new rows, so the six-hourly re-upsert uses up no
+  numbers.
+>>>>>>> 65945477 (feat(payments): payments hold transactions, with passthrough and links (RS-689))
 ## [1.512.4] - 2026-12-06
 
 Follow-ups to RS-701, RS-702 and RS-694 (RS-712). The Reddit tracker's vendor sync no
