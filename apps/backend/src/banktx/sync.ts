@@ -13,6 +13,9 @@ import { applyIgnoreRules } from './ignoreRules';
 import { pickBankProviders, type BankProviderPick } from './index';
 import { PAIR_AUTO_WINDOW_DAYS, counterpartyRuleTargetFrag, isLinked, unlinkedFrag } from './match';
 import { PAYPAL_ACH_DESCRIPTOR } from './mercury';
+import {
+  healSplitPairsTx, lockPaymentMembersTx, mergePaymentsTx, paymentTotalFrag, splitIntoNewPaymentTx,
+} from './payments';
 import type { BankProvider, BankSource, NormalizedDispute, NormalizedTxn } from './types';
 
 const bankLog = log.child({ module: 'banktx' });
@@ -60,6 +63,7 @@ type Tx = TransactionSql;
 
 type LegRow = {
   id: string;
+  payment_id: string;
   source: BankSource;
   external_id: string;
   amount: string;
@@ -412,11 +416,17 @@ async function syncOne(
       WHERE pair_id IN (SELECT pair_id FROM bank_transactions
                         WHERE pair_id IS NOT NULL AND settle_status = 'failed'
                           AND category = 'external')
-      RETURNING id`;
+      RETURNING id, source`;
+    // The freed leg leaves the payment too, each into one of its own: it was
+    // there only as the pair's other half.
+    for (const r of dissolved.filter((d) => d.source !== 'paypal')) {
+      await splitIntoNewPaymentTx(tx, [r.id as string]);
+    }
     if (dissolved.count > 0) {
       bankLog.info('dissolved pairs with a failed leg', { source, rows: dissolved.count });
     }
 
+    await healSplitPairsTx(tx);
     const paired = await autoPair(tx);
     const autoLinked = await autoLink(tx);
     // Last, not before pairing: autoPair skips ignored rows, so a rule that
@@ -450,25 +460,11 @@ async function storedDisputes(
 // (Mercury description carries the PayPal txn id) pairs regardless of date,
 // an amount+date match only when it is unambiguous on both sides.
 
-// A note lives on every leg of a pair (0120) so the feed, which renders one
-// leg, always sees it. /pair copies a lone note across when a human groups
-// two rows; the same has to happen here or a note left on the Mercury
-// settlement before its PayPal charge arrived vanishes behind the display
-// leg. Two different notes are both kept — nothing here can ask which wins.
-async function copyNoteAcrossPair(tx: Tx, pairId: string): Promise<void> {
-  await tx`
-    UPDATE bank_transactions t
-    SET note = s.note, note_by = s.note_by, note_at = s.note_at
-    FROM bank_transactions s
-    WHERE t.pair_id = ${pairId} AND t.note IS NULL
-      AND s.pair_id = ${pairId} AND s.note IS NOT NULL`;
-}
-
 async function autoPair(tx: Tx): Promise<number> {
   const legs = await tx<LegRow[]>`
-    SELECT id, source, external_id, amount::text AS amount, posted_at, paypal_txn_id, description,
-           counterparty, category, category_manual, order_id, sell_order_id, link_kind, link_auto,
-           linked_by, linked_at, settle_status, ignored
+    SELECT id, payment_id, source, external_id, amount::text AS amount, posted_at, paypal_txn_id,
+           description, counterparty, category, category_manual, order_id, sell_order_id, link_kind,
+           link_auto, linked_by, linked_at, settle_status, ignored
     FROM bank_transactions
     -- A human's Ignore is a verdict on the row and takes it out of pairing. A
     -- rule's is not: the PayPal charge a rule dismissed still has a Mercury
@@ -545,21 +541,19 @@ async function autoPair(tx: Tx): Promise<number> {
     // Spreading a link onto a rule-ignored leg would make a row that is both
     // linked and ignored — the state /ignore and /link each refuse to create.
     if (linked.length === 1 && (m.ignored || p.ignored)) continue;
+    // The rest of both payments is about to be rewritten; a payment a manager
+    // holds right now waits for the next sync.
+    if (!await lockPaymentMembersTx(tx, [m.id, p.id], { skipLocked: true })) continue;
     const pairId = crypto.randomUUID();
     const paired = await tx`
       UPDATE bank_transactions SET pair_id = ${pairId}
       WHERE id IN (${m.id}, ${p.id}) AND pair_id IS NULL`;
     if (paired.count !== 2) continue;
-    await copyNoteAcrossPair(tx, pairId);
-    if (linked.length === 1) {
-      const src = linked[0];
-      await tx`
-        UPDATE bank_transactions
-        SET order_id = ${src.order_id}, sell_order_id = ${src.sell_order_id},
-            link_kind = ${src.link_kind}, link_auto = ${src.link_auto},
-            linked_by = ${src.linked_by}, linked_at = ${src.linked_at}
-        WHERE pair_id = ${pairId} AND linked_at IS NULL`;
-    }
+    // A pair is one payment. Merging spreads a lone note or link across it,
+    // so one left on the Mercury settlement before its PayPal charge arrived
+    // doesn't vanish behind the display leg. Two different notes are both
+    // kept: nothing here can ask which wins.
+    await mergePaymentsTx(tx, m.id, p.id, null);
   }
 
   // Transfers stay settled-only: the counterparty rule and mark-transfer both
@@ -589,13 +583,14 @@ async function transferPair(tx: Tx, legs: LegRow[], taken: Set<string>): Promise
 
   let made = 0;
   for (const [m, p] of found) {
+    if (!await lockPaymentMembersTx(tx, [m.id, p.id], { skipLocked: true })) continue;
     const pairId = crypto.randomUUID();
     const paired = await tx`
       UPDATE bank_transactions SET pair_id = ${pairId}
       WHERE id IN (${m.id}, ${p.id}) AND pair_id IS NULL`;
     if (paired.count !== 2) continue;
     made++;
-    await copyNoteAcrossPair(tx, pairId);
+    await mergePaymentsTx(tx, m.id, p.id, null);
     await tx`
       UPDATE bank_transactions SET category = 'transfer'
       WHERE id = ${m.id} AND NOT category_manual`;
@@ -689,8 +684,8 @@ export async function linkPaypalTxnToOrder(
           AND UPPER(other.paypal_txn_id) = UPPER(${paypalTxnId}))`;
   if (eligible.length === 0) return 0;
 
-  const groups = await tx<{ ids: string[]; amount: string }[]>`
-    SELECT ARRAY_AGG(id::text) AS ids, MAX(amount::text) AS amount
+  const groups = await tx<{ payment_id: string; amount: string }[]>`
+    SELECT bt.payment_id, MAX(${paymentTotalFrag(tx, 'bt')})::text AS amount
     FROM bank_transactions bt
     WHERE ${unlinkedFrag(tx, 'bt')} AND NOT no_auto_link AND NOT ignored
       AND category <> 'transfer'
@@ -701,14 +696,13 @@ export async function linkPaypalTxnToOrder(
       -- as paid on money that never left, or came back.
       AND settle_status IN ('settled', 'pending')
       AND UPPER(paypal_txn_id) = UPPER(${paypalTxnId})
-      -- A pair is one payment in two legs. Linking the free leg of a pair
-      -- whose other leg already belongs to another PO would split it across
-      -- two orders — the state POST /:id/pair refuses outright.
+      -- A link belongs to the whole payment. One whose other transactions are
+      -- linked elsewhere, ignored, or were unlinked by a manager is not free.
       AND NOT EXISTS (
         SELECT 1 FROM bank_transactions sib
-        WHERE bt.pair_id IS NOT NULL AND sib.pair_id = bt.pair_id
-          AND sib.linked_at IS NOT NULL)
-    GROUP BY COALESCE(pair_id, id)`;
+        WHERE sib.payment_id = bt.payment_id
+          AND (sib.linked_at IS NOT NULL OR sib.ignored OR sib.no_auto_link))
+    GROUP BY bt.payment_id`;
 
   for (const g of groups) {
     const kind = Number(g.amount) < 0 ? 'payment' : 'refund';
@@ -720,8 +714,8 @@ export async function linkPaypalTxnToOrder(
       SET order_id = ${orderId}, link_kind = ${kind}, link_auto = ${actorId === null},
           linked_by = ${actorId}, linked_at = NOW(),
           assignee_id = NULL, assigned_by = NULL, assigned_at = NULL
-      WHERE id IN ${tx(g.ids)}
-        -- The conditions the group was selected on, again: a manager's link,
+      WHERE payment_id = ${g.payment_id}
+        -- The conditions the payment was selected on, again: a manager's link,
         -- ignore or tombstone committed since that read stands.
         AND ${unlinkedFrag(tx, 'bank_transactions')} AND NOT no_auto_link AND NOT ignored`;
   }
@@ -741,7 +735,7 @@ export async function unlinkPaypalTxnFromOrder(
 ): Promise<number> {
   const freed = await tx`
     WITH hit AS (
-      SELECT bt.id, bt.pair_id FROM bank_transactions bt
+      SELECT bt.id, bt.payment_id FROM bank_transactions bt
       WHERE bt.order_id = ${orderId} AND bt.link_kind <> 'commission'
         AND UPPER(bt.paypal_txn_id) = UPPER(${oldTxnId})
         AND NOT EXISTS (SELECT 1 FROM users m WHERE m.id = bt.linked_by AND m.role = 'manager')
@@ -750,7 +744,7 @@ export async function unlinkPaypalTxnFromOrder(
     SET order_id = NULL, link_kind = NULL, link_auto = FALSE, linked_by = NULL, linked_at = NULL
     WHERE t.order_id = ${orderId} AND t.link_kind <> 'commission'
       AND (t.id IN (SELECT id FROM hit)
-           OR t.pair_id IN (SELECT pair_id FROM hit WHERE pair_id IS NOT NULL))
+           OR t.payment_id IN (SELECT payment_id FROM hit))
       AND NOT EXISTS (SELECT 1 FROM users m WHERE m.id = t.linked_by AND m.role = 'manager')
     RETURNING t.id`;
   return freed.count;
@@ -763,7 +757,7 @@ async function autoLink(tx: Tx): Promise<number> {
     WHERE ${unlinkedFrag(tx, 'bt')} AND NOT no_auto_link AND NOT ignored
       AND paypal_txn_id IS NOT NULL AND category <> 'transfer'
       AND settle_status IN ('settled', 'pending')
-    GROUP BY COALESCE(pair_id, id)`;
+    GROUP BY payment_id`;
 
   if (groups.length === 0) return 0;
   // Only an id exactly one PO carries is unambiguous. Compared as stored, not

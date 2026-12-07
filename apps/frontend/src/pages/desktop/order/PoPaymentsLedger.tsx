@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../../lib/api';
 import { fmtUSD, fmtDateShort } from '../../../lib/format';
 import { useT } from '../../../lib/i18n';
-import { paymentsForOrderPath, paymentsForSellOrderPath } from '../../../lib/route';
+import { paymentPath, paymentsForOrderPath, paymentsForSellOrderPath } from '../../../lib/route';
+import { formatPaymentNo } from '@recycle-erp/shared';
 import { RouteLink } from '../../../components/RouteLink';
 import type { LedgerLink } from '../../../lib/poPayments';
 
@@ -27,6 +28,9 @@ export function PoPaymentsLedger({ scope, locale, className, onLoaded }: {
   const [ledger, setLedger] = useState<{
     payments: {
       id: string; source: string; postedAt: string; amount: number;
+      // The payment's number (PAY-<n>). Optional for the same deploy-skew
+      // reason as settleStatus.
+      paymentNo?: number;
       counterparty: string | null; linkKind: LinkKind; linkAuto: boolean;
       // Added in v1.127.0; optional because the SPA and the API deploy on
       // independent pipelines. Absent means settled — nothing else used to be
@@ -85,6 +89,11 @@ export function PoPaymentsLedger({ scope, locale, className, onLoaded }: {
                 {t(p.settleStatus === 'pending' ? 'paySettlePending'
                   : p.settleStatus === 'reversed' ? 'paySettleReversed' : 'paySettleFailed')}
               </span>
+            )}
+            {p.paymentNo != null && (
+              <RouteLink to={paymentPath(p.paymentNo)} className="mono rec-link" style={{ whiteSpace: 'nowrap' }}>
+                {formatPaymentNo(p.paymentNo)}
+              </RouteLink>
             )}
             {/* Each row is the way back to its transaction: the Payments page
                 pinned to this order, that row open. */}

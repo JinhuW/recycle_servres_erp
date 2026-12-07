@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-06:** ERP migration `0299`, Reddit tracker migration `0017`,
+**As of 2026-12-06:** ERP migration `0300`, Reddit tracker migration `0017`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -1741,7 +1741,7 @@ tracking_number is unique, so there is one row per physical box. Status moves on
 
 Money outside the inventory tables. It covers the RMB Flow book (`accounting_entries`, its append-only events and its payment screenshots), the USD bank side synced from Mercury and PayPal (`bank_accounts`, `bank_transactions`), the manager-taught rules and records that classify bank rows (`bank_ignore_rules`, `bank_transfer_counterparties`, `internal_transactions`), and the USD→CNY rate ledger (`fx_rates`) that both sides convert with. Bank links and PO payers feed the book through the `accounting_sync_payer` triggers.
 
-Tables: [`accounting_entries`](#erp-accounting-entries), [`accounting_entry_events`](#erp-accounting-entry-events), [`accounting_entry_attachments`](#erp-accounting-entry-attachments), [`bank_accounts`](#erp-bank-accounts), [`bank_transactions`](#erp-bank-transactions), [`bank_ignore_rules`](#erp-bank-ignore-rules), [`bank_transfer_counterparties`](#erp-bank-transfer-counterparties), [`internal_transactions`](#erp-internal-transactions), [`fx_rates`](#erp-fx-rates)
+Tables: [`accounting_entries`](#erp-accounting-entries), [`accounting_entry_events`](#erp-accounting-entry-events), [`accounting_entry_attachments`](#erp-accounting-entry-attachments), [`bank_accounts`](#erp-bank-accounts), [`bank_transactions`](#erp-bank-transactions), [`bank_payments`](#erp-bank-payments), [`bank_ignore_rules`](#erp-bank-ignore-rules), [`bank_transfer_counterparties`](#erp-bank-transfer-counterparties), [`internal_transactions`](#erp-internal-transactions), [`fx_rates`](#erp-fx-rates)
 
 ```mermaid
 erDiagram
@@ -1751,6 +1751,7 @@ erDiagram
   accounting_entries ||--o{ accounting_entry_events : "entry_id"
   accounting_entries ||--o{ accounting_entry_attachments : "entry_id"
   bank_accounts ||--o{ bank_transactions : "account_id"
+  bank_payments ||--o{ bank_transactions : "payment_id"
   bank_ignore_rules |o--o{ bank_transactions : "ignore_rule_id"
   internal_transactions |o--o{ bank_transactions : "internal_txn_id"
   orders |o--o{ bank_transactions : "order_id"
@@ -1877,7 +1878,7 @@ One provider account that the bank sync reads: each Mercury account (checking, s
 
 #### `bank_transactions`
 
-One provider transaction (a 'leg') from Mercury or PayPal. The bank sync upserts it on (source, external_id), and managers reconcile it on the Payments page by linking it to a PO's cost, a PO's commission or a sell order. A PayPal charge and its Mercury settlement are two legs of one payment that share pair_id; links, notes and owners are written onto every leg of a pair.
+One provider transaction (a 'leg', `TX-<n>`) from Mercury or PayPal. The bank sync upserts it on (source, external_id). Every transaction belongs to a payment (bank_payments), which managers reconcile on the Payments page by linking it to a PO's cost, a PO's commission or a sell order. A PayPal charge and its Mercury settlement are the same money seen twice: they share pair_id, always sit in one payment, and the Mercury leg is passthrough. Links, notes and owners are written onto every transaction of a payment.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -1890,7 +1891,7 @@ One provider transaction (a 'leg') from Mercury or PayPal. The bank sync upserts
 | `counterparty` | `text` |  |  | The provider's counterparty name. Transfer rules match it exactly; ignore rules match a substring. |
 | `description` | `text` |  |  | The provider's description, rewritten on every sync. |
 | `paypal_txn_id` | `text` |  |  | On PayPal legs, equal to external_id. On Mercury legs, parsed from a description that mentions PayPal. Drives auto-pairing and auto-linking to orders.paypal_txn_id. |
-| `pair_id` | `uuid` |  |  | Shared by the legs of one payment: a PayPal charge and its Mercury settlement, or the two sides of a transfer. |
+| `pair_id` | `uuid` |  |  | Shared by two legs that are the same money seen twice: a PayPal charge and its Mercury settlement, or the two sides of a transfer. Its Mercury leg is passthrough. A pair always sits inside one payment (payment_id). |
 | `no_auto_pair` | `boolean` | ✓ | `false` | Tombstone from a person's Ungroup: automatic pairing skips the row on every future sync. |
 | `order_id` | `text` |  |  | → orders: the PO this leg is linked to, as its cost or its commission. |
 | `link_kind` | `text` |  |  | NULL when unlinked. On a PO: payment = money out to the seller, refund = money back, commission = the purchaser's commission (which never counts toward the PO's cost paid). On a sell order: payment = the buyer's money in, refund = our money out to them. |
@@ -1916,15 +1917,37 @@ One provider transaction (a 'leg') from Mercury or PayPal. The bank sync upserts
 | `no_auto_ignore` | `boolean` | ✓ | `false` | Tombstone left when a person un-ignores a rule-ignored row: rules never ignore it again. |
 | `currency` | `text` | ✓ | `'USD'` | Currency of amount. Non-USD rows are kept out of pairing, matching and linking, because every PO is in USD. |
 | `sell_order_id` | `text` |  |  | → sell_orders: the sell order this leg is linked to. At most one of order_id and sell_order_id is set. |
+| `txn_no` | `bigint` |  |  | The transaction's permanent number, shown as `TX-<n>`. The `bank_transactions_number` trigger sets it from `bank_transactions_txn_no_seq` before the inserting statement returns, so no committed row is NULL. |
+| `payment_id` | `uuid` |  |  | → bank_payments: the payment this transaction belongs to. The `bank_transactions_number` trigger files every new row into a payment of its own; pairing merges payments, and a manager can move a transaction into another (`/join`) or out (`/leave`). Both legs of a pair are always in the same payment. Links, notes, owners, ignore state and internal transactions are written onto every transaction of a payment. |
+| `passthrough_manual` | `boolean` |  |  | A manager's override of `passthrough`; NULL lets the automatic rule decide. |
+| `passthrough` | `boolean` |  |  | Generated: `COALESCE(passthrough_manual, (pair_id IS NOT NULL AND source = 'mercury') OR (category = 'transfer' AND order_id IS NULL AND sell_order_id IS NULL))`. A passthrough transaction is money only passing through (the Mercury pull that funded a PayPal charge, an unlinked transfer between our own accounts) and is left out of the payment's total and of a PO's paid figure. A linked transfer counts, as a pair's PayPal half always did. |
 
 - **Primary key:** `id`
-- **References:** `account_id` → `bank_accounts.id` (on delete cascade); `assigned_by` → `users.id` (on delete set null); `assignee_id` → `users.id` (on delete set null); `ignore_rule_id` → `bank_ignore_rules.id` (on delete set null); `internal_txn_id` → `internal_transactions.id` (on delete set null); `linked_by` → `users.id` (on delete set null); `note_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null); `sell_order_id` → `sell_orders.id` (on delete set null)
+- **References:** `payment_id` → `bank_payments.id` (on delete restrict); `account_id` → `bank_accounts.id` (on delete cascade); `assigned_by` → `users.id` (on delete set null); `assignee_id` → `users.id` (on delete set null); `ignore_rule_id` → `bank_ignore_rules.id` (on delete set null); `internal_txn_id` → `internal_transactions.id` (on delete set null); `linked_by` → `users.id` (on delete set null); `note_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null); `sell_order_id` → `sell_orders.id` (on delete set null)
 - **Unique:** `(source, external_id)`
 - **Checks:** `(assignee_id IS NULL) = (assigned_at IS NULL)`; `(assignee_id IS NULL) OR ((order_id IS NULL) AND (sell_order_id IS NULL))`; `category IN ('external', 'transfer')`; `(link_kind <> 'commission') OR (order_id IS NOT NULL)`; `((NOT (ignored AND ((order_id IS NOT NULL) OR (sell_order_id IS NOT NULL))))) NOT VALID`; `link_kind IN ('payment', 'refund', 'commission')`; `((order_id IS NULL) AND (sell_order_id IS NULL)) = (link_kind IS NULL)`; `((order_id IS NULL) AND (sell_order_id IS NULL)) = (linked_at IS NULL)`; `(note IS NULL) = (note_at IS NULL)`; `(order_id IS NULL) OR (sell_order_id IS NULL)`; `settle_status IN ('settled', 'pending', 'failed', 'reversed')`; `source IN ('mercury', 'paypal')`
-- **Indexes:** `bank_transactions_account_id_idx` (account_id); `bank_transactions_assigned_by_idx` (assigned_by); `bank_transactions_assignee_id_idx` (assignee_id); `bank_transactions_counterparty_linked_idx` (counterparty) where `order_id IS NOT NULL`; `bank_transactions_dispute_idx` (posted_at DESC, id) where `dispute IS NOT NULL`; `bank_transactions_feed_idx` (posted_at DESC, id); `bank_transactions_ignore_rule_id_idx` (ignore_rule_id) where `ignore_rule_id IS NOT NULL`; `bank_transactions_internal_txn_id_idx` (internal_txn_id); `bank_transactions_linked_by_idx` (linked_by); `bank_transactions_note_by_idx` (note_by); `bank_transactions_order_id_idx` (order_id); `bank_transactions_pair_id_idx` (pair_id); `bank_transactions_sell_order_id_idx` (sell_order_id); `bank_transactions_settle_idx` (posted_at DESC, id) where `settle_status <> 'settled'`
-- **Triggers:** `bank_transactions_sync_accounting_payer` (after insert or delete → `bank_transactions_sync_accounting_payer()`); `bank_transactions_sync_accounting_payer_update` (after update of order_id, link_kind, settle_status → `bank_transactions_sync_accounting_payer()`)
+- **Indexes:** `bank_transactions_account_id_idx` (account_id); `bank_transactions_assigned_by_idx` (assigned_by); `bank_transactions_assignee_id_idx` (assignee_id); `bank_transactions_counterparty_linked_idx` (counterparty) where `order_id IS NOT NULL`; `bank_transactions_dispute_idx` (posted_at DESC, id) where `dispute IS NOT NULL`; `bank_transactions_feed_idx` (posted_at DESC, id); `bank_transactions_ignore_rule_id_idx` (ignore_rule_id) where `ignore_rule_id IS NOT NULL`; `bank_transactions_internal_txn_id_idx` (internal_txn_id); `bank_transactions_linked_by_idx` (linked_by); `bank_transactions_note_by_idx` (note_by); `bank_transactions_order_id_idx` (order_id); `bank_transactions_pair_id_idx` (pair_id); `bank_transactions_sell_order_id_idx` (sell_order_id); `bank_transactions_settle_idx` (posted_at DESC, id) where `settle_status <> 'settled'`; `bank_transactions_txn_no_key` UNIQUE (txn_no); `bank_transactions_payment_id_idx` (payment_id); `bank_transactions_unfiled_idx` (id) where `txn_no IS NULL OR payment_id IS NULL`
+- **Triggers:** `bank_transactions_number` (after insert, for each statement → `bank_transactions_number()`); `bank_transactions_sync_accounting_payer` (after insert or delete → `bank_transactions_sync_accounting_payer()`); `bank_transactions_sync_accounting_payer_update` (after update of order_id, link_kind, settle_status → `bank_transactions_sync_accounting_payer()`)
 
 The bank_transactions_sync_accounting_payer triggers fire on insert, delete, and updates that change order_id, link_kind or settle_status. They run accounting_sync_payer for the PO the row left and the PO it joined; a live commission link makes that PO's commission company-paid, which voids its live RMB Flow commission entries.
+
+<a id="erp-bank-payments"></a>
+
+#### `bank_payments`
+
+A payment, shown as `PAY-<n>`: one or more bank_transactions, linked and reconciled as one. Its total is the sum of its transactions that are not passthrough. Created by the `bank_transactions_number` trigger for each new transaction, and by a split (`/leave`, ungrouping a pair, the sync letting go of a failed leg). Migration 0300 created one per existing pair and one per lone transaction.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `uuid` | ✓ | `gen_random_uuid()` |  |
+| `payment_no` | `bigint` | ✓ | `nextval('bank_payments_payment_no_seq')` | The number people read and link to, `PAY-<n>`. |
+| `merged_into` | `uuid` |  |  | → bank_payments: the payment this one was folded into. Its transactions moved there; the row stays so an old `PAY-<n>` link still resolves. |
+| `created_at` | `timestamptz` | ✓ | `now()` |  |
+
+- **Primary key:** `id`
+- **References:** `merged_into` → `bank_payments.id` (on delete set null)
+- **Unique:** `bank_payments_payment_no_key` (payment_no)
+- **Indexes:** `bank_payments_merged_into_idx` (merged_into) where `merged_into IS NOT NULL`
 
 <a id="erp-bank-ignore-rules"></a>
 
@@ -3451,6 +3474,7 @@ These are the app's own functions. The rest of `public`'s functions belong to
 | --- | --- | --- |
 | `accounting_entry_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events, reddit_lead_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool, reddit-lead and sell-order versions refuse every update and delete. |
 | `accounting_sync_payer(p_order_id text, p_detail jsonb)` | `void` | Applies a PO's payer to its live paid-out commission and purchase RMB Flow entries: voids them as 'Paid from the Business Account' when the company paid (unless a manager restored the entry), otherwise moves their Paid by to the PO's person payer and clears any review, logging voided or edited events. Called by the orders_sync_accounting_payer and bank_transactions_sync_accounting_payer trigger functions, and by routes/accounting.ts when an entry is restored. |
+| `bank_transactions_number()` | `trigger` | Statement-level AFTER INSERT on bank_transactions: gives every row still without a txn_no the next number from bank_transactions_txn_no_seq, and every row without a payment a new bank_payments row, oldest posting first. Statement-level because the sync re-upserts its whole window, and a default or row-level trigger would use up a number on every row ON CONFLICT then merely updates. |
 | `bank_transactions_sync_accounting_payer()` | `trigger` | Trigger function on bank_transactions (AFTER INSERT or DELETE, and AFTER UPDATE when order_id, link_kind or settle_status actually changes, via the bank_transactions_sync_accounting_payer and _update triggers) that runs accounting_sync_payer for the previously and newly linked PO. |
 | `fb_pool_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
 | `fb_worker_accounts_track()` | `trigger` | Trigger function on fb_pool_accounts (AFTER INSERT, UPDATE OF status or holder_name, or DELETE): closes the account's open fb_worker_accounts stint when it stops being fleet on that worker, with what it became (removed on delete), and opens one when it becomes fleet on a worker. |

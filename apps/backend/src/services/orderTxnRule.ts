@@ -95,7 +95,7 @@ export async function hasLiveCostPayment(tx: SqlLike, orderId: string): Promise<
   const rows = await tx`
     SELECT 1 FROM bank_transactions
     WHERE order_id = ${orderId} AND link_kind = 'payment'
-      AND (pair_id IS NULL OR source = 'paypal')
+      AND NOT passthrough
       AND settle_status <> 'failed' AND settle_status <> 'reversed' LIMIT 1`;
   return rows.length > 0;
 }
