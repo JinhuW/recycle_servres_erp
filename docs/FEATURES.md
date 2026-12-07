@@ -5241,6 +5241,13 @@ orders and inventory. `docs/mcp.md` is the setup guide.
 
   Migration 0295 gave these scopes to connectors that registered with every
   scope, so reconnecting is enough.
+  From vNEXT (RS-691) a tool drops what a scope the connector wasn't granted
+  guards, and says what it left out (`withheld` / `withheldAreas`): activity
+  ledgers each need their own read scope, Home's bank, ledger and commission
+  money needs `finance:read` (commission also `po:read`), supplier spend needs
+  `po:read`, and a lot's sell orders and eBay listings need `sellorder:read`
+  and `leads:read`. `list_transfer_orders` defaults to every status, and
+  `list_sell_orders` dates, like Inventory ▸ Data's ages, are Denver days.
 - **Read-only SQL over MCP** (v1.511.0, `erp:sql`, opt-in). `erp_sql_query`
   runs one SELECT, for questions the other tools can't answer, and
   `get_erp_schema` lists what it can see. It logs in as its own database role,
