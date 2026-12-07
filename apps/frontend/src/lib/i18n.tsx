@@ -6240,7 +6240,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     fleetIpReusableHint: "Restart this IP's count from now",
     fleetIpReusableTitle: "Mark {ip} reusable?",
     fleetIpReusableBody: "The {n} accounts counted on this IP stop counting, and new accounts may go on it again until the limit is reached. Their history stays on record.",
-    fleetIpReusableStill: "{n} accounts are on this IP now or waiting to sign in there. They count again from the next health check.",
+    fleetIpReusableStill: "{n} accounts are on this IP now or waiting to sign in there. They keep counting.",
     fleetIpReusableDone: "{ip} is reusable",
     fleetColFirstSeen: "First seen",
     fleetColLastSeen: "Last seen",

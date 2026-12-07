@@ -36,8 +36,8 @@ import {
 import { loadSettings } from './cities';
 import { notifyManagers } from '../lib/notify';
 import { lastKnownExitIp } from './proxies';
-import { exitIpForStint, latestProxyExit, slotWaits, type ProxyExitMeasure } from './proxyExit';
-import { ipWaitingSlots, recordIpUse } from './ipUsage';
+import { exitIpForStint, latestProxyExit, proxyWithoutLogin, slotWaits, type ProxyExitMeasure } from './proxyExit';
+import { ipWaitingSlots, lockIpUse, recordIpUse } from './ipUsage';
 import { exhaustedProxyIds } from './proxyMarks';
 import { NOTIFY_CHANNEL, notifyReady } from './scheduler';
 import { linkLaunch, readLaunchFacts } from './profile';
@@ -288,16 +288,6 @@ function deviceOf(stored: unknown): FleetDevice {
   };
 }
 
-/** `scheme://host:port` of a proxy URL, the login cut out, as fb_worker_accounts names it. */
-export function proxyWithoutLogin(url: string): string | null {
-  try {
-    const u = new URL(url);
-    return `${u.protocol}//${u.host}`;
-  } catch {
-    return null;
-  }
-}
-
 async function loadItems(sql: SqlLike): Promise<FleetItem[]> {
   return sql<FleetItem[]>`SELECT name, phrases, filters, enabled FROM fleet_items WHERE enabled ORDER BY name`;
 }
@@ -352,9 +342,12 @@ worker.post('/claim', claimAuth, async (c) => {
       AND NOT ((${claimId}::text IS NOT NULL AND claim_id IS NOT DISTINCT FROM ${claimId})
         OR (${handoff}::int IS NOT NULL AND handoff_epoch IS NOT DISTINCT FROM ${handoff} AND reserved_until > NOW()))`;
     if (running) return null;
+    // From the per-IP gate to recordIpUse below: two claims on one IP would
+    // otherwise both read it one short of the limit.
+    await lockIpUse(tx);
     const settings = await loadSettings(tx);
     const exhausted = await exhaustedProxyIds(tx);
-    const ipWaiting = await ipWaitingSlots(tx);
+    const ipWaiting = await ipWaitingSlots(tx, key);
     // A worker too old to launch CloakBrowser would run a cloak slot on stock
     // and log in there; the slot waits for one that can.
     const cloakCapable = fleetVersionAtLeast(version, FLEET_CLOAK_MIN_WORKER_VERSION);
