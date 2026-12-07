@@ -7,7 +7,7 @@ import { getDb, type SqlLike } from '../db';
 import { log } from '../lib/log';
 import { poolKey, seal } from '../lib/sealed';
 import { managerOnly, unavailable, type ManagerEnv } from './auth';
-import { ipCounts } from './ipUsage';
+import { ipCounts, type IpCount } from './ipUsage';
 import { latestExitOf } from './proxyExit';
 import { exhaustedProxyIds } from './proxyMarks';
 import { bad, conflict, exists, isRefusal, notFound, type Refusal } from './sql';
@@ -98,6 +98,14 @@ export async function exitLoads(sql: SqlLike, except: number | null = null, only
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+const ipFields = (ip: IpCount | undefined): Pick<FleetProxy, 'ip_used' | 'ip_used_up' | 'ip_counted' | 'ip_reserved' | 'ip_limit'> => ({
+  ip_used: ip?.used ?? 0,
+  ip_used_up: ip?.used_up ?? false,
+  ip_counted: ip?.counted ?? [],
+  ip_reserved: ip?.reserved ?? [],
+  ip_limit: ip?.limit ?? 0,
+});
+
 /** Every proxy with the slots on it, oldest first. Never selects url_enc. */
 export async function listProxies(sql: SqlLike, id?: number): Promise<FleetProxy[]> {
   const rows = await sql<Omit<ProxyRow, 'url_enc'>[]>`
@@ -121,8 +129,7 @@ export async function listProxies(sql: SqlLike, id?: number): Promise<FleetProxy
     exhausted: exhausted.has(r.id),
     exit_ip: loads.get(r.id)?.ip ?? null,
     exit_load: loads.get(r.id)?.n ?? 0,
-    ip_used: ips.get(loads.get(r.id)?.ip ?? '')?.used ?? 0,
-    ip_used_up: ips.get(loads.get(r.id)?.ip ?? '')?.used_up ?? false,
+    ...ipFields(ips.get(loads.get(r.id)?.ip ?? '')),
   }));
 }
 

@@ -161,7 +161,7 @@ export function AddToFleetDialog({ no, proxies, limit, health: given, onClose, o
     }).catch(() => undefined);
     return () => { live = false; };
   }, [given]);
-  const choices = useMemo(() => proxyChoices(proxies, limit, health), [proxies, limit, health]);
+  const choices = useMemo(() => proxyChoices(proxies, limit, health, null, no), [proxies, limit, health, no]);
   // null is "any proxy with room", drawn when the form is sent.
   const [proxyId, setProxyId] = useState<number | null>(null);
   const [engine, setEngine] = useState<FleetBrowserEngine>('cloak');

@@ -478,6 +478,12 @@ export type FleetProxy = {
   ip_used: number;
   /** `exit_ip` takes no account it hasn't counted already. */
   ip_used_up: boolean;
+  /** The accounts `exit_ip` counts, which may go back on it; absent from a backend older than the field. */
+  ip_counted?: number[];
+  /** Slots waiting to sign in on `exit_ip`, counted in `ip_used` too. */
+  ip_reserved?: number[];
+  /** `max_accounts_per_ip`; 0 is no limit. */
+  ip_limit?: number;
 };
 
 export type FleetProxyWrite = { label: string; url: string; timezone: string; note?: string };

@@ -35,20 +35,35 @@ export function fleetRowAction(a: PoolRow, slot: FleetSlot | undefined, now: num
 
 export type ProxyChoice = {
   proxy: FleetProxy; load: number; full: boolean; state: FleetProxyHealthState; down: boolean; exhausted: boolean;
-  /** Its IP has carried max_accounts_per_ip accounts. One it counted already may go back, which the server judges. */
+  /** Its IP has carried max_accounts_per_ip accounts, not counting the account this is for. */
   ipUsedUp: boolean;
 };
+
+/**
+ * Whether the proxy's IP is used up for account `no`, as the server judges it
+ * (fleet/ipUsage.ts): an account the IP counts already may go back on, and one
+ * already waiting to sign in there is not counted twice. Without the account,
+ * or from a backend that doesn't say who the IP counts, the IP's own verdict.
+ */
+export function ipUsedUpFor(
+  p: Pick<FleetProxy, 'ip_used' | 'ip_used_up' | 'ip_counted' | 'ip_reserved' | 'ip_limit'>, no: number | null,
+): boolean {
+  if (!p.ip_used_up || no === null || !p.ip_counted || !p.ip_reserved || p.ip_limit === undefined) return p.ip_used_up;
+  if (p.ip_counted.includes(no)) return false;
+  return p.ip_used - (p.ip_reserved.includes(no) ? 1 : 0) >= p.ip_limit;
+}
 
 /**
  * Every proxy with how many accounts it carries and how its last checks went:
  * the open ones first, emptiest first, then the down, exhausted or used-up ones, then the full ones.
  * A proxy missing from `health` (or with no health read at all) is unchecked.
  * `moving` is the account a move is for: as the server does, it is left out of
- * the count on the IP it leaves.
+ * the count on the IP it leaves. `account` is the one Add to fleet or the move
+ * is for, which an IP it has counted takes back.
  */
 export function proxyChoices(
   proxies: readonly FleetProxy[], limit: number, health: ReadonlyMap<number, FleetProxyHealthState> = new Map(),
-  moving: number | null = null,
+  moving: number | null = null, account: number | null = moving,
 ): ProxyChoice[] {
   const rank = (c: ProxyChoice) => (c.full ? 2 : c.down || c.exhausted || c.ipUsedUp ? 1 : 0);
   const from = moving === null ? undefined
@@ -59,7 +74,7 @@ export function proxyChoices(
       // The limit is per exit IP, and other ports can exit from this one's.
       const load = proxy.exit_load - (sameExit(proxy) ? 1 : 0);
       const state = health.get(proxy.id) ?? 'unchecked';
-      return { proxy, load, full: load >= limit, state, down: state === 'down', exhausted: proxy.exhausted, ipUsedUp: proxy.ip_used_up };
+      return { proxy, load, full: load >= limit, state, down: state === 'down', exhausted: proxy.exhausted, ipUsedUp: ipUsedUpFor(proxy, account) };
     })
     .sort((a, b) => rank(a) - rank(b) || a.load - b.load || a.proxy.label.localeCompare(b.proxy.label));
 }

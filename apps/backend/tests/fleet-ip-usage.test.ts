@@ -127,7 +127,8 @@ describe('a used-up IP takes no new account', () => {
     await seen(old, OLD_IP);
     await seen(9001, OLD_IP);
     const listed = (await api<FleetProxy[]>('GET', '/api/fleet/proxies', { token })).body;
-    expect(listed[0]).toMatchObject({ ip_used: 2, ip_used_up: true });
+    // Who it counts, so the pickers can let `old` back on as the server does.
+    expect(listed[0]).toMatchObject({ ip_used: 2, ip_used_up: true, ip_counted: [old, 9001], ip_reserved: [], ip_limit: 2 });
 
     expect((await addSlot(await account(2), proxy.id)).body.error).toBe('ip_used_up');
     expect((await addSlot(old, proxy.id)).status).toBe(201);

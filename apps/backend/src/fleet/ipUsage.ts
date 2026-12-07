@@ -246,10 +246,15 @@ export async function ipUsage(sql: SqlLike): Promise<FleetIpUsageAnswer> {
   return { limit, ips: answer };
 }
 
-/** Each IP's count and whether it is used up, for the Proxies tab's rows. */
-export async function ipCounts(sql: SqlLike): Promise<Map<string, { used: number; used_up: boolean }>> {
+export type IpCount = { used: number; used_up: boolean; counted: number[]; reserved: number[]; limit: number };
+
+/** Each IP's count, whether it is used up and who it counts, for the Proxies tab's rows and the proxy pickers. */
+export async function ipCounts(sql: SqlLike): Promise<Map<string, IpCount>> {
   const { ips } = await ipUsage(sql);
-  return new Map(ips.map((u) => [u.ip, { used: u.used, used_up: u.used_up }]));
+  return new Map(ips.map((u) => [u.ip, {
+    used: u.used, used_up: u.used_up, reserved: u.reserved, limit: u.limit,
+    counted: [...new Set(u.accounts.filter((a) => !a.before_reset).map((a) => a.account_no))].sort((a, b) => a - b),
+  }]));
 }
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
