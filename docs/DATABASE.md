@@ -880,7 +880,7 @@ One submission from a public website form: a ram4cash.com sell lot, a recycleser
 | `ip_key` | `text` |  |  | Rate-limit key for the sender (IPv6 /64 prefix, or the IPv4 address); the per-address daily share counts COALESCE(ip_key, ip). |
 | `purge_claimed_at` | `timestamptz` |  |  | Set by the purge before it deletes; triage and convert refuse a claimed row. A claim older than an hour is retaken. |
 | `honeypot` | `text` |  |  | What the form's hidden field held when it was filled; such a row is stored as `spam`. Null for an ordinary submission. |
-| `customer_id` | `uuid` |  |  | → customers. The Customer a catalog offer filed its sender as: the one already on file with that email (case-insensitive), or a new one tagged 'New'. NULL on the other kinds (since 0286). |
+| `customer_id` | `uuid` |  |  | → customers. The Customer a manager filed a catalog offer's sender as (Save as customer): the one already on file with that email (case-insensitive), or a new one tagged 'New'. NULL until then, and on the other kinds (since 0286). The public offer never sets it: its email is whatever the sender typed. |
 
 - **Primary key:** `id`
 - **References:** `customer_id` → `customers.id` (on delete set null); `handled_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null)
@@ -1149,7 +1149,7 @@ erDiagram
 
 #### `customers`
 
-A buyer we sell to, the counterparty of a sell order. Managers create them in the Customers panel or inline from the sell-order draft form, and a buyer-catalog offer files its sender as one (matched by email, else created with the tag 'New'; `web_submissions.customer_id`). Archiving sets `active` to false; it does not delete the row.
+A buyer we sell to, the counterparty of a sell order. Managers create them in the Customers panel or inline from the sell-order draft form, and a manager can file a buyer-catalog offer's sender as one from the lead (matched by email, else created with the tag 'New'; `web_submissions.customer_id`). Archiving sets `active` to false; it does not delete the row.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |

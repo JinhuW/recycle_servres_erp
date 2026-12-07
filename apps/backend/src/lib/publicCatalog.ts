@@ -137,13 +137,23 @@ export async function loadPublicCatalog(sql: SqlLike, photoUrl: PhotoUrl): Promi
   return out;
 }
 
-// Tags and the stored-object test, shared with the photo lookup below so the
-// two can't drift apart.
+// The raster types the photo route decodes; anything else (a PDF, an SVG)
+// never reaches the decoder. Uploads may declare a JPEG as image/jpg. A label
+// scan records no MIME, so its key's extension stands in; Chrome on Windows
+// saves JPEGs as .jfif.
+const SERVED_PHOTO_MIME = ['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/webp', 'image/gif'];
+const SERVED_SCAN_KEY = String.raw`\.(jpe?g|jpe|jfif|png|webp|gif)$`;
+
+// Tags and the test for a photo the route will serve: a stored object of a
+// type it decodes. Shared with the photo lookup below so the catalog never
+// lists a photo the route then refuses.
 const PHOTO_SQL = {
   scan: (sql: SqlLike) => sql`'s' || ls.id::text`,
   photo: (sql: SqlLike) => sql`'p' || p.id::text`,
-  scanStored: (sql: SqlLike) => sql`ls.delivery_url LIKE 'https://%' AND ls.cf_image_id NOT LIKE 'stub-%'`,
-  photoStored: (sql: SqlLike) => sql`p.delivery_url LIKE 'https://%' AND p.storage_key NOT LIKE 'stub-%'`,
+  scanStored: (sql: SqlLike) => sql`ls.delivery_url LIKE 'https://%' AND ls.cf_image_id NOT LIKE 'stub-%'
+    AND ls.cf_image_id ~* ${SERVED_SCAN_KEY}`,
+  photoStored: (sql: SqlLike) => sql`p.delivery_url LIKE 'https://%' AND p.storage_key NOT LIKE 'stub-%'
+    AND lower(p.mime_type) = ANY(${SERVED_PHOTO_MIME}::text[])`,
 };
 
 function photos(lots: Row[], photoUrl: PhotoUrl): Pick<CatalogProduct, 'image' | 'images'> {
@@ -153,14 +163,12 @@ function photos(lots: Row[], photoUrl: PhotoUrl): Pick<CatalogProduct, 'image' |
 
 const TAG = /^([sp])([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
-export type CatalogPhoto = { storageKey: string; mime: string | null };
-
 /**
- * The object behind a published photo tag, or null when the tag is malformed,
- * unknown, a stub, or no line the catalog lists carries it any more.
- * `mime` is null for a label scan, which records none.
+ * The storage key behind a published photo tag, or null when the tag is
+ * malformed, unknown, a stub, of a type the route doesn't decode, or no line
+ * the catalog lists carries it any more.
  */
-export async function findCatalogPhoto(sql: SqlLike, tag: string): Promise<CatalogPhoto | null> {
+export async function findCatalogPhoto(sql: SqlLike, tag: string): Promise<string | null> {
   const m = TAG.exec(tag);
   if (!m) return null;
   const [kind, id] = [m[1], m[2]];
@@ -171,14 +179,14 @@ export async function findCatalogPhoto(sql: SqlLike, tag: string): Promise<Catal
        WHERE ls.id = ${id} AND ${PHOTO_SQL.scanStored(sql)}
          AND EXISTS (SELECT 1 FROM order_lines l JOIN orders o ON o.id = l.order_id
                       WHERE l.scan_image_id = ls.cf_image_id AND ${listed})`;
-    return row ? { storageKey: row.key, mime: null } : null;
+    return row?.key ?? null;
   }
-  const [row] = await sql<{ key: string; mime: string }[]>`
-    SELECT p.storage_key AS key, p.mime_type AS mime FROM order_line_photos p
+  const [row] = await sql<{ key: string }[]>`
+    SELECT p.storage_key AS key FROM order_line_photos p
       JOIN order_lines l ON l.id = p.order_line_id
       JOIN orders o ON o.id = l.order_id
      WHERE p.id = ${id} AND ${PHOTO_SQL.photoStored(sql)} AND ${listed}`;
-  return row ? { storageKey: row.key, mime: row.mime } : null;
+  return row?.key ?? null;
 }
 
 function publicKey(groupKey: string): string {

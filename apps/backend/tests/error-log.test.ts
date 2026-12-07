@@ -173,6 +173,13 @@ describe('redactSensitivePath', () => {
       .toBe('/api/public/shipping/<redacted>');
   });
 
+  it('redacts the buyer catalog token on every catalog route', () => {
+    expect(redactSensitivePath('/api/public/catalog/SEKRIT')).toBe('/api/public/catalog/<redacted>');
+    expect(redactSensitivePath('/api/public/catalog/SEKRIT/photos/p1'))
+      .toBe('/api/public/catalog/<redacted>/photos/p1');
+    expect(redactSensitivePath('/api/public/catalog/SEKRIT/offer')).toBe('/api/public/catalog/<redacted>/offer');
+  });
+
   it('leaves ordinary paths alone', () => {
     expect(redactSensitivePath('/api/orders/PO-1042')).toBe('/api/orders/PO-1042');
   });
@@ -184,6 +191,11 @@ describe('redactSensitiveHref', () => {
       .toBe('https://x.com/v/<redacted>');
     expect(redactSensitiveHref('https://x.com/s/STOKEN'))
       .toBe('https://x.com/s/<redacted>');
+    expect(redactSensitiveHref('https://x.com/shop/SHOPTOKEN/cart'))
+      .toBe('https://x.com/shop/<redacted>/cart');
+    expect(redactSensitiveHref('/shop/SHOPTOKEN')).toBe('/shop/<redacted>');
+    expect(redactSensitiveHref('https://x.com/api/public/catalog/SHOPTOKEN/photos/p1?w=320'))
+      .toBe('https://x.com/api/public/catalog/<redacted>/photos/p1?w=320');
   });
 
   // The SPA is hash-routed, so the fragment is the only part that says what the

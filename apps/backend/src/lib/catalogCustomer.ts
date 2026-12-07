@@ -2,8 +2,9 @@ import type { SqlLike } from '../db';
 import type { CatalogOfferPayload } from '../routes/publicCatalog';
 
 // A catalog buyer's Customer, the record a sell order is made out to. The
-// public offer only links one already on file; a manager files a new one from
-// Leads ▸ Website, so a stranger's post never writes the customer list.
+// public offer links none: its email is whatever the sender typed, so a match
+// is shown as a hint, and a manager links or files the customer from
+// Leads ▸ Website. A stranger's post never writes or claims a customer.
 
 export type OfferCustomer = { id: string; name: string; created: boolean };
 
