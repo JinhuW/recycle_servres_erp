@@ -2,13 +2,13 @@
 id: RS-712
 title: Review follow-ups: vendor sync skip, cited sources, Archive refresh
 type: bug
-status: backlog
+status: done
 priority: P3
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-704-review-followups
-pr:
-version:
+pr: "#1373"
+version: 1.512.4
 related: []
 ---
 
