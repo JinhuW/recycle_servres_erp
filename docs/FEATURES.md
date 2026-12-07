@@ -5241,7 +5241,7 @@ orders and inventory. `docs/mcp.md` is the setup guide.
 
   Migration 0295 gave these scopes to connectors that registered with every
   scope, so reconnecting is enough.
-  From vNEXT (RS-691) a tool drops what a scope the connector wasn't granted
+  From v1.512.3 (RS-691) a tool drops what a scope the connector wasn't granted
   guards, and says what it left out (`withheld` / `withheldAreas`): activity
   ledgers each need their own read scope, Home's bank, ledger and commission
   money needs `finance:read` (commission also `po:read`), supplier spend needs

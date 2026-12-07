@@ -19,7 +19,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-694](./RS-694-changing-a-card-s-status-from-the-actions-drawer-doe.md) | done | bug | P2 | Changing a card's status from the Actions drawer does nothing off-board | 1.511.1 |
 | [RS-693](./RS-693-telegram-hub-replays-old-posts-to-buyers-when-it-fal.md) | done | bug | P1 | Telegram hub replays old posts to buyers when it falls back to the bot | 1.511.4 |
 | [RS-692](./RS-692-design-token-rework-regressions-hover-contrast-focus.md) | done | bug | P2 | Design-token rework regressions: hover contrast, focus ring, touch targets | 1.511.2 |
-| [RS-691](./RS-691-mcp-bridged-tools-leak-data-outside-the-token-s-gran.md) | backlog | bug | P1 | MCP bridged tools leak data outside the token's granted scopes | — |
+| [RS-691](./RS-691-mcp-bridged-tools-leak-data-outside-the-token-s-gran.md) | done | bug | P1 | MCP bridged tools leak data outside the token's granted scopes | 1.512.3 |
 | [RS-690](./RS-690-harden-erp-sql-memory-limits-opt-in-enforced-on-the.md) | done | bug | P1 | Harden erp:sql: memory limits, opt-in enforced on the server, no fleet fingerprints | 1.512.1 |
 | [RS-689](./RS-689-po-line-qty-edits-and-box-check-use-the-wrong-basis.md) | done | bug | P1 | PO line qty edits and box check use the wrong basis after RS-688 | 1.511.5 |
 | [RS-688](./RS-688-po-shows-and-edits-the-purchased-qty-not-what-is-lef.md) | done | bug | P2 | PO shows and edits the purchased qty, not what is left after sales | 1.510.1 |
