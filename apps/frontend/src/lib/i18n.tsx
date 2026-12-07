@@ -6832,19 +6832,25 @@ export function setFollowsSystemLang(on: boolean): void {
   try { localStorage.setItem(LANG_FOLLOW_SYSTEM_KEY, on ? '1' : '0'); } catch { /* ignore */ }
 }
 
-export function LangProvider({ children }: { children: ReactNode }) {
+// `device`: the page speaks the device's language and leaves the signed-in
+// user's profile alone, neither read nor written. The public shop is one: a
+// manager opens it in a signed-in tab, and its language is not their choice.
+export function LangProvider({ children, device = false }: { children: ReactNode; device?: boolean }) {
   const { user, setLanguage } = useAuth();
   // Initialize from the user profile when it loads — or from the device,
   // when the user asked to follow it.
-  const [lang, setLangLocal] = useState<Lang>('en');
+  const [lang, setLangLocal] = useState<Lang>(() => (device ? systemLang() : 'en'));
   useEffect(() => {
-    if (user?.language) setLangLocal(followsSystemLang() ? systemLang() : user.language);
-  }, [user?.language]);
+    if (!device && user?.language) setLangLocal(followsSystemLang() ? systemLang() : user.language);
+  }, [device, user?.language]);
   useEffect(() => {
-    const onChange = () => { if (followsSystemLang()) setLangLocal(systemLang()); };
+    const onChange = () => { if (device || followsSystemLang()) setLangLocal(systemLang()); };
     window.addEventListener('languagechange', onChange);
     return () => window.removeEventListener('languagechange', onChange);
-  }, []);
+  }, [device]);
+  useEffect(() => {
+    if (device) document.documentElement.setAttribute('lang', lang);
+  }, [device, lang]);
 
   // Non-English tables are separate chunks. Until one lands t() falls through
   // to English, which is what already happened on first paint: lang starts
@@ -6860,7 +6866,7 @@ export function LangProvider({ children }: { children: ReactNode }) {
 
   const setLang = (l: Lang) => {
     setLangLocal(l);
-    if (user) setLanguage(l);
+    if (user && !device) setLanguage(l);
     document.documentElement.setAttribute('lang', l);
   };
 

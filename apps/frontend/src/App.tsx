@@ -59,7 +59,7 @@ export default function App() {
   const shopToken = shopTokenFromPath(window.location.pathname);
   if (shopToken) {
     return (
-      <LangProvider>
+      <LangProvider device>
         <ErrorBoundary>
           <Suspense fallback={<div className="app-loading" />}>
             <ShopApp token={shopToken} />
