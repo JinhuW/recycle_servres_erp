@@ -2,12 +2,12 @@
 id: RS-705
 title: Warning bar on the dev environment
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-06
 reporter: jinhu
 branch: feat/dev-env-warning-bar
-pr:
+pr: 1358
 version: 1.512.0
 related: []
 ---
