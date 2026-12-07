@@ -157,7 +157,8 @@ answer through the screens' own routes, so the figures match. A few things
 are left out of what the tools return:
 - Facebook photo links, which are signed and expire, come back as counts.
 - The relaying computer's IP and device id.
-- The website forms' spam trap fields.
+- The website forms' spam-trap field comes back as `honeypot` (non-empty
+  means a bot filled it); `erp_sql_query` can't read it.
 
 There is also an opt-in `erp:sql` permission with two tools, for questions the
 other tools can't answer. It logs in to Postgres as its own role,

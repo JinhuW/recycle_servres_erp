@@ -5244,8 +5244,11 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   `mcp_reader`, which can read only an allowlist of tables and columns.
   Passwords, tokens, keys, settings, files, proxies and exit IPs are never on
   it. Each query is read-only, stops at 10 seconds and returns at most 2,000
-  rows. The consent page leaves the scope unticked, and no existing connector
-  was given it.
+  rows, or about 1 MB; a single row over 1 MB is refused, and functions that
+  build unbounded values (repeat, json_agg, string_agg and similar) are
+  refused (vNEXT, RS-690). The consent page leaves the scope unticked, the
+  server grants it only when it was ticked there, service clients can't hold
+  it, and no existing connector was given it.
 - **Settings ▸ Connectors lists the MCP tools you can use** (v1.508.0). Every
   role sees a reference grouped by permission, with each tool's description,
   as the agent reads it, and its parameters. It is built from the server's
