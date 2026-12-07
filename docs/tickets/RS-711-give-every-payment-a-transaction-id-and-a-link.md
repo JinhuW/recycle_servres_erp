@@ -2,13 +2,13 @@
 id: RS-711
 title: Give every payment a transaction ID and a link
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-06
 reporter: jinhu
 branch: feat/payment-transaction-id
-pr:
-version:
+pr: 1369
+version: 1.513.0
 related: []
 ---
 
