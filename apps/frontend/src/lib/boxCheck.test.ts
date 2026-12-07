@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ApiError } from './api';
 import {
-  asksToMoveToReviewing, boxCheckEventLines, checkBody, countOf, reviewedCounts, emptyCheck, entryAnswerFor, filterScan, isAbsentChecked, isShortChecked, lineState, matchScan, nextOpenAfter, orderLines, partsNamed, readStageMoved, stashEntryAnswer, tally,
+  asksToMoveToReviewing, boughtForCount, boxCheckEventLines, checkBody, countOf, reviewedCounts, emptyCheck, entryAnswerFor, filterScan, isAbsentChecked, isShortChecked, lineState, matchScan, nextOpenAfter, orderLines, partsNamed, readStageMoved, shelfQty, stashEntryAnswer, tally,
   type LineCheck,
 } from './boxCheck';
 
@@ -23,6 +23,32 @@ describe('the count starts full', () => {
     expect(emptyCheck('a', 16)).toMatchObject({ counted: 16, checkedAt: null });
     expect(countOf(lines[0]!, undefined)).toBe(16);
     expect(lineState(lines[0]!, undefined)).toBe('open');
+  });
+});
+
+// Bought 10, 2 sold: the box can hold 8.
+describe('a line part of which has sold', () => {
+  const sold = { id: 's', qty: 10, stockQty: 8, partNumber: 'PN', serialNumber: null };
+
+  it('counts against the stock, not what was bought', () => {
+    expect(shelfQty(sold)).toBe(8);
+    expect(countOf(sold, undefined)).toBe(8);
+    expect(lineState(sold, undefined)).toBe('open');
+    expect(isShortChecked(sold, C('s', 8, { checkedAt: AT }))).toBe(false);
+    expect(isShortChecked(sold, C('s', 7, { checkedAt: AT }))).toBe(true);
+    expect(checkBody(C('s', 10), shelfQty(sold)).counted).toBe(8);
+    expect(tally([sold], new Map()).units).toBe(8);
+  });
+
+  it('writes a count back as what was bought, the sold units kept', () => {
+    expect(boughtForCount(sold, 7)).toBe(9);
+    expect(boughtForCount(sold, 0)).toBe(2);
+  });
+
+  it('reads an older backend, with no stockQty, by its qty', () => {
+    const old = { id: 'o', qty: 5, partNumber: 'PN', serialNumber: null };
+    expect(shelfQty(old)).toBe(5);
+    expect(boughtForCount(old, 3)).toBe(3);
   });
 });
 

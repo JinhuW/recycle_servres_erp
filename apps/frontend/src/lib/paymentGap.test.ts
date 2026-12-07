@@ -55,6 +55,11 @@ describe('reviewApproveTotal', () => {
     expect(reviewApproveTotal(order({ otherFees: 25 }), [lines[1]!])).toBe(425);
   });
 
+  it('drops only the stock of a line part of which sold', () => {
+    // 4 bought, 1 sold: Approve takes the 3 left, and the sold one stays.
+    expect(reviewApproveTotal(order(), [{ qty: 4, stockQty: 3, unitCost: 100 }])).toBe(200);
+  });
+
   it('keeps a negotiated lot price', () => {
     expect(reviewApproveTotal(order({ totalCost: 450, goodsFollowsLines: false }), [lines[1]!])).toBe(450);
   });

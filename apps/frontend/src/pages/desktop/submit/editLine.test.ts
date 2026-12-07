@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { OrderLine } from '../../../lib/types';
 import { partQuestionPending } from '../../../lib/ramPartQuestion';
-import { orderLineToEditLine, savedLineEdits, type EditLine } from './editLine';
+import { editLineToPatch, orderLineToEditLine, savedLineEdits, type EditLine } from './editLine';
 import { applyLinePatch, patchEditsLine, type Line } from './line';
 
 // Samsung 16GB DDR4 RDIMM, Server, 1Rx4, 2400.
@@ -77,5 +77,24 @@ describe('a saved product edited on the new-PO page', () => {
     expect(edits).toHaveLength(1);
     expect(edits[0]).toMatchObject({ id: 'l1', qty: 6, partNumber: 'FAN-01' });
     expect(edits[0].status).toBeUndefined();
+  });
+});
+
+// A loaded line's qty means what was bought, and part of it may have sold
+// since an older page loaded it: it goes only when it moved, with the qty it
+// moved from.
+describe('editLineToPatch — the qty of a loaded line', () => {
+  it('leaves the qty out of a price-only edit', () => {
+    const l = orderLineToEditLine(saved({ qty: 10 }));
+    const p = editLineToPatch({ ...l, sellPrice: '30', _dirty: true });
+    expect(p).not.toHaveProperty('qty');
+    expect(p).not.toHaveProperty('expectQty');
+    expect(p.sellPrice).toBe(30);
+  });
+
+  it('sends a changed qty with the qty the page loaded', () => {
+    const l = orderLineToEditLine(saved({ qty: 10 }));
+    expect(editLineToPatch({ ...l, qty: '9', _dirty: true })).toMatchObject({ qty: 9, expectQty: 10 });
+    expect(editLineToPatch({ ...l, qty: '', _dirty: true })).toMatchObject({ qty: 0, expectQty: 10 });
   });
 });

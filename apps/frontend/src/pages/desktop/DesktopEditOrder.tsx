@@ -995,11 +995,14 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
       });
       // Written back before anything can keep the user on this page: a second
       // save must patch these lines, not append them a second time.
+      // What each written line now holds is the qty its next edit starts from.
+      const sentQty = new Map(saveLines.filter(l => l._dirty || !l._id).map(l => [l._cid, Number(l.qty) || 0]));
       setLines(ls => ls.map(l => {
         const id = idByCid.get(l._cid);
+        const loaded = sentQty.get(l._cid) ?? l._loadedQty;
         return id
-          ? { ...l, _id: id, no: noByCid.get(l._cid), _dirty: false }
-          : (l._dirty ? { ...l, _dirty: false } : l);
+          ? { ...l, _id: id, no: noByCid.get(l._cid), _dirty: false, _loadedQty: loaded }
+          : (l._dirty ? { ...l, _dirty: false, _loadedQty: loaded } : l);
       }));
       setPersistedIds([...persistedIds.filter(id => presentIds.has(id)), ...idByCid.values()]);
       let stillQueued = 0;
@@ -1203,7 +1206,8 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
     const no = l.no ?? r.addedLineNos?.[0];
     // By the row's own key: a row added or removed while the write was out
     // moves the index.
-    setLines(ls => ls.map(x => (x._cid === l._cid ? { ...x, _id: newId, no, _dirty: false } : x)));
+    setLines(ls => ls.map(x => (x._cid === l._cid
+      ? { ...x, _id: newId, no, _dirty: false, _loadedQty: Number(l.qty) || 0 } : x)));
     if (!l._id && newId) {
       setPersistedIds(ids => [...ids, newId]);
       if (await flushPendingPhotos(l._cid, newId)) showErrorDialog(t('linePhotoUploadFailed'));
