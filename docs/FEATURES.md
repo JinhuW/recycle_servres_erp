@@ -5052,7 +5052,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     1.501.2 the catalog serves them itself, at
     `/api/public/catalog/:token/photos/<tag>`, and only while their line is
     listed: the stored URL named the PO, the line and the uploaded file. A
-    thumbnail asks for `?w=320` or `?w=800`, resized to WebP. From vNEXT
+    thumbnail asks for `?w=320` or `?w=800`, resized to WebP. From v1.511.7
     (RS-699) every photo is re-encoded to WebP without metadata at 320, 800,
     1600 or 3200 px; the stored original is never sent, and a photo that
     can't be re-encoded, or a busy server, answers 503. Clicking it
@@ -5086,9 +5086,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     table and the total at the buyer's prices. It also raises the in-app
     notification and Telegram lead alert, and is answered from the
     recycleservers mailbox. It can't become a PO or a sell order from there.
-  - **Buyers and Customers** (1.500.0, changed in 1.501.2 and vNEXT). An
+  - **Buyers and Customers** (1.500.0, changed in 1.501.2 and v1.511.7). An
     offer is never linked to a customer by itself, since anyone can type any
-    email (vNEXT, RS-700). When the email matches a customer on file
+    email (v1.511.7, RS-700). When the email matches a customer on file
     (case-insensitive), the Telegram alert says "Email matches customer X (not
     verified)" and the lead shows the match with **Link to X**. A manager presses **Save as
     customer** on the lead (`POST /api/web-submissions/:id/customer`), which

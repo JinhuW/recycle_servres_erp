@@ -2,13 +2,13 @@
 id: RS-700
 title: Public catalog link, buyer matching and shop dialogs
 type: bug
-status: backlog
+status: done
 priority: P2
 created: 2026-12-06
 reporter: jinhu
-branch: fix/rs-700-catalog-link-buyers
-pr:
-version:
+branch: fix/rs-699-public-catalog
+pr: "#1366"
+version: 1.511.7
 related: []
 ---
 
