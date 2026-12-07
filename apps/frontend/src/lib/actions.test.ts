@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActionItem, ActionStatus } from '@recycle-erp/shared';
-import { applyOrder, linkPath, matchesAssignee, moveCard, pollIsFresh, slotFromRects, toColumns, undoMove, upsertCard } from './actions';
+import {
+  actionsApi, applyOrder, linkPath, matchesAssignee, moveCard, pollIsFresh, sendMove, slotFromRects, toColumns, undoMove, upsertCard,
+} from './actions';
+import { ApiError } from './api';
 import { matchActionCard, pathToDesktopView } from './route';
 
 const card = (id: string, status: ActionStatus, position: number, extra: Partial<ActionItem> = {}): ActionItem => ({
@@ -127,6 +130,63 @@ describe('upsertCard', () => {
     expect(matchesAssignee(theirs, 'me', 'u1')).toBe(false);
     expect(matchesAssignee(theirs, 'me', null)).toBe(false);
     expect(matchesAssignee(nobodys, 'me', null)).toBe(false);
+  });
+});
+
+describe('sendMove', () => {
+  const hooks = () => ({ optimistic: vi.fn(), landed: vi.fn(), revert: vi.fn(), reload: vi.fn(), failed: vi.fn() });
+  const order = { todo: ['x'] };
+  const stubServer = (answer: () => Promise<{ ok: true; order: typeof order }>) => {
+    vi.stubGlobal('window', { dispatchEvent: vi.fn() });
+    return vi.spyOn(actionsApi, 'move').mockImplementation(answer);
+  };
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('moves a card on the board at once and applies the server order', async () => {
+    const move = stubServer(async () => ({ ok: true, order }));
+    const h = hooks();
+    await sendMove('x', 'todo', null, { onBoard: true, belongs: true }, h);
+    expect(move).toHaveBeenCalledWith('x', 'todo', null);
+    expect(h.optimistic).toHaveBeenCalledOnce();
+    expect(h.landed).toHaveBeenCalledWith(order);
+    expect(h.reload).not.toHaveBeenCalled();
+  });
+
+  it('sends the move for a card the board does not hold, and rereads the board when it belongs there', async () => {
+    const move = stubServer(async () => ({ ok: true, order }));
+    const h = hooks();
+    await sendMove('x', 'todo', null, { onBoard: false, belongs: true }, h);
+    expect(move).toHaveBeenCalledWith('x', 'todo', null);
+    expect(h.optimistic).not.toHaveBeenCalled();
+    expect(h.landed).not.toHaveBeenCalled();
+    expect(h.reload).toHaveBeenCalledOnce();
+  });
+
+  it('leaves the board alone after moving a card outside its filter', async () => {
+    const move = stubServer(async () => ({ ok: true, order }));
+    const h = hooks();
+    await sendMove('x', 'done', null, { onBoard: false, belongs: false }, h);
+    expect(move).toHaveBeenCalledOnce();
+    expect(h.reload).not.toHaveBeenCalled();
+  });
+
+  it('puts a card on the board back when the move is refused', async () => {
+    stubServer(async () => { throw new ApiError(409, 'no'); });
+    const h = hooks();
+    await sendMove('x', 'todo', null, { onBoard: true, belongs: true }, h);
+    expect(h.failed).toHaveBeenCalledOnce();
+    expect(h.revert).toHaveBeenCalledOnce();
+    expect(h.reload).toHaveBeenCalledOnce();
+  });
+
+  it('reports a refused move of an off-board card without touching the board', async () => {
+    const gone = new ApiError(404, 'gone');
+    stubServer(async () => { throw gone; });
+    const h = hooks();
+    await sendMove('x', 'todo', null, { onBoard: false, belongs: true }, h);
+    expect(h.failed).toHaveBeenCalledWith(gone);
+    expect(h.revert).not.toHaveBeenCalled();
+    expect(h.reload).not.toHaveBeenCalled();
   });
 });
 

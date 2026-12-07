@@ -8,7 +8,7 @@ created: 2026-12-04
 reporter: jinhu
 branch: fix/client-error-stack-in-log
 pr: https://github.com/JinhuW/recycle_servres_erp/pull/1340
-version: 1.511.1
+version: 1.511.2
 related: []
 ---
 
