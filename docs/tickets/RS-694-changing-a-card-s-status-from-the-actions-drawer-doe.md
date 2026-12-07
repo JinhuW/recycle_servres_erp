@@ -2,13 +2,13 @@
 id: RS-694
 title: Changing a card's status from the Actions drawer does nothing off-board
 type: bug
-status: backlog
+status: done
 priority: P2
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-694-actions-drawer-move
 pr:
-version:
+version: 1.511.1
 related: []
 ---
 
