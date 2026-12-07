@@ -5842,6 +5842,7 @@ const zh: Record<string, string> = {
   fbcs_tgUserIdsSub: "Telegram 用户 ID，用逗号分隔；留空则任何成员都可以",
   fbcs_tgAccount: "Telegram 账号",
   fbcs_tgAccountSub: "以普通账号发帖。用 scripts/telegram-session.ts 生成会话，且只能用于这一套 ERP",
+  fbcs_tgApiIdInvalid: "api_id 只能是数字，请改正后再保存",
   fbcs_tgSession: "会话",
   fbcs_tgSessionSub: "等同于账号的完整权限。加密保存，之后不再显示",
   fbcs_tgBotMode: "或使用机器人",

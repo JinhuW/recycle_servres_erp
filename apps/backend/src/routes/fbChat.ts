@@ -511,7 +511,11 @@ fbChat.put('/telegram/settings', async (c) => {
   const session = text('session');
   const botToken = text('botToken');
   if (mistyped) return c.json(invalid(`${mistyped} must be text`), 400);
-  const apiId = body.apiId === undefined ? undefined : body.apiId === null ? null : Number(body.apiId);
+  // Null clears it; anything else must be a number. A page that sent a typo
+  // as null would have cleared it, and with it the account the hub posts as.
+  const rawApiId = body.apiId;
+  const apiId = rawApiId === undefined ? undefined : rawApiId === null ? null
+    : typeof rawApiId === 'number' || (typeof rawApiId === 'string' && /^\s*\d+\s*$/.test(rawApiId)) ? Number(rawApiId) : NaN;
   const userIds = body.userIds === undefined ? undefined
     : Array.isArray(body.userIds) ? body.userIds.map((v) => String(v).trim()).filter(Boolean) : null;
 

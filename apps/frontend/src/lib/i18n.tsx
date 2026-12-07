@@ -4682,6 +4682,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     fbcs_tgUserIdsSub: "Telegram user ids, separated by commas. Empty: any member.",
     fbcs_tgAccount: "Telegram account",
     fbcs_tgAccountSub: "Posts as an ordinary account. Make the session with scripts/telegram-session.ts, and use it on this ERP only.",
+    fbcs_tgApiIdInvalid: "api_id is a number, digits only. Fix it before saving.",
     fbcs_tgSession: "Session",
     fbcs_tgSessionSub: "Full access to the account. It is stored sealed and never shown again.",
     fbcs_tgBotMode: "Or a bot",
