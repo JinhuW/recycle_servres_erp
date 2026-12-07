@@ -5565,6 +5565,12 @@ One bundle, two lazy-loaded shells chosen in `App.tsx`: viewport under 720px →
 `MobileApp`; else `DesktopApp`. The third, the `/v/<token>` vendor portal, was
 removed in v1.191.0.
 
+- **The dev site warns that it is dev** (v1.512.0). On
+  `inventory-dev.recycleservers.com` an amber bar is pinned above both
+  shells, the login screen included, saying that everything done there is
+  overwritten with production data every night (the `db-sync` copy). The
+  bar comes from the hostname, so production and local `pnpm dev` never
+  show it.
 - **The shell is chosen once per page load** (v1.200.0). Resizing across 720px
   no longer swaps it, which used to unmount the page mid-edit. Instead a
   **Switch to phone / desktop layout** button appears at the top. It asks
