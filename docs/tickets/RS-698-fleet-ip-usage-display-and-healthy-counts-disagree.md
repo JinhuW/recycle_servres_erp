@@ -2,13 +2,13 @@
 id: RS-698
 title: Fleet IP-usage display and Healthy counts disagree
 type: bug
-status: backlog
+status: done
 priority: P3
 created: 2026-12-06
 reporter: jinhu
-branch: fix/rs-698-fleet-ip-display
-pr:
-version:
+branch: fix/rs-697-fleet-ip-limit
+pr: "#1367"
+version: 1.512.2
 related: []
 ---
 

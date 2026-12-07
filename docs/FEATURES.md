@@ -4814,7 +4814,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
       - when the count was last restarted and by whom;
       - **Mark reusable** (with a confirm, not on a mirror), which restarts
         the count from now. Accounts on the IP right now keep counting
-        (vNEXT, RS-697), so waiting slots can't sign in past the limit before
+        (v1.512.2, RS-697), so waiting slots can't sign in past the limit before
         the next round. Two claims or two Assigns can no longer both take
         the last place on an IP, and Unpark refuses a slot whose proxy is no
         longer on the list until its proxy is changed. A port that moves to another IP is usable again without

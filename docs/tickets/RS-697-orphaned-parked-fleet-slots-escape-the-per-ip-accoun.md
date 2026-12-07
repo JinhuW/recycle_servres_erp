@@ -2,13 +2,13 @@
 id: RS-697
 title: Orphaned parked fleet slots escape the per-IP account limit
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-697-fleet-ip-limit
-pr:
-version:
+pr: "#1367"
+version: 1.512.2
 related: []
 ---
 
