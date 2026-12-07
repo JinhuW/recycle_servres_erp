@@ -77,6 +77,11 @@ wechat.put('/push/days/:date', async (c) => {
   // One that predates the flag sends the scheduled end, still to come.
   const incomingPartial = (day.partial ?? false) || Date.parse(day.windowEnd) > Date.now();
   const pushId = await sql.begin(async (tx): Promise<string | null> => {
+    // FOR UPDATE alone doesn't serialize two pushes of one day: a full push
+    // replaces the row by DELETE + INSERT, so a partial push waiting on the
+    // old row reads no row once it commits and would replace the full day.
+    // Pushes of the day take turns here instead.
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${'wechat-market-day:' + date}))`;
     const [stored] = await tx<{ complete: boolean }[]>`
       SELECT (NOT partial AND window_end <= pushed_at) AS complete
         FROM wechat_market_days WHERE report_date = ${date} FOR UPDATE
