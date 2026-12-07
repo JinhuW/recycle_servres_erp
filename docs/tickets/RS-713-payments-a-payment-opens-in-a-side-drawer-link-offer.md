@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-07
 reporter: jinhu
 branch: JinhuW/doliolid
-pr:
+pr: 1377
 version: 1.515.0
 related: [RS-711]
 ---
