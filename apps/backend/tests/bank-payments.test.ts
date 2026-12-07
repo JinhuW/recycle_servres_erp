@@ -186,6 +186,44 @@ describe('payments and their transactions', () => {
     expect((await api('POST', `/api/bank-transactions/${wire.id}/leave`, { token })).status).toBe(400);
   });
 
+  it('join-candidates offers only what /join accepts, and finds a TX number', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const pp = await leg(TXN_A);
+    const settle = await leg('m-settle');
+    const wire = await leg('m-wire');
+    const bal = await leg('9PP00000AA000000B');
+    type Cand = { id: string; txnNo: number; paymentNo: number };
+    const get = async (q = '') => {
+      const r = await api<{ candidates: Cand[] }>('GET',
+        `/api/bank-transactions/${pp.id}/join-candidates${q ? `?q=${encodeURIComponent(q)}` : ''}`, { token });
+      expect(r.status).toBe(200);
+      return r.body.candidates;
+    };
+    const near = await get();
+    const ids = near.map(c => c.id);
+    // Its own payment, the pair's other half included, is never offered.
+    expect(ids).not.toContain(pp.id);
+    expect(ids).not.toContain(settle.id);
+    expect(ids).toEqual(expect.arrayContaining([wire.id, bal.id]));
+    expect((await get(formatTxnNo(wire.txnNo))).map(c => c.id)).toEqual([wire.id]);
+    expect((await get('560')).map(c => c.id)).toContain(wire.id);
+
+    // A transaction linked to another PO would be refused, so it is not offered.
+    const [poA, poB] = [await createPO(token), await createPO(token)];
+    await api('POST', `/api/bank-transactions/${pp.id}/link`, { token, body: { orderId: poA } });
+    await api('POST', `/api/bank-transactions/${wire.id}/link`, { token, body: { orderId: poB } });
+    expect((await get()).map(c => c.id)).not.toContain(wire.id);
+
+    // Every candidate offered joins.
+    const offered = (await get()).find(c => c.id === bal.id)!;
+    const joined = await api<{ paymentNo: number }>('POST', `/api/bank-transactions/${offered.id}/join`, {
+      token, body: { paymentNo: pp.paymentNo },
+    });
+    expect(joined.status).toBe(200);
+    expect(joined.body.paymentNo).toBe(pp.paymentNo);
+  });
+
   it('ungrouping a pair takes the Mercury leg out into its own payment, counting again', async () => {
     await seed();
     const { token } = await loginAs(ALEX);

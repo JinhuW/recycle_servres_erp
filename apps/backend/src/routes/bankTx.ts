@@ -766,6 +766,54 @@ bankTx.get('/:id/pair-candidates', async (c) => {
   return c.json({ candidates: found.get(leg.id) ?? [] });
 });
 
+// Transactions from other payments that POST /:candidate/join would accept
+// into this payment. Read coarsely in SQL, then judged by joinRefusal, the
+// rule /join itself applies, so the picker never offers a refused move.
+// Nothing here is a suggestion to group: a manager picks every one.
+bankTx.get('/:id/join-candidates', async (c) => {
+  const sql = getDb(c.env);
+  const into = await groupOf(sql, c.req.param('id'));
+  if (into.length === 0) return c.json({ error: 'Not found' }, 404);
+  const shown = displayOf(into);
+  const q = c.req.query('q')?.trim() ?? '';
+  // A bare number may be a TX number or an amount, so it is tried as both.
+  const txnNo = /^tx/i.test(q) ? parseTxnNo(q) : null;
+  const paymentNo = /^pay/i.test(q) ? parsePaymentNo(q) : null;
+  const amount = /^-?\$?[\d,]+(\.\d{1,2})?$/.test(q) ? Math.abs(Number(q.replace(/[$,]/g, ''))) : null;
+  const bareNo = /^\d{1,15}$/.test(q) ? Number(q) : null;
+  const like = `%${escapeLike(q)}%`;
+  const search = !q ? sql`ABS(EXTRACT(EPOCH FROM (t.posted_at - ${shown.posted_at}::timestamptz))) <= ${PAIR_PICK_WINDOW_DAYS} * 86400`
+    : txnNo !== null ? sql`t.txn_no = ${txnNo}`
+    : paymentNo !== null ? paymentIsNoFrag(sql, 't', paymentNo)
+    : amount !== null ? sql`(ABS(t.amount) = ${amount} OR t.txn_no = ${bareNo ?? -1})`
+    : sql`(t.description ILIKE ${like} OR t.counterparty ILIKE ${like} OR t.external_id ILIKE ${like}
+           OR t.paypal_txn_id ILIKE ${like})`;
+  const rows = await sql<(LegRow & { payment_no: string })[]>`
+    SELECT t.id, t.txn_no, t.payment_id, t.passthrough, t.passthrough_manual, t.source, t.external_id,
+           t.posted_at, t.amount::float AS amount, t.currency, t.counterparty, t.description,
+           t.paypal_txn_id, t.pair_id, t.order_id, t.sell_order_id, t.link_kind, t.link_auto,
+           t.linked_by, t.linked_at, t.ignored, t.category, t.settle_status, t.internal_txn_id,
+           t.assignee_id, t.note, t.note_by, t.note_at, p.payment_no
+    FROM bank_transactions t
+    JOIN bank_payments p ON p.id = t.payment_id
+    WHERE t.payment_id <> ${shown.payment_id}
+      AND t.currency = 'USD'
+      AND t.settle_status <> 'failed' AND t.settle_status <> 'reversed'
+      -- A pair moves together, and /join refuses it if either half is dead.
+      AND NOT EXISTS (SELECT 1 FROM bank_transactions pp
+                      WHERE t.pair_id IS NOT NULL AND pp.pair_id = t.pair_id
+                        AND pp.settle_status IN ('failed', 'reversed'))
+      AND ${search}
+    ORDER BY (ABS(t.amount) = ABS(${shown.amount})) DESC,
+             ABS(EXTRACT(EPOCH FROM (t.posted_at - ${shown.posted_at}::timestamptz))), t.id
+    LIMIT 80`;
+  const candidates = rows
+    .filter((r) => joinRefusal(r, into[0]) === null)
+    .slice(0, 20)
+    .map((r) => ({ ...shapeLeg(r), paymentNo: Number(r.payment_no), paired: r.pair_id !== null }));
+  return c.json({ candidates });
+});
+
 bankTx.post('/:id/pair', async (c) => {
   const sql = getDb(c.env);
   const body = await c.req.json<{ otherId?: string }>().catch(() => ({} as { otherId?: string }));
