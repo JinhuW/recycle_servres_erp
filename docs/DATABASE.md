@@ -489,7 +489,7 @@ One product on a PO, and at the same time one inventory lot: there is no separat
 | `description` | `text` |  |  | Free-text description; the Other category's only spec besides `item_type`. |
 | `part_number` | `text` |  |  | Manufacturer part number as entered; matching elsewhere uses a canonicalised form. |
 | `condition` | `text` | ✓ | `'Pulled — Tested'` | From catalog group CONDITION: 'New', 'Pulled — Tested', 'Pulled — Untested', 'Used'. |
-| `qty` | `integer` | ✓ |  | Units still on the shelf in this lot. A partial sale decrements it; a sell-out keeps it and sets status 'Sold'; 0 means none of it arrived. |
+| `qty` | `integer` | ✓ |  | Units still on the shelf in this lot. A partial sale decrements it; a sell-out keeps it and sets status 'Sold' (so a Sold lot's qty is its last sale's size: count stock with status <> 'Sold'); 0 means none of it arrived. The column comment (0297) says the same for `get_erp_schema`. |
 | `unit_cost` | `numeric(12,2)` | ✓ |  | USD paid per unit, before the PO's `other_fees` share. |
 | `sell_price` | `numeric(12,2)` |  |  | Projected USD sell price per unit; feeds the commission projection and seeds sell-order lines. NULL = unpriced (never 0, by CHECK). |
 | `status` | `text` | ✓ | `'In Transit'` | Lot status, both PO stage and stock state: 'Draft', 'In Transit', 'Reviewing', 'Done' follow the PO (ready_to_pay and done both map to 'Done'), 'In Transit' also while on a transfer, 'Sold' when a sell order consumed the lot, 'Archived' while its PO is archived. 'Reviewing' and 'Done' are sellable. |
@@ -3455,7 +3455,7 @@ These are the app's own functions. The rest of `public`'s functions belong to
 | `fb_pool_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
 | `fb_worker_accounts_track()` | `trigger` | Trigger function on fb_pool_accounts (AFTER INSERT, UPDATE OF status or holder_name, or DELETE): closes the account's open fb_worker_accounts stint when it stops being fleet on that worker, with what it became (removed on delete), and opens one when it becomes fleet on a worker. |
 | `inventory_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
-| `mcp_reader_grants()` | `void` | Creates the `mcp_reader` login role if it is missing and brings its attributes and defaults to 0296's (each ALTER only when something differs), then revokes everything it holds in public and grants it SELECT on the erp:sql allowlist (below). A privilege error is a NOTICE, never a failure. EXECUTE is revoked from PUBLIC. Run `SELECT mcp_reader_grants()` after a restore without privileges; the dev sync does. |
+| `mcp_reader_grants()` | `void` | Creates the `mcp_reader` login role if it is missing and brings its attributes and defaults to 0297's (each ALTER only when something differs), then revokes everything it holds in public and grants it SELECT on the erp:sql allowlist (below). A privilege error is a NOTICE, never a failure. EXECUTE is revoked from PUBLIC. Run `SELECT mcp_reader_grants()` after a restore without privileges; the dev sync does. |
 | `order_commission_bank_linked(p_order_id text)` | `boolean` | Returns whether a PO's commission was paid through the bank: a linked bank_transactions row with link_kind commission that has not failed or been reversed. Called by accounting_sync_payer and by banktx/match.ts commissionLinkedFrag, which the PO page and the RMB Flow's refusals use. |
 | `order_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
 | `order_lines_number_product()` | `trigger` | BEFORE INSERT trigger on order_lines (only when product_no is NULL) that gives the new product the PO's next # from orders.next_product_no and bumps that counter, so a product's # is never renumbered or reused. |
@@ -3468,10 +3468,14 @@ These are the app's own functions. The rest of `public`'s functions belong to
 
 The login the MCP tools `erp_sql_query` and `get_erp_schema` (scope `erp:sql`,
 `src/mcp/tools/sql.ts`) read as. Migration 0296 creates it through
-`mcp_reader_grants()`: `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
-NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5`, a member of no role, with
-`default_transaction_read_only = on` and `statement_timeout = '10s'` as its
-defaults. The app opens its own pool (2 connections) that logs in as it and
+`mcp_reader_grants()`, which 0297 replaces: `LOGIN NOSUPERUSER NOCREATEDB
+NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5`, a member of no
+role, with `default_transaction_read_only = on`, `statement_timeout = '10s'`,
+`work_mem = '4MB'` and `temp_file_limit = '256MB'` as its defaults.
+`temp_file_limit` is superuser-only, so the role can't raise it; `work_mem` is
+user-settable in Postgres, so the app also sets it per transaction and the
+tool refuses `set_config`. `temp_file_limit` needs a superuser to set: under
+any other database user it is a NOTICE and the role goes without it. The app opens its own pool (2 connections) that logs in as it and
 runs each query in `BEGIN READ ONLY`, which it always rolls back. Logging in,
 rather than `SET ROLE` from the app's superuser, is the wall: a session with
 no superuser behind it can't `set_config('role', …)` or `SET SESSION
@@ -3484,10 +3488,12 @@ AUTHORIZATION` its way out.
   plaintext never reaches a statement or the server log. A failed login is
   retried once after setting it again.
 - **Allowlist only.** It holds `USAGE` on `public` and `SELECT` on the tables
-  0296 names, with a column list where a table holds a secret. There are no
-  default privileges, so **a new table stays unreadable until a migration adds
-  it** to `mcp_reader_grants()` (CREATE OR REPLACE, then call it). The
-  include/exclude reasoning for every table is the comment at the top of 0296.
+  `mcp_reader_grants()` names, with a column list where a table holds a
+  secret. There are no default privileges, so **a new table stays unreadable
+  until a migration adds it** to `mcp_reader_grants()` (CREATE OR REPLACE,
+  then call it). The include/exclude reasoning for every table is the comment
+  at the top of 0296, and 0297's for what it took out. A table or column a
+  later migration drops must leave the list first, or the function fails.
 - **Never granted:** sign-in and OAuth tables, keys and secrets
   (`ai_provider_keys`, `tracker_secrets`, `ebay_app_keys`, `ebay_connection`,
   the Telegram settings and state, `fb_chat_devices`, `fleet_claim_tickets`),
@@ -3496,7 +3502,11 @@ AUTHORIZATION` its way out.
   `fleet_proxy_checks`, `fleet_proxy_exit_changes`, `fleet_proxy_rounds`: a
   query's rows go to the AI provider), `schema_migrations` and other
   plumbing. No `*_hash` or `*_enc` column, no password, no proxy URL or exit
-  IP, and of `fb_pool_accounts` only status and holder.
+  IP, and of `fb_pool_accounts` only status and holder. Not `fleet_slots.device`
+  (each account's anti-detect profile), and since 0297 not the retired seller
+  tables (`fb_ads`, `fb_threads`, `fb_agent_profiles`, …) or the retired
+  `fleet_slots` columns `role`, `agent_on`, `agent_profile_id` and
+  `home_cities`.
 - **Column-granted tables** (`SELECT *` fails; name the columns): `users`,
   `bank_transactions`, `web_submissions`, `shipments`, `packages`,
   `po_ai_reviews`, `fb_pool_accounts`, `fb_worker_accounts`, `fleet_hosts`,
