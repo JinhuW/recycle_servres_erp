@@ -3,11 +3,12 @@ import { Modal } from '../../../components/Modal';
 import { useT } from '../../../lib/i18n';
 
 export function ConfirmDialog({
-  title, message, confirmLabel, danger, zIndex, busy = false, onCancel, onConfirm,
+  title, message, confirmLabel, cancelLabel, danger, zIndex, busy = false, onCancel, onConfirm,
 }: {
   title: string;
   message: string;
   confirmLabel: string;
+  cancelLabel?: string;
   danger?: boolean;
   busy?: boolean;
   /** See Modal: raised for a confirm that can open over another dialog. */
@@ -36,7 +37,7 @@ export function ConfirmDialog({
         </div>
       </div>
       <div className="modal-foot">
-        <button type="button" className="btn" onClick={onCancel} disabled={busy}>{t('cancel')}</button>
+        <button type="button" className="btn" onClick={onCancel} disabled={busy}>{cancelLabel ?? t('cancel')}</button>
         <button
           type="button"
           disabled={busy}
