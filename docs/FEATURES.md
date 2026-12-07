@@ -2818,7 +2818,7 @@ it.
   loop behind a manager-only API (v1.91.0), and a Payments page (v1.92.0).
   Search waits 200 ms after typing stops; filter chips apply at once
   (v1.179.0).
-- **Payments and transactions** (v1.513.0, RS-711). Every Mercury or PayPal
+- **Payments and transactions** (v1.514.0, RS-711). Every Mercury or PayPal
   row is a **transaction** with a permanent `TX-<n>`, and every transaction
   belongs to a **payment**, `PAY-<n>`, which is what the page lists, links
   and totals. A payment's amount is the sum of its transactions that are not

@@ -6,7 +6,7 @@ See [README.md](./README.md) for what the fields mean.
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
 | [RS-712](./RS-712-review-follow-ups-vendor-sync-skip-cited-sources-arc.md) | done | bug | P3 | Review follow-ups: vendor sync skip, cited sources, Archive refresh | 1.512.4 |
-| [RS-711](./RS-711-give-every-payment-a-transaction-id-and-a-link.md) | done | story | P2 | Give every payment a transaction ID and a link | 1.513.0 |
+| [RS-711](./RS-711-give-every-payment-a-transaction-id-and-a-link.md) | done | story | P2 | Give every payment a transaction ID and a link | 1.514.0 |
 | [RS-706](./RS-706-ask-to-move-the-po-to-done-after-a-commission-paymen.md) | done | story | P2 | Ask to move the PO to Done after a commission payment | 1.513.0 |
 | [RS-705](./RS-705-warning-bar-on-the-dev-environment.md) | done | story | P2 | Warning bar on the dev environment | 1.512.0 |
 | [RS-704](./RS-704-smaller-fixes-wechat-push-race-label-printer-archive.md) | done | bug | P3 | Smaller fixes: WeChat push race, label printer, archived warehouse, sell qty helper | 1.511.6 |
