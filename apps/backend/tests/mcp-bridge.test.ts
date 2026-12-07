@@ -166,6 +166,46 @@ describe('MCP route bridge', () => {
     expect(await scopesOf(svc.clientId)).toEqual(['sellorder:read']);
   });
 
+  it('0297 takes 0295\'s scopes back from narrow connectors, and from no one else', async () => {
+    const sql = getTestDb();
+    const owner = (await sql<{ id: string }[]>`SELECT id FROM users WHERE role = 'manager' LIMIT 1`)[0].id;
+    const full = ['market:read', 'market:write', 'sellorder:read', 'sellorder:write', 'wechat:read'];
+    const make = (name: string, scopes: string[], createdBy: string | null) => createOAuthClient(sql, {
+      name, redirectUris: ['https://example.com/cb'], grantTypes: ['authorization_code', 'refresh_token'],
+      scopes: scopes as any, createdBy, public: false,
+    });
+    const unscoped = await make('dcr-unscoped', full, null);
+    const narrowDcr = await make('dcr-narrow', ['market:read', 'sellorder:read'], null);
+    const narrowMinted = await make('minted-narrow', ['sellorder:read'], owner);
+    // Before 0295 ran, as every client on prod is when both run in one boot.
+    await sql`
+      UPDATE oauth_clients
+         SET created_at = (SELECT applied_at FROM schema_migrations
+                            WHERE filename = '0295_oauth_crm_leads_ops_scopes.sql') - INTERVAL '1 day'
+       WHERE id IN ${sql([unscoped.clientId, narrowDcr.clientId, narrowMinted.clientId])}`;
+    const run = (name: string) => sql.unsafe(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+    await run('0295_oauth_crm_leads_ops_scopes.sql');
+    // Made since, with the scopes on purpose: left alone.
+    const deliberate = await make('minted-since', ['sellorder:read', 'crm:read'], owner);
+    await run('0297_mcp_reader_limits.sql');
+    await run('0297_mcp_reader_limits.sql');
+
+    const scopesOf = async (id: string) =>
+      (await sql<{ scopes: string[] }[]>`SELECT scopes FROM oauth_clients WHERE id = ${id}`)[0].scopes;
+    expect(await scopesOf(unscoped.clientId)).toEqual([...full, 'crm:read', 'leads:read', 'ops:read']);
+    expect(await scopesOf(narrowDcr.clientId)).toEqual(['market:read', 'sellorder:read']);
+    expect(await scopesOf(narrowMinted.clientId)).toEqual(['sellorder:read']);
+    expect(await scopesOf(deliberate.clientId)).toEqual(['sellorder:read', 'crm:read']);
+  });
+
+  it('a token with no user behind it lists no bridged tool', async () => {
+    const names = (await rpc(service, 'tools/list')).result.tools.map((t: any) => t.name);
+    for (const t of BRIDGED_TOOLS) expect(names).not.toContain(t.def.name);
+    // The user's token with the same scopes still lists them all.
+    const withUser = (await rpc(manager, 'tools/list')).result.tools.map((t: any) => t.name);
+    for (const t of BRIDGED_TOOLS) expect(withUser).toContain(t.def.name);
+  });
+
   it('every bridged tool is read-only', () => {
     for (const t of BRIDGED_TOOLS) expect(t.def.annotations.readOnlyHint).toBe(true);
   });
