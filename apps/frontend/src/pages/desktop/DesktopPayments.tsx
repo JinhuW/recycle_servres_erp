@@ -426,6 +426,10 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   const [feed, setFeed] = useState<Feed | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  // A row is keyed by its payment's display transaction, which changes when a
+  // transaction is joined, removed or made passthrough. The payment stays
+  // open as long as the transaction that was opened is still in it.
+  const isOpen = (row: PaymentRow) => openId != null && (row.id === openId || row.legs.some(l => l.id === openId));
   const [loadingMore, setLoadingMore] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const reqId = useRef(0);
@@ -501,10 +505,15 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
 
   const reload = useCallback(() => {
     const id = ++reqId.current;
+    const pin = pinned;
     api.get<Feed>(`/api/bank-transactions?${params()}`)
-      .then(r => { if (id === reqId.current) setFeed(r); })
+      .then(r => {
+        if (id !== reqId.current) return;
+        feedPin.current = pin;
+        setFeed(r);
+      })
       .catch(handleFetchError);
-  }, [params]);
+  }, [params, pinned]);
 
   useEffect(() => { setFeed(null); reload(); }, [reload]);
   useEffect(() => { refreshStats(); }, [refreshStats]);
@@ -515,10 +524,14 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   // focus, so a row the manager then collapses stays collapsed across the
   // reload every mutation triggers.
   const expandedFor = useRef<string | null>(null);
+  // The pin the current feed was fetched for.
+  const feedPin = useRef<string | null>(null);
   useEffect(() => {
     // Leaving focus re-arms it, so coming back to the same PO expands again.
     if (!pinned) { expandedFor.current = null; return; }
-    if (!feed || expandedFor.current === pinned) return;
+    // Moving from one pin to another keeps the page mounted, and this runs
+    // before the new feed arrives: the old feed's rows are not the ones to open.
+    if (!feed || feedPin.current !== pinned || expandedFor.current === pinned) return;
     expandedFor.current = pinned;
     const want = readHashQuery().get('txn');
     setOpenId((want && feed.rows.some(r => r.id === want) ? want : feed.rows[0]?.id) ?? null);
@@ -854,8 +867,8 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
                   <PaymentTr
                     key={row.id}
                     row={row}
-                    open={openId === row.id}
-                    onToggle={() => setOpenId(openId === row.id ? null : row.id)}
+                    open={isOpen(row)}
+                    onToggle={() => setOpenId(isOpen(row) ? null : row.id)}
                     locale={locale}
                     act={act}
                     onToast={onToast}
