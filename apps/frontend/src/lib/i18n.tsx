@@ -3867,6 +3867,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     pkLabelDialogHint: 'For a printer the Mac knows that this page can\'t connect to.',
     pkLabelPrinted: 'Label for {id} sent to the printer',
     pkLabelPrintFailed: 'The label didn\'t print: {msg}',
+    pkLabelUnconfirmed: 'The tab with the printer stopped answering after it took the label. It may have printed: check the printer before printing it again.',
     pkLabelNotReady: 'The printer says: {state}. Fix it, then print the label.',
     pkPrinterUnsupported: 'No Bluetooth in this browser',
     pkPrinterOff: 'Label printer off',

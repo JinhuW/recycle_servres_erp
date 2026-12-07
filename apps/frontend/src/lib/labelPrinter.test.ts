@@ -648,6 +648,20 @@ describe('the label printer across tabs', () => {
     expect(p.writes.at(-1)![0]).toBe(5);
   });
 
+  it('tells a follower a label may have printed when the owner took it and then went quiet', async () => {
+    const p = setup();
+    const a = await tab();
+    await a.printer.connect();
+    const b = await tab();
+    const out = b.printer.print(new Uint8Array(10).fill(6)).catch((e: Error) => e.message);
+    // A takes the job and prints it, then hangs before it can answer.
+    await vi.advanceTimersByTimeAsync(1);
+    a.close();
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect(p.writes.map(w => w[0])).toEqual([6]);
+    expect(await out).toBe('unconfirmed');
+  });
+
   it('keeps a request alive while the owner keeps answering', async () => {
     const p = setup();
     const a = await tab();

@@ -246,10 +246,14 @@ type Msg =
   | { t: 'status'; from: string; status: PrinterStatus }
   | { t: 'gone'; from: string }
   | ({ t: 'req'; id: string; to: string; at: number } & Req)
+  | { t: 'ack'; id: string }
   | { t: 'res'; id: string; ok: true; value: unknown }
   | { t: 'res'; id: string; ok: false; error: string };
 
-const pending = new Map<string, { to: string; resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+// `taken`: the owner said it took this print, so it may print even if the
+// owner then goes quiet.
+type Pending = { to: string; print: boolean; taken: boolean; resolve: (v: unknown) => void; reject: (e: Error) => void };
+const pending = new Map<string, Pending>();
 let asked = 0;
 let channel: BroadcastChannel | null | undefined;
 
@@ -274,12 +278,15 @@ function post(m: Msg) {
   bus()?.postMessage(m);
 }
 
-// Requests sent to a tab that stopped owning can't be answered.
+// Requests sent to a tab that stopped owning can't be answered. A print it
+// had taken may still come out, so it fails as `unconfirmed`: printing it
+// again could make a second label.
+export const UNCONFIRMED = 'unconfirmed';
 function failPending(to: string) {
   for (const [id, p] of pending) {
     if (p.to !== to) continue;
     pending.delete(id);
-    p.reject(new Error('disconnected'));
+    p.reject(new Error(p.print && p.taken ? UNCONFIRMED : 'disconnected'));
   }
 }
 
@@ -321,7 +328,7 @@ function ask(req: Req): Promise<unknown> {
   const to = remote!.from;
   const id = `${self}:${++asked}`;
   return new Promise((resolve, reject) => {
-    pending.set(id, { to, resolve, reject });
+    pending.set(id, { to, print: req.op === 'print', taken: false, resolve, reject });
     post({ t: 'req', id, to, at: Date.now(), ...req });
     watch();
   });
@@ -349,6 +356,8 @@ async function hear(m: Msg): Promise<void> {
         // A request that sat this long reached a tab that was stuck, and its
         // sender has since told the packer the label failed.
         if (!owner || Date.now() - m.at > PROBE_MS) throw new Error('disconnected');
+        // Said before the work starts, so a stall during it can't hold it back.
+        if (m.op === 'print') post({ t: 'ack', id: m.id });
         const value = m.op === 'print' ? await printHere(m.job)
           : m.op === 'check' ? await checkHere(m.lang)
           : forget();
@@ -356,6 +365,13 @@ async function hear(m: Msg): Promise<void> {
       } catch (e) {
         post({ t: 'res', id: m.id, ok: false, error: e instanceof Error ? e.message : String(e) });
       }
+      return;
+    }
+    case 'ack': {
+      const p = pending.get(m.id);
+      if (!p) return;
+      p.taken = true;
+      if (remote?.from === p.to) remote.seen = Date.now();
       return;
     }
     case 'res': {
