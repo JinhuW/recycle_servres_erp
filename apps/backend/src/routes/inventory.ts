@@ -20,6 +20,7 @@ import {
   sortSheetRows, type ExportCategory,
 } from '../lib/categoryColumns';
 import { NO_WAREHOUSE, UNTYPED_ITEM, chipMarkingCanon, isInventorySortCol, normSellPrice, ramShortCode, ramShortCodes, sortProductGroups, SPEC_FIELD_TO_DB_COL, specConflicts } from '@recycle-erp/shared';
+import { businessDay } from '../lib/reporting-window';
 import { groupPartLabel, groupPartNumbers, productGroupKey, type GroupKeyRow } from '../lib/productGroup';
 import { goodsTotalIsMirror, syncOrderGoodsTotal } from '../services/orderGoodsTotal';
 import { diff, writeOrderEvent } from '../services/orderAudit';
@@ -685,7 +686,7 @@ inventory.get('/data', async (c) => {
   };
   // Aged from the PO's date: a line added to an old PO later is still that
   // purchase, and it is the purchase the money has been out since.
-  const ageDays = sql`(CURRENT_DATE - o.created_at::date)`;
+  const ageDays = sql`(${businessDay(sql, sql`NOW()`)} - ${businessDay(sql, sql`o.created_at`)})`;
   const age = DATA_AGES.find(a => a.key === c.req.query('age'));
   const ageFrag = !age ? sql`TRUE`
     : age.max === null ? sql`${ageDays} >= ${age.min}`

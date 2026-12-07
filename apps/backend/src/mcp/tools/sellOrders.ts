@@ -7,6 +7,8 @@ import { searchSellableInventory } from '../../services/sellableInventory';
 import { KNOWN_STATUSES } from '../../services/sellOrderStatus';
 import { allLimited } from '../../lib/concurrency';
 import { escapeLike } from '../../lib/pagination';
+import { dayStart } from '../../lib/reporting-window';
+import { addDays, isIsoDate, type IsoDate } from '@recycle-erp/shared';
 import { poLineNo, sellLineOrder } from '../../lib/poLineNo';
 
 export const SELL_ORDER_TOOL_DEFS = [
@@ -56,8 +58,8 @@ export const SELL_ORDER_TOOL_DEFS = [
       properties: {
         status: { type: 'string', description: 'only orders in this status, e.g. "Draft", "Shipped", "Done"' },
         customer: { type: 'string', description: 'case-insensitive match against the customer name or short name' },
-        from: { type: 'string', description: 'created on or after this date, YYYY-MM-DD' },
-        to: { type: 'string', description: 'created on or before this date, YYYY-MM-DD' },
+        from: { type: 'string', description: 'created on or after this Denver business day, YYYY-MM-DD' },
+        to: { type: 'string', description: 'created on or before this Denver business day, YYYY-MM-DD' },
         includeArchived: { type: 'boolean', default: false, description: 'include archived orders' },
       },
       additionalProperties: false,
@@ -146,13 +148,9 @@ export async function callSearchSellableInventory(
   return Number.isInteger(args.limit) && (args.limit as number) > 0 ? rows.slice(0, args.limit) : rows;
 }
 
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-function dayArg(v: unknown, name: string): string | null {
+function dayArg(v: unknown, name: string): IsoDate | null {
   if (v === undefined || v === null || v === '') return null;
-  if (typeof v !== 'string' || !DAY_RE.test(v) || Number.isNaN(Date.parse(`${v}T00:00:00Z`))) {
-    throw new Error(`${name} must be a date as YYYY-MM-DD`);
-  }
+  if (!isIsoDate(v)) throw new Error(`${name} must be a date as YYYY-MM-DD`);
   return v;
 }
 
@@ -197,8 +195,8 @@ export async function callListSellOrders(
       AND (${customer}::text IS NULL
            OR LOWER(c.name) LIKE ${customer ?? ''}
            OR LOWER(COALESCE(c.short_name, '')) LIKE ${customer ?? ''})
-      AND (${from}::date IS NULL OR so.created_at >= ${from}::date)
-      AND (${to}::date IS NULL OR so.created_at < ${to}::date + 1)
+      AND ${from === null ? sql`TRUE` : sql`so.created_at >= ${dayStart(sql, from)}`}
+      AND ${to === null ? sql`TRUE` : sql`so.created_at < ${dayStart(sql, addDays(to, 1))}`}
     GROUP BY so.id, c.id
     ORDER BY so.created_at DESC, so.id DESC
   `;
