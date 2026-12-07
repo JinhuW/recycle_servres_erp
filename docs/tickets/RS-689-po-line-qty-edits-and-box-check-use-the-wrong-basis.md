@@ -2,13 +2,13 @@
 id: RS-689
 title: PO line qty edits and box check use the wrong basis after RS-688
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-689-orders-qty-basis
-pr:
-version:
+pr: "#1362"
+version: 1.511.5
 related: [RS-685, RS-687, RS-688]
 ---
 

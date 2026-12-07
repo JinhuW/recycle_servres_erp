@@ -4,8 +4,8 @@ import type { Line } from './line';
 
 // A PO line being edited in the drawer: the shared `Line` plus the original DB
 // id (when the line came from the server). `Line._dirty` scopes the PATCH to
-// what changed.
-export type EditLine = Line & { _id?: string };
+// what changed. `_loadedQty` is the bought qty the page loaded the line with.
+export type EditLine = Line & { _id?: string; _loadedQty?: number };
 
 // `i` is the line's place in the order's list, for an older backend that sends
 // no # — its lines came in # order.
@@ -13,6 +13,7 @@ export function orderLineToEditLine(l: OrderLine, i?: number): EditLine {
   const line: EditLine = {
     _cid:           crypto.randomUUID(),
     _id:            l.id,
+    _loadedQty:     l.qty,
     no:             l.no ?? (i != null ? i + 1 : undefined),
     category:       l.category,
     photos:         l.photos ?? [],
@@ -47,6 +48,15 @@ export function orderLineToEditLine(l: OrderLine, i?: number): EditLine {
   return line;
 }
 
+// A loaded line's qty goes only when it changed, with the qty it was changed
+// from: the server refuses one it can't tell apart from a page that loaded
+// before a sale took units off the line.
+function qtyPatch(l: EditLine): { qty?: number; expectQty?: number } {
+  const qty = Number(l.qty) || 0;
+  if (l._loadedQty === undefined) return { qty };
+  return qty === l._loadedQty ? {} : { qty, expectQty: l._loadedQty };
+}
+
 export function editLineToPatch(l: EditLine, status?: string) {
   const sp = l.sellPrice;
   return {
@@ -56,7 +66,7 @@ export function editLineToPatch(l: EditLine, status?: string) {
     // the backend keeps the stored category and silently drops the change.
     category:       l.category,
     sellPrice:      sp == null || sp === '' ? null : Number(sp),
-    qty:            Number(l.qty) || 0,
+    ...qtyPatch(l),
     unitCost:       Number(l.unitCost) || 0,
     brand:          l.brand ?? null,
     capacity:       l.capacity ?? null,

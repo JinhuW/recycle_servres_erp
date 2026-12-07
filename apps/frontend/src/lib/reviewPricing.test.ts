@@ -75,6 +75,15 @@ describe('reviewMoney', () => {
     const lot = reviewMoney({ lines, totalCost: 90, goodsFollowsLines: false, otherFees: 0, commissionRate: 0.5, selfReimbursed: false, zeroed });
     expect(lot).toMatchObject({ revenue: 8, goods: 90 });
   });
+
+  it('keeps the sold units of a line Approve will zero', () => {
+    // a: 4 bought, 1 sold. Approve zeroes the 3 left; the sold one stays.
+    const partly = lines.map(l => (l.id === 'a' ? { ...l, stockQty: 3 } : l));
+    const z = reviewMoney({
+      lines: partly, totalCost: null, otherFees: 0, commissionRate: 0.5, selfReimbursed: false, zeroed: new Set(['a']),
+    });
+    expect(z).toMatchObject({ revenue: 25 + 8, goods: 10 + 60 + 5 });
+  });
 });
 
 describe('lineMargin', () => {

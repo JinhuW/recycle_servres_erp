@@ -27,6 +27,7 @@ export type Refusal =
   | { kind: 'trackingTakenStandalone' }
   | { kind: 'packageDelivered' }
   | { kind: 'qtyBelowSold'; lines: { no: number; sold: number; soldOut: boolean }[] }
+  | { kind: 'qtyStale'; nos: number[] }
   | { kind: 'qtyBelowCommitted'; lineIds: string[]; sellOrderIds: string[]; ebayListingIds: string[] }
   | { kind: 'removeReferenced'; lineIds: string[]; sellOrderIds: string[]; ebayListingIds: string[] }
   | { kind: 'lineShipped'; lineIds: string[]; sellOrderIds: string[]; ebayListingIds: string[] };
@@ -81,6 +82,12 @@ export function refusalResponse(c: Context, u: User, r: Refusal): Response {
         error: r.lines.map(l => l.soldOut
           ? `#${l.no} is sold out (${l.sold} sold), so its qty can't change.`
           : `#${l.no} has ${l.sold} sold already, so its qty can't go below that.`).join(' '),
+      }, 409);
+    case 'qtyStale':
+      return c.json({
+        code: 'qtyStale',
+        error: `${r.nos.map(n => `#${n}`).join(', ')} changed since this page was loaded. `
+          + 'Reload this PO and make the change again.',
       }, 409);
     case 'qtyBelowCommitted':
       return c.json(committedLinesBody(u, r.lineIds, r,
