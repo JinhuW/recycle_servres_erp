@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { DevEnvBar } from './components/DevEnvBar';
 import { LangProvider, useT } from './lib/i18n';
 import { useAuth } from './lib/auth';
 import { PHONE_BREAKPOINT } from './lib/viewport';
@@ -85,6 +86,7 @@ function StaffApp() {
   const shellKey = user?.id ?? 'anon';
   return (
     <LangProvider>
+      <DevEnvBar />
       <ErrorBoundary>
         <Suspense fallback={<div className="app-loading" />}>
           {isPhone ? <MobileApp key={shellKey} /> : <DesktopApp key={shellKey} />}

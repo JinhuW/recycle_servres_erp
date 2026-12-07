@@ -1682,6 +1682,8 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     remove: 'Remove',
     update: 'Update',
     aiScanAlt: 'AI scan',
+    devEnvBarTitle: 'Dev environment —',
+    devEnvBarBody: 'everything you do here is overwritten with production data every night.',
     previewingAsPurchaser: "Previewing as Purchaser — you're seeing what {name} sees with restricted access.",
 
     // Lifecycle status names (used by SellOrderHistory & other timeline views)

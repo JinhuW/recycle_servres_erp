@@ -1041,6 +1041,22 @@
   --safe-top: env(safe-area-inset-top, 24px);
   --safe-bottom: env(safe-area-inset-bottom, 16px);
 }
+/* On dev the fixed .env-dev-bar takes the notch area, so the shell starts
+   below it and its header no longer pads for the safe area itself. */
+body.env-dev.phone-mode { --env-bar-h: calc(38px + env(safe-area-inset-top, 0px)); }
+body.env-dev.phone-mode .env-dev-bar {
+  padding-top: env(safe-area-inset-top, 0px);
+  white-space: normal;
+  text-align: center;
+}
+@media (max-width: 719.98px) {
+  body.env-dev .phone-app {
+    top: var(--env-bar-h);
+    height: auto;
+    max-height: calc(100dvh - var(--env-bar-h));
+    --safe-top: 0px;
+  }
+}
 .ph-header { padding-top: calc(var(--safe-top) + 14px); }
 .ph-cam-top { padding-top: calc(var(--safe-top) + 16px); }
 .ph-cam-bottom { padding-bottom: calc(var(--safe-bottom) + 30px); }
@@ -1069,6 +1085,7 @@
   }
   body.phone-mode, body.phone-mode html, body.phone-mode #root { display: block; }
   body.phone-mode #root { display: grid; place-items: center; height: 100vh; padding: var(--space-6); }
+  body.phone-mode.env-dev #root { padding-top: calc(var(--space-6) + var(--env-bar-h)); }
 }
 
 /* ===== Loading skeleton presets (phone) ===== */

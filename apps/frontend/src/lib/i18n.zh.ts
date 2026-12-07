@@ -876,6 +876,8 @@ const zh: Record<string, string> = {
   remove: '移除',
   update: '更新',
   aiScanAlt: 'AI 扫描',
+  devEnvBarTitle: '开发环境 ——',
+  devEnvBarBody: '此处的所有操作每晚都会被生产环境数据覆盖。',
   previewingAsPurchaser: '以采购员身份预览 —— 您看到的是 {name} 的受限视图。',
   lifecycleDraft: '草稿',
   lifecyclePacking: '装箱中',
