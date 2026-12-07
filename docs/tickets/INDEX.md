@@ -5,7 +5,17 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-698](./RS-698-client-error-reports-drop-the-js-stack-from-the-rail.md) | in-review | bug | P2 | Client error reports drop the JS stack from the Railway log line | 1.511.1 |
+| [RS-710](./RS-710-client-error-reports-drop-the-js-stack-from-the-rail.md) | in-review | bug | P2 | Client error reports drop the JS stack from the Railway log line | 1.511.1 |
+| [RS-704](./RS-704-smaller-fixes-wechat-push-race-label-printer-archive.md) | backlog | bug | P3 | Smaller fixes: WeChat push race, label printer, archived warehouse, sell qty helper | — |
+| [RS-703](./RS-703-honeypot-intake-sends-twice-and-one-sender-can-fill.md) | backlog | bug | P2 | Honeypot intake sends twice and one sender can fill the trapped cap | — |
+| [RS-702](./RS-702-ai-key-sync-and-usage-accounting-gaps.md) | backlog | bug | P2 | AI key sync and usage accounting gaps | — |
+| [RS-701](./RS-701-reddit-tracker-fails-posts-instead-of-deferring-on-o.md) | backlog | bug | P1 | Reddit tracker fails posts instead of deferring on OpenRouter budget limits | — |
+| [RS-700](./RS-700-public-catalog-link-buyer-matching-and-shop-dialogs.md) | backlog | bug | P2 | Public catalog link, buyer matching and shop dialogs | — |
+| [RS-699](./RS-699-public-catalog-serves-original-photos-with-exif-meta.md) | backlog | bug | P1 | Public catalog serves original photos with EXIF metadata | — |
+| [RS-698](./RS-698-fleet-ip-usage-display-and-healthy-counts-disagree.md) | backlog | bug | P3 | Fleet IP-usage display and Healthy counts disagree | — |
+| [RS-697](./RS-697-orphaned-parked-fleet-slots-escape-the-per-ip-accoun.md) | backlog | bug | P1 | Orphaned parked fleet slots escape the per-IP account limit | — |
+| [RS-696](./RS-696-market-ebay-price-matches-the-wrong-part.md) | backlog | bug | P2 | Market eBay price matches the wrong part | — |
+| [RS-695](./RS-695-ebay-relink-and-cancellations-lose-track-of-items-st.md) | backlog | bug | P1 | eBay relink and cancellations lose track of items still selling | — |
 | [RS-694](./RS-694-changing-a-card-s-status-from-the-actions-drawer-doe.md) | backlog | bug | P2 | Changing a card's status from the Actions drawer does nothing off-board | — |
 | [RS-693](./RS-693-telegram-hub-replays-old-posts-to-buyers-when-it-fal.md) | backlog | bug | P1 | Telegram hub replays old posts to buyers when it falls back to the bot | — |
 | [RS-692](./RS-692-design-token-rework-regressions-hover-contrast-focus.md) | backlog | bug | P2 | Design-token rework regressions: hover contrast, focus ring, touch targets | — |

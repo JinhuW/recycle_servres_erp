@@ -13,7 +13,7 @@ the era before the checks existed and are richer than the generated bullets.
 ## [1.511.1] - 2026-12-06
 
 A browser's crash report now keeps its JavaScript stack in the Railway log
-(RS-698). The SPA already sent `error.stack` with every client error, but the
+(RS-710). The SPA already sent `error.stack` with every client error, but the
 backend wrote it only to the JSONL error sink, which does not run on Railway,
 so the `client error` log line held just the React component stack. That names
 the component that crashed, not the line that threw: a Fleet page crash on
