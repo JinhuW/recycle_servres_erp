@@ -5052,7 +5052,10 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     1.501.2 the catalog serves them itself, at
     `/api/public/catalog/:token/photos/<tag>`, and only while their line is
     listed: the stored URL named the PO, the line and the uploaded file. A
-    thumbnail asks for `?w=320` or `?w=800`, resized to WebP. Clicking it
+    thumbnail asks for `?w=320` or `?w=800`, resized to WebP. From vNEXT
+    (RS-699) every photo is re-encoded to WebP without metadata at 320, 800,
+    1600 or 3200 px; the stored original is never sent, and a photo that
+    can't be re-encoded, or a busy server, answers 503. Clicking it
     opens a full-screen viewer with arrows and the arrow keys. Clicking the
     photo there magnifies it where it was clicked, so the label can be read;
     moving pans, and a second click or Esc zooms back out.
@@ -5083,10 +5086,11 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     table and the total at the buyer's prices. It also raises the in-app
     notification and Telegram lead alert, and is answered from the
     recycleservers mailbox. It can't become a PO or a sell order from there.
-  - **Buyers and Customers** (1.500.0, changed in 1.501.2). An offer is linked
-    to the customer already on file with its email (case-insensitive), and the
-    lead's contact card and the Telegram alert name it. An offer from a new
-    email files nobody: anyone can post one. A manager presses **Save as
+  - **Buyers and Customers** (1.500.0, changed in 1.501.2 and vNEXT). An
+    offer is never linked to a customer by itself, since anyone can type any
+    email (vNEXT, RS-700). When the email matches a customer on file
+    (case-insensitive), the Telegram alert says "Email matches customer X (not
+    verified)" and the lead shows the match with **Link to X**. A manager presses **Save as
     customer** on the lead (`POST /api/web-submissions/:id/customer`), which
     creates the customer, named by the company or else the person and tagged
     New, or links one filed since. A new sell order no longer starts on the
