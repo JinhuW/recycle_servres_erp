@@ -4,6 +4,7 @@ import type { JSONValue } from 'postgres';
 import { FLEET_OUTAGE_LEASE_MINUTES, fleetInfraPark, fleetReportedEngine, fleetStateParked, type ClaimTicketAnswer, type DesiredAnswer, type FleetHost, type FleetHostContainer, type FleetHostReport, type FleetRelease } from '@recycle-erp/shared';
 import { getDb, type SqlLike } from '../db';
 import { log } from '../lib/log';
+import { poolKey } from '../lib/sealed';
 import type { Env } from '../types';
 import { CLAIM_TICKET_MINUTES, hostAuth, managerOnly, newClaimTicket, type HostEnv, type ManagerEnv } from './auth';
 import { sha256hex, type FleetHostRow, type FleetSlotRow } from './sql';
@@ -248,10 +249,10 @@ async function advanceRoll(tx: SqlLike, host: FleetHostRow, now = new Date()): P
  * above `count` alone, so one that exits is not restarted and its account
  * waits for a fresh login elsewhere.
  */
-async function workerCount(tx: SqlLike, host: FleetHostRow, now = Date.now()): Promise<number> {
+async function workerCount(tx: SqlLike, env: Env, host: FleetHostRow, now = Date.now()): Promise<number> {
   if (!host.authoritative || host.capacity <= 0) return 0;
   const exhausted = await exhaustedProxyIds(tx);
-  const ipWaiting = await ipWaitingSlots(tx);
+  const ipWaiting = await ipWaitingSlots(tx, poolKey(env));
   const rows = await tx<{ host_id: string | null; worker_id: string | null; free: boolean }[]>`
     SELECT CASE WHEN s.lease_expires_at > NOW() THEN s.host_id END AS host_id, s.worker_id,
            ((s.lease_expires_at IS NULL OR s.lease_expires_at < NOW()) AND NOT ${slotWaits(tx, exhausted, ipWaiting)}) AS free
@@ -283,7 +284,7 @@ async function desired(tx: SqlLike, env: Env, host: FleetHostRow, advance: boole
   const replace = advance ? await advanceRoll(tx, host) : (await loadRelease(tx))?.current;
   const release = await loadRelease(tx);
   const { image, version } = fleetImage(env, release);
-  const count = await workerCount(tx, host);
+  const count = await workerCount(tx, env, host);
   const vnc_ports: Record<string, number> = {};
   for (let n = 1; n <= count; n++) vnc_ports[`${host.host_id}-${n}`] = FIRST_VNC_PORT + n - 1;
   const roll = typeof replace === 'string'

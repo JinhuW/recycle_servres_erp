@@ -12,8 +12,8 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-701](./RS-701-reddit-tracker-fails-posts-instead-of-deferring-on-o.md) | done | bug | P1 | Reddit tracker fails posts instead of deferring on OpenRouter budget limits | 1.511.9 |
 | [RS-700](./RS-700-public-catalog-link-buyer-matching-and-shop-dialogs.md) | done | bug | P2 | Public catalog link, buyer matching and shop dialogs | 1.511.7 |
 | [RS-699](./RS-699-public-catalog-serves-original-photos-with-exif-meta.md) | done | bug | P1 | Public catalog serves original photos with EXIF metadata | 1.511.7 |
-| [RS-698](./RS-698-fleet-ip-usage-display-and-healthy-counts-disagree.md) | backlog | bug | P3 | Fleet IP-usage display and Healthy counts disagree | — |
-| [RS-697](./RS-697-orphaned-parked-fleet-slots-escape-the-per-ip-accoun.md) | backlog | bug | P1 | Orphaned parked fleet slots escape the per-IP account limit | — |
+| [RS-698](./RS-698-fleet-ip-usage-display-and-healthy-counts-disagree.md) | done | bug | P3 | Fleet IP-usage display and Healthy counts disagree | 1.512.2 |
+| [RS-697](./RS-697-orphaned-parked-fleet-slots-escape-the-per-ip-accoun.md) | done | bug | P1 | Orphaned parked fleet slots escape the per-IP account limit | 1.512.2 |
 | [RS-696](./RS-696-market-ebay-price-matches-the-wrong-part.md) | done | bug | P2 | Market eBay price matches the wrong part | 1.511.8 |
 | [RS-695](./RS-695-ebay-relink-and-cancellations-lose-track-of-items-st.md) | done | bug | P1 | eBay relink and cancellations lose track of items still selling | 1.511.8 |
 | [RS-694](./RS-694-changing-a-card-s-status-from-the-actions-drawer-doe.md) | done | bug | P2 | Changing a card's status from the Actions drawer does nothing off-board | 1.511.1 |

@@ -818,6 +818,43 @@ describe('facebook account pool', () => {
       expect(await marks(token)).toMatchObject([{ url: PROXY, failed: 1, exhausted: false, revivedBy: 'Alex Chen' }]);
     });
 
+    describe('the per-IP limit', () => {
+      const IP = '203.0.113.7';
+      const ipRows = () => getTestDb()<{ exit_ip: string; account_no: number }[]>`
+        SELECT exit_ip, account_no FROM fb_ip_accounts ORDER BY account_no`;
+      beforeEach(async () => {
+        const token = await manager();
+        expect((await api('PUT', '/api/fleet/settings', { token, body: { max_accounts_per_ip: 1 } })).status).toBe(200);
+        await getTestDb()`
+          INSERT INTO fleet_proxy_checks (exit, source, checked_at, ok, latency_ms, exit_ip)
+          VALUES (${PROXY}, 'coordinator', NOW(), TRUE, 100, ${IP})`;
+      });
+
+      it('lets only one of two Assigns at once onto an IP one short of the limit', async () => {
+        const token = await manager();
+        await seedPool(token, 2);
+        onProxy(['nyc-1', PROXY], ['nyc-2', PROXY]);
+        // The vault write takes a while, so both gates run before either login lands.
+        stubFacade([200, {}]);
+        const out = await Promise.all([assign(token, 1, 'nyc-1'), assign(token, 2, 'nyc-2')]);
+        expect(out.map((r) => r.status).sort()).toEqual([200, 409]);
+        expect(out.find((r) => r.status === 409)!.body.code).toBe('fpIpUsedUp');
+        expect(await ipRows()).toHaveLength(1);
+      });
+
+      it('takes the account off the IP when the vault write fails', async () => {
+        const token = await manager();
+        await seedPool(token, 2);
+        onProxy(['nyc-1', PROXY]);
+        stubFacade([500, { detail: 'vault down' }]);
+        expect((await assign(token, 1, 'nyc-1')).status).toBe(500);
+        expect(await ipRows()).toEqual([]);
+        stubFacade([200, {}]);
+        expect((await assign(token, 2, 'nyc-1')).status).toBe(200);
+        expect(await ipRows()).toEqual([{ exit_ip: IP, account_no: 2 }]);
+      });
+    });
+
     type TimelineEvent = { kind: string; at: number; worker?: string; trigger?: string | null; outcome?: string | null;
       detail?: string | null; url?: string | null; action?: string; by?: string; batch?: string };
     const timeline = (token: string, no: number) =>

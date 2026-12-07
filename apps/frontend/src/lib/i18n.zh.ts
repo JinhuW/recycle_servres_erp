@@ -4736,7 +4736,7 @@ const zh: Record<string, string> = {
   fleetIpReusableHint: "从现在起重新计数",
   fleetIpReusableTitle: "将 {ip} 标记为可重用？",
   fleetIpReusableBody: "此 IP 上已计入的 {n} 个账号不再计数，新账号可以再次放入，直到达到上限。历史记录会保留。",
-  fleetIpReusableStill: "当前有 {n} 个账号在此 IP 上或正等待登录。从下一次健康检查起它们会重新计入。",
+  fleetIpReusableStill: "当前有 {n} 个账号在此 IP 上或正等待登录。它们仍然计入。",
   fleetIpReusableDone: "{ip} 已可重用",
   fleetColFirstSeen: "首次出现",
   fleetColLastSeen: "最近出现",

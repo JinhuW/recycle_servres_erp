@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ClaimAnswer, FleetIpUsageAnswer, FleetProxy } from '@recycle-erp/shared';
-import { ipUsedUpOnExit, ipWaitingSlots } from '../src/fleet/ipUsage';
-import { recordExitChanges } from '../src/fleet/proxyExit';
+import { ipWaitingSlots, lockIpUse, recordIpUse, takeIpOnExit } from '../src/fleet/ipUsage';
+import { recordExitChanges, slotWaits } from '../src/fleet/proxyExit';
 import { sha256hex } from '../src/fleet/sql';
 import { poolKey, seal } from '../src/lib/sealed';
 import { ALEX, MARCUS, loginAs } from './helpers/auth';
@@ -62,12 +62,12 @@ const addSlot = (accountNo: number, proxyId: number) =>
 
 const usage = async () => (await api<FleetIpUsageAnswer>('GET', '/api/fleet/ips', { token })).body;
 
-const claim = async () => {
+const claim = async (worker = 'lab-1') => {
   await db()`INSERT INTO fleet_hosts (host_id, token_hash, capacity, authoritative)
              VALUES ('lab', ${sha256hex(HOST_TOKEN)}, 2, TRUE) ON CONFLICT (host_id) DO NOTHING`;
-  return api<ClaimAnswer>('POST', '/api/fleet/worker/claim', {
+  return api<ClaimAnswer & { error?: string }>('POST', '/api/fleet/worker/claim', {
     headers: { Authorization: `Bearer ${HOST_TOKEN}` },
-    body: { host_id: 'lab', worker_id: 'lab-1', version: '0.14.0', vnc_port: 5901 },
+    body: { host_id: 'lab', worker_id: worker, version: '0.14.0', vnc_port: 5901 },
   });
 };
 
@@ -127,7 +127,8 @@ describe('a used-up IP takes no new account', () => {
     await seen(old, OLD_IP);
     await seen(9001, OLD_IP);
     const listed = (await api<FleetProxy[]>('GET', '/api/fleet/proxies', { token })).body;
-    expect(listed[0]).toMatchObject({ ip_used: 2, ip_used_up: true });
+    // Who it counts, so the pickers can let `old` back on as the server does.
+    expect(listed[0]).toMatchObject({ ip_used: 2, ip_used_up: true, ip_counted: [old, 9001], ip_reserved: [], ip_limit: 2 });
 
     expect((await addSlot(await account(2), proxy.id)).body.error).toBe('ip_used_up');
     expect((await addSlot(old, proxy.id)).status).toBe(201);
@@ -177,11 +178,11 @@ describe('a used-up IP takes no new account', () => {
     expect((await addSlot(fresh, proxy.id)).status).toBe(201);
     await seen(9001, OLD_IP);
     await seen(9002, OLD_IP);
-    expect(await ipWaitingSlots(db())).toEqual([fresh]);
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([fresh]);
     expect((await claim()).status).toBe(409);
 
     await seen(fresh, OLD_IP, 0.5);
-    expect(await ipWaitingSlots(db())).toEqual([]);
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([]);
     const claimed = await claim();
     expect(claimed.status).toBe(200);
     expect(claimed.body.account.no).toBe(fresh);
@@ -191,11 +192,12 @@ describe('a used-up IP takes no new account', () => {
     await db()`
       INSERT INTO fleet_proxy_checks (exit, source, checked_at, ok, latency_ms, exit_ip)
       VALUES ('http://lab.example.net:7000', 'coordinator', NOW(), TRUE, 100, ${OLD_IP})`;
+    const gate = (no: number) => db().begin((tx) => takeIpOnExit(tx, 'http://lab.example.net:7000', no, `615${no}`, false));
     await seen(9001, OLD_IP);
-    expect(await ipUsedUpOnExit(db(), 'http://lab.example.net:7000', 5)).toBeNull();
+    expect(await gate(5)).toBeNull();
     await seen(9002, OLD_IP);
-    expect(await ipUsedUpOnExit(db(), 'http://lab.example.net:7000', 5)).toEqual({ ip: OLD_IP, used: 2, limit: 2 });
-    expect(await ipUsedUpOnExit(db(), 'http://lab.example.net:7000', 9001)).toBeNull();
+    expect(await gate(5)).toEqual({ usedUp: { ip: OLD_IP, used: 2, limit: 2 } });
+    expect(await gate(9001)).toBeNull();
   });
 
   it('is off at 0', async () => {
@@ -205,6 +207,145 @@ describe('a used-up IP takes no new account', () => {
     for (const n of [9001, 9002, 9003]) await seen(n, OLD_IP);
     expect((await addSlot(await account(1), proxy.id)).status).toBe(201);
     expect((await usage()).ips[0]).toMatchObject({ used: 4, used_up: false, limit: 0 });
+  });
+});
+
+describe('the gate holds', () => {
+  it('keeps counting an account still on the IP after Mark reusable', async () => {
+    const proxy = await addProxy();
+    await measure(proxy.id, OLD_IP);
+    const on = await account(1);
+    expect((await addSlot(on, proxy.id)).status).toBe(201);
+    expect((await claim()).status).toBe(200);
+    // Added while the limit had room; slots already waiting are what's tested.
+    await settings({ max_accounts_per_ip: 3 });
+    const waiting = await account(2);
+    expect((await addSlot(waiting, proxy.id)).status).toBe(201);
+    await settings({ max_accounts_per_ip: 2 });
+    await seen(9001, OLD_IP);
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([waiting]);
+
+    const reset = await api<FleetIpUsageAnswer>('POST', `/api/fleet/ips/${OLD_IP}/reusable`, { token });
+    const row = reset.body.ips.find((u) => u.ip === OLD_IP)!;
+    expect(row.accounts.find((a) => a.account_no === on)).toMatchObject({ on_now: true, before_reset: false });
+    expect(row.accounts.find((a) => a.account_no === 9001)).toMatchObject({ on_now: false, before_reset: true });
+    // The account on it now is one; the waiting slot is the second, which the
+    // limit of two still allows.
+    expect(row).toMatchObject({ used: 2, used_up: true });
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([]);
+
+    await settings({ max_accounts_per_ip: 1 });
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([waiting]);
+    expect((await claim('lab-2')).body.error).toBe('no_slot');
+  });
+
+  it('lets only one of two claims at once onto an IP one short of the limit', async () => {
+    const proxy = await addProxy();
+    await measure(proxy.id, OLD_IP);
+    await settings({ max_accounts_per_ip: 3 });
+    expect((await addSlot(await account(1), proxy.id)).status).toBe(201);
+    expect((await addSlot(await account(2), proxy.id)).status).toBe(201);
+    await settings({ max_accounts_per_ip: 2 });
+    await seen(9001, OLD_IP);
+    const out = await Promise.all([claim('lab-1'), claim('lab-2')]);
+    expect(out.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(out.find((r) => r.status === 409)!.body.error).toBe('no_slot');
+    const [{ n }] = await db()<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM fb_ip_accounts WHERE exit_ip = ${OLD_IP}`;
+    expect(n).toBe(2);
+  });
+
+  it('makes a claim wait for whoever holds the IP gate', async () => {
+    const proxy = await addProxy();
+    await measure(proxy.id, OLD_IP);
+    expect((await addSlot(await account(1), proxy.id)).status).toBe(201);
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const gotLock = new Promise<void>((r) => { locked = r; });
+    const holder = db().begin(async (tx) => { await lockIpUse(tx); locked(); await held; });
+    await gotLock;
+    let done = false;
+    const claimed = claim().then((r) => { done = true; return r; });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(done).toBe(false);
+    release();
+    await holder;
+    expect((await claimed).status).toBe(200);
+  });
+
+  it('runs a round alongside a claim writing the same account\'s stint, without a deadlock', async () => {
+    const proxy = await addProxy();
+    await measure(proxy.id, OLD_IP, 2);
+    const no = await account(1);
+    expect((await addSlot(no, proxy.id)).status).toBe(201);
+    expect((await claim()).status).toBe(200);
+    // A claim's order: the stint, then fb_ip_accounts. The round now waits
+    // for the stint instead of taking the account's IP row first.
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const claimSide = db().begin(async (tx) => {
+      await tx`UPDATE fb_worker_accounts SET exit_ip = ${OLD_IP} WHERE account_no = ${no} AND ended_at IS NULL`;
+      await held;
+      await recordIpUse(tx, no);
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    // The port moved, so the round has the stint to rewrite.
+    const roundSide = round(proxy.id, NEW_IP);
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    await expect(Promise.all([claimSide, roundSide])).resolves.toBeDefined();
+  });
+});
+
+describe('a slot whose listed proxy was removed', () => {
+  async function orphan(parked: boolean): Promise<number> {
+    const proxy = await addProxy();
+    await measure(proxy.id, OLD_IP);
+    const no = await account(1);
+    expect((await addSlot(no, proxy.id)).status).toBe(201);
+    await db()`UPDATE fleet_slots SET lease_expires_at = 'infinity' WHERE account_no = ${no}`;
+    expect((await api('DELETE', `/api/fleet/proxies/${proxy.id}`, { token })).status).toBe(200);
+    if (!parked) await db()`UPDATE fleet_slots SET lease_expires_at = NULL WHERE account_no = ${no}`;
+    return no;
+  }
+
+  it('is not unparked until it is given a listed proxy', async () => {
+    const no = await orphan(true);
+    const refused = await api<{ error?: string; detail?: string }>('POST', `/api/fleet/slots/${no}/unpark`, { token });
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: 'proxy_unlisted', detail: expect.stringContaining('change its proxy first') });
+
+    const next = await addProxy(10002);
+    await measure(next.id, NEW_IP, 0.1, 10002);
+    const moved = await api('POST', `/api/fleet/slots/${no}/proxy`, { token, body: { proxy_id: next.id, from_proxy_id: null, confirm: true } });
+    expect(moved.status).toBe(200);
+    expect((await api('POST', `/api/fleet/slots/${no}/unpark`, { token })).status).toBe(200);
+  });
+
+  it('is claimed only while the IP its own URL last exited from has room for it', async () => {
+    const no = await orphan(false);
+    await seen(9001, OLD_IP);
+    await seen(9002, OLD_IP);
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([no]);
+    // The worker gets the no_slot it already exits on, before any login.
+    const r = await claim();
+    expect(r.status).toBe(409);
+    expect(r.body.error).toBe('no_slot');
+
+    await settings({ max_accounts_per_ip: 3 });
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([]);
+    expect((await claim()).status).toBe(200);
+  });
+
+  it('is not held up by an exhausted proxy elsewhere, nor is a slot with no proxy at all', async () => {
+    const no = await orphan(false);
+    const bare = await account(2);
+    await db()`INSERT INTO fleet_slots (account_no, device) VALUES (${bare}, ${db().json({ timezone: 'America/New_York' })})`;
+    const free = (exhausted: number[]) => db()<{ account_no: number }[]>`
+      SELECT s.account_no FROM fleet_slots s WHERE NOT ${slotWaits(db(), exhausted, [])} ORDER BY s.account_no`;
+    for (const exhausted of [[], [9999]]) {
+      expect((await free(exhausted)).map((r) => r.account_no)).toEqual([no, bare]);
+    }
   });
 });
 
