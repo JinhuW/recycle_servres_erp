@@ -1,5 +1,5 @@
 ---
-id: RS-689
+id: RS-711
 title: Give every payment a transaction ID and a link
 type: story
 status: in-progress

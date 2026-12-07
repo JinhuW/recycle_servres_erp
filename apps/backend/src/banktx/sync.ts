@@ -13,7 +13,9 @@ import { applyIgnoreRules } from './ignoreRules';
 import { pickBankProviders, type BankProviderPick } from './index';
 import { PAIR_AUTO_WINDOW_DAYS, counterpartyRuleTargetFrag, isLinked, unlinkedFrag } from './match';
 import { PAYPAL_ACH_DESCRIPTOR } from './mercury';
-import { mergePaymentsTx, splitIntoNewPaymentTx } from './payments';
+import {
+  healSplitPairsTx, lockPaymentMembersTx, mergePaymentsTx, paymentTotalFrag, splitIntoNewPaymentTx,
+} from './payments';
 import type { BankProvider, BankSource, NormalizedDispute, NormalizedTxn } from './types';
 
 const bankLog = log.child({ module: 'banktx' });
@@ -424,6 +426,7 @@ async function syncOne(
       bankLog.info('dissolved pairs with a failed leg', { source, rows: dissolved.count });
     }
 
+    await healSplitPairsTx(tx);
     const paired = await autoPair(tx);
     const autoLinked = await autoLink(tx);
     // Last, not before pairing: autoPair skips ignored rows, so a rule that
@@ -538,6 +541,9 @@ async function autoPair(tx: Tx): Promise<number> {
     // Spreading a link onto a rule-ignored leg would make a row that is both
     // linked and ignored — the state /ignore and /link each refuse to create.
     if (linked.length === 1 && (m.ignored || p.ignored)) continue;
+    // The rest of both payments is about to be rewritten; a payment a manager
+    // holds right now waits for the next sync.
+    if (!await lockPaymentMembersTx(tx, [m.id, p.id], { skipLocked: true })) continue;
     const pairId = crypto.randomUUID();
     const paired = await tx`
       UPDATE bank_transactions SET pair_id = ${pairId}
@@ -547,7 +553,7 @@ async function autoPair(tx: Tx): Promise<number> {
     // so one left on the Mercury settlement before its PayPal charge arrived
     // doesn't vanish behind the display leg. Two different notes are both
     // kept: nothing here can ask which wins.
-    await mergePaymentsTx(tx, m.payment_id, p.payment_id, null);
+    await mergePaymentsTx(tx, m.id, p.id, null);
   }
 
   // Transfers stay settled-only: the counterparty rule and mark-transfer both
@@ -577,13 +583,14 @@ async function transferPair(tx: Tx, legs: LegRow[], taken: Set<string>): Promise
 
   let made = 0;
   for (const [m, p] of found) {
+    if (!await lockPaymentMembersTx(tx, [m.id, p.id], { skipLocked: true })) continue;
     const pairId = crypto.randomUUID();
     const paired = await tx`
       UPDATE bank_transactions SET pair_id = ${pairId}
       WHERE id IN (${m.id}, ${p.id}) AND pair_id IS NULL`;
     if (paired.count !== 2) continue;
     made++;
-    await mergePaymentsTx(tx, m.payment_id, p.payment_id, null);
+    await mergePaymentsTx(tx, m.id, p.id, null);
     await tx`
       UPDATE bank_transactions SET category = 'transfer'
       WHERE id = ${m.id} AND NOT category_manual`;
@@ -678,7 +685,7 @@ export async function linkPaypalTxnToOrder(
   if (eligible.length === 0) return 0;
 
   const groups = await tx<{ payment_id: string; amount: string }[]>`
-    SELECT bt.payment_id, MAX(amount::text) AS amount
+    SELECT bt.payment_id, MAX(${paymentTotalFrag(tx, 'bt')})::text AS amount
     FROM bank_transactions bt
     WHERE ${unlinkedFrag(tx, 'bt')} AND NOT no_auto_link AND NOT ignored
       AND category <> 'transfer'

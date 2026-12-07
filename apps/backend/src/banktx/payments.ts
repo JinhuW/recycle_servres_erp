@@ -71,22 +71,71 @@ export async function resolvePaymentNo(sql: Frag, paymentNo: number): Promise<st
 
 type Tx = Sql | TransactionSql;
 
-// Folds two payments into one, keeping `keepId`'s number, or else the older. The caller has
-// locked both and judged that their state can be combined (at most one link
-// target, owner, internal transaction and note between them). Since every
-// transaction of a payment already agrees on that state, a value found on any
-// transaction spreads to the ones without it. Returns the kept payment.
+// Locks every transaction of the payments `legIds` belong to, in id order,
+// and reports whether it got them all. The sync passes `skipLocked`: a
+// payment a manager is working on right now is theirs, and waiting on it from
+// inside a pass that already holds other rows is how the two deadlock.
+export async function lockPaymentMembersTx(
+  tx: Tx, legIds: readonly string[], opts: { skipLocked: boolean },
+): Promise<boolean> {
+  const ids = [...legIds];
+  const members = await tx<{ id: string }[]>`
+    SELECT id FROM bank_transactions
+    WHERE payment_id IN (SELECT payment_id FROM bank_transactions WHERE id = ANY(${ids}::uuid[]))`;
+  const locked = await tx<{ id: string }[]>`
+    SELECT id FROM bank_transactions
+    WHERE id = ANY(${members.map((m) => m.id)}::uuid[])
+    ORDER BY id
+    FOR NO KEY UPDATE ${opts.skipLocked ? tx`SKIP LOCKED` : tx``}`;
+  return locked.length === members.length;
+}
+
+// Folds the payments of transactions `legA` and `legB` into one, keeping the
+// number of `keepLeg`'s payment, or else the older. The payments are read
+// here, not passed in: a pass that merged earlier may have moved either leg
+// since the caller looked. The caller has locked both payments and judged
+// that their state can be combined (at most one link target, owner, internal
+// transaction and note between them). Since every transaction of a payment
+// already agrees on that state, a value found on any transaction spreads to
+// the ones without it. Returns the kept payment.
 export async function mergePaymentsTx(
-  tx: Tx, aId: string, bId: string, actorId: string | null, keepId?: string,
+  tx: Tx, legA: string, legB: string, actorId: string | null, keepLeg?: string,
 ): Promise<string> {
-  if (aId === bId) return aId;
+  const rows = await tx<{ id: string; payment_id: string }[]>`
+    SELECT id, payment_id FROM bank_transactions WHERE id IN (${legA}, ${legB})`;
+  const pa = rows.find((r) => r.id === legA)!.payment_id;
+  const pb = rows.find((r) => r.id === legB)!.payment_id;
+  if (pa === pb) {
+    await spreadPaymentStateTx(tx, pa, actorId);
+    return pa;
+  }
+  const keepId = keepLeg === legA ? pa : keepLeg === legB ? pb : null;
   const [keep, drop] = await tx<{ id: string }[]>`
-    SELECT id FROM bank_payments WHERE id IN (${aId}, ${bId})
-    ORDER BY (id = ${keepId ?? null}::uuid) DESC NULLS LAST, payment_no`;
+    SELECT id FROM bank_payments WHERE id IN (${pa}, ${pb})
+    ORDER BY (id = ${keepId}::uuid) DESC NULLS LAST, payment_no`;
   await tx`UPDATE bank_transactions SET payment_id = ${keep.id} WHERE payment_id = ${drop.id}`;
   await tx`UPDATE bank_payments SET merged_into = ${keep.id} WHERE id = ${drop.id}`;
   await spreadPaymentStateTx(tx, keep.id, actorId);
   return keep.id;
+}
+
+// A pair is one payment. Code from before payments (an old instance still
+// draining during a deploy) can pair two legs without merging their
+// payments; each sync puts them back together before it reads anything.
+export async function healSplitPairsTx(tx: Tx): Promise<number> {
+  const split = await tx<{ a: string; b: string }[]>`
+    SELECT MIN(id::text)::uuid AS a, MAX(id::text)::uuid AS b
+    FROM bank_transactions
+    WHERE pair_id IS NOT NULL
+    GROUP BY pair_id
+    HAVING COUNT(DISTINCT payment_id) > 1`;
+  let healed = 0;
+  for (const { a, b } of split) {
+    if (!await lockPaymentMembersTx(tx, [a, b], { skipLocked: true })) continue;
+    await mergePaymentsTx(tx, a, b, null);
+    healed++;
+  }
+  return healed;
 }
 
 export async function spreadPaymentStateTx(tx: Tx, paymentId: string, actorId: string | null): Promise<void> {

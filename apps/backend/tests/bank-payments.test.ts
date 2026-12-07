@@ -226,6 +226,58 @@ describe('payments and their transactions', () => {
     expect(ledger.body.net).toBe(-1240);
   });
 
+  it('a pair left in two payments (by code from before payments) is put back together by the sync', async () => {
+    await seed();
+    const db = getTestDb();
+    const m = await leg('m-settle');
+    // What an old instance's pairing leaves behind: the pair, but no merge.
+    await db`INSERT INTO bank_payments (id) VALUES (gen_random_uuid())`;
+    await db`
+      UPDATE bank_transactions
+      SET payment_id = (SELECT id FROM bank_payments ORDER BY payment_no DESC LIMIT 1)
+      WHERE id = ${m.id}`;
+    expect((await leg('m-settle')).paymentNo).not.toBe((await leg(TXN_A)).paymentNo);
+    await syncBankTransactions(testEnv, [fakeProvider('mercury', []), fakeProvider('paypal', [])]);
+    expect((await leg('m-settle')).paymentNo).toBe((await leg(TXN_A)).paymentNo);
+  });
+
+  it('a linked pair whose PayPal half is classed a transfer still pays the PO', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const po = await createPO(token);
+    const pp = await leg(TXN_A);
+    await api('POST', `/api/bank-transactions/${pp.id}/link`, { token, body: { orderId: po } });
+    await getTestDb()`UPDATE bank_transactions SET category = 'transfer' WHERE id = ${pp.id}`;
+    expect(await linkedPaid(token, po)).toBe(1240);
+  });
+
+  it('the tiles read a joined payment at its total', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const before = await api<{ unlinked: { count: number; amount: number } }>(
+      'GET', '/api/bank-transactions/stats?direction=out', { token });
+    const lone = await leg('9PP00000AA000000B');
+    const wire = await leg('m-wire');
+    expect((await api('POST', `/api/bank-transactions/${wire.id}/join`, {
+      token, body: { paymentNo: lone.paymentNo },
+    })).status).toBe(200);
+    const after = await api<{ unlinked: { count: number; amount: number } }>(
+      'GET', '/api/bank-transactions/stats?direction=out', { token });
+    expect(after.body.unlinked.count).toBe(before.body.unlinked.count - 1);
+    expect(after.body.unlinked.amount).toBe(before.body.unlinked.amount);
+  });
+
+  it('a manager-joined PayPal + Mercury payment is not a pair and cannot be ungrouped', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const lone = await leg('9PP00000AA000000B');
+    const wire = await leg('m-wire');
+    await api('POST', `/api/bank-transactions/${wire.id}/join`, { token, body: { paymentNo: lone.paymentNo } });
+    const [row] = await list(token, `?paymentNo=${lone.paymentNo}`);
+    expect(row.amount).toBe(-635);
+    expect((await api('POST', `/api/bank-transactions/${lone.id}/unpair`, { token })).status).toBe(400);
+  });
+
   it('a row inserted outside the sync is numbered and filed too', async () => {
     const db = getTestDb();
     const [acct] = await db`

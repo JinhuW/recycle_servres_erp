@@ -1313,7 +1313,9 @@ function ExpandedDetail({ row, locale, act, onToast, onLink, onGroup, members, r
               </button>
             </>
           )}
-          {row.source === 'paired' ? (
+          {/* A PayPal and a Mercury transaction joined by hand are not a pair;
+              only the same money seen twice can be ungrouped. */}
+          {row.legs.some(l => l.paired) ? (
             <button type="button" className="btn sm" onClick={() => void act(`${row.id}/unpair`)}>
               {t('payUnpair')}
             </button>

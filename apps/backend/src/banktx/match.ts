@@ -235,6 +235,10 @@ export function counterpartyRuleTargetFrag(sql: SqlClient | TransactionSql, legA
     -- Paired means its sibling is already known. A payment pair half-turned
     -- into a transfer is refused by /link, and nothing ever revisits it.
     AND ${a}.pair_id IS NULL
+    -- One of several transactions a manager put into a payment: turned
+    -- into a transfer it would turn passthrough and quietly leave the total.
+    AND NOT EXISTS (SELECT 1 FROM bank_transactions pm
+                    WHERE pm.payment_id = ${a}.payment_id AND pm.id <> ${a}.id)
     -- Mercury names every "PAYPAL *name" card charge's counterparty PayPal,
     -- the same as a move to our own PayPal balance. The charge paid a vendor.
     AND NOT (${a}.source = 'mercury' AND COALESCE(${a}.description, '') LIKE 'PAYPAL *%')`;

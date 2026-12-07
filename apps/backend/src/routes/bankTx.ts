@@ -465,9 +465,11 @@ bankTx.get('/stats', async (c) => {
   // incoming payments sat there unseen. Linked / refunds / ignored / transfers
   // stay direction-blind: those are not what the queue filters on.
   const direction = c.req.query('direction') ?? 'all';
+  // Each payment once, at its total, as the list reads it.
+  const total = paymentTotalFrag(sql, 'bt');
   const dirFragBt =
-    direction === 'out' ? sql`AND bt.amount < 0`
-    : direction === 'in' ? sql`AND bt.amount > 0`
+    direction === 'out' ? sql`AND ${total} < 0`
+    : direction === 'in' ? sql`AND ${total} > 0`
     : sql``;
   // `openRowFrag` rather than an inline copy of it: the Unlinked tile and the
   // ?status=unlinked list have to answer the same question, and when this held
@@ -476,13 +478,13 @@ bankTx.get('/stats', async (c) => {
   const [agg] = await sql`
     SELECT
       COUNT(*) FILTER (WHERE ${open} ${dirFragBt})::int AS unlinked_count,
-      COALESCE(SUM(ABS(bt.amount)) FILTER (WHERE ${open} ${dirFragBt}), 0)::float AS unlinked_amount,
+      COALESCE(SUM(ABS(${total})) FILTER (WHERE ${open} ${dirFragBt}), 0)::float AS unlinked_amount,
       COUNT(*) FILTER (WHERE bt.category = 'transfer')::int                            AS transfer_count,
       COUNT(*) FILTER (WHERE bt.linked_at IS NOT NULL)::int                            AS linked_count,
       -- PO refunds only: a sell-order refund is money OUT, and netting it in made
       -- the tile disagree with the list it opens (linked, money in).
       COUNT(*) FILTER (WHERE bt.order_id IS NOT NULL AND bt.link_kind = 'refund')::int  AS refund_count,
-      COALESCE(SUM(bt.amount) FILTER (WHERE bt.order_id IS NOT NULL AND bt.link_kind = 'refund'), 0)::float AS refund_amount,
+      COALESCE(SUM(${total}) FILTER (WHERE bt.order_id IS NOT NULL AND bt.link_kind = 'refund'), 0)::float AS refund_amount,
       COUNT(*) FILTER (WHERE bt.ignored)::int                                          AS ignored_count,
       -- Money-out is baked into the predicate, not left to the direction lens:
       -- an incoming disputed payment is a case against us, not one we filed,
@@ -824,7 +826,7 @@ bankTx.post('/:id/pair', async (c) => {
       if (paired.count !== 2) throw new BankRefusal(409, 'Already paired');
       // A pair is one payment: the two payments become one, and a lone link,
       // owner, note or internal transaction on either spreads across it.
-      await mergePaymentsTx(tx, a.payment_id, b.payment_id, c.var.user.id);
+      await mergePaymentsTx(tx, a.id, b.id, c.var.user.id);
     });
   } catch (e) {
     if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
@@ -940,7 +942,7 @@ bankTx.post('/:id/join', async (c) => {
       if (refusal) throw new BankRefusal(400, refusal);
 
       if (moving.length === from.length) {
-        await mergePaymentsTx(tx, into[0].payment_id, from[0].payment_id, c.var.user.id, into[0].payment_id);
+        await mergePaymentsTx(tx, into[0].id, from[0].id, c.var.user.id, into[0].id);
       } else {
         // Part of a payment leaves it. What the old payment carried stays
         // there, and the transactions arrive bare to take the new one's.
@@ -1345,12 +1347,20 @@ bankTx.post('/:id/assign', async (c) => {
 
 bankTx.post('/:id/unassign', async (c) => {
   const sql = getDb(c.env);
-  const group = await groupOf(sql, c.req.param('id'));
-  if (group.length === 0) return c.json({ error: 'Not found' }, 404);
-  await sql`
-    UPDATE bank_transactions
-    SET assignee_id = NULL, assigned_by = NULL, assigned_at = NULL
-    WHERE id IN ${sql(group.map((l) => l.id))}`;
+  const id = c.req.param('id');
+  // Locked like every other write: a /join between reading the payment and
+  // writing it would leave its transactions disagreeing about the owner.
+  const found = await sql.begin(async (tx) => {
+    await lockBankGroupTx(tx, [id]);
+    const group = await groupOf(tx, id);
+    if (group.length === 0) return false;
+    await tx`
+      UPDATE bank_transactions
+      SET assignee_id = NULL, assigned_by = NULL, assigned_at = NULL
+      WHERE id IN ${tx(group.map((l) => l.id))}`;
+    return true;
+  });
+  if (!found) return c.json({ error: 'Not found' }, 404);
   return c.json({ ok: true });
 });
 
@@ -1370,16 +1380,21 @@ bankTx.post('/:id/note', async (c) => {
     return c.json({ error: `note must be ${PAYMENT_NOTE_MAX} characters or fewer` }, 400);
   }
 
-  const group = await groupOf(sql, c.req.param('id'));
-  if (group.length === 0) return c.json({ error: 'Not found' }, 404);
-
-  const [written] = await sql<{ note_at: Date | null }[]>`
-    UPDATE bank_transactions
-    SET note = ${note},
-        note_by = ${note ? c.var.user.id : null},
-        note_at = ${note ? sql`NOW()` : null}
-    WHERE id IN ${sql(group.map((l) => l.id))}
-    RETURNING note_at`;
+  const id = c.req.param('id');
+  const written = await sql.begin(async (tx) => {
+    await lockBankGroupTx(tx, [id]);
+    const group = await groupOf(tx, id);
+    if (group.length === 0) return null;
+    const [row] = await tx<{ note_at: Date | null }[]>`
+      UPDATE bank_transactions
+      SET note = ${note},
+          note_by = ${note ? c.var.user.id : null},
+          note_at = ${note ? tx`NOW()` : null}
+      WHERE id IN ${tx(group.map((l) => l.id))}
+      RETURNING note_at`;
+    return row;
+  });
+  if (!written) return c.json({ error: 'Not found' }, 404);
   return c.json({
     ok: true,
     note: note ? { text: note, at: written.note_at, byName: c.var.user.name } : null,

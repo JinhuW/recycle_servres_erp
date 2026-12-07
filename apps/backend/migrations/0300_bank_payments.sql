@@ -17,12 +17,14 @@ CREATE SEQUENCE IF NOT EXISTS bank_transactions_txn_no_seq AS bigint;
 ALTER TABLE bank_transactions ADD COLUMN IF NOT EXISTS txn_no bigint;
 ALTER SEQUENCE bank_transactions_txn_no_seq OWNED BY bank_transactions.txn_no;
 
-UPDATE bank_transactions bt
-SET txn_no = n.no
-FROM (
+-- Materialized for the reason given in bank_transactions_number() below.
+WITH n AS MATERIALIZED (
   SELECT id, nextval('bank_transactions_txn_no_seq') AS no
   FROM (SELECT id FROM bank_transactions ORDER BY posted_at, created_at, id) o
-) n
+)
+UPDATE bank_transactions bt
+SET txn_no = n.no
+FROM n
 WHERE bt.id = n.id;
 
 CREATE UNIQUE INDEX IF NOT EXISTS bank_transactions_txn_no_key ON bank_transactions (txn_no);
@@ -49,9 +51,15 @@ ALTER TABLE bank_transactions
   -- NULL: the automatic rule decides. TRUE / FALSE: a manager decided.
   ADD COLUMN IF NOT EXISTS passthrough_manual boolean,
   -- Money that only passed through: the Mercury leg that funded a PayPal
-  -- charge, and any transfer between our own accounts.
+  -- charge, and a transfer between our own accounts. A transfer that is
+  -- linked to an order still counts, as the PayPal leg of a pair always did:
+  -- /link refuses a payment that is transfer through and through, so a
+  -- linked transfer is a pair's PayPal half the bank classed as a transfer.
   ADD COLUMN IF NOT EXISTS passthrough boolean GENERATED ALWAYS AS (
-    COALESCE(passthrough_manual, (pair_id IS NOT NULL AND source = 'mercury') OR category = 'transfer')
+    COALESCE(
+      passthrough_manual,
+      (pair_id IS NOT NULL AND source = 'mercury')
+        OR (category = 'transfer' AND order_id IS NULL AND sell_order_id IS NULL))
   ) STORED;
 
 CREATE INDEX IF NOT EXISTS bank_transactions_payment_id_idx ON bank_transactions (payment_id);
@@ -90,13 +98,17 @@ SELECT setval('bank_payments_payment_no_seq',
 CREATE OR REPLACE FUNCTION bank_transactions_number() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-  UPDATE bank_transactions bt
-  SET txn_no = n.no
-  FROM (
+  -- Materialized so nextval runs once per row: as the inner side of a
+  -- nested loop the planner may rescan a plain subquery, and every rescan
+  -- would use up numbers.
+  WITH n AS MATERIALIZED (
     SELECT id, nextval('bank_transactions_txn_no_seq') AS no
     FROM (SELECT id FROM bank_transactions WHERE txn_no IS NULL
           ORDER BY posted_at, created_at, id) o
-  ) n
+  )
+  UPDATE bank_transactions bt
+  SET txn_no = n.no
+  FROM n
   WHERE bt.id = n.id AND bt.txn_no IS NULL;
 
   WITH fresh AS MATERIALIZED (

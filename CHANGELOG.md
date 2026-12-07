@@ -23,7 +23,7 @@ recorded counts as Done's evidence, so the screenshot dialog does not open.
 
 =======
 The Payments page lists **payments**, and every Mercury or PayPal row is a
-**transaction** inside one (RS-689). Until now a payment was at most a
+**transaction** inside one (RS-711). Until now a payment was at most a
 PayPal charge paired with its Mercury settlement. It had no number, and
 nothing else could be grouped with it.
 - Every transaction has a permanent `TX-<n>`, and every payment a `PAY-<n>`.
@@ -33,7 +33,8 @@ nothing else could be grouped with it.
 - A payment's total counts only its transactions that are not
   **passthrough**. The Mercury pull that funded a PayPal charge and
   transfers between our own accounts are passthrough automatically, and a
-  manager can flip any transaction or hand it back to the rule. A PO's paid
+  manager can flip any transaction or hand it back to the rule. A transfer
+  linked to an order still counts. A PO's paid
   figure, its ledgers and the commission picker's paid figure use the same
   rule.
 - A manager puts a transaction into a payment by its PAY number (*Add to
@@ -48,8 +49,15 @@ nothing else could be grouped with it.
 - `bank_payments` is new, `bank_transactions` gains `txn_no`, `payment_id`,
   `passthrough` and `passthrough_manual` (migration 0300). A statement-level
   trigger numbers and files new rows, so the six-hourly re-upsert uses up no
+<<<<<<< HEAD
   numbers.
 >>>>>>> 65945477 (feat(payments): payments hold transactions, with passthrough and links (RS-689))
+=======
+  numbers. Each sync first puts back together any pair it finds in two
+  payments, as an instance from before this release would leave one during
+  the deploy.
+
+>>>>>>> 6232636 (fix(payments): address review — fresh merges, split-pair repair, linked transfers count)
 ## [1.512.4] - 2026-12-06
 
 Follow-ups to RS-701, RS-702 and RS-694 (RS-712). The Reddit tracker's vendor sync no
