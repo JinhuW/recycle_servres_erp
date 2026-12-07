@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-694-actions-drawer-move
-pr:
+pr: "#1356"
 version: 1.511.1
 related: []
 ---
