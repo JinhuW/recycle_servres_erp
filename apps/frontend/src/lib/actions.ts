@@ -138,6 +138,47 @@ export function undoMove(items: readonly ActionItem[], was: ActionItem): ActionI
     : i));
 }
 
+/** What a move does to the board around the request. */
+export type MoveHooks = {
+  /** Draws the move before the server answers. */
+  optimistic: () => void;
+  /** Applies the order the server answered with. */
+  landed: (order: ActionColumnOrder) => void;
+  /** Puts the card back after a refusal. */
+  revert: () => void;
+  /** Rereads the board. */
+  reload: () => void;
+  /** Tells the user the move failed. */
+  failed: (err: unknown) => void;
+};
+
+/**
+ * Sends a move to the server. A card on the board moves at once and goes back
+ * if refused. A card the board doesn't hold (reopened from the Archive, opened
+ * by link outside the assignee filter, just reassigned out of it) has nothing
+ * to draw or undo, but the move still goes out, and the board rereads when the
+ * card now belongs on it.
+ */
+export async function sendMove(
+  id: string, to: ActionStatus, beforeId: string | null,
+  where: { onBoard: boolean; belongs: boolean }, hooks: MoveHooks,
+): Promise<void> {
+  if (where.onBoard) hooks.optimistic();
+  try {
+    const r = await actionsApi.move(id, to, beforeId);
+    if (where.onBoard) hooks.landed(r.order);
+    else if (where.belongs) hooks.reload();
+    actionsChanged();
+  } catch (err) {
+    hooks.failed(err);
+    if (where.onBoard) {
+      hooks.revert();
+      // The server knows which other moves landed.
+      hooks.reload();
+    }
+  }
+}
+
 /** Where a drop lands in a column: above the first card whose middle is below `y`. */
 export function slotFromRects(cards: readonly { id: string; top: number; bottom: number }[], y: number): string | null {
   for (const c of cards) if (y < (c.top + c.bottom) / 2) return c.id;
