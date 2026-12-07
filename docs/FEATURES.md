@@ -47,7 +47,7 @@ been placed through it.
   and the few calls the app shell makes on boot answers 403, including routes
   added later — and it gets no MCP scopes. Listing data never carries cost,
   supplier, purchaser or PO money.
-- **A purchaser with the eBay desk** (v1.511.0, RS-686). A manager can turn
+- **A purchaser with the eBay desk** (v1.509.0, RS-686). A manager can turn
   on *eBay desk* for a purchaser on Settings → Members (Role tab; the list
   marks them "+ eBay"). They keep every purchaser page and get the eBay page
   besides, with the eBay operator's rights there: Send to eBay, cancelling,
@@ -5596,9 +5596,14 @@ removed in v1.191.0.
   share target, scoped to mobile only (v0.1.1).
 - **Tapping into a field no longer zooms the page on an iPhone or iPad**
   (v1.332.1). iOS zooms into any focused field under 16px and stays zoomed,
-  and every field on the phone is 14px. On iOS alone, the viewport now caps
-  the scale; Safari still lets a pinch go past it. Elsewhere the viewport
-  stays uncapped, so the phone can still be pinch-zoomed (v1.258.7).
+  and the phone's fields were 14px. Since v1.510.0 the phone's form fields
+  are 16px, so most no longer trigger it; the serial-entry box and a few
+  others are still smaller, so on iOS alone the viewport still caps the
+  scale; Safari still lets a pinch go past it. Elsewhere the viewport stays
+  uncapped, so the phone can still be pinch-zoomed (v1.258.7).
+- **Keyboard focus is visible on every control** (v1.510.0, RS-692): a white
+  gap and a solid teal ring on buttons, tabs, nav items and chips; form fields
+  show a teal border with a soft halo.
 - Mobile PO lists colour-code warehouse, status and owner with stable hashed
   hues (v0.1.3).
 - On mobile, the PO edit screen **docks the four category add-targets above the

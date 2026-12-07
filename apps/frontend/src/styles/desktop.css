@@ -644,8 +644,8 @@ html.desktop, body.desktop, .desktop #root {
   padding: 14px 18px; border-bottom: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between;
 }
-.card-title { font-size: var(--text-md); font-weight: var(--weight-semibold); }
-.card-sub   { font-size: var(--text-sm); color: var(--fg-muted); }
+.card-title { font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.card-sub   { font-size: var(--text-xs); color: var(--fg-muted); }
 .card-body  { padding: 18px; }
 [data-density="compact"] .card-body { padding: var(--space-3); }
 
@@ -914,7 +914,7 @@ html.desktop, body.desktop, .desktop #root {
   background: var(--fg);
   color: var(--fg-on-inverse);
   padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   font-size: var(--text-sm);
   display: flex; align-items: center; gap: 10px;
   box-shadow: var(--shadow-md);
@@ -1068,7 +1068,7 @@ html.desktop, body.desktop, .desktop #root {
   background: oklch(0.18 0.01 250);
   color: var(--fg-on-inverse);
   padding: 10px 14px 10px 18px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
   animation: sel-in var(--dur) var(--ease);
   /* left:50% leaves shrink-to-fit only half the viewport, which wrapped every
@@ -1476,11 +1476,10 @@ html.desktop, body.desktop, .desktop #root {
   background: var(--bg-elev);
   color: var(--fg-subtle);
   width: 280px;
+  max-width: 100%;
   transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
-.settings-search:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring);
-  max-width: 100%;
-}
+.settings-search:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring-field); }
 .settings-search input {
   flex: 1;
   border: none;
@@ -4618,8 +4617,10 @@ body:has(.pk-page) .tweaks-fab, body:has(.pk-page) .tweaks-pop { display: none; 
 .pk-head-side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
 .pk-printer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .pk-printer-chip { font-size: 12.5px; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pk-printer-btn { min-height: 44px; white-space: nowrap; }
-.pk-printer-more { padding-left: 10px; padding-right: 10px; gap: 6px; }
+/* Paired with .btn: tokens.css loads after this file, so a lone class would
+   lose .btn's own min-height and padding. 44px is the iPad tap target. */
+.btn.pk-printer-btn { min-height: 44px; white-space: nowrap; }
+.btn.pk-printer-more { padding-left: 10px; padding-right: 10px; gap: 6px; }
 .pk-label-state {
   font-size: 11.5px; padding: 1px 7px; border-radius: var(--radius-pill);
   background: var(--bg-soft); color: var(--fg-subtle);

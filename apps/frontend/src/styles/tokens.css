@@ -219,12 +219,19 @@
 
   /* Elevation. Borders carry structure; shadows only say "this floats".
      xs: the active segment. sm: a card that lifts on hover. md: popovers,
-     menus, toasts. lg: modals and drawers. */
+     menus, toasts. lg: modals and drawers. sheet: a bottom sheet, which floats
+     up off the bottom edge, so its shadow is cast upward. */
   --shadow-xs: 0 1px 2px oklch(0.22 0.012 250 / 0.06);
   --shadow-sm: 0 1px 2px oklch(0.22 0.012 250 / 0.05), 0 2px 6px oklch(0.22 0.012 250 / 0.05);
   --shadow-md: 0 4px 12px oklch(0.22 0.012 250 / 0.08), 0 1px 3px oklch(0.22 0.012 250 / 0.06);
   --shadow-lg: 0 24px 48px oklch(0.22 0.012 250 / 0.16), 0 4px 12px oklch(0.22 0.012 250 / 0.08);
-  --focus-ring: 0 0 0 3px var(--accent-soft);
+  --shadow-sheet: 0 -8px 30px oklch(0.22 0.012 250 / 0.16);
+  /* Keyboard focus on a control: a gap in the surface colour, then a solid
+     accent band that holds 3:1 against white, the soft canvas and a filled
+     button alike. A field already turns its border accent on focus, so it
+     keeps the quiet soft halo, which shows on every click, not just Tab. */
+  --focus-ring: 0 0 0 2px var(--bg-elev), 0 0 0 4px var(--accent);
+  --focus-ring-field: 0 0 0 3px var(--accent-soft);
 
   /* Motion. */
   --ease: cubic-bezier(0.2, 0, 0, 1);
@@ -278,24 +285,27 @@ button { font-family: inherit; cursor: pointer; }
 }
 .btn:hover { background: var(--bg-soft); }
 .btn:active { transform: translateY(1px); }
-.btn:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent); }
 .btn.primary { background: var(--fg); color: var(--fg-on-inverse); border-color: var(--fg); }
 .btn.accent  { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .btn.ghost   { background: transparent; border-color: transparent; }
 /* The variants above out-rank .btn:hover by source order, so without these a
    filled or ghost button gave no hover feedback at all. The inverse fill is
-   near-black: it lifts toward white rather than darkening. */
-.btn.primary:hover:not(:disabled) {
+   near-black: it lifts toward white rather than darkening. The :where() keeps
+   them at the variant's own weight, so a page rule such as the selection
+   bar's ghost hover still wins. */
+.btn.primary:where(:hover:not(:disabled)) {
   background: color-mix(in oklch, var(--fg) 88%, white);
   border-color: color-mix(in oklch, var(--fg) 88%, white);
 }
-.btn.accent:hover:not(:disabled) {
+.btn.accent:where(:hover:not(:disabled)) {
   background: color-mix(in oklch, var(--accent) 90%, black);
   border-color: color-mix(in oklch, var(--accent) 90%, black);
 }
-.btn.ghost:hover:not(:disabled) { background: var(--bg-soft); }
+.btn.ghost:where(:hover:not(:disabled)) { background: var(--bg-soft); }
 .btn.sm { min-height: 26px; padding: 0 var(--space-2); font-size: var(--text-xs); border-radius: var(--radius-sm); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+/* After the variants, which reset border-color at the same weight. */
+.btn:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent); }
 
 /* ===== Forms ===== */
 .input, .select, .textarea {
@@ -331,7 +341,7 @@ button { font-family: inherit; cursor: pointer; }
 }
 .input:focus, .select:focus, .textarea:focus {
   border-color: var(--accent);
-  box-shadow: var(--focus-ring);
+  box-shadow: var(--focus-ring-field);
 }
 .input.ai-filled, .select.ai-filled {
   background-color: color-mix(in oklch, var(--accent-soft) 30%, white);
@@ -458,7 +468,7 @@ button { font-family: inherit; cursor: pointer; }
 }
 .sn-field:focus-within {
   border-color: var(--accent);
-  box-shadow: var(--focus-ring);
+  box-shadow: var(--focus-ring-field);
 }
 .sn-token {
   display: inline-flex; align-items: center; gap: 3px;
@@ -818,6 +828,9 @@ button { font-family: inherit; cursor: pointer; }
 /* ===== Button size + shape variants ===== */
 .btn.lg { min-height: 40px; padding: var(--space-2) var(--space-4); font-size: var(--text-md); }
 .btn.icon { padding: 7px; }
+/* A small icon button sits inside a chip or a line of text and takes its
+   size from the glyph, not from the .sm row height. */
+.btn.icon.sm { min-height: 0; }
 .btn.icon-only {
   padding: 0;
   width: 32px; height: 32px;

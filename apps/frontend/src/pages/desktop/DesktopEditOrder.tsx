@@ -1633,7 +1633,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                     <button
                       type="button"
                       className="btn sm ghost"
-                      style={{ padding: '0 6px', height: 20, fontSize: 11.5 }}
+                      style={{ padding: '0 6px', minHeight: 0, height: 20, fontSize: 11.5 }}
                       disabled={followingLines}
                       title={t('poFollowLineTotalHint')}
                       onClick={() => { void followLines(); }}

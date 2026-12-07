@@ -2,13 +2,13 @@
 id: RS-692
 title: Design-token rework regressions: hover contrast, focus ring, touch targets
 type: bug
-status: backlog
+status: done
 priority: P2
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-692-design-token-regressions
-pr:
-version:
+pr: "#1359"
+version: 1.511.2
 related: [RS-685, RS-687, RS-688]
 ---
 
