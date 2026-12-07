@@ -32,7 +32,9 @@ const SEGMENT_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 
 /** A path segment from a tool argument, or a thrown message the model can act on. */
 export function segment(value: unknown, name: string): string {
-  if (typeof value !== 'string' || !SEGMENT_RE.test(value)) {
+  // '.' and '..' pass the pattern but are dot segments: the URL parser would
+  // resolve them and send the read to a path no registry entry names.
+  if (typeof value !== 'string' || !SEGMENT_RE.test(value) || value === '.' || value === '..') {
     throw new Error(`${name} must be an id made of letters, digits, '-', '_' or '.'`);
   }
   return encodeURIComponent(value);
@@ -62,6 +64,9 @@ type Query = Record<string, string | undefined>;
 export async function bridgeGet(env: Env, user: User, path: string, query: Query = {}): Promise<any> {
   if (!bridgeApp) throw new Error('bridge not initialised');
   const url = new URL(`http://bridge.internal${path}`);
+  // The parser normalises the path; if that changed it, the read would land
+  // somewhere other than the route the tool names.
+  if (url.pathname !== path) throw new Error(`bridge refused a path it would rewrite: ${path}`);
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== '') url.searchParams.set(k, v);
   const headers: Record<string, string> = {};
   if (env.PROXY_SECRET) headers['X-Proxy-Secret'] = env.PROXY_SECRET;

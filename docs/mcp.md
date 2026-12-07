@@ -40,6 +40,20 @@ in `TOOL_SCOPES` (`src/mcp/server.ts`), which filters both `tools/list` and
 a connector that looks like it "only has two tools" is a scope problem, not a
 missing-tool one.
 
+**A tool leaves out what another scope guards.** Bridged tools get the token's
+scopes and drop data whose own scope is missing, before it leaves the tool:
+
+| Tool | Left out without |
+|---|---|
+| `list_activity` | each ledger without the scope that reads its records: `po` po:read, `so` sellorder:read, `inv` inventory:read, `price` market:read, `acct` finance:read, `ebay` leads:read (`withheldAreas` names them) |
+| `get_home_summary` | `bank`, `rmb`, `cashFlow` without finance:read; `readyToPay.commission` without finance:read or po:read (`withheld` names them) |
+| `list_suppliers`, `get_supplier` | `spendTotal`, `spendRecent`, each order's `total_cost` and `sold[].spend` without po:read |
+| `get_inventory_item` | `sellOrders` without sellorder:read; `ebayListings` without leads:read |
+
+Each `tools/call` logs one `tool call` line (`module: mcp`, tool, clientId,
+ms), and each route a bridged tool reads logs one `bridged read` line (tool,
+clientId, path, query), so a connector's reads can be traced to it.
+
 **A connector keeps the scopes it registered with.** Claude.ai and ChatGPT
 self-register (DCR), and their client record stores the scope list from that
 moment. A release that adds a scope therefore ships a migration giving it to

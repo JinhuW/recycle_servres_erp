@@ -3,7 +3,7 @@
 // reads. Only GET paths named here are reachable; there is no generic
 // "call any route" tool, by design.
 
-import { segment } from '../bridge';
+import { MAX_RESULT_CHARS, segment } from '../bridge';
 import { type BridgedTool, B, DATE, PAGING_NOTE, S, flag, str, tool } from './bridgeKit';
 import { CRM_TOOLS } from './bridgedCrm';
 import { LEADS_TOOLS } from './bridgedLeads';
@@ -13,6 +13,30 @@ import { SALES_TOOLS } from './bridgedSales';
 export { readerFor, type BridgedTool } from './bridgeKit';
 
 const RECORD_KINDS = { po: 'purchase order (e.g. "PO-1234")', sell_order: 'sell order (e.g. "SO-1234")' };
+
+// The event routes answer the newest this many and have no cursor.
+const EVENT_CAP = 200;
+// GET /api/inventory/products answers at most this many product groups.
+const PRODUCT_CAP = 200;
+const TRANSFER_STATUSES = ['pending', 'received', 'all'];
+
+/** An event route's answer, saying whether its cap may have cut it short. */
+function capped(events: unknown[], what: string): Record<string, unknown> {
+  const complete = events.length < EVENT_CAP;
+  return {
+    count: events.length,
+    complete,
+    ...(complete ? {} : { note: `Only the newest ${EVENT_CAP} ${what}; older ones exist that this tool does not return.` }),
+    events,
+  };
+}
+
+// The packages Home's Inbound card counts: still moving, or arrived and
+// needing a hand (an exception, or delivered with no PO to receive it on).
+type Pkg = { status?: string; orderId?: string | null };
+const isInbound = (p: Pkg) =>
+  p.status === 'purchased' || p.status === 'in_transit' || p.status === 'exception'
+  || (p.status === 'delivered' && !p.orderId);
 
 const CORE_TOOLS: BridgedTool[] = [
   // ── finance:read ──────────────────────────────────────────────────────────
@@ -182,10 +206,17 @@ const CORE_TOOLS: BridgedTool[] = [
     }, ['id']),
 
   tool('po:read', 'list_inbound_packages', 'Inbound packages',
-    'Packages on their way in from suppliers, with carrier, tracking status and the PO each belongs to, plus ' +
-    'counts by status.',
+    'Packages still coming in from suppliers, as Home\'s Inbound card counts them: purchased or in transit ' +
+    '(`moving`), or arrived and needing a hand: a carrier exception, or delivered with no PO to receive it on ' +
+    '(`needs`). Each has carrier, tracking number and status, ETA and the PO it belongs to. Delivered packages ' +
+    'already on a PO are left out.',
     {},
-    async (r) => ({ packages: await r.get('/api/packages'), counts: await r.get('/api/packages/inbound-counts') })),
+    async (r) => {
+      // The route answers every package ever tracked; only the inbound ones leave the tool.
+      const { items } = await r.get('/api/packages', {}, { cap: false });
+      const packages = (items as Pkg[]).filter(isInbound);
+      return { counts: await r.get('/api/packages/inbound-counts'), count: packages.length, packages };
+    }),
 
   // ── inventory:read ────────────────────────────────────────────────────────
   tool('inventory:read', 'search_inventory', 'Search inventory',
@@ -206,19 +237,23 @@ const CORE_TOOLS: BridgedTool[] = [
     })),
 
   tool('inventory:read', 'get_inventory_item', 'Get inventory lot',
-    'One inventory lot in full, with the sell orders that hold or sold its units and its eBay listings.',
+    'One inventory lot in full, with the sell orders that hold or sold its units (only with sellorder:read) and ' +
+    'its eBay listings (only with leads:read).',
     { id: S('inventory id (a lot id from search_inventory)') },
-    async (r, a) => {
+    async (r, a, granted) => {
       const id = segment(a.id, 'id');
       const { item } = await r.get(`/api/inventory/${id}`);
-      const sellOrders = await r.get(`/api/inventory/${id}/sell-orders`);
-      const ebayListings = await r.get(`/api/inventory/${id}/ebay-listings`);
-      return { item, sellOrders: sellOrders.items, ebayListings: ebayListings.items };
+      // Customers and sale prices are sellorder:read's; listings are leads:read's.
+      const out: Record<string, unknown> = { item };
+      if (granted.has('sellorder:read')) out.sellOrders = (await r.get(`/api/inventory/${id}/sell-orders`)).items;
+      if (granted.has('leads:read')) out.ebayListings = (await r.get(`/api/inventory/${id}/ebay-listings`)).items;
+      return out;
     }, ['id']),
 
   tool('inventory:read', 'list_inventory_products', 'Inventory by product',
     'Inventory grouped by product (part number + spec), with total qty, lots, warehouses, cost and sell price: the ' +
-    'Products view. Good for "how many of X do we have".',
+    `Products view. Good for "how many of X do we have". At most ${PRODUCT_CAP} products: \`complete\` is false ` +
+    'when there may be more, then narrow with q, category or warehouse.',
     {
       q: S('search part number, brand, description'),
       category: S('category', { enum: ['RAM', 'SSD', 'HDD', 'Other'] }),
@@ -228,26 +263,60 @@ const CORE_TOOLS: BridgedTool[] = [
       sort: S('sort column, as the page offers'),
       dir: S('sort direction', { enum: ['asc', 'desc'] }),
     },
-    (r, a) => r.get('/api/inventory/products', {
-      q: str(a, 'q'), category: str(a, 'category'), status: str(a, 'status'), warehouse: str(a, 'warehouse'),
-      includeSold: flag(a, 'includeSold', '1'), sort: str(a, 'sort'), dir: str(a, 'dir'),
-    })),
+    async (r, a) => {
+      // sellable_ids is the page's select-all: every lot id the filters match, past the cap.
+      const { products, sellable_ids: _ids, ...rest } = await r.get('/api/inventory/products', {
+        q: str(a, 'q'), category: str(a, 'category'), status: str(a, 'status'), warehouse: str(a, 'warehouse'),
+        includeSold: flag(a, 'includeSold', '1'), sort: str(a, 'sort'), dir: str(a, 'dir'),
+      }, { cap: false });
+      const kept: unknown[] = [];
+      let size = JSON.stringify(rest).length;
+      for (const p of products as unknown[]) {
+        size += JSON.stringify(p).length;
+        if (size > MAX_RESULT_CHARS) break;
+        kept.push(p);
+      }
+      const complete = kept.length === products.length && products.length < PRODUCT_CAP;
+      return {
+        ...rest,
+        count: kept.length,
+        complete,
+        ...(complete ? {} : { note: 'Partial: not every matching product is here. Narrow with q, category or warehouse.' }),
+        products: kept,
+      };
+    }),
 
   tool('inventory:read', 'get_part_history', 'Part history',
-    'Every inventory event for one part number: received, transferred, put on a sell order, sold, adjusted. Use it ' +
-    'for "when did we last buy or sell X and at what price".',
+    'Inventory events for one part number, newest first: received, transferred, put on a sell order, sold, ' +
+    `adjusted. Use it for "when did we last buy or sell X and at what price". At most the newest ${EVENT_CAP}: ` +
+    '`complete` is false when older events exist.',
     { partNumber: S('the part number') },
-    (r, a) => r.get('/api/inventory/events/by-part', { partNumber: str(a, 'partNumber') }), ['partNumber']),
+    async (r, a) => {
+      const { events } = await r.get('/api/inventory/events/by-part', { partNumber: str(a, 'partNumber') });
+      return capped(events, 'events for this part');
+    }, ['partNumber']),
 
   tool('inventory:read', 'list_inventory_events', 'Inventory events',
-    'The inventory event feed across all parts, newest first.',
+    `The inventory event feed across all parts, newest first. At most the newest ${EVENT_CAP}: \`complete\` is ` +
+    'false when older events exist.',
     { kind: S('event kind'), q: S('free-text search') },
-    (r, a) => r.get('/api/inventory/events/all', { kind: str(a, 'kind'), q: str(a, 'q') })),
+    async (r, a) => {
+      const { events } = await r.get('/api/inventory/events/all', { kind: str(a, 'kind'), q: str(a, 'q') });
+      return capped(events, 'events');
+    }),
 
   tool('inventory:read', 'list_transfer_orders', 'Transfer orders',
-    `Stock transfers between warehouses, with lines and status. ${PAGING_NOTE}`,
-    { status: S('transfer status'), cursor: S('resume a partial result') },
-    (r, a) => r.list('/api/inventory/transfer-orders', 'orders', { status: str(a, 'status'), cursor: str(a, 'cursor') })),
+    `Stock transfers between warehouses, with lines and status (Pending or Received). ${PAGING_NOTE}`,
+    {
+      status: S('which transfers; default all', { enum: TRANSFER_STATUSES }),
+      cursor: S('resume a partial result'),
+    },
+    (r, a) => {
+      const status = str(a, 'status') ?? 'all';
+      // The route reads anything it does not know as pending.
+      if (!TRANSFER_STATUSES.includes(status)) throw new Error(`status must be ${TRANSFER_STATUSES.join(', ')}`);
+      return r.list('/api/inventory/transfer-orders', 'orders', { status, cursor: str(a, 'cursor') });
+    }),
 
   tool('inventory:read', 'get_reference_data', 'Reference data',
     'The lists other tools\' ids refer to: warehouses, categories, item types, catalog options (brands, ' +
