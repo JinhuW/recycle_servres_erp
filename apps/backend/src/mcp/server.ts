@@ -79,7 +79,8 @@ const TOOLS: Record<string, { scope: OAuthScope; call: ToolCall }> = {
       for (const k of t.def.inputSchema.required ?? []) {
         if (args?.[k] === undefined || args?.[k] === '') throw new Error(`${k} is required`);
       }
-      return t.run(readerFor(env, await loadBridgeUser(sql, ctx)), args ?? {});
+      const reader = readerFor(env, await loadBridgeUser(sql, ctx), { tool: t.def.name, clientId: ctx.clientId });
+      return t.run(reader, args ?? {}, new Set(ctx.scopes));
     },
   }])),
 };
@@ -195,8 +196,10 @@ export async function handleMcp(c: Context<{ Bindings: Env; Variables: any }>): 
           mcpToolCallsTotal.inc({ tool: toolLabel, status: 'error' });
           return c.json(rpcErr(req.id, -32001, `insufficient_scope: ${required} required`));
         }
+        const started = Date.now();
         const payload = await TOOLS[name].call(sql, args, ctx!, c.env);
         mcpToolCallsTotal.inc({ tool: toolLabel, status: 'ok' });
+        mcpLog.info('tool call', { tool: toolLabel, clientId: ctx?.clientId, ms: Date.now() - started });
         return c.json(rpcOk(req.id, {
           content: [{ type: 'text', text: JSON.stringify(payload) }],
         }));

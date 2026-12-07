@@ -8,7 +8,7 @@ import { bad, type Refusal } from './sql';
 // loss rate of one engine can be held against another's.
 
 const MAX_REASON = 200;
-const MAX_LOSS_DAYS = 365;
+export const MAX_LOSS_DAYS = 365;
 
 /** Records the worker's new state when it differs from the one it had. Runs in
  *  the heartbeat's transaction, before the state is written. */

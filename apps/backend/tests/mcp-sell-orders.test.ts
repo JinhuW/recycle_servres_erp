@@ -5,6 +5,7 @@ import { signAccessToken, generateSigningKey } from '../src/oauth/tokens';
 import { api } from './helpers/app';
 import { loginAs, ALEX } from './helpers/auth';
 import { freeSellableLine } from './helpers/inventory';
+import { REPORTING_TZ, todayIn } from '@recycle-erp/shared';
 
 describe('MCP sell-order migration seed', () => {
   beforeAll(async () => { await resetDb(); });
@@ -207,7 +208,7 @@ describe('MCP list_sell_orders / get_sell_order', () => {
       body: { customerId: cust.id, lines: [{ inventoryId: line.id, category: 'RAM', label: 'x', qty: 1, unitPrice: 12.5 }] },
     });
     expect(created.status).toBe(201);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIn(REPORTING_TZ);
 
     const mine = payload(await tool(bearerRead, 'list_sell_orders', { customer: cust.name.toUpperCase(), from: today }));
     expect(mine.orders.map((o: any) => o.id)).toContain(created.body.id);
@@ -221,6 +222,23 @@ describe('MCP list_sell_orders / get_sell_order', () => {
     expect(badStatus.result.content[0].text).toMatch(/unknown status/);
     const badDate = await tool(bearerRead, 'list_sell_orders', { from: '12/01/2026' });
     expect(badDate.result.isError).toBe(true);
+    expect((await tool(bearerRead, 'list_sell_orders', { from: '2026-02-30' })).result.isError).toBe(true);
+  });
+
+  it('bounds from and to by Denver business days', async () => {
+    const { token } = await loginAs(ALEX);
+    const line = await freeSellableLine(token);
+    const cust = (await api<{ items: { id: string }[] }>('GET', '/api/customers', { token })).body.items[0];
+    const created = await api<{ id: string }>('POST', '/api/sell-orders', {
+      token,
+      body: { customerId: cust.id, lines: [{ inventoryId: line.id, category: 'RAM', label: 'x', qty: 1, unitPrice: 1 }] },
+    });
+    // 18:30 MST on 14 January is 01:30 UTC on the 15th.
+    await getTestDb()`UPDATE sell_orders SET created_at = '2026-01-15T01:30:00Z' WHERE id = ${created.body.id}`;
+    const on = async (day: string) =>
+      payload(await tool(bearerRead, 'list_sell_orders', { from: day, to: day })).orders.map((o: any) => o.id);
+    expect(await on('2026-01-14')).toContain(created.body.id);
+    expect(await on('2026-01-15')).not.toContain(created.body.id);
   });
 
   it('gets one order with every line and its totals', async () => {

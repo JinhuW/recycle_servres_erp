@@ -8,13 +8,30 @@
 // fleet runs on and falls back to its copy; that is the route's behaviour for
 // the Fleet page too, so the tool is not marked external.
 
+import { ACTIVITY_AREAS, type ActivityArea } from '@recycle-erp/shared';
+import { MAX_LOSS_DAYS } from '../../fleet/stateEvents';
+import { MAX_FUNNEL_DAYS } from '../../fleet/tasks';
+import { PILOT_ID, PILOT_ID_RULE } from '../../fleet/workers';
+import { isIsoInstant } from '../../lib/isoInstant';
+import type { OAuthScope } from '../../types';
 import { segment } from '../bridge';
-import { type BridgedTool, PAGING_NOTE, S, str, tool } from './bridgeKit';
+import { type BridgedTool, type Granted, PAGING_NOTE, S, str, tool, withheld } from './bridgeKit';
 
 const LINK_TYPES = ['po', 'so', 'as', 'client', 'ws', 'lot'];
 const LINK_TYPE_HELP = 'po = purchase order, so = sell order, as = after-sales case, client = supplier/client ' +
   '(uuid), ws = web submission, lot = inventory lot (uuid)';
-const ACTIVITY_AREAS = ['po', 'so', 'inv', 'price', 'acct', 'ebay'];
+// Each ledger's events carry what its own scope guards (a PO edit's costs, an
+// accounting entry's amount), so the feed shows a ledger only to a token that
+// could read the records themselves.
+const AREA_SCOPE: Record<ActivityArea, OAuthScope> = {
+  po: 'po:read',
+  so: 'sellorder:read',
+  inv: 'inventory:read',
+  price: 'market:read',
+  acct: 'finance:read',
+  ebay: 'leads:read',
+};
+const AREA_RULE = ACTIVITY_AREAS.map(a => `${a} needs ${AREA_SCOPE[a]}`).join(', ');
 const ACTIVITY_ACTIONS = [
   'created', 'status', 'edited', 'added', 'removed', 'priced', 'moved', 'archived', 'note', 'reviewed', 'queried',
 ];
@@ -72,32 +89,48 @@ export const OPS_TOOLS: BridgedTool[] = [
     `and ebay (eBay listings). Each of \`events\` has id, area, createdAt, kind (the ledger's own event kind), ` +
     `action (normalised: ${ACTIVITY_ACTIONS.join(', ')}), target (record id or part number), targetRef, detail ` +
     `(what changed) and actor { id, name, initials } (null for system changes). \`counts\` is the number of ` +
-    `matching events per area plus \`all\`, ignoring the area filter. Manager-only. ${PAGING_NOTE}`,
+    `matching events per area plus \`all\`, ignoring the area filter. A ledger is read only with the scope that ` +
+    `guards its records (${AREA_RULE}); \`withheldAreas\` names any left out. Manager-only. ${PAGING_NOTE}`,
     {
-      area: S('one ledger only', { enum: ACTIVITY_AREAS }),
-      areas: S(`comma-separated ledgers to include (${ACTIVITY_AREAS.join(',')}); default all`),
+      area: S('one ledger only', { enum: [...ACTIVITY_AREAS] }),
+      areas: S(`comma-separated ledgers to include (${ACTIVITY_AREAS.join(',')}); default all this connector may read`),
       actor: S('only changes by this user id'),
       action: S('only this normalised action', { enum: ACTIVITY_ACTIONS }),
       since: S('only changes at or after this ISO timestamp, e.g. 2026-12-01 or 2026-12-01T08:00:00Z'),
       q: S('free-text search on record id, part number, names'),
       cursor: S('resume a partial result'),
     },
-    async (r, a) => {
+    async (r, a, granted) => {
       const actor = str(a, 'actor');
       if (actor && !UUID_RE.test(actor)) throw new Error('actor must be a user id (uuid)');
+      const since = str(a, 'since');
+      if (since !== undefined && !isIsoInstant(since)) {
+        throw new Error('since must be an ISO date or timestamp, e.g. 2026-12-01 or 2026-12-01T08:00:00Z');
+      }
+      const readable = ACTIVITY_AREAS.filter(x => granted.has(AREA_SCOPE[x]));
+      const withheldAreas = ACTIVITY_AREAS.filter(x => !readable.includes(x));
+      const area = str(a, 'area');
+      if (area !== undefined && (ACTIVITY_AREAS as readonly string[]).includes(area)
+          && !readable.includes(area as ActivityArea)) {
+        throw new Error(`area ${area} needs the ${AREA_SCOPE[area as ActivityArea]} scope, which this connector lacks`);
+      }
+      const asked = str(a, 'areas');
+      const areas = (asked === undefined ? readable : readable.filter(x => asked.split(',').map(s => s.trim()).includes(x)))
+        .join(',');
+      const note = withheldAreas.length ? { withheldAreas } : {};
+      // An empty `areas` never reaches the route: the bridge drops empty
+      // values, and the route reads a missing list as every ledger.
+      if (!areas && !area) return { ...note, counts: { all: 0 }, count: 0, complete: true, events: [] };
       const cursor = str(a, 'cursor');
-      const query = {
-        area: str(a, 'area'), areas: str(a, 'areas'), actor, action: str(a, 'action'),
-        since: str(a, 'since'), q: str(a, 'q'),
-      };
+      const query = { area, areas, actor, action: str(a, 'action'), since, q: str(a, 'q') };
       const res = await r.list('/api/activity', 'events', { ...query, cursor });
       // The route counts only on its first page; past one page the merged
       // result carries the last page's fields, so fetch the counts once more.
       if (res.counts === undefined && !cursor) {
         const first = await r.get('/api/activity', { ...query, limit: '1' });
-        return { counts: first.counts, ...res };
+        return { ...note, counts: first.counts, ...res };
       }
-      return res;
+      return { ...note, ...res };
     }),
 
   // ── Home ──────────────────────────────────────────────────────────────────
@@ -109,9 +142,14 @@ export const OPS_TOOLS: BridgedTool[] = [
     'Shipped, Awaiting payment; packingItems), signoffs (orders awaiting this manager\'s sign-off), bank (unlinked ' +
     'outgoing transactions, their USD amount, disputes), rmb (accounting entries for me to review, queries asked of ' +
     'me), cashFlow (hand-paid purchases and commissions with no ledger entry) and queues (open after-sales, ' +
-    'pending transfers, new web enquiries). Lists hold at most 6 items; the counts are complete.',
+    'pending transfers, new web enquiries). Lists hold at most 6 items; the counts are complete. bank, rmb and ' +
+    'cashFlow need finance:read, and readyToPay\'s commission needs finance:read or po:read; `withheld` names ' +
+    'any left out.',
     {},
-    (r) => r.get('/api/home')),
+    async (r, _a, granted) => {
+      const home = await r.get('/api/home');
+      return home.manager ? { ...home, ...managerHome(home.manager, granted) } : home;
+    }),
 
   // ── Fleet (the Facebook search fleet's analysis) ──────────────────────────
   tool('ops:read', 'get_fleet_stats', 'Fleet stats',
@@ -124,13 +162,14 @@ export const OPS_TOOLS: BridgedTool[] = [
     'and accounts (claimed, reached_healthy, lost_24h / lost_7d counts, searches). Counts only, never a verdict. ' +
     'Manager-only.',
     {
-      funnelDays: S('funnel window in days, 1 to 92; default 14'),
-      days: S('engine-loss and cohort window in days, 1 to 365; default 30'),
+      funnelDays: S(`funnel window in days, 1 to ${MAX_FUNNEL_DAYS}; default 14`),
+      days: S(`engine-loss and cohort window in days, 1 to ${MAX_LOSS_DAYS}; default 30`),
       pilot: S('a pilot id for the cohort report; omit for the supplier scorecard'),
     },
     async (r, a) => {
-      // The fleet routes put the reason in `detail`, which the bridge drops,
-      // so say it here.
+      // Checked before the first of four reads, and under the tool's own
+      // argument names (the route calls funnelDays `days`), with the routes'
+      // limits so the two can't drift.
       const whole = (k: string, max: number) => {
         const v = str(a, k);
         if (v !== undefined && !(/^\d+$/.test(v) && +v >= 1 && +v <= max)) {
@@ -138,12 +177,10 @@ export const OPS_TOOLS: BridgedTool[] = [
         }
         return v;
       };
-      const funnelDays = whole('funnelDays', 92);
-      const days = whole('days', 365);
+      const funnelDays = whole('funnelDays', MAX_FUNNEL_DAYS);
+      const days = whole('days', MAX_LOSS_DAYS);
       const pilot = str(a, 'pilot');
-      if (pilot !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(pilot)) {
-        throw new Error('pilot must be 1 to 64 letters, digits, dots, dashes or underscores');
-      }
+      if (pilot !== undefined && !PILOT_ID.test(pilot)) throw new Error(PILOT_ID_RULE);
       return {
         health: await r.get('/api/fleet/health'),
         funnel: (await r.get('/api/fleet/stats/funnel', { days: funnelDays })).days,
@@ -152,3 +189,16 @@ export const OPS_TOOLS: BridgedTool[] = [
       };
     }),
 ];
+
+/** The manager's Home summary less the money the token's other scopes guard. */
+function managerHome(m: Record<string, any>, granted: Granted): { manager: Record<string, unknown>; withheld?: string[] } {
+  const out: string[] = [];
+  let manager = withheld(m, granted, 'finance:read', ['bank', 'rmb', 'cashFlow']);
+  if (manager !== m) out.push('bank', 'rmb', 'cashFlow');
+  if (!granted.has('finance:read') && !granted.has('po:read') && m.readyToPay) {
+    const { commission: _c, ...readyToPay } = m.readyToPay;
+    manager = { ...manager, readyToPay };
+    out.push('readyToPay.commission');
+  }
+  return out.length ? { manager, withheld: out } : { manager };
+}
