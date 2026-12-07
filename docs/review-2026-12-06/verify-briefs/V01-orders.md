@@ -1,0 +1,22 @@
+# Batch V01: orders, RS-688 (commit 0f500a34, v1.510.1, unreleased: on dev, not on main)
+Context: RS-688 "a sale no longer changes the PO's qty". GET /api/orders/:id (routes/orders/detail.ts) now returns each line's qty as COALESCE(qty_purchased, qty) (bought), and PATCH /api/orders/:id (routes/orders/patch.ts ~lines 676-700) maps the body's lines[].qty as bought: delta = body.qty - qty_purchased, new stock = stock_qty + delta. order_lines.qty is the stock left; qty_purchased is set when a partial sale splits them (services/sellOrderStatus.ts Done path ~lines 480-495; reopen ~400-420). Diff: diffs/dev-to-main-code.diff.
+
+## ORD-A  apps/backend/src/routes/orders/checks.ts:84-88 (with detail.ts:94, lib/boxCheck.ts, pages/desktop/DesktopBoxCheck.tsx)
+Claim: Review mode (box check) now uses the bought qty from GET /api/orders/:id for its expected/default count, clamp (boxCheck.ts checkBody ~239-245, DesktopBoxCheck.tsx ~150, ~216) and "short" test (~258), but PUT /api/orders/:id/checks/:lineId still validates `counted` against order_lines.qty (stock). On a partly sold line (Reviewing/Done lines are sellable, lib/sellCommitment.ts SELLABLE_LINE_STATUSES): ticking at the default count -> 400 "counted must be a whole number from 0 to <stock>"; Approve then stops on unsaved counts. Counting what's on the shelf (= stock) reads "short", and "Apply count"/"Apply all" (DesktopBoxCheck.tsx ~276) PATCHes lines[].qty = counted, which the new PATCH reads as bought -> stock reduced by the sold units a second time (e.g. bought 10, sold 2: stock 8 -> 6, qty_purchased 8).
+Proposed fix: one basis for box check (serve stock separately, or validate against COALESCE(qty_purchased, qty) and convert an applied count back to bought).
+
+## ORD-B  apps/backend/src/routes/orders/patch.ts:683
+Claim: the new "sold-out line's qty can't change / can't go below sold" guard only runs when qty_purchased IS NOT NULL. A line sold out in ONE Done sale keeps qty_purchased NULL (sellOrderStatus.ts ~491: `qty_purchased = CASE WHEN ol.qty - s.q <= 0 THEN ol.qty_purchased ELSE COALESCE(...)`), as does a line hand-set to Sold via PATCH /api/inventory. Line 683 `if (l.qty == null || !stored || stored.qty_purchased == null) return l;` returns before `const soldOut = stored.status === 'Sold'` (687), so PATCH {qty: 12} (or 1, or 0 via box-check Approve zeroing) on such a Sold line returns 200 and rewrites qty; PO bought qty/goods total/commission change. Same edit on a line sold out over two sales -> 409. RS-688 ticket acceptance says both are refused.
+Proposed fix: test stored.status === 'Sold' before the null early-return, with bought = qty_purchased ?? stock_qty.
+
+## ORD-C  apps/backend/src/routes/orders/patch.ts:683-695 with apps/frontend/src/pages/desktop/submit/editLine.ts:59 and DesktopEditOrder.tsx ~980
+Claim: the meaning of PATCH lines[].qty changed (stock -> bought) without any marker. The PO editor sends qty for every dirty line even when only price/spec changed. A PO page loaded before the v1.510.1 deploy holds qty = stock; saving after the deploy makes the server read stock as bought -> stock drops by the sold count silently (bought 10 sold 3: stock 7 -> 4). Also mobile line form / review mode open across the deploy. Trigger depends on tabs open across a release.
+Proposed fix: send qty only when changed, or carry a basis marker / expected value and refuse a mismatch.
+
+## ORD-D  apps/backend/src/routes/orders/patch.ts:789-791 (and apps/backend/src/routes/inventory.ts ~1527-1529)
+Claim: a line where a partial sale was reopened has qty == qty_purchased (reopen restores qty and leaves qty_purchased, sellOrderStatus.ts ~405-417). PATCH qty 0 passes the new checks (stock 0 is not < 0, not Sold); UPDATE sets qty_purchased = qty_purchased + (0 - qty) = 0, violating CHECK (qty_purchased > 0) (migrations/0088) -> 23514 -> 400 "A product value is out of range" (patch.ts ~982). Box-check Approve zeroing absent lines is blocked the same way. Claimed pre-existing (main ran the same UPDATE).
+Proposed fix: write NULL when new qty_purchased equals new qty or is <= 0.
+
+## ORD-E  apps/backend/src/routes/orders/refusal.ts:79-84
+Claim: new qtyBelowSold 409 message tells any caller the sold count per line ("#5 has 3 sold already"), ignoring role; purchasers can PATCH their own PO and detail.ts hides finalSoldQty/sold flags from non-managers (~243, ~325). Sibling refusals use committedLinesBody(u, ...) with a plain message for non-managers.
+Proposed fix: branch on role like committedLinesBody.

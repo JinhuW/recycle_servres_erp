@@ -1,0 +1,17 @@
+# Batch V09: eBay (RS-640 85eaf85e, RS-661 dd77ca16, RS-671 92c79e1a, RS-673 915dfcaf, RS-684 a4d68238; on main)
+Context: apps/backend/src/ebay/{sync,publish,marketPrices,client,appKeys}.ts, routes/ebay.ts, services/ebayListings.ts, packages/shared/src/ebayPartQuery.ts, packages/shared/src/partNumberCanon.ts. You may consult public eBay API docs only if needed (no account access).
+
+## WE-1  packages/shared/src/ebayPartQuery.ts:81-83; partNumberCanon.ts ~73-85; ebay/marketPrices.ts ~36-46
+Claim: ebayTitleMatches = canonical(title).includes(canonical(part)) where canonical strips spaces/-/_ -> no token boundary: 'E5-2680' matches 'Xeon E5-2680 v4', 'i7-9700' matches 'i7-9700K', 'XEON GOLD 6130' matches '6130T' -> Market's eBay price taken from a different part (RS-684 says titles naming a different part don't count). Run the functions in node (copy them) to confirm.
+## WE-2  apps/backend/src/ebay/marketPrices.ts:30, 41
+Claim: MULTI_UNIT regex `\bx\s*\d+\b` / `\b\d+\s*x\b` rejects single-unit titles containing 'PCIe x16', 'x8', 'X710', '5950X', '2x 10GbE' -> whole families (GPUs, NVMe, HBAs, Intel NICs, Ryzen X) never get a price (or an older listing's). Test the regex in node.
+## WE-3  apps/backend/src/ebay/marketPrices.ts:123-147
+Claim: any error from findEbayPrice aborts the run and restores ebay_checked_at for the failing row and all later rows; rows are claimed stalest-first (NULLS FIRST, id), so a part number eBay rejects with a per-query 400 (e.g. containing '*', which ebayPartQuery allows) heads every batch forever and stops all price refreshes.
+## WE-4  apps/backend/src/ebay/publish.ts:313-316, ~300-301, ~232; routes/ebay.ts ~767-779; sync.ts ~249-251
+Claim: ebayStillSells returns true for a PUBLISHED offer unless listingStatus is ENDED/OUT_OF_STOCK; eBay's ListingStatusEnum also has EBAY_ENDED, INACTIVE, NOT_LISTED. For an item eBay ended administratively, End -> withdraw refused -> treated as still selling -> 422 even with forceLocal; units stay held; recheck clears and keeps a relisted listing Listed.
+## WE-5  apps/backend/src/routes/ebay.ts:1181-1186; services/ebayListings.ts ~119-123; sync.ts ~128-133; DesktopEbay.tsx ~330; routes/ebay.ts ~844-852
+Claim: restore of a dismissed sale refuses only when the latest sale_dismissed event has via 'sync'. A Confirmed sale that eBay cancelled is only flagged; when the manager closes its sell order, releaseEbaySalesTx dismisses it with no `via`; Restore is then allowed and Confirm raises a new sell order for a cancelled eBay order (FEATURES v1.501.2 promises restore is refused for an order eBay cancelled).
+## WE-6  apps/backend/src/ebay/sync.ts:117-135, 151-161
+Claim: applyCandidate looks up by (order id, line item id); a hand record (Mark sold with order #) has no line item yet, so for an order first read already cancelled the cancelled branch returns before the hand-record linking step -> hand record stays Confirmed, its sell order keeps holding stock, no flag. Claimed pre-existing, exposed by RS-640.
+## WE-7  apps/backend/src/routes/ebay.ts:680-712, ~765
+Claim: on a Listed listing that Publish put up, saving a different item link drops ebay_offer_id whenever eBay doesn't say the offer is published as the NEW item — including when the offer is still PUBLISHED/ACTIVE as the old item. The ERP then forgets an item still live on eBay: End won't withdraw it; pasting the old link back can't restore the offer.
