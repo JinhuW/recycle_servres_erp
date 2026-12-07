@@ -2,13 +2,13 @@
 id: RS-701
 title: Reddit tracker fails posts instead of deferring on OpenRouter budget limits
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-06
 reporter: jinhu
-branch: fix/rs-701-reddit-budget-limits
-pr:
-version:
+branch: fix/rs-701-ai-keys-reddit
+pr: "#1364"
+version: 1.511.9
 related: []
 ---
 

@@ -386,6 +386,22 @@ describe('secrets', () => {
       .toEqual({secrets: [{name: 'redditapis_key', configured: false, last4: null}]});
   });
 
+  it('refuses to remove the redditapis key while poll_source is webhook', async () => {
+    await put('redditapis_key', {value: SECRET});
+    await db.sql`UPDATE settings SET value = to_jsonb('webhook'::text) WHERE key = 'poll_source'`;
+    try {
+      const res = await request('/api/secrets/redditapis_key', {method: 'DELETE'});
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({usedBy: ['poll_source'], error: expect.stringContaining('poll_source')});
+      expect(await db.sql`SELECT 1 FROM service_secrets`).toHaveLength(1);
+    } finally {
+      await db.sql`UPDATE settings SET value = to_jsonb('reddit'::text) WHERE key = 'poll_source'`;
+    }
+    const res = await request('/api/secrets/redditapis_key', {method: 'DELETE'});
+    expect(res.status).toBe(200);
+    expect(await db.sql`SELECT 1 FROM service_secrets`).toHaveLength(0);
+  });
+
   it('rejects an unknown name and a malformed value', async () => {
     expect((await put('telegram_bot_token', {value: 'x'})).status).toBe(400);
     expect((await request('/api/secrets/nope', {method: 'DELETE'})).status).toBe(400);

@@ -7,8 +7,8 @@ See [README.md](./README.md) for what the fields mean.
 |---|---|---|---|---|---|
 | [RS-704](./RS-704-smaller-fixes-wechat-push-race-label-printer-archive.md) | done | bug | P3 | Smaller fixes: WeChat push race, label printer, archived warehouse, sell qty helper | 1.511.6 |
 | [RS-703](./RS-703-honeypot-intake-sends-twice-and-one-sender-can-fill.md) | done | bug | P2 | Honeypot intake sends twice and one sender can fill the trapped cap | 1.511.3 |
-| [RS-702](./RS-702-ai-key-sync-and-usage-accounting-gaps.md) | backlog | bug | P2 | AI key sync and usage accounting gaps | — |
-| [RS-701](./RS-701-reddit-tracker-fails-posts-instead-of-deferring-on-o.md) | backlog | bug | P1 | Reddit tracker fails posts instead of deferring on OpenRouter budget limits | — |
+| [RS-702](./RS-702-ai-key-sync-and-usage-accounting-gaps.md) | done | bug | P2 | AI key sync and usage accounting gaps | 1.511.9 |
+| [RS-701](./RS-701-reddit-tracker-fails-posts-instead-of-deferring-on-o.md) | done | bug | P1 | Reddit tracker fails posts instead of deferring on OpenRouter budget limits | 1.511.9 |
 | [RS-700](./RS-700-public-catalog-link-buyer-matching-and-shop-dialogs.md) | done | bug | P2 | Public catalog link, buyer matching and shop dialogs | 1.511.7 |
 | [RS-699](./RS-699-public-catalog-serves-original-photos-with-exif-meta.md) | done | bug | P1 | Public catalog serves original photos with EXIF metadata | 1.511.7 |
 | [RS-698](./RS-698-fleet-ip-usage-display-and-healthy-counts-disagree.md) | backlog | bug | P3 | Fleet IP-usage display and Healthy counts disagree | — |

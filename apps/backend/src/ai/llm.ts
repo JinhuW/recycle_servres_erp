@@ -12,7 +12,7 @@ import { getDb } from '../db';
 import { getWorkspaceSetting } from '../lib/settings';
 import { log } from '../lib/log';
 import {
-  PROVIDERS, EmptyAnswerError, IncompleteTurnError, RefusalError, type AiUsage, type Turn,
+  PROVIDERS, EmptyAnswerError, usageOf, type AiUsage, type Turn,
 } from './providers';
 import { priceFor } from './catalogue';
 import { aiKeys, type AiKeys } from './keys';
@@ -153,6 +153,9 @@ export async function fitImage(img: ArrayBuffer): Promise<ArrayBuffer> {
   }
 }
 
+// A web-search turn reads a handful of pages; this bounds the re-ask's prompt.
+const MAX_CITED = 20;
+
 // AbortSignal.timeout rejects with a DOMException, so match on the name rather
 // than the constructor.
 function isTimeout(e: unknown): boolean {
@@ -194,7 +197,9 @@ export async function aiJson(
   const deadline = Date.now() + Math.max(OCR_DEADLINE_MS, attemptMs * 2);
   const remaining = () => Math.min(attemptMs, deadline - Date.now());
 
-  async function askOnce(turns: Turn[], webSearch = opts.webSearch): Promise<string> {
+  type Reply = { text: string; sources: string[] };
+
+  async function askOnce(turns: Turn[], webSearch = opts.webSearch): Promise<Reply> {
     const budget = remaining();
     if (budget <= 0) throw new Error(`${provider.id}: deadline exceeded`);
     let reply: Awaited<ReturnType<typeof provider.complete>>;
@@ -209,16 +214,14 @@ export async function aiJson(
         price,
       });
     } catch (e) {
-      // An empty, refused or cut-short turn was billed all the same.
-      if (
-        (e instanceof EmptyAnswerError || e instanceof RefusalError || e instanceof IncompleteTurnError) && e.usage
-      ) {
-        opts.onUsage?.(e.usage);
-      }
+      // An empty, refused or cut-short turn was billed all the same, and so
+      // were the finished legs of a search that failed part way.
+      const spent = usageOf(e);
+      if (spent) opts.onUsage?.(spent);
       throw e;
     }
     if (opts.onUsage && reply.usage) opts.onUsage(reply.usage);
-    return reply.text;
+    return { text: reply.text, sources: reply.sources ?? [] };
   }
 
   // A single slow turn was reaching the field as an error dialog on a phone
@@ -226,7 +229,7 @@ export async function aiJson(
   // back in two seconds. Retry that here instead. A timeout and an empty
   // answer are retried; an HTTP error from the model means the second attempt
   // would fail the same way.
-  async function ask(turns: Turn[], webSearch = opts.webSearch): Promise<string> {
+  async function ask(turns: Turn[], webSearch = opts.webSearch): Promise<Reply> {
     try {
       return await askOnce(turns, webSearch);
     } catch (e) {
@@ -238,17 +241,24 @@ export async function aiJson(
 
   const base: Turn = { role: 'user', text: prompt, images: fitted };
   const first = await ask([base]);
-  let json = parseModelJson(first);
+  let json = parseModelJson(first.text);
   if (!json) {
     // Re-send the image so the model retains visual context on the retry turn.
     // Without the search tool: the first reply already holds what it found,
-    // and only its shape was wrong.
+    // and only its shape was wrong. The pages it read ride along, since a
+    // reply's text drops its citations and the prompt may ask for its sources.
+    const cited = first.sources.length > 0
+      ? `\n\nThe pages your previous reply read and cited:\n${first.sources.slice(0, MAX_CITED).join('\n')}`
+      : '';
     const second = await ask([
       base,
-      { role: 'assistant', text: first },
-      { role: 'user', text: 'Your previous reply was not valid JSON. Reply with ONLY the JSON object — no prose, no code fences.' },
+      { role: 'assistant', text: first.text },
+      {
+        role: 'user',
+        text: `Your previous reply was not valid JSON. Reply with ONLY the JSON object — no prose, no code fences.${cited}`,
+      },
     ], false);
-    json = parseModelJson(second);
+    json = parseModelJson(second.text);
   }
   if (!json) throw new Error(`${provider.id}: could not parse JSON from response`);
   return json;

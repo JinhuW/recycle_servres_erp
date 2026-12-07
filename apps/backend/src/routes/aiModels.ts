@@ -161,6 +161,22 @@ aiModels.put('/keys/:provider', async (c) => {
   });
 });
 
+/**
+ * After the tracker confirmed a removal push: clears the removal row. If a key
+ * was saved again while the push was out, that save already cleared the row
+ * and owns the tracker's state now, which the removal may have undone: keep
+ * its row, and have the page offer its push again.
+ */
+async function settleRemoval(sql: ReturnType<typeof getDb>, provider: AiProviderId): Promise<void> {
+  await sql.begin(async (tx) => {
+    await lockAiConfig(tx);
+    const removed = await tx`DELETE FROM ai_provider_key_removals WHERE provider = ${provider} RETURNING provider`;
+    if (removed.length === 0) {
+      await tx`UPDATE ai_provider_keys SET tracker_synced = FALSE WHERE provider = ${provider}`;
+    }
+  });
+}
+
 aiModels.delete('/keys/:provider', async (c) => {
   const provider = providerParam(c.req.param('provider'));
   if (!provider) return c.json({ error: 'unknown provider' }, 400);
@@ -222,17 +238,7 @@ aiModels.delete('/keys/:provider', async (c) => {
   dropCatalogue(provider);
 
   const sync = await pushKeyToTracker(c.env, provider, null);
-  if (sync.trackerSynced) {
-    // A key saved again while the push was out owns the tracker's state now:
-    // keep its row, and have the page offer its push again.
-    await sql.begin(async (tx) => {
-      await lockAiConfig(tx);
-      const removed = await tx`DELETE FROM ai_provider_key_removals WHERE provider = ${provider} RETURNING provider`;
-      if (removed.length === 0) {
-        await tx`UPDATE ai_provider_keys SET tracker_synced = FALSE WHERE provider = ${provider}`;
-      }
-    });
-  }
+  if (sync.trackerSynced) await settleRemoval(sql, provider);
   rlog.info('AI key removed', { provider, trackerSynced: sync.trackerSynced });
   return c.json({ ok: true, ...sync });
 });
@@ -262,7 +268,7 @@ aiModels.post('/keys/:provider/sync', async (c) => {
     SELECT provider FROM ai_provider_key_removals WHERE provider = ${provider}`;
   if (!removal) return c.json({ error: 'Nothing to sync: no key is saved here for this provider' }, 404);
   const sync = await pushKeyToTracker(c.env, provider, null);
-  if (sync.trackerSynced) await sql`DELETE FROM ai_provider_key_removals WHERE provider = ${provider}`;
+  if (sync.trackerSynced) await settleRemoval(sql, provider);
   rlog.info('AI key removal re-synced', { provider, trackerSynced: sync.trackerSynced });
   return c.json({ ok: true, ...sync });
 });

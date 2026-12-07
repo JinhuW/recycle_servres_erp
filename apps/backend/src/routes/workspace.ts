@@ -75,8 +75,11 @@ workspace.patch('/', async (c) => {
   // if one upsert fails midway. The key check reads the table, not the
   // cache, under the lock a key change takes, so the two can't cross.
   const keyless = await sql.begin(async (tx) => {
+    // Locked even with no ref to check: a key save re-pins ai_models from a
+    // read taken under this lock, and would undo a reset to default made
+    // between its read and its write.
+    if ('ai_models' in body || 'po_ai_review' in body) await lockAiConfig(tx);
     if (refs.length > 0) {
-      await lockAiConfig(tx);
       const keys = await readKeysFresh(tx, c.env);
       const bad = refs.find((ref) => !keys[parseModelRef(ref).provider]);
       if (bad) return bad;

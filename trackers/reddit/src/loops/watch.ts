@@ -287,7 +287,7 @@ async function vendorDrift(sql: Sql): Promise<{title: string; lines: string[]} |
            (SELECT updated_at < NOW() - make_interval(mins => ${VENDOR_DRIFT_AFTER_MIN})
               FROM service_secrets WHERE name = 'redditapis_key') AS key_old,
            s.last_error,
-           EXTRACT(EPOCH FROM NOW() - COALESCE(s.last_ok_at, s.requested_at, s.last_run_at))::float8 AS stale_s,
+           EXTRACT(EPOCH FROM NOW() - s.failing_since)::float8 AS stale_s,
            (SELECT array_agg(name ORDER BY name) FROM subreddits
              WHERE enabled AND vendor_status IS DISTINCT FROM 'synced'
                AND COALESCE(vendor_checked_at, created_at)

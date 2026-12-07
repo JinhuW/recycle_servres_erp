@@ -117,6 +117,23 @@ function toParams(turns: Parameters<LlmProvider['complete']>[1]['turns']): Anthr
   });
 }
 
+/** URLs of the web search results and citations in a reply, in order. */
+function sourcesOf(content: readonly Anthropic.ContentBlock[]): string[] {
+  const out: string[] = [];
+  for (const b of content) {
+    if (b.type === 'text') {
+      for (const c of b.citations ?? []) {
+        if ('url' in c && typeof c.url === 'string') out.push(c.url);
+      }
+    } else if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) {
+      for (const r of b.content) {
+        if (typeof r.url === 'string') out.push(r.url);
+      }
+    }
+  }
+  return out;
+}
+
 export const anthropicProvider: LlmProvider = {
   id: 'anthropic',
 
@@ -128,6 +145,9 @@ export const anthropicProvider: LlmProvider = {
       ? { type: 'web_search_20260209', name: 'web_search', max_uses: 3 }
       : { type: 'web_search_20250305', name: 'web_search', max_uses: 3 };
     let text = '';
+    // The pages it read and cited: the text alone drops them, and a JSON
+    // re-ask needs them to list its sources.
+    const sources = new Set<string>();
     let container: string | undefined;
     let paused = false;
     // A web-search turn can pause mid-way (`pause_turn`); sending its content
@@ -150,6 +170,15 @@ export const anthropicProvider: LlmProvider = {
           { signal: req.signal },
         );
       } catch (e) {
+        // A leg after the first fails with earlier legs, and their searches,
+        // already billed: report that spend, and don't let a fresh ask pay
+        // for the same searches again.
+        if (leg > 0) {
+          const why = req.signal.aborted ? 'timed out mid-search'
+            : e instanceof Anthropic.APIError ? `${e.status ?? ''} mid-search: ${e.message}`
+            : `failed mid-search: ${e instanceof Error ? e.message : String(e)}`;
+          throw new IncompleteTurnError('Anthropic', why, usage);
+        }
         // Surface our own deadline as the timeout ai/llm.ts retries on.
         if (req.signal.aborted) throw req.signal.reason;
         if (e instanceof Anthropic.APIError) throw new Error(`Anthropic ${e.status ?? ''}: ${e.message}`);
@@ -162,6 +191,7 @@ export const anthropicProvider: LlmProvider = {
         + (msg.usage.server_tool_use?.web_search_requests ?? 0) * WEB_SEARCH_USD;
       if (msg.stop_reason === 'refusal') throw new RefusalError('Anthropic', usage);
       text += msg.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');
+      for (const url of sourcesOf(msg.content)) sources.add(url);
       paused = msg.stop_reason === 'pause_turn';
       if (!paused) break;
       container = msg.container?.id ?? container;
@@ -171,7 +201,7 @@ export const anthropicProvider: LlmProvider = {
     // preamble, and a fresh ask would pay for the same searches again.
     if (paused) throw new IncompleteTurnError('Anthropic', 'the web search did not finish', usage);
     if (!text.trim()) throw new EmptyAnswerError('Anthropic', usage);
-    return { text, usage };
+    return { text, usage, sources: [...sources] };
   },
 
   async listModels(apiKey) {

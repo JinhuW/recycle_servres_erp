@@ -91,7 +91,8 @@ has the repo map and workflow.
   A key the provider refuses, or an account out of credit, is treated the
   same way: the adapters mark those errors `fatal`, and the loop defers the
   batch with `deferPost` and blocks the provider for 5 minutes instead of
-  calling `releasePostFailure`. A new error class that belongs to the account
+  calling `releasePostFailure`. A candidate's refusal blocks only the
+  candidate's model, so the live verdicts go on. A new error class that belongs to the account
   goes in the adapter's `fatal`, not in a per-post retry.
   `DELETE /api/llm-keys/:provider` answers 409 while the live or candidate
   model runs on that provider.
