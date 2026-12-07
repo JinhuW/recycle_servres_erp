@@ -299,8 +299,10 @@ The api keeps the monitor's subreddit list in step by itself
 management key (`PUT /api/secrets/redditapis_key`, from Monitors ▸ Reddit),
 every subreddit added, switched or deleted reaches the monitor within about a
 minute, and a full comparison runs every 15 minutes. It adds subreddits one
-call at a time; one the vendor's capacity cap turns away is marked `refused`
-and tried again on every pass. It removes what is disabled here, but never
+call at a time. One the vendor's capacity cap turns away, or one it rejects by
+name with a 4xx (a banned or misspelled subreddit), is marked `refused` with
+the vendor's message and tried again on every pass, and the rest still go in.
+A 401, 403, 404, 408 or 429, a 5xx or a network error stops the pass. It removes what is disabled here, but never
 more than half of the monitor's list in one pass and never down to nothing:
 those need the script's `sync --yes`. Without a stored key, or with
 `poll_source = reddit`, the sync idles. `GET /api/subreddits` shows each
