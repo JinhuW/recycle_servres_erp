@@ -5010,7 +5010,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   field held, shown on its triage panel, and answered with its reference like
   any other. It keeps no photos, raises no notification or Telegram alert, and
   stays out of the daily ceiling; at most 50 are kept per UTC day, and from
-  vNEXT (RS-703) at most 3 from any one sender address (an IPv6 /64 counts as
+  v1.511.3 (RS-703) at most 3 from any one sender address (an IPv6 /64 counts as
   one), and one that
   fails validation or comes past that cap is still dropped. The sidebar item carries a badge with the number still `new`
   (v1.405.0). It polls each minute while the tab is visible, re-reads when the
