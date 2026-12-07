@@ -434,7 +434,7 @@
 @media (max-width: 719px) {
   .commission-search-row { gap: 8px; }
   .commission-link-label, .commission-bank-open { display: none; }
-  .acct-amount-sources .btn { white-space: normal; text-align: left; }
+  .acct-amount-sources .btn { white-space: normal; text-align: left; padding-block: var(--space-1); }
 }
 
 .commission-linked-bank { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
