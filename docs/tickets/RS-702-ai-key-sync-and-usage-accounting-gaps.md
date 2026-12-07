@@ -2,13 +2,13 @@
 id: RS-702
 title: AI key sync and usage accounting gaps
 type: bug
-status: backlog
+status: done
 priority: P2
 created: 2026-12-06
 reporter: jinhu
-branch: fix/rs-702-ai-key-sync
-pr:
-version:
+branch: fix/rs-701-ai-keys-reddit
+pr: "#1364"
+version: 1.511.9
 related: []
 ---
 

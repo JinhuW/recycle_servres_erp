@@ -3665,7 +3665,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   it is tested against the vendor, stored encrypted in `tracker_secrets`,
   pushed to the tracker, and shown again only as its last four characters,
   with Remove and Retry sync as on Settings ▸ AI models. Remove is refused
-  while the tracker polls by webhook (vNEXT, RS-701), since the webhook needs
+  while the tracker polls by webhook (v1.511.9, RS-701), since the webhook needs
   the key; switch the poll source to Reddit first. Without a key the
   tracker's sync idles and the bar says so. A tracker older than the sync
   shows the page as before. The nightly prod→dev copy empties the key.
