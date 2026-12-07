@@ -5,10 +5,16 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-694](./RS-694-changing-a-card-s-status-from-the-actions-drawer-doe.md) | backlog | bug | P2 | Changing a card's status from the Actions drawer does nothing off-board | — |
+| [RS-693](./RS-693-telegram-hub-replays-old-posts-to-buyers-when-it-fal.md) | backlog | bug | P1 | Telegram hub replays old posts to buyers when it falls back to the bot | — |
+| [RS-692](./RS-692-design-token-rework-regressions-hover-contrast-focus.md) | backlog | bug | P2 | Design-token rework regressions: hover contrast, focus ring, touch targets | — |
+| [RS-691](./RS-691-mcp-bridged-tools-leak-data-outside-the-token-s-gran.md) | backlog | bug | P1 | MCP bridged tools leak data outside the token's granted scopes | — |
+| [RS-690](./RS-690-harden-erp-sql-memory-limits-opt-in-enforced-on-the.md) | backlog | bug | P1 | Harden erp:sql: memory limits, opt-in enforced on the server, no fleet fingerprints | — |
+| [RS-689](./RS-689-po-line-qty-edits-and-box-check-use-the-wrong-basis.md) | backlog | bug | P1 | PO line qty edits and box check use the wrong basis after RS-688 | — |
 | [RS-688](./RS-688-po-shows-and-edits-the-purchased-qty-not-what-is-lef.md) | done | bug | P2 | PO shows and edits the purchased qty, not what is left after sales | 1.510.1 |
 | [RS-687](./RS-687-design-foundation-design-md-token-scales-shared-prim.md) | done | task | P2 | Design foundation: DESIGN.md, token scales, shared primitives | 1.510.0 |
 | [RS-686](./RS-686-let-a-purchaser-also-work-the-ebay-desk.md) | done | story | P2 | Let a purchaser also work the eBay desk | 1.509.0 |
-| [RS-685](./RS-685-expose-erp-data-over-mcp-and-show-a-per-role-mcp-too.md) | done | story | P2 | Expose ERP data over MCP and show a per-role MCP tool reference in Settings | 1.508.0 |
+| [RS-685](./RS-685-expose-erp-data-over-mcp-and-show-a-per-role-mcp-too.md) | done | story | P2 | Expose ERP data over MCP and show a per-role MCP tool reference in Settings | 1.511.0 |
 | [RS-684](./RS-684-show-each-market-part-s-newest-ebay-listing-price.md) | in-progress | story | P2 | Show each Market part's newest eBay listing price | — |
 | [RS-683](./RS-683-fleet-watch-tab-hangs-when-chrome-restarts-a-request.md) | in-review | bug | P2 | Fleet Watch tab hangs when Chrome restarts a request behind the proxy | n/a — tracker 0.18.2 (facebook-tracker/v0.18.2) |
 | [RS-682](./RS-682-new-fleet-accounts-rest-at-least-a-day-before-their.md) | done | story | P2 | New fleet accounts rest at least a day before their first login | 1.506.0 |

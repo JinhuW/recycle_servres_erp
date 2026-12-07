@@ -1,0 +1,10 @@
+# Batch V12: Reddit tracker (trackers/reddit; RS-630 c7b5c11a, RS-631 1802c392, RS-632 42e8c64d). Read trackers/reddit/AGENTS.md and README.md. You may consult OpenRouter's public API docs (errors, limits) if needed.
+
+## WR-1  trackers/reddit/src/llm/openrouter.ts:5-13; loops/evaluate.ts ~230-233; claims.ts ~333; README ~266, ~443-445
+Claim: fatalFor() maps only 401->auth and 402->billing; per OpenRouter docs a spent key limit / workspace budget / guardrail budget is refused with 403 (metadata.limit_source openrouter_key_limit etc.); 403 is treated as per-post moderation -> each post burns 5 attempts and ends 'failed' instead of being deferred (RS-630's purpose). README tells ops to set a key limit. Note OpenRouter docs may disagree (402 vs 403) — judge.
+## WR-2  trackers/reddit/src/loops/evaluate.ts:130-131, 161, 250-253
+Claim: a candidate (trial) model's fatal error calls noteFatal which blocks the whole PROVIDER for 5 minutes; line 161 checks the live model against the same map -> live judging stops whenever candidate and live share a provider, contradicting the comment "the live verdict goes on". 402 can be model-specific (request too large for the remaining credit).
+## WR-3  trackers/reddit/src/loops/vendorSync.ts:98-120, 141, 153-167; loops/watch.ts ~291-304; redditapis.ts ~14, ~120
+Claim: any non-capacity error during additions (or a guard throw) aborts reconcile before the only vendor_status write -> subreddits already on the monitor keep 'pending'/NULL; a persistent error on one name blocks all later names each pass; after 45 min the watch pages "Not on the redditapis.com monitor ... No post arrives from them" naming subreddits that are on the monitor.
+## WR-4  trackers/reddit/src/loops/watch.ts:290, 298; vendorSync.ts ~60-62
+Claim: the vendor-drift "failing" alert uses stale_s since last_ok_at, which stops moving while the sync idles (no key / poll_source not webhook); after such a gap a single transient error pages immediately instead of after 45 minutes of failure.
