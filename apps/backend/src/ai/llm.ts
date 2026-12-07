@@ -181,6 +181,20 @@ export async function aiJson(
   images: readonly ArrayBuffer[],
   opts: AiCallOptions = {},
 ): Promise<Record<string, unknown>> {
+  return (await aiJsonWithSources(env, prompt, images, opts)).json;
+}
+
+/**
+ * aiJson, plus the pages the provider says the model's web search returned
+ * or cited. Empty when the provider reports none (OpenAI, OpenRouter), which
+ * is not the same as a search that found nothing.
+ */
+export async function aiJsonWithSources(
+  env: Env,
+  prompt: string,
+  images: readonly ArrayBuffer[],
+  opts: AiCallOptions = {},
+): Promise<{ json: Record<string, unknown>; sources: string[] }> {
   const ref = await resolveModel(env, opts);
   const { provider: id, model } = parseModelRef(ref);
   const provider = PROVIDERS[id];
@@ -241,6 +255,7 @@ export async function aiJson(
 
   const base: Turn = { role: 'user', text: prompt, images: fitted };
   const first = await ask([base]);
+  const sources = new Set(first.sources);
   let json = parseModelJson(first.text);
   if (!json) {
     // Re-send the image so the model retains visual context on the retry turn.
@@ -258,10 +273,11 @@ export async function aiJson(
         text: `Your previous reply was not valid JSON. Reply with ONLY the JSON object — no prose, no code fences.${cited}`,
       },
     ], false);
+    for (const url of second.sources) sources.add(url);
     json = parseModelJson(second.text);
   }
   if (!json) throw new Error(`${provider.id}: could not parse JSON from response`);
-  return json;
+  return { json, sources: [...sources] };
 }
 
 export async function aiScan(
