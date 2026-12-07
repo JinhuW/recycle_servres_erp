@@ -522,6 +522,47 @@ describe('WeChat market (/api/wechat-market)', () => {
         expect((await readDay(token, today())).partial).toBe(false);
       });
 
+      it('keeps a full push that a partial push of the day queued behind', async () => {
+        const db = getTestDb();
+        const { token } = await loginAs(ALEX);
+        const now = Date.now();
+        const pushDate = shiftDate(today(), 1);
+        const part = dayPush({ windowStart: iso(now - 24 * HOUR), windowEnd: iso(now - 3 * HOUR), partial: true });
+        expect((await push(pushDate, part)).status).toBe(200);
+        // Holds the stored day so both pushes queue, the full one first.
+        let release!: () => void;
+        let locked!: () => void;
+        const ready = new Promise<void>((r) => { locked = r; });
+        const gate = new Promise<void>((r) => { release = r; });
+        const held = db.begin(async (tx) => {
+          await tx`SELECT 1 FROM wechat_market_days WHERE report_date = ${today()} FOR UPDATE`;
+          locked();
+          await gate;
+        });
+        await ready;
+        const blocked = async (n: number) => {
+          for (let i = 0; i < 200; i++) {
+            const [r] = await db<{ n: number }[]>`
+              SELECT count(*)::int AS n FROM pg_stat_activity
+               WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`;
+            if (r.n >= n) return;
+            await new Promise((res) => setTimeout(res, 20));
+          }
+          throw new Error(`expected ${n} blocked pushes`);
+        };
+        const fullPush = push(pushDate, full(now));
+        await blocked(1);
+        const latePush = push(pushDate, dayPush({
+          windowStart: iso(now - 24 * HOUR), windowEnd: iso(now - 2 * HOUR), partial: true,
+        }));
+        await blocked(2);
+        release();
+        await held;
+        expect((await fullPush).status).toBe(200);
+        expect((await latePush).status).toBe(409);
+        expect((await readDay(token, today())).partial).toBe(false);
+      });
+
       it('closes the Run now when its push is refused', async () => {
         const { token } = await loginAs(ALEX);
         const now = Date.now();

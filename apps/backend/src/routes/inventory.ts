@@ -7,7 +7,7 @@ import { nextHumanId } from '../lib/id-seq';
 import { canonPartCol, canonPartArg } from '../lib/part-number';
 import { invLabel } from '../lib/inventoryLabel';
 import {
-  committedClaimsByLine, committedQtySql, committedSellStatuses, isSellableLineStatus, openSellStatuses, proposalSellStatuses,
+  committedClaimsByLine, committedQtySql, committedSellQtySql, isSellableLineStatus, openSellStatuses, proposalSellStatuses,
   sellableLineStatuses,
 } from '../lib/sellCommitment';
 import { allLimited } from '../lib/concurrency';
@@ -691,18 +691,15 @@ inventory.get('/data', async (c) => {
     : age.max === null ? sql`${ageDays} >= ${age.min}`
     : sql`${ageDays} BETWEEN ${age.min} AND ${age.max}`;
   const baseFrag = sql`${inventoryWhereFrag(stockOnly, sql, u)} AND ${purchaserFrag}`;
-  // `h.n` is the line's units on hand: qty less what committed sell orders took.
+  // `h.n` is the line's units on hand: qty less what committed sell orders
+  // took. A unit listed on eBay is still on the shelf, so listings don't count.
   const fromFrag = (where: ReturnType<typeof inventoryWhereFrag>) => sql`
     FROM order_lines l
     JOIN orders o ON o.id = l.order_id
     JOIN users  u ON u.id = o.user_id
     LEFT JOIN warehouses w ON w.id = COALESCE(l.warehouse_id, o.warehouse_id)
     CROSS JOIN LATERAL (
-      SELECT GREATEST(l.qty - COALESCE((
-        SELECT SUM(d_sol.qty) FROM sell_order_lines d_sol
-        JOIN sell_orders d_so ON d_so.id = d_sol.sell_order_id
-        WHERE d_sol.inventory_id = l.id AND d_so.status = ANY(${committedSellStatuses()}::text[])
-      ), 0), 0)::int AS n
+      SELECT GREATEST(l.qty - ${committedSellQtySql(sql, sql`l.id`)}, 0)::int AS n
     ) h
     WHERE ${where}`;
   const from = fromFrag(sql`${baseFrag} AND ${ageFrag}`);

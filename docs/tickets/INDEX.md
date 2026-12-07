@@ -5,7 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-704](./RS-704-smaller-fixes-wechat-push-race-label-printer-archive.md) | backlog | bug | P3 | Smaller fixes: WeChat push race, label printer, archived warehouse, sell qty helper | — |
+| [RS-704](./RS-704-smaller-fixes-wechat-push-race-label-printer-archive.md) | done | bug | P3 | Smaller fixes: WeChat push race, label printer, archived warehouse, sell qty helper | 1.511.6 |
 | [RS-703](./RS-703-honeypot-intake-sends-twice-and-one-sender-can-fill.md) | done | bug | P2 | Honeypot intake sends twice and one sender can fill the trapped cap | 1.511.3 |
 | [RS-702](./RS-702-ai-key-sync-and-usage-accounting-gaps.md) | backlog | bug | P2 | AI key sync and usage accounting gaps | — |
 | [RS-701](./RS-701-reddit-tracker-fails-posts-instead-of-deferring-on-o.md) | backlog | bug | P1 | Reddit tracker fails posts instead of deferring on OpenRouter budget limits | — |

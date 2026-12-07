@@ -2,13 +2,13 @@
 id: RS-704
 title: Smaller fixes: WeChat push race, label printer, archived warehouse, sell qty helper
 type: bug
-status: backlog
+status: done
 priority: P3
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-704-small-fixes
-pr:
-version:
+pr: "#1363"
+version: 1.511.6
 related: []
 ---
 
