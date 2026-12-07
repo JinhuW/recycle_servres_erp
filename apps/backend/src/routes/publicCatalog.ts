@@ -1,7 +1,7 @@
 // The public buyer catalog, mounted under /api/public/catalog (CSRF-exempt,
 // no session):
 //   GET  /:token              — what we have free to sell (lib/publicCatalog.ts)
-//   GET  /:token/photos/:tag  — one of a listed product's photos (?w=320|800)
+//   GET  /:token/photos/:tag  — one of a listed product's photos, re-encoded (?w=320|800|1600|3200)
 //   POST /:token/offer        — a buyer's cart and contact details
 //
 // The token is the one shareable link a manager copies from Inventory
@@ -152,38 +152,56 @@ publicCatalog.get('/:token', limiter(browseLimited, 'too many requests, try agai
   return c.json({ products: await loadPublicCatalog(sql, photoUrls(c, token)) });
 });
 
-// Only raster types a browser renders inline; a label scan records no MIME,
-// so its key's extension stands in.
-const PHOTO_MIME: Record<string, string> = {
-  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
-};
-const SERVED_MIME = new Set(Object.values(PHOTO_MIME));
-const PHOTO_WIDTHS = new Set([320, 800]);
-const runResize = createSemaphore(2, 10_000, () => new Error('resize busy'));
+// Every photo is re-encoded, never sent as stored: originals carry EXIF (the
+// camera, the time, often GPS), and a ram4cash seller's photo can carry their
+// home. sharp writes no metadata unless asked. The viewer asks for 1600, and
+// 3200 when zoomed in to read a label; no width, or another one, gets 1600.
+const PHOTO_WIDTHS = [320, 800, 1600, 3200];
+const DEFAULT_WIDTH = 1600;
 
-async function resized(bytes: Buffer, width: number): Promise<Buffer | null> {
-  try {
-    return await runResize(() => sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS })
-      .rotate().resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer());
-  } catch (e) {
-    log.warn('catalog photo resize failed; serving the original', { error: e instanceof Error ? e.message : String(e) });
-    return null;
-  }
+class PhotoBusyError extends Error {}
+
+// The slot is taken before the original is read from storage, so a burst of
+// requests holds at most two originals in memory; a few more wait, and the
+// rest are told to come back.
+const photoSlot = createSemaphore(2, 10_000, () => new PhotoBusyError('photo busy'), 8);
+
+function reencode(bytes: Buffer, width: number): Promise<Buffer> {
+  return sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS })
+    .rotate()
+    .resize({ width, withoutEnlargement: true })
+    .timeout({ seconds: 10 })
+    .webp({ quality: 80 })
+    .toBuffer();
 }
 
 publicCatalog.get('/:token/photos/:tag', limiter(photoLimited, 'too many requests, try again shortly'), async (c) => {
   const sql = getDb(c.env);
   if (!(await catalogTokenValid(sql, c.req.param('token')))) return c.json(NOT_FOUND, 404);
-  const photo = await findCatalogPhoto(sql, c.req.param('tag'));
-  const mime = photo && (photo.mime ?? PHOTO_MIME[photo.storageKey.split('.').pop()?.toLowerCase() ?? '']);
-  if (!photo || !mime || !SERVED_MIME.has(mime)) return c.json({ error: 'Not found' }, 404);
-  const bytes = await getAttachmentBytes(c.env, photo.storageKey);
-  if (!bytes) return c.json({ error: 'Not found' }, 404);
+  const key = await findCatalogPhoto(sql, c.req.param('tag'));
+  if (!key) return c.json({ error: 'Not found' }, 404);
 
   const w = Number(c.req.query('w'));
-  const small = PHOTO_WIDTHS.has(w) ? await resized(bytes, w) : null;
-  return c.body(new Uint8Array(small ?? bytes), 200, {
-    'Content-Type': small ? 'image/webp' : mime,
+  const width = PHOTO_WIDTHS.includes(w) ? w : DEFAULT_WIDTH;
+  let out: Buffer | null;
+  try {
+    out = await photoSlot(async () => {
+      const bytes = await getAttachmentBytes(c.env, key);
+      return bytes && reencode(bytes, width);
+    });
+  } catch (e) {
+    // Busy is the flood's own answer; a photo that won't decode is ours to fix.
+    if (!(e instanceof PhotoBusyError)) {
+      log.warn('catalog photo not served', { error: e instanceof Error ? e.message : String(e) });
+    }
+    c.header('Retry-After', '5');
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: 'This photo is not available right now; try again shortly.' }, 503);
+  }
+  if (!out) return c.json({ error: 'Not found' }, 404);
+  // sharp's output is a plain Buffer, never shared memory; no copy needed.
+  return c.body(out as Uint8Array<ArrayBuffer>, 200, {
+    'Content-Type': 'image/webp',
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'public, max-age=86400',
   });

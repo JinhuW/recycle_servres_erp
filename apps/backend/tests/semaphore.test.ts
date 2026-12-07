@@ -24,4 +24,17 @@ describe('createSemaphore', () => {
     await hold;
     await expect(run(async () => 'free')).resolves.toBe('free');
   });
+
+  it('refuses at once past maxWaiting, and still serves the queue it kept', async () => {
+    const run = createSemaphore(1, 1_000, () => new Error('busy'), 1);
+    let release!: () => void;
+    const hold = run(() => new Promise<void>((r) => { release = r; }));
+    const queued = run(async () => 'queued');
+    const t0 = Date.now();
+    await expect(run(async () => 'over')).rejects.toThrow('busy');
+    expect(Date.now() - t0).toBeLessThan(100);
+    release();
+    await hold;
+    await expect(queued).resolves.toBe('queued');
+  });
 });
