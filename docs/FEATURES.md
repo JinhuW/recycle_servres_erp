@@ -2625,7 +2625,11 @@ shown.
   dismissed sales instead, and **Restore to confirm** brings one back
   (v1.490.0). From v1.501.2 a dismissed card says why it was set aside, and
   restore is refused for an order eBay cancelled or one recorded again on the
-  listing since. A possible duplicate can also be dismissed with **Not this
+  listing since. From vNEXT (RS-695) that covers any sale eBay cancelled,
+  whatever its status when the sync saw it, a confirmed sale whose sell order
+  was closed included; and linking a live listing to another item # is refused
+  while eBay still sells its current item, so end that item on eBay first.
+  A possible duplicate can also be dismissed with **Not this
   listing**. A sale that arrives after its listing ended or sold out, or for
   more than the listing has left, confirms from the lot's free stock; when the
   lot can't supply it the refusal names who holds the units (v1.490.0). A
@@ -3391,7 +3395,10 @@ over MCP.
   columns, and the phone card lists it when there is one. It is an asking
   price, not a sale, and never moves max buy. A background pass looks each part
   up about once a day (25 parts every 10 minutes). Lot and multi-unit listings,
-  and titles naming another part, don't count; a part number with a trailing
+  and titles naming another part, don't count. From vNEXT (RS-696) a model
+  number ending in digits (i7-9700, Gold 6130) must appear as a whole word
+  with no revision after it (v4, Ti), and whole-machine listings don't count;
+  a search eBay refuses no longer stops the pass. A part number with a trailing
   revision (`HMA81GU6CJR8N-XN N0 AD`) is also searched by its first word. A
   blank part number, or one that reads as a note — a `MIXED_*` lot, `n/a`,
   `None`, a row number, a code with no digit, CJK text, brackets, `&`, more
