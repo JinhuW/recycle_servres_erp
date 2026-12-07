@@ -131,6 +131,28 @@ describe('prod→dev sync scrub', () => {
     await run();
   });
 
+  it('forgets prod’s catalog link and AI import marker, and keeps the other settings', async () => {
+    const sql = getTestDb();
+    await sql`
+      INSERT INTO workspace_settings (key, value) VALUES
+        ('public_catalog', ${sql.json({ enabled: true, token: 'prodtok' })}),
+        ('ai_env_imported', ${sql.json({ providers: ['anthropic'], model: true, at: '2026-11-01T00:00:00Z' })}),
+        ('scrub_probe_kept', ${sql.json({ on: true })})
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_catalog.set_config('search_path', '', true)`;
+      await tx.unsafe(scrub);
+    });
+    const keys = (await sql<{ key: string }[]>`
+      SELECT key FROM workspace_settings WHERE key IN ('public_catalog', 'ai_env_imported', 'scrub_probe_kept')`)
+      .map((r) => r.key);
+    expect(keys).toEqual(['scrub_probe_kept']);
+
+    // Dev's next boot imports its own env keys again, and its first ask mints a new link.
+    const { getOrCreateCatalogLink } = await import('../src/lib/catalogLink');
+    expect((await getOrCreateCatalogLink(sql)).token).not.toBe('prodtok');
+  });
+
   it('empties the Reddit tracker’s secrets, and runs where prod has no such table yet', async () => {
     const sql = getTestDb();
     await sql`INSERT INTO tracker_secrets (name, value_enc, last4, tracker_synced) VALUES ('redditapis_key', 'v1.a.b.c', 'abcd', TRUE)`;
