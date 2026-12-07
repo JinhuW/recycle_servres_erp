@@ -3,8 +3,10 @@
 // with an offer form that asks only for contact details. No login and no staff shell. The token is the link a
 // manager copied from Inventory; a link that was switched off or replaced shows
 // the "no longer active" card.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useT, systemLang } from './lib/i18n';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEscapeKey } from './lib/useEscapeKey';
+import { useFocusTrap } from './lib/useFocusTrap';
+import { useT } from './lib/i18n';
 import {
   addToCart, cartTargetTotal, cartUnits, commitQty, fetchCatalog, loadCart, matchesSearch, photoUrl, productPhotos,
   productTitle, reconcileCart, removeLine, saveCart, shopPath, shopView, submitOffer, updateLine,
@@ -23,7 +25,7 @@ const EMPTY_CONTACT: Contact = { name: '', email: '', phone: '', company: '', no
 const FACET_PREVIEW = 8;
 
 export function ShopApp({ token }: { token: string }) {
-  const { t, setLang } = useT();
+  const { t } = useT();
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [cart, setCart] = useState<Cart>(() => loadCart(token));
   const [q, setQ] = useState('');
@@ -35,8 +37,6 @@ export function ShopApp({ token }: { token: string }) {
   const [viewer, setViewer] = useState<{ p: CatalogProduct; i: number } | null>(null);
   const listScroll = useRef(0);
   const [sentRef, setSentRef] = useState<string | null | undefined>(undefined);
-
-  useEffect(() => { setLang(systemLang()); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const refresh = async (): Promise<CatalogProduct[] | null> => {
     try {
@@ -371,26 +371,51 @@ function QtyInput({ value, max, disabled = false, onCommit }: {
   );
 }
 
+// What every shop overlay needs: Escape through the shared stack, so one press
+// closes the top layer only; Tab kept inside; the page behind held still; and
+// focus back on the opener when it closes. The focus and scroll part runs on
+// mount only: re-running it whenever the parent re-rendered pulled focus back
+// to the panel each time a filter inside the sheet was toggled.
+function useOverlay(ref: RefObject<HTMLElement | null>, onEscape: () => void) {
+  useEscapeKey(onEscape);
+  useFocusTrap(ref);
+  // Read during the first render: by the time effects run, focus may have moved.
+  const [opener] = useState(() => document.activeElement);
+  useEffect(() => {
+    const panel = ref.current;
+    if (panel && !panel.contains(document.activeElement)) panel.focus();
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = '';
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [ref, opener]);
+}
+
+// Closes on a click that both starts and ends on the backdrop itself. A drag
+// that starts inside (selecting text) and is released over the backdrop
+// fires its click there too, and must not close the overlay.
+function useBackdropClose(onClose: () => void) {
+  const pressed = useRef(false);
+  return {
+    onMouseDown: (e: React.MouseEvent) => { pressed.current = e.target === e.currentTarget; },
+    onClick: (e: React.MouseEvent) => {
+      if (e.target === e.currentTarget && pressed.current) onClose();
+      pressed.current = false;
+    },
+  };
+}
+
 function Sheet({ side, label, onClose, busy = false, children }: {
   side: 'left' | 'right'; label: string; onClose: () => void; busy?: boolean; children: React.ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose(); };
-    window.addEventListener('keydown', onKey);
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
-      prev?.focus?.();
-    };
-  }, [busy, onClose]);
+  const close = () => { if (!busy) onClose(); };
+  useOverlay(ref, close);
+  const backdrop = useBackdropClose(close);
   return (
-    <div className="shop-overlay" onClick={() => { if (!busy) onClose(); }}>
-      <aside ref={ref} tabIndex={-1} className={`shop-sheet ${side}`} role="dialog" aria-modal="true" aria-label={label}
-             onClick={(e) => e.stopPropagation()}>
+    <div className="shop-overlay" {...backdrop}>
+      <aside ref={ref} tabIndex={-1} className={`shop-sheet ${side}`} role="dialog" aria-modal="true" aria-label={label}>
         {children}
       </aside>
     </div>
@@ -428,29 +453,22 @@ function PhotoViewer({ p, start, onClose }: { p: CatalogProduct; start: number; 
     const r = e.currentTarget.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * 100, y: ((e.clientY - r.top) / r.height) * 100 };
   };
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
+  // Escape zooms back out first, and closes only from the unzoomed view.
+  useOverlay(ref, () => { if (zoom) setZoom(null); else onClose(); });
   useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { if (zoomRef.current) setZoom(null); else onClose(); }
-      else if (e.key === 'ArrowLeft') step(-1);
+      if (e.key === 'ArrowLeft') step(-1);
       else if (e.key === 'ArrowRight') step(1);
     };
     window.addEventListener('keydown', onKey);
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
-      prev?.focus?.();
-    };
-  }, [onClose, step]);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [step]);
+  const backdrop = useBackdropClose(onClose);
   const many = photos.length > 1;
   return (
     <div ref={ref} tabIndex={-1} className="shop-viewer" role="dialog" aria-modal="true"
-         aria-label={t('shopViewPhotos', { name: p.part_number ?? productTitle(p) })} onClick={onClose}>
-      <figure onClick={(e) => e.stopPropagation()}>
+         aria-label={t('shopViewPhotos', { name: p.part_number ?? productTitle(p) })} {...backdrop}>
+      <figure>
         <button type="button" className={`shop-viewer-stage${zoom ? ' zoomed' : ''}`}
                 aria-label={t(zoom ? 'shopZoomOut' : 'shopZoomIn')} aria-pressed={!!zoom}
                 onClick={(e) => setZoom(zoom ? null : at(e))}

@@ -2,13 +2,13 @@
 id: RS-703
 title: Honeypot intake sends twice and one sender can fill the trapped cap
 type: bug
-status: backlog
+status: done
 priority: P2
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-703-honeypot-intake
-pr:
-version:
+pr: "#1361"
+version: 1.511.3
 related: []
 ---
 

@@ -5,28 +5,32 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-710](./RS-710-client-error-reports-drop-the-js-stack-from-the-rail.md) | in-review | bug | P2 | Client error reports drop the JS stack from the Railway log line | 1.511.3 |
-| [RS-704](./RS-704-smaller-fixes-wechat-push-race-label-printer-archive.md) | backlog | bug | P3 | Smaller fixes: WeChat push race, label printer, archived warehouse, sell qty helper | — |
-| [RS-703](./RS-703-honeypot-intake-sends-twice-and-one-sender-can-fill.md) | backlog | bug | P2 | Honeypot intake sends twice and one sender can fill the trapped cap | — |
-| [RS-702](./RS-702-ai-key-sync-and-usage-accounting-gaps.md) | backlog | bug | P2 | AI key sync and usage accounting gaps | — |
-| [RS-701](./RS-701-reddit-tracker-fails-posts-instead-of-deferring-on-o.md) | backlog | bug | P1 | Reddit tracker fails posts instead of deferring on OpenRouter budget limits | — |
-| [RS-700](./RS-700-public-catalog-link-buyer-matching-and-shop-dialogs.md) | backlog | bug | P2 | Public catalog link, buyer matching and shop dialogs | — |
-| [RS-699](./RS-699-public-catalog-serves-original-photos-with-exif-meta.md) | backlog | bug | P1 | Public catalog serves original photos with EXIF metadata | — |
-| [RS-698](./RS-698-fleet-ip-usage-display-and-healthy-counts-disagree.md) | backlog | bug | P3 | Fleet IP-usage display and Healthy counts disagree | — |
-| [RS-697](./RS-697-orphaned-parked-fleet-slots-escape-the-per-ip-accoun.md) | backlog | bug | P1 | Orphaned parked fleet slots escape the per-IP account limit | — |
-| [RS-696](./RS-696-market-ebay-price-matches-the-wrong-part.md) | backlog | bug | P2 | Market eBay price matches the wrong part | — |
-| [RS-695](./RS-695-ebay-relink-and-cancellations-lose-track-of-items-st.md) | backlog | bug | P1 | eBay relink and cancellations lose track of items still selling | — |
+| [RS-712](./RS-712-review-follow-ups-vendor-sync-skip-cited-sources-arc.md) | done | bug | P3 | Review follow-ups: vendor sync skip, cited sources, Archive refresh | 1.512.4 |
+| [RS-711](./RS-711-give-every-payment-a-transaction-id-and-a-link.md) | done | story | P2 | Give every payment a transaction ID and a link | 1.514.0 |
+| [RS-710](./RS-710-client-error-reports-drop-the-js-stack-from-the-rail.md) | in-review | bug | P2 | Client error reports drop the JS stack from the Railway log line | 1.514.2 |
+| [RS-706](./RS-706-ask-to-move-the-po-to-done-after-a-commission-paymen.md) | done | story | P2 | Ask to move the PO to Done after a commission payment | 1.513.0 |
+| [RS-705](./RS-705-warning-bar-on-the-dev-environment.md) | done | story | P2 | Warning bar on the dev environment | 1.512.0 |
+| [RS-704](./RS-704-smaller-fixes-wechat-push-race-label-printer-archive.md) | done | bug | P3 | Smaller fixes: WeChat push race, label printer, archived warehouse, sell qty helper | 1.511.6 |
+| [RS-703](./RS-703-honeypot-intake-sends-twice-and-one-sender-can-fill.md) | done | bug | P2 | Honeypot intake sends twice and one sender can fill the trapped cap | 1.511.3 |
+| [RS-702](./RS-702-ai-key-sync-and-usage-accounting-gaps.md) | done | bug | P2 | AI key sync and usage accounting gaps | 1.511.9 |
+| [RS-701](./RS-701-reddit-tracker-fails-posts-instead-of-deferring-on-o.md) | done | bug | P1 | Reddit tracker fails posts instead of deferring on OpenRouter budget limits | 1.511.9 |
+| [RS-700](./RS-700-public-catalog-link-buyer-matching-and-shop-dialogs.md) | done | bug | P2 | Public catalog link, buyer matching and shop dialogs | 1.511.7 |
+| [RS-699](./RS-699-public-catalog-serves-original-photos-with-exif-meta.md) | done | bug | P1 | Public catalog serves original photos with EXIF metadata | 1.511.7 |
+| [RS-698](./RS-698-fleet-ip-usage-display-and-healthy-counts-disagree.md) | done | bug | P3 | Fleet IP-usage display and Healthy counts disagree | 1.512.2 |
+| [RS-697](./RS-697-orphaned-parked-fleet-slots-escape-the-per-ip-accoun.md) | done | bug | P1 | Orphaned parked fleet slots escape the per-IP account limit | 1.512.2 |
+| [RS-696](./RS-696-market-ebay-price-matches-the-wrong-part.md) | done | bug | P2 | Market eBay price matches the wrong part | 1.511.8 |
+| [RS-695](./RS-695-ebay-relink-and-cancellations-lose-track-of-items-st.md) | done | bug | P1 | eBay relink and cancellations lose track of items still selling | 1.511.8 |
 | [RS-694](./RS-694-changing-a-card-s-status-from-the-actions-drawer-doe.md) | done | bug | P2 | Changing a card's status from the Actions drawer does nothing off-board | 1.511.1 |
-| [RS-693](./RS-693-telegram-hub-replays-old-posts-to-buyers-when-it-fal.md) | backlog | bug | P1 | Telegram hub replays old posts to buyers when it falls back to the bot | — |
+| [RS-693](./RS-693-telegram-hub-replays-old-posts-to-buyers-when-it-fal.md) | done | bug | P1 | Telegram hub replays old posts to buyers when it falls back to the bot | 1.511.4 |
 | [RS-692](./RS-692-design-token-rework-regressions-hover-contrast-focus.md) | done | bug | P2 | Design-token rework regressions: hover contrast, focus ring, touch targets | 1.511.2 |
-| [RS-691](./RS-691-mcp-bridged-tools-leak-data-outside-the-token-s-gran.md) | backlog | bug | P1 | MCP bridged tools leak data outside the token's granted scopes | — |
-| [RS-690](./RS-690-harden-erp-sql-memory-limits-opt-in-enforced-on-the.md) | backlog | bug | P1 | Harden erp:sql: memory limits, opt-in enforced on the server, no fleet fingerprints | — |
-| [RS-689](./RS-689-po-line-qty-edits-and-box-check-use-the-wrong-basis.md) | backlog | bug | P1 | PO line qty edits and box check use the wrong basis after RS-688 | — |
+| [RS-691](./RS-691-mcp-bridged-tools-leak-data-outside-the-token-s-gran.md) | done | bug | P1 | MCP bridged tools leak data outside the token's granted scopes | 1.512.3 |
+| [RS-690](./RS-690-harden-erp-sql-memory-limits-opt-in-enforced-on-the.md) | done | bug | P1 | Harden erp:sql: memory limits, opt-in enforced on the server, no fleet fingerprints | 1.512.1 |
+| [RS-689](./RS-689-po-line-qty-edits-and-box-check-use-the-wrong-basis.md) | done | bug | P1 | PO line qty edits and box check use the wrong basis after RS-688 | 1.511.5 |
 | [RS-688](./RS-688-po-shows-and-edits-the-purchased-qty-not-what-is-lef.md) | done | bug | P2 | PO shows and edits the purchased qty, not what is left after sales | 1.510.1 |
 | [RS-687](./RS-687-design-foundation-design-md-token-scales-shared-prim.md) | done | task | P2 | Design foundation: DESIGN.md, token scales, shared primitives | 1.510.0 |
 | [RS-686](./RS-686-let-a-purchaser-also-work-the-ebay-desk.md) | done | story | P2 | Let a purchaser also work the eBay desk | 1.509.0 |
 | [RS-685](./RS-685-expose-erp-data-over-mcp-and-show-a-per-role-mcp-too.md) | done | story | P2 | Expose ERP data over MCP and show a per-role MCP tool reference in Settings | 1.511.0 |
-| [RS-684](./RS-684-show-each-market-part-s-newest-ebay-listing-price.md) | in-progress | story | P2 | Show each Market part's newest eBay listing price | — |
+| [RS-684](./RS-684-show-each-market-part-s-newest-ebay-listing-price.md) | done | story | P2 | Show each Market part's newest eBay listing price | 1.507.0, 1.511.8 |
 | [RS-683](./RS-683-fleet-watch-tab-hangs-when-chrome-restarts-a-request.md) | in-review | bug | P2 | Fleet Watch tab hangs when Chrome restarts a request behind the proxy | n/a — tracker 0.18.2 (facebook-tracker/v0.18.2) |
 | [RS-682](./RS-682-new-fleet-accounts-rest-at-least-a-day-before-their.md) | done | story | P2 | New fleet accounts rest at least a day before their first login | 1.506.0 |
 | [RS-681](./RS-681-show-when-each-fleet-worker-was-created.md) | done | story | P2 | Show when each fleet worker was created | 1.505.0 |
@@ -34,7 +38,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-679](./RS-679-read-sell-orders-over-mcp-full-lists.md) | done | story | P2 | Read sell orders over MCP, full lists | 1.504.0 |
 | [RS-678](./RS-678-tie-ip-usage-to-the-proxy-row-fewer-proxy-states-a-r.md) | done | story | P2 | Tie IP usage to the proxy row; fewer proxy states; a Rotate IP label | 1.503.1 |
 | [RS-677](./RS-677-limit-how-many-accounts-may-ever-use-one-exit-ip-wit.md) | done | story | P2 | Limit how many accounts may ever use one exit IP, with a Facebook Settings tab | 1.503.0 |
-| [RS-676](./RS-676-account-pool-opens-on-available.md) | in-review | story | P3 | Account pool opens on Available | 1.502.2 |
+| [RS-676](./RS-676-account-pool-opens-on-available.md) | done | story | P3 | Account pool opens on Available | 1.502.2 |
 | [RS-675](./RS-675-fleet-banner-calls-a-hand-parked-worker-waiting-for.md) | done | bug | P3 | Fleet banner calls a hand-parked worker 'waiting for a person' | 1.502.1 |
 | [RS-674](./RS-674-fleet-status-drops-free-account-pool-opens-on-health.md) | done | story | P2 | Fleet status drops Free; Account pool opens on Healthy | 1.502.0 |
 | [RS-673](./RS-673-fix-the-v1-501-0-release-review-findings.md) | done | bug | P1 | Fix the v1.501.0 release-review findings | 1.501.2 |

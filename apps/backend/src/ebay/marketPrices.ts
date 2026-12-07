@@ -8,12 +8,12 @@
 // API's 5,000-call daily allowance. Part numbers that are empty or read as a
 // note (ebayPartQuery) are marked skipped without a call.
 
-import { ebayPartQuery, ebayTitleMatches, type EbayPartSkip } from '@recycle-erp/shared';
+import { ebayPartQuery, ebayTitleIsMultiUnit, ebayTitleMatches, type EbayPartSkip } from '@recycle-erp/shared';
 import { getDb, type SqlLike } from '../db';
 import { log } from '../lib/log';
 import type { Env } from '../types';
 import { browseKeys } from './appKeys';
-import { EbayClient, EbayRateLimitError, type BrowseItemSummary } from './client';
+import { EbayApiError, EbayClient, EbayRateLimitError, type BrowseItemSummary } from './client';
 import { appTokenProvider, type FetchFn } from './oauth';
 
 const elog = log.child({ module: 'ebay-prices' });
@@ -25,10 +25,6 @@ const BATCH = 25;
 const RECHECK_HOURS = 24;
 const SEARCH_LIMIT = 50;
 
-// A listing for several units prices them together; a part listing for a
-// whole machine prices the machine.
-const MULTI_UNIT = /\b(?:lot|lots|pcs|pieces|bulk|kit)\b|\b\d+\s*x\s*\d+\s*gb\b|\b\d+\s*x\b|\bx\s*\d+\b|\(\s*\d+\s*\)/i;
-
 export type EbayPriceFind =
   | { found: true; price: number; url: string | null; title: string; listedAt: Date | null }
   | { found: false; skip: EbayPartSkip | 'no_match' };
@@ -38,7 +34,8 @@ function pickNewest(items: BrowseItemSummary[], query: string): BrowseItemSummar
     it.price?.currency === 'USD' &&
     Number(it.price.value) > 0 &&
     ebayTitleMatches(it.title, query) &&
-    !MULTI_UNIT.test(it.title),
+    // A listing for several units prices them together.
+    !ebayTitleIsMultiUnit(it.title),
   );
   if (!hits.length) return null;
   const at = (it: BrowseItemSummary) => (it.itemCreationDate ? Date.parse(it.itemCreationDate) : 0);
@@ -103,20 +100,33 @@ export interface EbayPriceRun {
   priced: number;
   noMatch: number;
   notes: number;
+  /** Rows whose search eBay refused; they keep their last price until the next check. */
+  refused: number;
   stoppedBy?: string;
+}
+
+// eBay refusing this one search (a query it won't take), as opposed to
+// refusing every call: rate limits, a bad or revoked keyset (401/403), or eBay
+// being down (5xx, network). Only the latter stop the run.
+function refusedThisQuery(err: unknown): err is EbayApiError {
+  return err instanceof EbayApiError && !(err instanceof EbayRateLimitError)
+    && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 403;
 }
 
 /**
  * One pass: claims the stalest rows (SKIP LOCKED, so two instances never take
- * the same ones) by stamping them checked, looks each up, and on an eBay error
- * puts back the stamp of every row it did not reach, so they go first next time.
+ * the same ones) by stamping them checked and looks each up. A search eBay
+ * refuses leaves that row checked and the run goes on. A failure of eBay as a
+ * whole stops the run and puts back the stamp of every row it did not reach,
+ * so they go first next time; the row it failed on keeps its stamp unless eBay
+ * only asked to slow down, so a row that keeps failing can't hold up the rest.
  */
 export async function refreshEbayPrices(
   env: Env,
   opts: { batch?: number; fetch?: FetchFn } = {},
 ): Promise<EbayPriceRun> {
   const sql = getDb(env);
-  const run: EbayPriceRun = { checked: 0, priced: 0, noMatch: 0, notes: 0 };
+  const run: EbayPriceRun = { checked: 0, priced: 0, noMatch: 0, notes: 0, refused: 0 };
   const client = await browseClient(sql, env, opts.fetch);
   if (!client) return { ...run, skipped: 'no_keys' };
 
@@ -139,8 +149,14 @@ export async function refreshEbayPrices(
     try {
       found = await findEbayPrice(client, row.part_number);
     } catch (err) {
+      if (refusedThisQuery(err)) {
+        elog.warn('eBay refused a price search', { refPriceId: row.id, partNumber: row.part_number, error: err.message });
+        run.checked++;
+        run.refused++;
+        continue;
+      }
       run.stoppedBy = err instanceof EbayRateLimitError ? 'rate_limited' : err instanceof Error ? err.message : String(err);
-      const rest = claimed.slice(i);
+      const rest = claimed.slice(err instanceof EbayRateLimitError ? i : i + 1);
       for (const r of rest) {
         await sql`UPDATE ref_prices SET ebay_checked_at = ${r.prev} WHERE id = ${r.id}`;
       }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FleetProxyHealth } from '@recycle-erp/shared';
 import { fleetDeviceFor, parseProxyUrl } from '../../../lib/fleet';
 import { NOW, PROXIES, SLOTS } from './fixtures';
-import { deviceSummary, proxyExitFlags, fleetRowAction, proxyChangeVerdict, proxyChoices, proxyCrowding, proxyDraftProblem, proxyOpen, proxyPatch, randomOpenProxy } from './proxyRules';
+import { deviceSummary, ipUsedUpFor, proxyExitFlags, fleetRowAction, proxyChangeVerdict, proxyChoices, proxyCrowding, proxyDraftProblem, proxyOpen, proxyPatch, randomOpenProxy } from './proxyRules';
 
 const row = (status: string, over: Partial<{ holder: string | null; password: string; totp: string }> = {}) =>
   ({ status, holder: null, password: 'pw', totp: 'KEY', ...over });
@@ -32,6 +32,28 @@ describe('fleetRowAction', () => {
 describe('proxyCrowding', () => {
   it('is quiet below 5, yellow from 5 through 10 and red above 10', () => {
     expect([0, 4, 5, 10, 11, 30].map(proxyCrowding)).toEqual([null, null, 'warn', 'warn', 'over', 'over']);
+  });
+});
+
+describe('ipUsedUpFor', () => {
+  const full = { ip_used: 3, ip_used_up: true, ip_counted: [7, 8], ip_reserved: [9], ip_limit: 3 };
+  it('lets an account the IP counts back on, and refuses a new one', () => {
+    expect(ipUsedUpFor(full, 7)).toBe(false);
+    expect(ipUsedUpFor(full, 50)).toBe(true);
+  });
+  it('does not count an account already waiting there twice', () => {
+    expect(ipUsedUpFor(full, 9)).toBe(false);
+    expect(ipUsedUpFor({ ...full, ip_used: 4, ip_reserved: [9, 10] }, 9)).toBe(true);
+  });
+  it('is the IP\'s own verdict without an account, or from a backend that does not say who it counts', () => {
+    expect(ipUsedUpFor(full, null)).toBe(true);
+    expect(ipUsedUpFor({ ip_used: 3, ip_used_up: true }, 7)).toBe(true);
+    expect(ipUsedUpFor({ ...full, ip_used_up: false }, 50)).toBe(false);
+  });
+  it('keeps the port open in the pickers for the account it counts', () => {
+    const proxies = PROXIES.map((p) => (p.id === 1 ? { ...p, ...full } : p));
+    expect(proxyChoices(proxies, 10, new Map(), null, 7).find((c) => c.proxy.id === 1)!.ipUsedUp).toBe(false);
+    expect(proxyChoices(proxies, 10, new Map(), null, 50).find((c) => c.proxy.id === 1)!.ipUsedUp).toBe(true);
   });
 });
 

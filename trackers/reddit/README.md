@@ -262,10 +262,14 @@ A refused key or an account out of credit fails every post the same way, so
 the evaluate loop does not count it against the posts: it puts the batch back
 for a minute with no attempt counted, claims nothing from that provider for 5
 minutes, and logs one error (`provider key refused` or `provider account out
-of credit`) per 15 minutes. A different stored key ends the wait at once. The
-classes are OpenRouter 401 and 402, Anthropic 401, 403 and a low credit
-balance, and OpenAI 401, 403 and `insufficient_quota`. An OpenRouter 403 is
-moderation of one post's text and stays that post's own failure.
+of credit`) per 15 minutes. A different stored key ends the wait at once. When
+the candidate on trial is refused, only that model sits out the 5 minutes:
+the live model goes on judging, even on the same provider. The
+classes are OpenRouter 401, 402 and a 403 for a spent key limit, workspace
+budget or guardrail budget (the body names it in `error.metadata.limit_source`),
+Anthropic 401, 403 and a low credit balance, and OpenAI 401, 403 and
+`insufficient_quota`. Any other OpenRouter 403 is moderation of one post's
+text and stays that post's own failure.
 
 `llm_model` and `candidate_llm_model` are model refs, `<provider>:<model>`:
 `anthropic:claude-sonnet-5-5` calls Anthropic's Messages API,
@@ -295,8 +299,10 @@ The api keeps the monitor's subreddit list in step by itself
 management key (`PUT /api/secrets/redditapis_key`, from Monitors ▸ Reddit),
 every subreddit added, switched or deleted reaches the monitor within about a
 minute, and a full comparison runs every 15 minutes. It adds subreddits one
-call at a time; one the vendor's capacity cap turns away is marked `refused`
-and tried again on every pass. It removes what is disabled here, but never
+call at a time. One the vendor's capacity cap turns away, or one it rejects by
+name with a 4xx (a banned or misspelled subreddit), is marked `refused` with
+the vendor's message and tried again on every pass, and the rest still go in.
+A 401, 403, 404, 408 or 429, a 5xx or a network error stops the pass. It removes what is disabled here, but never
 more than half of the monitor's list in one pass and never down to nothing:
 those need the script's `sync --yes`. Without a stored key, or with
 `poll_source = reddit`, the sync idles. `GET /api/subreddits` shows each
@@ -357,7 +363,7 @@ Everything except `/health` and `/webhooks/redditapis` needs `Authorization: Bea
 | `DELETE` | `/api/llm-keys/:provider` | Remove the stored key. An env var does not bring it back. `{"ok": true}` even when none was stored. 409 with `usedBy` (`llm_model`, `candidate_llm_model`) while the live model, or the candidate on trial, runs on that provider. |
 | `GET` | `/api/secrets` | Per secret (`redditapis_key`): `configured` and `last4`. Never the value. |
 | `PUT` | `/api/secrets/:name` | Store or replace a secret. `{"value": "…"}`, with the shape rules of a provider key. Returns `{"ok": true, "last4": "…"}` and asks for a vendor sync. |
-| `DELETE` | `/api/secrets/:name` | Remove it. The vendor sync idles without its key. |
+| `DELETE` | `/api/secrets/:name` | Remove it. The vendor sync idles without its key. 409 with `usedBy: ["poll_source"]` for `redditapis_key` while `poll_source` is `webhook`, which needs it. |
 | `GET` | `/api/stats?since` | Counts by status (only posts discovered since `since`, when given), per-subreddit health, the oldest pending post, failed posts, and `lastEvaluateError` (`{error, at}` from the last 4 hours, or null). |
 | `POST` | `/api/posts/:id/requeue` | Retry a post that gave up. |
 | `POST` | `/api/telegram/test` | Send a test message to the configured chats. |

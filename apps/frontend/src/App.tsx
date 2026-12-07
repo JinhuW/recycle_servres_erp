@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { DevEnvBar } from './components/DevEnvBar';
 import { LangProvider, useT } from './lib/i18n';
 import { useAuth } from './lib/auth';
 import { PHONE_BREAKPOINT } from './lib/viewport';
@@ -59,7 +60,7 @@ export default function App() {
   const shopToken = shopTokenFromPath(window.location.pathname);
   if (shopToken) {
     return (
-      <LangProvider>
+      <LangProvider device>
         <ErrorBoundary>
           <Suspense fallback={<div className="app-loading" />}>
             <ShopApp token={shopToken} />
@@ -85,6 +86,7 @@ function StaffApp() {
   const shellKey = user?.id ?? 'anon';
   return (
     <LangProvider>
+      <DevEnvBar />
       <ErrorBoundary>
         <Suspense fallback={<div className="app-loading" />}>
           {isPhone ? <MobileApp key={shellKey} /> : <DesktopApp key={shellKey} />}

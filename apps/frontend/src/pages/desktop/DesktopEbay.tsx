@@ -35,6 +35,9 @@ const CONDITIONS = ['Used', 'Seller refurbished', 'New other', 'For parts'] as c
 const PAGE = 50;
 
 type ListingLike = Pick<EbayListing, 'id' | 'title' | 'spec' | 'product' | 'photos' | 'warehouse' | 'lot'>;
+// The sale's own record, or (from a backend older than that record) the
+// sync's dismissal.
+const cancelledOnEbay = (s: EbaySaleWithListing) => Boolean(s.ebayCancelledAt) || s.dismissedReason?.via === 'sync';
 const itemTitle = (l: ListingLike) => l.title || l.spec || l.product?.label || l.id;
 
 function Thumb({ l }: { l: ListingLike }) {
@@ -320,14 +323,14 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
                   <footer>
                     {showDismissed ? (
                       <>
-                        {s.dismissedReason && (s.dismissedReason.via === 'sync' || s.dismissedReason.note) && (
+                        {(cancelledOnEbay(s) || s.dismissedReason?.note) && (
                           <span className="help" style={{ marginRight: 'auto' }}>
-                            {s.dismissedReason.via === 'sync'
+                            {cancelledOnEbay(s)
                               ? t('ebDismissedCancelled')
-                              : t('ebDismissedNote', { note: s.dismissedReason.note ?? '' })}
+                              : t('ebDismissedNote', { note: s.dismissedReason?.note ?? '' })}
                           </span>
                         )}
-                        {s.dismissedReason?.via !== 'sync' && (
+                        {!cancelledOnEbay(s) && (
                           <button type="button" className="btn accent" onClick={() => restore(s)}>{t('ebRestoreSale')}</button>
                         )}
                       </>

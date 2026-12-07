@@ -10,7 +10,7 @@ vi.mock('../../../../lib/fbChat', async () => {
   return { ...actual, fbChatApi: Object.fromEntries(Object.keys(actual.fbChatApi).map(k => [k, vi.fn(never)])) };
 });
 
-import { TelegramSetupForm, telegramDraftOf, telegramWrite } from './TelegramSetup';
+import { TelegramSetupForm, telegramApiIdInvalid, telegramDraftOf, telegramWrite } from './TelegramSetup';
 
 const VIEW: FbChatTelegramSettingsView = {
   chatId: '-1001234567', leadChatId: '-1007654321', userIds: ['7', '9'], apiId: 123, apiHashSet: true,
@@ -82,5 +82,14 @@ describe('telegramWrite', () => {
     expect(telegramWrite(VIEW, { ...draft, leadChatId: '', userIds: '7', apiId: '' }))
       .toEqual({ leadChatId: null, userIds: ['7'], apiId: null });
     expect(telegramWrite(VIEW, { ...draft, userIds: '' })).toEqual({ userIds: [] });
+  });
+
+  it('never sends a mistyped api_id, which as null would clear the stored one', () => {
+    for (const apiId of ['1234567a', '12 34', '-5', '1.5', '12345678901']) {
+      expect(telegramApiIdInvalid({ ...draft, apiId }), apiId).toBe(true);
+      expect(telegramWrite(VIEW, { ...draft, apiId })).toEqual({});
+    }
+    expect(telegramWrite(VIEW, { ...draft, apiId: ' 456 ' })).toEqual({ apiId: 456 });
+    expect(telegramApiIdInvalid({ ...draft, apiId: '' })).toBe(false);
   });
 });

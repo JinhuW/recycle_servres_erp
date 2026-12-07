@@ -73,7 +73,9 @@ END $$;
 -- above doesn't match, and a key leaked from dev bills prod's accounts. Dev
 -- runs on its own env keys. A pending tracker removal is about prod's
 -- tracker, not dev's, so it goes too. Guarded like the device table:
--- prod gains these only when its release reaches main.
+-- prod gains these only when its release reaches main. Prod's marker that its
+-- boot already imported env keys goes as well: left in place, it stops dev's
+-- redeployed backend from importing dev's own, and dev has no AI key at all.
 DO $$
 BEGIN
   IF pg_catalog.to_regclass('public.ai_provider_keys') IS NOT NULL THEN
@@ -83,6 +85,13 @@ BEGIN
     TRUNCATE public.ai_provider_key_removals;
   END IF;
 END $$;
+DELETE FROM public.workspace_settings WHERE key = 'ai_env_imported';
+
+-- The buyer catalog's shareable link is stored in plain text, and its token
+-- is valid against prod: anyone who can read dev's database could browse
+-- prod's stock and post offers into prod's inbox. Dev mints its own link the
+-- first time a manager asks for one.
+DELETE FROM public.workspace_settings WHERE key = 'public_catalog';
 
 -- The Reddit tracker's secrets pasted on Monitors ▸ Reddit: prod's
 -- redditapis.com key, sealed under prod's FB_POOL_KEY. The *_enc sweep above

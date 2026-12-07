@@ -4,7 +4,7 @@
 
 import { MAX_RESULT_CHARS, segment } from '../bridge';
 import { UUID_RE } from '../../lib/pagination';
-import { type BridgedTool, PAGING_NOTE, S, str, tool } from './bridgeKit';
+import { type BridgedTool, type Granted, PAGING_NOTE, S, str, tool } from './bridgeKit';
 
 // GET /api/customers has no cursor: it answers at most this many rows.
 const CUSTOMER_CAP = 500;
@@ -13,6 +13,23 @@ const CUSTOMER_CAP = 500;
 const SUPPLIER_PAGE = 200;
 
 const AFTER_SALES_STATUSES = ['Open', 'In progress', 'Awaiting return', 'Resolved', 'Cancelled'];
+
+// A supplier's spend is the sum of its PO totals, which po:read guards.
+const SPEND_SCOPE = 'po:read' as const;
+const SPEND_NOTE = `spendTotal and spendRecent need ${SPEND_SCOPE}; without it they are left out`;
+
+type Row = Record<string, unknown>;
+
+/** A supplier with its money left out unless the token may read POs. */
+function supplierFor(s: Row, granted: Granted): Row {
+  if (granted.has(SPEND_SCOPE)) return s;
+  const { spendTotal: _t, spendRecent: _r, ...rest } = s;
+  return {
+    ...rest,
+    ...(Array.isArray(s.orders) ? { orders: s.orders.map(({ total_cost: _c, ...o }: Row) => o) } : {}),
+    ...(Array.isArray(s.sold) ? { sold: s.sold.map(({ spend: _s, ...o }: Row) => o) } : {}),
+  };
+}
 
 /** A uuid id, checked here: the route casts it, so a malformed one would 500 rather than 404. */
 function uuid(value: unknown, name: string): string {
@@ -51,8 +68,9 @@ export const CRM_TOOLS: BridgedTool[] = [
     'health (new, ok, quiet, lost), cadenceDays, typicalGapDays, poCount, spendTotal and spendRecent (USD PO ' +
     'totals, all time and last 365 days, archived POs left out), lastPoAt, daysSinceLastPo, itemTypes, rhythm ' +
     '(days-ago of each PO, newest 60), nextFollowUpAt, lastContactedAt, daysUntilDue and dueState (overdue, ' +
-    'today, soon, later, none). `counts` (due, soon, quiet, total) covers every non-archived supplier in the ' +
-    'book, whatever the filters. Returns the COMPLETE list: the tool reads every page itself and `count` is the ' +
+    'today, soon, later, none). `counts` (due, soon, quiet, total) counts the non-archived suppliers that match ' +
+    'q and status, before the health and follow filters; with status archived they are all 0. ' +
+    `${SPEND_NOTE}. Returns the COMPLETE list: the tool reads every page itself and \`count\` is the ` +
     'rows returned. Only if `complete` is false did it stop at its size cap; then call again with `offset` set ' +
     'to `nextOffset`.',
     {
@@ -62,7 +80,7 @@ export const CRM_TOOLS: BridgedTool[] = [
       follow: S('follow-up filter: due = overdue or today, soon = within 7 days', { enum: ['due', 'soon', 'all'] }),
       offset: S('resume a partial result at this row offset'),
     },
-    async (r, a) => {
+    async (r, a, granted) => {
       const query = { q: str(a, 'q'), status: str(a, 'status'), health: str(a, 'health'), follow: str(a, 'follow') };
       const offset = str(a, 'offset');
       if (offset !== undefined && !/^\d+$/.test(offset)) throw new Error('offset must be a whole number');
@@ -72,7 +90,7 @@ export const CRM_TOOLS: BridgedTool[] = [
       let last: Record<string, unknown> = {};
       while (next !== null && size < MAX_RESULT_CHARS) {
         const page = await r.get('/api/suppliers', { ...query, limit: String(SUPPLIER_PAGE), offset: String(next) });
-        items.push(...page.items);
+        items.push(...(page.items as Row[]).map(i => supplierFor(i, granted)));
         size += JSON.stringify(page.items).length;
         last = page;
         next = typeof page.nextOffset === 'number' && page.items.length > 0 ? page.nextOffset : null;
@@ -93,9 +111,10 @@ export const CRM_TOOLS: BridgedTool[] = [
     'One supplier in full: every field list_suppliers gives, plus canEdit, timeline (the contact log: kind, body, ' +
     'author, created_at; newest 100), orders (their purchase orders: id, lifecycle, total_cost in USD, ' +
     'created_at; newest 50, archived left out) and sold (what they have sold us by item type: qty as bought and ' +
-    'spend in USD; top 12). Get ids from list_suppliers.',
+    'spend in USD; top 12). Get ids from list_suppliers. Without po:read the money (spendTotal, spendRecent, ' +
+    'each order\'s total_cost, sold spend) is left out.',
     { id: S('supplier id (a uuid)') },
-    (r, a) => r.get(`/api/suppliers/${uuid(a.id, 'id')}`), ['id']),
+    async (r, a, granted) => supplierFor(await r.get(`/api/suppliers/${uuid(a.id, 'id')}`), granted), ['id']),
 
   // ── after-sales (customer comes back about goods on a sold order) ─────────
   tool('crm:read', 'list_after_sales', 'List after-sales cases',

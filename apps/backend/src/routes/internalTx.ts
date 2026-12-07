@@ -17,6 +17,7 @@ import { lockBankGroupTx } from '../services/bankTxLocks';
 import { getDb, type SqlLike } from '../db';
 import { isDead } from '../banktx/types';
 import { isLinked } from '../banktx/match';
+import { displayLegFrag } from '../banktx/payments';
 import { clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, UUID_RE } from '../lib/pagination';
 import type { Env, User } from '../types';
 
@@ -42,36 +43,34 @@ function countedFrag(sql: SqlClient, alias: string) {
          ELSE TRUE END`;
 }
 
-// The legs of the record, as logical payments: a pair renders as one row with
-// both legs inside, exactly as the Payments feed serves them.
+// The legs of the record, as payments: one row each with its transactions
+// inside, exactly as the Payments feed serves them.
 async function membersOf(sql: SqlClient, recordId: string) {
   const rows = await sql`
     SELECT bt.id, bt.source, bt.posted_at, bt.amount::float AS amount, bt.counterparty,
-           bt.description, bt.paypal_txn_id, bt.pair_id, bt.external_id,
+           bt.description, bt.paypal_txn_id, bt.external_id,
+           (SELECT COUNT(DISTINCT l.source) FROM bank_transactions l
+            WHERE l.payment_id = bt.payment_id) > 1 AS mixed,
            (SELECT json_agg(json_build_object(
-              'id', l.id, 'source', l.source, 'externalId', l.external_id,
+              'id', l.id, 'txnNo', l.txn_no, 'source', l.source, 'externalId', l.external_id,
               'postedAt', l.posted_at, 'amount', l.amount::float,
               'counterparty', l.counterparty, 'description', l.description,
-              'paypalTxnId', l.paypal_txn_id) ORDER BY l.source DESC)
+              'paypalTxnId', l.paypal_txn_id) ORDER BY l.passthrough, l.source DESC, l.posted_at, l.id)
             FROM bank_transactions l
-            WHERE bt.pair_id IS NOT NULL AND l.pair_id = bt.pair_id) AS pair_legs
+            WHERE l.payment_id = bt.payment_id) AS legs
     FROM bank_transactions bt
     WHERE bt.internal_txn_id = ${recordId}
-      AND (bt.pair_id IS NULL OR bt.source = 'paypal')
+      AND ${displayLegFrag(sql, 'bt')}
     ORDER BY bt.posted_at DESC, bt.id DESC`;
   return rows.map((r) => ({
     id: r.id,
-    source: r.pair_id ? 'paired' : r.source,
+    source: r.mixed ? 'paired' : r.source,
     postedAt: r.posted_at,
     amount: Number(r.amount),
     counterparty: r.counterparty,
     description: r.description,
     paypalTxnId: r.paypal_txn_id,
-    legs: (r.pair_legs as unknown[] | null) ?? [{
-      id: r.id, source: r.source, externalId: r.external_id, postedAt: r.posted_at,
-      amount: Number(r.amount), counterparty: r.counterparty, description: r.description,
-      paypalTxnId: r.paypal_txn_id,
-    }],
+    legs: r.legs as unknown[],
   }));
 }
 
@@ -102,7 +101,7 @@ internalTx.get('/', async (c) => {
     FROM internal_transactions it
     LEFT JOIN users u ON u.id = it.created_by
     LEFT JOIN LATERAL (
-      SELECT COUNT(*) FILTER (WHERE bt.pair_id IS NULL OR bt.source = 'paypal') AS member_count,
+      SELECT COUNT(DISTINCT bt.payment_id) AS member_count,
              SUM(bt.amount) FILTER (WHERE ${counted} AND bt.amount > 0) AS total_in,
              SUM(bt.amount) FILTER (WHERE ${counted} AND bt.amount < 0) AS total_out,
              SUM(bt.amount) FILTER (WHERE ${counted})                   AS net,
@@ -195,8 +194,7 @@ async function addMembers(
     SELECT id, order_id, sell_order_id, internal_txn_id, settle_status
     FROM bank_transactions
     WHERE id IN ${tx(txnIds)}
-       OR pair_id IN (SELECT pair_id FROM bank_transactions
-                      WHERE id IN ${tx(txnIds)} AND pair_id IS NOT NULL)`;
+       OR payment_id IN (SELECT payment_id FROM bank_transactions WHERE id IN ${tx(txnIds)})`;
   if (legs.length === 0) return { error: 'Not found' };
   if (legs.some(isLinked)) {
     return { error: 'Unlink the transaction from its order before filing it' };
@@ -304,9 +302,7 @@ internalTx.delete('/:id/members/:txnId', async (c) => {
   const r = await sql`
     UPDATE bank_transactions SET internal_txn_id = NULL
     WHERE internal_txn_id = ${id}
-      AND (id = ${txnId}
-           OR pair_id = (SELECT pair_id FROM bank_transactions
-                         WHERE id = ${txnId} AND pair_id IS NOT NULL))`;
+      AND payment_id = (SELECT payment_id FROM bank_transactions WHERE id = ${txnId})`;
   if (r.count === 0) return c.json({ error: 'Not found' }, 404);
   return c.json({ ok: true });
 });

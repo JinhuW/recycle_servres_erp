@@ -111,6 +111,42 @@ async function event(
   `;
 }
 
+/**
+ * eBay's cancellation of an order line, recorded on its sale whatever the
+ * sale's status: a Detected one is dismissed, a Confirmed one is flagged for a
+ * manager, and every one keeps the record, which restore refuses. A sale
+ * recorded by hand with this order # and not yet linked takes the line item
+ * here, as it would from an active read.
+ */
+async function applyCancellation(
+  tx: SqlLike, c: SaleCandidate, existing: { id: string; status: string; sell_order_id: string | null } | undefined,
+  out: EbaySyncResult, now: Date,
+): Promise<void> {
+  let sale = existing;
+  if (!sale) {
+    [sale] = await tx<{ id: string; status: string; sell_order_id: string | null }[]>`
+      SELECT id, status, sell_order_id FROM ebay_sales
+      WHERE listing_id = ${c.listingId} AND ebay_order_id = ${c.ebayOrderId} AND ebay_line_item_id IS NULL
+      ORDER BY (status = 'Dismissed'), created_at LIMIT 1 FOR UPDATE
+    `;
+    if (!sale) return;
+    await tx`UPDATE ebay_sales SET ebay_line_item_id = ${c.ebayLineItemId} WHERE id = ${sale.id}`;
+    out.linkedManual++;
+  }
+  await tx`UPDATE ebay_sales SET ebay_cancelled_at = ${now} WHERE id = ${sale.id} AND ebay_cancelled_at IS NULL`;
+  if (sale.status === 'Detected') {
+    await tx`UPDATE ebay_sales SET status = 'Dismissed' WHERE id = ${sale.id}`;
+    await event(tx, c.listingId, 'sale_dismissed', 'cancelled on eBay',
+      { saleId: sale.id, qty: c.qty, ebayOrderId: c.ebayOrderId });
+    out.dismissed++;
+  } else if (sale.status === 'Confirmed') {
+    out.flags.push({
+      saleId: sale.id, listingId: c.listingId, ebayOrderId: c.ebayOrderId,
+      sellOrderId: sale.sell_order_id, reason: 'cancelled_after_confirm', seenAt: now.toISOString(),
+    });
+  }
+}
+
 // Writes one candidate. The caller holds its listing's lock, the order
 // confirmSaleTx takes them in (listing, then sale).
 async function applyCandidate(tx: SqlLike, c: SaleCandidate, out: EbaySyncResult, now: Date): Promise<void> {
@@ -120,17 +156,7 @@ async function applyCandidate(tx: SqlLike, c: SaleCandidate, out: EbaySyncResult
     FOR UPDATE
   `;
   if (c.cancelled) {
-    if (existing?.status === 'Detected') {
-      await tx`UPDATE ebay_sales SET status = 'Dismissed' WHERE id = ${existing.id}`;
-      await event(tx, c.listingId, 'sale_dismissed', 'cancelled on eBay',
-        { saleId: existing.id, qty: c.qty, ebayOrderId: c.ebayOrderId });
-      out.dismissed++;
-    } else if (existing?.status === 'Confirmed') {
-      out.flags.push({
-        saleId: existing.id, listingId: c.listingId, ebayOrderId: c.ebayOrderId,
-        sellOrderId: existing.sell_order_id, reason: 'cancelled_after_confirm', seenAt: now.toISOString(),
-      });
-    }
+    await applyCancellation(tx, c, existing, out, now);
     return;
   }
   if (existing) {
@@ -250,9 +276,11 @@ async function recheckOne(tx: SqlLike, ctx: EbayContext, id: string): Promise<bo
     await tx`UPDATE ebay_listings SET ebay_recheck = FALSE WHERE id = ${id}`;
     return false;
   }
-  // Out of stock is still a listing on eBay: it comes down, so nothing can
-  // restock it behind the ERP's back.
-  if (offer.status === 'PUBLISHED' && offer.listing?.listingStatus !== 'ENDED') {
+  // Out of stock or inactive is still a listing on eBay: it comes down, so
+  // nothing can restock it behind the ERP's back. One that ended, by the
+  // seller or by eBay, has nothing left to withdraw.
+  const listingStatus = offer.listing?.listingStatus;
+  if (offer.status === 'PUBLISHED' && listingStatus !== 'ENDED' && listingStatus !== 'EBAY_ENDED') {
     await withdrawTx(tx, ctx, { ebay_sku: l.ebay_sku, ebay_offer_id: l.ebay_offer_id });
   }
   await endListingTx(tx, id, null, {

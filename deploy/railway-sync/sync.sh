@@ -127,10 +127,11 @@ pg_dump --no-owner --no-privileges "$PROD_DATABASE_URL" > "$dump"
 # answers erp:sql with "not set up". A prod that predates 0296 has no function
 # yet, and the redeployed backend's migrate runs 0296 itself.
 if [ "$(psql -tA "$DEV_DATABASE_URL" -c "SELECT to_regprocedure('public.mcp_reader_grants()') IS NOT NULL" 2>/dev/null || true)" = "t" ]; then
-  if psql --set ON_ERROR_STOP=1 "$DEV_DATABASE_URL" -c 'SELECT public.mcp_reader_grants()' >/dev/null 2>&1; then
+  # stdout dropped, stderr kept: psql's error is the one clue to why.
+  if grants_err=$(psql --set ON_ERROR_STOP=1 "$DEV_DATABASE_URL" -c 'SELECT public.mcp_reader_grants()' 2>&1 >/dev/null); then
     echo "[sync] mcp_reader grants restored"
   else
-    echo "[sync] mcp_reader grants NOT restored; erp:sql reads nothing on dev until someone runs SELECT mcp_reader_grants()" >&2
+    echo "[sync] mcp_reader grants NOT restored; erp:sql reads nothing on dev until someone runs SELECT mcp_reader_grants(): ${grants_err}" >&2
   fi
 else
   echo "[sync] mcp_reader_grants() not in this copy; the backend's migrate will create it"

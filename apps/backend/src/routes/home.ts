@@ -5,6 +5,7 @@ import { allLimited } from '../lib/concurrency';
 import { effectiveRole } from '../lib/role';
 import { poRealizedLateral } from '../lib/po-cost';
 import { commissionLinkedFrag, linkedPaidFrag, openRowFrag } from '../banktx/match';
+import { displayLegFrag, paymentTotalFrag } from '../banktx/payments';
 import { leaveDraftBlockers, readCutoffs } from '../services/orderTxnRule';
 import { fingerprintSql } from '../services/sellOrderSignoff';
 import { stageSinceSql, unackedRevertFrag } from './orders/shared';
@@ -232,12 +233,13 @@ async function managerHome(sql: Sql, u: User) {
     // The Payments page's Unlinked and Disputes tiles, money out — the lens
     // the page opens on (routes/bankTx.ts /stats).
     () => sql<{ unlinked: number; unlinked_amount: number; disputes: number }[]>`
-      SELECT COUNT(*) FILTER (WHERE ${openRowFrag(sql, 'bt')} AND bt.amount < 0)::int AS unlinked,
-             COALESCE(SUM(ABS(bt.amount)) FILTER (WHERE ${openRowFrag(sql, 'bt')} AND bt.amount < 0), 0)::float
+      SELECT COUNT(*) FILTER (WHERE ${openRowFrag(sql, 'bt')} AND ${paymentTotalFrag(sql, 'bt')} < 0)::int AS unlinked,
+             COALESCE(SUM(ABS(${paymentTotalFrag(sql, 'bt')}))
+               FILTER (WHERE ${openRowFrag(sql, 'bt')} AND ${paymentTotalFrag(sql, 'bt')} < 0), 0)::float
                AS unlinked_amount,
              COUNT(*) FILTER (WHERE bt.dispute IS NOT NULL AND bt.amount < 0)::int AS disputes
       FROM bank_transactions bt
-      WHERE bt.pair_id IS NULL OR bt.source = 'paypal'`,
+      WHERE ${displayLegFrag(sql, 'bt')}`,
     () => reviewCounts(sql, u.id),
     () => sql<{ after_sales: number; after_sales_mine: number; transfers: number; web: number }[]>`
       SELECT

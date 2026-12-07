@@ -22,32 +22,55 @@ function parse(v: unknown): CatalogLink | null {
     : null;
 }
 
-async function save(sql: SqlLike, link: CatalogLink): Promise<CatalogLink> {
-  await sql`
-    INSERT INTO workspace_settings (key, value, updated_at)
-    VALUES (${CATALOG_SETTING}, ${sql.json(link as never)}, NOW())
-    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
-  return link;
+// Each change is one statement on the row, so two managers acting at once
+// can't interleave a read and a blind write: a Turn off racing a New link
+// keeps both, rather than bringing back the token the new link replaced.
+
+async function read(sql: SqlLike): Promise<CatalogLink | null> {
+  return parse(await getWorkspaceSetting<unknown>(sql, CATALOG_SETTING, null));
 }
 
 /** The link as stored, minting an enabled one the first time anyone asks. */
 export async function getOrCreateCatalogLink(sql: SqlLike): Promise<CatalogLink> {
-  const cur = parse(await getWorkspaceSetting<unknown>(sql, CATALOG_SETTING, null));
-  return cur ?? save(sql, { enabled: true, token: newToken() });
+  const cur = await read(sql);
+  if (cur) return cur;
+  const minted: CatalogLink = { enabled: true, token: newToken() };
+  // Two first asks at once both land on the one row the first insert made.
+  await sql`
+    INSERT INTO workspace_settings (key, value, updated_at)
+    VALUES (${CATALOG_SETTING}, ${sql.json(minted as never)}, NOW())
+    ON CONFLICT (key) DO NOTHING`;
+  const now = await read(sql);
+  if (now) return now;
+  // A row that isn't a link at all is replaced.
+  await sql`
+    UPDATE workspace_settings SET value = ${sql.json(minted as never)}, updated_at = NOW()
+     WHERE key = ${CATALOG_SETTING}`;
+  return minted;
 }
 
-export async function setCatalogLinkEnabled(sql: SqlLike, enabled: boolean): Promise<CatalogLink> {
-  const cur = await getOrCreateCatalogLink(sql);
-  return save(sql, { ...cur, enabled });
+async function change(sql: SqlLike, path: 'enabled' | 'token', value: boolean | string): Promise<CatalogLink> {
+  await getOrCreateCatalogLink(sql);
+  const [row] = await sql<{ value: unknown }[]>`
+    UPDATE workspace_settings
+       SET value = jsonb_set(value, ${[path]}::text[], ${sql.json(value as never)}), updated_at = NOW()
+     WHERE key = ${CATALOG_SETTING}
+    RETURNING value`;
+  const link = parse(row?.value);
+  if (!link) throw new Error('catalog link setting is malformed');
+  return link;
 }
 
-export async function rotateCatalogLink(sql: SqlLike): Promise<CatalogLink> {
-  const cur = await getOrCreateCatalogLink(sql);
-  return save(sql, { enabled: cur.enabled, token: newToken() });
+export function setCatalogLinkEnabled(sql: SqlLike, enabled: boolean): Promise<CatalogLink> {
+  return change(sql, 'enabled', enabled);
+}
+
+export function rotateCatalogLink(sql: SqlLike): Promise<CatalogLink> {
+  return change(sql, 'token', newToken());
 }
 
 /** True only for the current token of an enabled link. */
 export async function catalogTokenValid(sql: SqlLike, token: string): Promise<boolean> {
-  const cur = parse(await getWorkspaceSetting<unknown>(sql, CATALOG_SETTING, null));
+  const cur = await read(sql);
   return !!cur && cur.enabled && cur.token === token;
 }

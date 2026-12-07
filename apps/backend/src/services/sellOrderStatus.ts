@@ -404,14 +404,16 @@ export async function moveSellOrderStatusTx(
 
   // The reverse of Done's consumption below, at the qty and status worked
   // out per lot above. qty_purchased already holds what was bought, so it
-  // is left alone.
+  // is left alone until the lot holds all of it again: with nothing sold it
+  // goes back to NULL, as a lot that never sold has it.
   let withdrawn: WithdrawnPrice[] = [];
   if (reopeningSale) {
     const goodsFollowsLines = await soldSourceGoodsVerdicts(tx, id);
     await tx`
       WITH back AS (
         UPDATE order_lines ol
-           SET qty = r.qty, status = r.status
+           SET qty = r.qty, status = r.status,
+               qty_purchased = CASE WHEN ol.qty_purchased <= r.qty THEN NULL ELSE ol.qty_purchased END
           FROM unnest(${restored.map(r => r.id)}::uuid[], ${restored.map(r => r.status)}::text[],
                       ${restored.map(r => r.qty)}::int[], ${restored.map(r => r.back)}::int[])
                AS r(id, status, qty, back)

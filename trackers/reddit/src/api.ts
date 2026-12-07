@@ -483,6 +483,18 @@ export function createApi(deps: ApiDeps): Hono {
     if (!isSecretName(name)) {
       return c.json({error: `unknown secret; expected one of ${SECRET_NAMES.join(', ')}`}, 400);
     }
+    // In webhook mode the vendor sync needs this key: without it a subreddit
+    // added or re-enabled never reaches the monitor and delivers nothing.
+    // Read fresh, as the llm-keys route does.
+    deps.settings.invalidate();
+    if (name === 'redditapis_key' && (await deps.settings.get()).pollSource === 'webhook') {
+      return c.json({
+        error: 'poll_source is "webhook", and the vendor sync needs this key to keep the '
+          + 'redditapis.com monitor in step: set poll_source to "reddit" on the tracker '
+          + '(PUT /api/settings/poll_source) before removing it',
+        usedBy: ['poll_source'],
+      }, 409);
+    }
     await removeSecret(deps.sql, name);
     return c.json({ok: true});
   });

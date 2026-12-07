@@ -78,6 +78,26 @@ export function ebayRemainingSql(sql: SqlLike, listing: SqlFragment): SqlFragmen
 }
 
 /**
+ * Units of a line held by sell orders in `statuses` (committed by default),
+ * leaving eBay listings out: the part of committedQtySql for a question about
+ * stock on hand, where a listed unit is still on the shelf. Same arguments.
+ */
+export function committedSellQtySql(
+  sql: SqlLike,
+  lineId: SqlFragment,
+  opts: { statuses?: string[]; excludeOrderId?: string | null } = {},
+): SqlFragment {
+  const statuses = opts.statuses ?? committedSellStatuses();
+  const exclude = opts.excludeOrderId ?? null;
+  return sql`(SELECT COALESCE(SUM(c_sol.qty), 0)::int
+      FROM sell_order_lines c_sol
+      JOIN sell_orders c_so ON c_so.id = c_sol.sell_order_id
+     WHERE c_sol.inventory_id = ${lineId}
+       AND c_so.status = ANY(${statuses}::text[])
+       AND (${exclude}::text IS NULL OR c_so.id <> ${exclude}::text))`;
+}
+
+/**
  * Units of a line held by sell orders in `statuses` (committed by default) and
  * by active eBay listings — as a scalar SQL expression, for a SELECT list, a
  * WHERE or an ORDER BY.
@@ -91,14 +111,7 @@ export function committedQtySql(
   lineId: SqlFragment,
   opts: { statuses?: string[]; excludeOrderId?: string | null } = {},
 ): SqlFragment {
-  const statuses = opts.statuses ?? committedSellStatuses();
-  const exclude = opts.excludeOrderId ?? null;
-  return sql`((SELECT COALESCE(SUM(c_sol.qty), 0)::int
-      FROM sell_order_lines c_sol
-      JOIN sell_orders c_so ON c_so.id = c_sol.sell_order_id
-     WHERE c_sol.inventory_id = ${lineId}
-       AND c_so.status = ANY(${statuses}::text[])
-       AND (${exclude}::text IS NULL OR c_so.id <> ${exclude}::text))
+  return sql`(${committedSellQtySql(sql, lineId, opts)}
    + (SELECT COALESCE(SUM(${ebayRemainingSql(sql, sql`c_el`)}), 0)::int
       FROM ebay_listings c_el
      WHERE c_el.inventory_id = ${lineId}

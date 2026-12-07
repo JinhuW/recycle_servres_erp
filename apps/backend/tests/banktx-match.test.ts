@@ -87,12 +87,16 @@ async function seedTxn(spec: TxnSpec, source: BankSource = 'mercury'): Promise<s
   return rows[0].id as string;
 }
 
-// Two legs of one logical payment. Written directly rather than through the
-// pairing endpoint so the test controls which leg carries what.
+// Two legs of one payment. Written directly rather than through the pairing
+// endpoint so the test controls which leg carries what.
 async function pairLegs(a: string, b: string): Promise<void> {
   const sql = getTestDb();
   const [{ pid }] = await sql<{ pid: string }[]>`SELECT gen_random_uuid() AS pid`;
-  await sql`UPDATE bank_transactions SET pair_id = ${pid} WHERE id IN (${a}, ${b})`;
+  await sql`
+    UPDATE bank_transactions
+    SET pair_id = ${pid},
+        payment_id = (SELECT payment_id FROM bank_transactions WHERE id = ${a})
+    WHERE id IN (${a}, ${b})`;
 }
 
 // Written directly, like pairLegs: the endpoint's own rules are covered in

@@ -2,7 +2,7 @@
 id: RS-676
 title: Account pool opens on Available
 type: story
-status: in-review
+status: done
 priority: P3
 created: 2026-12-03
 reporter: jinhu

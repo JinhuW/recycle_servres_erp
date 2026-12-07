@@ -25,6 +25,30 @@ html.desktop, body.desktop, .desktop #root {
   height: 100vh;
 }
 
+/* ===== Dev-environment bar =====
+   Fixed above everything, both shells. --env-bar-h is 0 elsewhere, so the
+   shells' viewport heights below subtract it unconditionally. */
+body.env-dev { --env-bar-h: 28px; }
+.env-dev-bar {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  z-index: 10000;
+  height: var(--env-bar-h);
+  padding: 0 var(--space-4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  background: var(--warn-loud);
+  color: var(--warn-loud-fg);
+  font-size: var(--text-xs);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.env-dev-bar span { overflow: hidden; text-overflow: ellipsis; }
+body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
+
 /* ===== App shell =====
    The grid track uses minmax(0, 1fr) so wide tables inside .main can't push
    the column past the viewport (the default `auto` min for grid tracks would
@@ -32,7 +56,7 @@ html.desktop, body.desktop, .desktop #root {
 .app {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
-  height: 100vh;
+  height: calc(100vh - var(--env-bar-h, 0px));
   overflow: hidden;
   background: var(--bg);
 }
@@ -44,7 +68,7 @@ html.desktop, body.desktop, .desktop #root {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  height: 100vh;
+  height: calc(100vh - var(--env-bar-h, 0px));
   overflow-y: auto;
   z-index: 5;
   container: sidebar / inline-size;
@@ -126,7 +150,7 @@ html.desktop, body.desktop, .desktop #root {
    Centered with a max width so every page feels the same size.
    min-width: 0 prevents grid blowout. */
 .main {
-  height: 100vh;
+  height: calc(100vh - var(--env-bar-h, 0px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -831,7 +855,7 @@ html.desktop, body.desktop, .desktop #root {
 
 /* ===== Login (desktop) ===== */
 .login-shell {
-  min-height: 100vh;
+  min-height: calc(100vh - var(--env-bar-h, 0px));
   display: grid; place-items: center;
   background: linear-gradient(160deg, var(--bg) 60%, var(--accent-soft));
   padding: 40px var(--space-5);

@@ -24,9 +24,21 @@ export type CheckExtra = {
 };
 export type ChecksResponse = { lines: LineCheck[]; extras: CheckExtra[] };
 
+// `qty` is what was bought; `stockQty`, what is left of it after any sale, is
+// what the box can hold. An older backend sends no stockQty, and its qty was
+// the stock.
 export type CheckableLine = {
-  id: string; qty: number; partNumber: string | null; serialNumber: string | null;
+  id: string; qty: number; stockQty?: number; partNumber: string | null; serialNumber: string | null;
 };
+
+export function shelfQty(line: { qty: number; stockQty?: number }): number {
+  return line.stockQty ?? line.qty;
+}
+
+// The bought qty that leaves `counted` on the shelf: the units sold stay sold.
+export function boughtForCount(line: { qty: number; stockQty?: number }, counted: number): number {
+  return counted + line.qty - shelfQty(line);
+}
 
 // `absent`: lowered to 0 — nothing of it arrived — and not yet ticked.
 export type LineCheckState = 'open' | 'partial' | 'absent' | 'done';
@@ -64,7 +76,7 @@ export function readStageMoved(err: unknown): string | null {
   return body?.code === 'stageMoved' && typeof body.lifecycle === 'string' ? body.lifecycle : null;
 }
 
-// Most lines arrive complete, so an untouched line reads as the full qty; the
+// Most lines arrive complete, so an untouched line reads as its full stock; the
 // manager only lowers it when something is short. Checked is its own answer
 // (checkedAt), never inferred from the count.
 export function emptyCheck(lineId: string, qty: number): LineCheck {
@@ -72,7 +84,7 @@ export function emptyCheck(lineId: string, qty: number): LineCheck {
 }
 
 export function countOf(line: CheckableLine, check: LineCheck | undefined): number {
-  return Math.min(check?.counted ?? line.qty, line.qty);
+  return Math.min(check?.counted ?? shelfQty(line), shelfQty(line));
 }
 
 // A tick confirms the count as it stands, short or not: a short box is
@@ -81,13 +93,13 @@ export function lineState(line: CheckableLine, check: LineCheck | undefined): Li
   if (check?.checkedAt) return 'done';
   const n = countOf(line, check);
   if (n === 0) return 'absent';
-  return n < line.qty ? 'partial' : 'open';
+  return n < shelfQty(line) ? 'partial' : 'open';
 }
 
 // Checked, but for fewer units than the line carries — at least one arrived.
 export function isShortChecked(line: CheckableLine, check: LineCheck | undefined): boolean {
   const n = countOf(line, check);
-  return !!check?.checkedAt && n > 0 && n < line.qty;
+  return !!check?.checkedAt && n > 0 && n < shelfQty(line);
 }
 
 // Checked at 0: the line isn't in the box, and Approve sets its qty to 0.
@@ -126,7 +138,7 @@ export function tally(lines: readonly CheckableLine[], checks: ReadonlyMap<strin
   for (const l of lines) {
     const c = checks.get(l.id);
     const s = lineState(l, c);
-    t.units += l.qty;
+    t.units += shelfQty(l);
     if (s === 'done') t.counted += countOf(l, c);
     t[s] += 1;
   }
@@ -236,7 +248,7 @@ export function nextOpenAfter<L extends CheckableLine>(
 
 // One body for every write, so a debounced save and a pre-approve flush can't
 // disagree about whether the line is checked.  The count is clamped to the
-// line's current qty: a qty lowered on the PO page after the count would
+// line's current stock: a qty lowered on the PO page after the count would
 // otherwise make every later write of this line a 400.
 export function checkBody(c: LineCheck, qty: number) {
   return {

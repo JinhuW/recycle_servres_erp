@@ -478,6 +478,12 @@ export type FleetProxy = {
   ip_used: number;
   /** `exit_ip` takes no account it hasn't counted already. */
   ip_used_up: boolean;
+  /** The accounts `exit_ip` counts, which may go back on it; absent from a backend older than the field. */
+  ip_counted?: number[];
+  /** Slots waiting to sign in on `exit_ip`, counted in `ip_used` too. */
+  ip_reserved?: number[];
+  /** `max_accounts_per_ip`; 0 is no limit. */
+  ip_limit?: number;
 };
 
 export type FleetProxyWrite = { label: string; url: string; timezone: string; note?: string };
@@ -589,9 +595,9 @@ export type FleetIpAccount = {
   proxy_url: string | null;
   first_seen_at: string;
   last_seen_at: string;
-  /** Seen before the IP's last Mark reusable, so it no longer counts. */
+  /** Seen before the IP's last Mark reusable and not on it now, so it no longer counts. */
   before_reset: boolean;
-  /** Its stint is open on this IP now. */
+  /** Its stint is open on this IP now, its slot not parked. It counts whatever the reset. */
   on_now: boolean;
 };
 
@@ -1042,6 +1048,8 @@ export type FleetErrorCode =
   | 'proxy_exhausted'
   /** The proxy's exit IP has been used by `max_accounts_per_ip` accounts, and this is not one of them. */
   | 'ip_used_up'
+  /** Unparking a slot whose proxy is not on the list (removed while it was parked): nothing measures where its URL exits. */
+  | 'proxy_unlisted'
   /** Changing a slot's proxy: it is not on the proxy the manager confirmed from any more. */
   | 'proxy_changed'
   /** Removing a proxy a non-parked slot uses. */

@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-05:** ERP migration `0296`, Reddit tracker migration `0016`,
+**As of 2026-12-06:** ERP migration `0300`, Reddit tracker migration `0017`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -489,7 +489,7 @@ One product on a PO, and at the same time one inventory lot: there is no separat
 | `description` | `text` |  |  | Free-text description; the Other category's only spec besides `item_type`. |
 | `part_number` | `text` |  |  | Manufacturer part number as entered; matching elsewhere uses a canonicalised form. |
 | `condition` | `text` | ✓ | `'Pulled — Tested'` | From catalog group CONDITION: 'New', 'Pulled — Tested', 'Pulled — Untested', 'Used'. |
-| `qty` | `integer` | ✓ |  | Units still on the shelf in this lot. A partial sale decrements it; a sell-out keeps it and sets status 'Sold'; 0 means none of it arrived. |
+| `qty` | `integer` | ✓ |  | Units still on the shelf in this lot. A partial sale decrements it; a sell-out keeps it and sets status 'Sold' (so a Sold lot's qty is its last sale's size: count stock with status <> 'Sold'); 0 means none of it arrived. The column comment (0297) says the same for `get_erp_schema`. |
 | `unit_cost` | `numeric(12,2)` | ✓ |  | USD paid per unit, before the PO's `other_fees` share. |
 | `sell_price` | `numeric(12,2)` |  |  | Projected USD sell price per unit; feeds the commission projection and seeds sell-order lines. NULL = unpriced (never 0, by CHECK). |
 | `status` | `text` | ✓ | `'In Transit'` | Lot status, both PO stage and stock state: 'Draft', 'In Transit', 'Reviewing', 'Done' follow the PO (ready_to_pay and done both map to 'Done'), 'In Transit' also while on a transfer, 'Sold' when a sell order consumed the lot, 'Archived' while its PO is archived. 'Reviewing' and 'Done' are sellable. |
@@ -880,7 +880,7 @@ One submission from a public website form: a ram4cash.com sell lot, a recycleser
 | `ip_key` | `text` |  |  | Rate-limit key for the sender (IPv6 /64 prefix, or the IPv4 address); the per-address daily share counts COALESCE(ip_key, ip). |
 | `purge_claimed_at` | `timestamptz` |  |  | Set by the purge before it deletes; triage and convert refuse a claimed row. A claim older than an hour is retaken. |
 | `honeypot` | `text` |  |  | What the form's hidden field held when it was filled; such a row is stored as `spam`. Null for an ordinary submission. |
-| `customer_id` | `uuid` |  |  | → customers. The Customer a catalog offer filed its sender as: the one already on file with that email (case-insensitive), or a new one tagged 'New'. NULL on the other kinds (since 0286). |
+| `customer_id` | `uuid` |  |  | → customers. The Customer a manager filed a catalog offer's sender as (Save as customer): the one already on file with that email (case-insensitive), or a new one tagged 'New'. NULL until then, and on the other kinds (since 0286). The public offer never sets it: its email is whatever the sender typed. |
 
 - **Primary key:** `id`
 - **References:** `customer_id` → `customers.id` (on delete set null); `handled_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null)
@@ -1149,7 +1149,7 @@ erDiagram
 
 #### `customers`
 
-A buyer we sell to, the counterparty of a sell order. Managers create them in the Customers panel or inline from the sell-order draft form, and a buyer-catalog offer files its sender as one (matched by email, else created with the tag 'New'; `web_submissions.customer_id`). Archiving sets `active` to false; it does not delete the row.
+A buyer we sell to, the counterparty of a sell order. Managers create them in the Customers panel or inline from the sell-order draft form, and a manager can file a buyer-catalog offer's sender as one from the lead (matched by email, else created with the tag 'New'; `web_submissions.customer_id`). Archiving sets `active` to false; it does not delete the row.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -1391,7 +1391,7 @@ A row counts only while its fingerprint matches the order's current one, so an e
 
 After-sales cases (AS-n) record a customer coming back about goods on a sell order. Each has a snapshot of the affected lines and a timeline. eBay listings (EB-n) are stock offered on eBay, and their sales become sell orders. The group also holds inbound shipping: `packages` tracks boxes sellers ship to us through Shippo until each becomes a PO. `shipments` is the unread remainder of the removed prepaid-label flow.
 
-Tables: [`after_sales_cases`](#erp-after-sales-cases), [`after_sales_case_lines`](#erp-after-sales-case-lines), [`after_sales_case_events`](#erp-after-sales-case-events), [`ebay_listings`](#erp-ebay-listings), [`ebay_sales`](#erp-ebay-sales), [`ebay_listing_events`](#erp-ebay-listing-events), [`ebay_connection`](#erp-ebay-connection), [`ebay_oauth_states`](#erp-ebay-oauth-states), [`shipments`](#erp-shipments), [`packages`](#erp-packages)
+Tables: [`after_sales_cases`](#erp-after-sales-cases), [`after_sales_case_lines`](#erp-after-sales-case-lines), [`after_sales_case_events`](#erp-after-sales-case-events), [`ebay_listings`](#erp-ebay-listings), [`ebay_sales`](#erp-ebay-sales), [`ebay_listing_events`](#erp-ebay-listing-events), [`ebay_connection`](#erp-ebay-connection), [`ebay_oauth_states`](#erp-ebay-oauth-states), [`ebay_app_keys`](#erp-ebay-app-keys), [`shipments`](#erp-shipments), [`packages`](#erp-packages)
 
 ```mermaid
 erDiagram
@@ -1405,6 +1405,7 @@ erDiagram
   ebay_listings ||--o{ ebay_listing_events : "listing_id"
   users |o--o| ebay_connection : "connected_by"
   users ||--o{ ebay_oauth_states : "user_id"
+  users |o--o{ ebay_app_keys : "updated_by"
   orders ||--o{ shipments : "order_id"
   orders |o--o{ packages : "order_id"
 ```
@@ -1541,6 +1542,7 @@ One sale against a listing; a listing can sell in parts. A Detected row comes fr
 | `confirmed_by` | `uuid` |  |  |  |
 | `confirmed_at` | `timestamptz` |  |  |  |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
+| `ebay_cancelled_at` | `timestamptz` |  |  | When the order sync saw eBay's order cancelled, whatever the sale's status then (a hand record without a line item is linked by its order # first). Restore refuses a sale that has one. Added by 0299. |
 
 - **Primary key:** `id`
 - **References:** `listing_id` → `ebay_listings.id` (on delete cascade); `sell_order_id` → `sell_orders.id` (on delete set null); `confirmed_by` → `users.id` (on delete set null)
@@ -1620,6 +1622,25 @@ The `state` of each eBay consent round trip a manager starts (migration 0255), s
 - **Primary key:** `state_hash`
 - **References:** `user_id` → `users.id` (on delete cascade)
 - **Indexes:** `ebay_oauth_states_user_id_idx` (user_id); `ebay_oauth_states_expires_idx` (expires_at)
+
+<a id="erp-ebay-app-keys"></a>
+
+#### `ebay_app_keys`
+
+The eBay developer app keyset the Market's eBay price lookup (`ebay/marketPrices.ts`) mints application tokens with for the Browse API (migration 0292). One row at most (`id = 1`); a manager pastes it on Settings ▸ eBay, which tests it with eBay before saving (`PUT /api/ebay/price-keys`, `routes/ebayConnection.ts`). It is always a production keyset. While no row is stored, or its secret can't be unsealed, a production `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` pair stands in (`ebay/appKeys.ts`, cached 30 s). No route returns the secret, and `mcp_reader` is never granted the table.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `smallint` | ✓ | `1` | Always 1. |
+| `client_id` | `text` | ✓ |  | The app's client ID (App ID). |
+| `client_secret_enc` | `text` | ✓ |  | The app's client secret, sealed (`lib/sealed.ts`) under a key derived from `FB_POOL_KEY` with the label `ebay-app-keys`. The nightly prod→dev copy blanks it (`scrub.sql` clears every `*_enc` column), so dev never spends production's call quota. |
+| `updated_by` | `uuid` |  |  | The manager who saved it. |
+| `updated_at` | `timestamptz` | ✓ | `now()` |  |
+
+- **Primary key:** `id`
+- **References:** `updated_by` → `users.id` (on delete set null)
+- **Checks:** `id = 1`
+- **Indexes:** `ebay_app_keys_updated_by_idx` (updated_by)
 
 <a id="erp-shipments"></a>
 
@@ -1720,7 +1741,7 @@ tracking_number is unique, so there is one row per physical box. Status moves on
 
 Money outside the inventory tables. It covers the RMB Flow book (`accounting_entries`, its append-only events and its payment screenshots), the USD bank side synced from Mercury and PayPal (`bank_accounts`, `bank_transactions`), the manager-taught rules and records that classify bank rows (`bank_ignore_rules`, `bank_transfer_counterparties`, `internal_transactions`), and the USD→CNY rate ledger (`fx_rates`) that both sides convert with. Bank links and PO payers feed the book through the `accounting_sync_payer` triggers.
 
-Tables: [`accounting_entries`](#erp-accounting-entries), [`accounting_entry_events`](#erp-accounting-entry-events), [`accounting_entry_attachments`](#erp-accounting-entry-attachments), [`bank_accounts`](#erp-bank-accounts), [`bank_transactions`](#erp-bank-transactions), [`bank_ignore_rules`](#erp-bank-ignore-rules), [`bank_transfer_counterparties`](#erp-bank-transfer-counterparties), [`internal_transactions`](#erp-internal-transactions), [`fx_rates`](#erp-fx-rates)
+Tables: [`accounting_entries`](#erp-accounting-entries), [`accounting_entry_events`](#erp-accounting-entry-events), [`accounting_entry_attachments`](#erp-accounting-entry-attachments), [`bank_accounts`](#erp-bank-accounts), [`bank_transactions`](#erp-bank-transactions), [`bank_payments`](#erp-bank-payments), [`bank_ignore_rules`](#erp-bank-ignore-rules), [`bank_transfer_counterparties`](#erp-bank-transfer-counterparties), [`internal_transactions`](#erp-internal-transactions), [`fx_rates`](#erp-fx-rates)
 
 ```mermaid
 erDiagram
@@ -1730,6 +1751,7 @@ erDiagram
   accounting_entries ||--o{ accounting_entry_events : "entry_id"
   accounting_entries ||--o{ accounting_entry_attachments : "entry_id"
   bank_accounts ||--o{ bank_transactions : "account_id"
+  bank_payments ||--o{ bank_transactions : "payment_id"
   bank_ignore_rules |o--o{ bank_transactions : "ignore_rule_id"
   internal_transactions |o--o{ bank_transactions : "internal_txn_id"
   orders |o--o{ bank_transactions : "order_id"
@@ -1856,7 +1878,7 @@ One provider account that the bank sync reads: each Mercury account (checking, s
 
 #### `bank_transactions`
 
-One provider transaction (a 'leg') from Mercury or PayPal. The bank sync upserts it on (source, external_id), and managers reconcile it on the Payments page by linking it to a PO's cost, a PO's commission or a sell order. A PayPal charge and its Mercury settlement are two legs of one payment that share pair_id; links, notes and owners are written onto every leg of a pair.
+One provider transaction (a 'leg', `TX-<n>`) from Mercury or PayPal. The bank sync upserts it on (source, external_id). Every transaction belongs to a payment (bank_payments), which managers reconcile on the Payments page by linking it to a PO's cost, a PO's commission or a sell order. A PayPal charge and its Mercury settlement are the same money seen twice: they share pair_id, always sit in one payment, and the Mercury leg is passthrough. Links, notes and owners are written onto every transaction of a payment.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -1869,7 +1891,7 @@ One provider transaction (a 'leg') from Mercury or PayPal. The bank sync upserts
 | `counterparty` | `text` |  |  | The provider's counterparty name. Transfer rules match it exactly; ignore rules match a substring. |
 | `description` | `text` |  |  | The provider's description, rewritten on every sync. |
 | `paypal_txn_id` | `text` |  |  | On PayPal legs, equal to external_id. On Mercury legs, parsed from a description that mentions PayPal. Drives auto-pairing and auto-linking to orders.paypal_txn_id. |
-| `pair_id` | `uuid` |  |  | Shared by the legs of one payment: a PayPal charge and its Mercury settlement, or the two sides of a transfer. |
+| `pair_id` | `uuid` |  |  | Shared by two legs that are the same money seen twice: a PayPal charge and its Mercury settlement, or the two sides of a transfer. Its Mercury leg is passthrough. A pair always sits inside one payment (payment_id). |
 | `no_auto_pair` | `boolean` | ✓ | `false` | Tombstone from a person's Ungroup: automatic pairing skips the row on every future sync. |
 | `order_id` | `text` |  |  | → orders: the PO this leg is linked to, as its cost or its commission. |
 | `link_kind` | `text` |  |  | NULL when unlinked. On a PO: payment = money out to the seller, refund = money back, commission = the purchaser's commission (which never counts toward the PO's cost paid). On a sell order: payment = the buyer's money in, refund = our money out to them. |
@@ -1895,15 +1917,37 @@ One provider transaction (a 'leg') from Mercury or PayPal. The bank sync upserts
 | `no_auto_ignore` | `boolean` | ✓ | `false` | Tombstone left when a person un-ignores a rule-ignored row: rules never ignore it again. |
 | `currency` | `text` | ✓ | `'USD'` | Currency of amount. Non-USD rows are kept out of pairing, matching and linking, because every PO is in USD. |
 | `sell_order_id` | `text` |  |  | → sell_orders: the sell order this leg is linked to. At most one of order_id and sell_order_id is set. |
+| `txn_no` | `bigint` |  |  | The transaction's permanent number, shown as `TX-<n>`. The `bank_transactions_number` trigger sets it from `bank_transactions_txn_no_seq` before the inserting statement returns, so no committed row is NULL. |
+| `payment_id` | `uuid` |  |  | → bank_payments: the payment this transaction belongs to. The `bank_transactions_number` trigger files every new row into a payment of its own; pairing merges payments, and a manager can move a transaction into another (`/join`) or out (`/leave`). Both legs of a pair are always in the same payment. Links, notes, owners, ignore state and internal transactions are written onto every transaction of a payment. |
+| `passthrough_manual` | `boolean` |  |  | A manager's override of `passthrough`; NULL lets the automatic rule decide. |
+| `passthrough` | `boolean` |  |  | Generated: `COALESCE(passthrough_manual, (pair_id IS NOT NULL AND source = 'mercury') OR (category = 'transfer' AND order_id IS NULL AND sell_order_id IS NULL))`. A passthrough transaction is money only passing through (the Mercury pull that funded a PayPal charge, an unlinked transfer between our own accounts) and is left out of the payment's total and of a PO's paid figure. A linked transfer counts, as a pair's PayPal half always did. |
 
 - **Primary key:** `id`
-- **References:** `account_id` → `bank_accounts.id` (on delete cascade); `assigned_by` → `users.id` (on delete set null); `assignee_id` → `users.id` (on delete set null); `ignore_rule_id` → `bank_ignore_rules.id` (on delete set null); `internal_txn_id` → `internal_transactions.id` (on delete set null); `linked_by` → `users.id` (on delete set null); `note_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null); `sell_order_id` → `sell_orders.id` (on delete set null)
+- **References:** `payment_id` → `bank_payments.id` (on delete restrict); `account_id` → `bank_accounts.id` (on delete cascade); `assigned_by` → `users.id` (on delete set null); `assignee_id` → `users.id` (on delete set null); `ignore_rule_id` → `bank_ignore_rules.id` (on delete set null); `internal_txn_id` → `internal_transactions.id` (on delete set null); `linked_by` → `users.id` (on delete set null); `note_by` → `users.id` (on delete set null); `order_id` → `orders.id` (on delete set null); `sell_order_id` → `sell_orders.id` (on delete set null)
 - **Unique:** `(source, external_id)`
 - **Checks:** `(assignee_id IS NULL) = (assigned_at IS NULL)`; `(assignee_id IS NULL) OR ((order_id IS NULL) AND (sell_order_id IS NULL))`; `category IN ('external', 'transfer')`; `(link_kind <> 'commission') OR (order_id IS NOT NULL)`; `((NOT (ignored AND ((order_id IS NOT NULL) OR (sell_order_id IS NOT NULL))))) NOT VALID`; `link_kind IN ('payment', 'refund', 'commission')`; `((order_id IS NULL) AND (sell_order_id IS NULL)) = (link_kind IS NULL)`; `((order_id IS NULL) AND (sell_order_id IS NULL)) = (linked_at IS NULL)`; `(note IS NULL) = (note_at IS NULL)`; `(order_id IS NULL) OR (sell_order_id IS NULL)`; `settle_status IN ('settled', 'pending', 'failed', 'reversed')`; `source IN ('mercury', 'paypal')`
-- **Indexes:** `bank_transactions_account_id_idx` (account_id); `bank_transactions_assigned_by_idx` (assigned_by); `bank_transactions_assignee_id_idx` (assignee_id); `bank_transactions_counterparty_linked_idx` (counterparty) where `order_id IS NOT NULL`; `bank_transactions_dispute_idx` (posted_at DESC, id) where `dispute IS NOT NULL`; `bank_transactions_feed_idx` (posted_at DESC, id); `bank_transactions_ignore_rule_id_idx` (ignore_rule_id) where `ignore_rule_id IS NOT NULL`; `bank_transactions_internal_txn_id_idx` (internal_txn_id); `bank_transactions_linked_by_idx` (linked_by); `bank_transactions_note_by_idx` (note_by); `bank_transactions_order_id_idx` (order_id); `bank_transactions_pair_id_idx` (pair_id); `bank_transactions_sell_order_id_idx` (sell_order_id); `bank_transactions_settle_idx` (posted_at DESC, id) where `settle_status <> 'settled'`
-- **Triggers:** `bank_transactions_sync_accounting_payer` (after insert or delete → `bank_transactions_sync_accounting_payer()`); `bank_transactions_sync_accounting_payer_update` (after update of order_id, link_kind, settle_status → `bank_transactions_sync_accounting_payer()`)
+- **Indexes:** `bank_transactions_account_id_idx` (account_id); `bank_transactions_assigned_by_idx` (assigned_by); `bank_transactions_assignee_id_idx` (assignee_id); `bank_transactions_counterparty_linked_idx` (counterparty) where `order_id IS NOT NULL`; `bank_transactions_dispute_idx` (posted_at DESC, id) where `dispute IS NOT NULL`; `bank_transactions_feed_idx` (posted_at DESC, id); `bank_transactions_ignore_rule_id_idx` (ignore_rule_id) where `ignore_rule_id IS NOT NULL`; `bank_transactions_internal_txn_id_idx` (internal_txn_id); `bank_transactions_linked_by_idx` (linked_by); `bank_transactions_note_by_idx` (note_by); `bank_transactions_order_id_idx` (order_id); `bank_transactions_pair_id_idx` (pair_id); `bank_transactions_sell_order_id_idx` (sell_order_id); `bank_transactions_settle_idx` (posted_at DESC, id) where `settle_status <> 'settled'`; `bank_transactions_txn_no_key` UNIQUE (txn_no); `bank_transactions_payment_id_idx` (payment_id); `bank_transactions_unfiled_idx` (id) where `txn_no IS NULL OR payment_id IS NULL`
+- **Triggers:** `bank_transactions_number` (after insert, for each statement → `bank_transactions_number()`); `bank_transactions_sync_accounting_payer` (after insert or delete → `bank_transactions_sync_accounting_payer()`); `bank_transactions_sync_accounting_payer_update` (after update of order_id, link_kind, settle_status → `bank_transactions_sync_accounting_payer()`)
 
 The bank_transactions_sync_accounting_payer triggers fire on insert, delete, and updates that change order_id, link_kind or settle_status. They run accounting_sync_payer for the PO the row left and the PO it joined; a live commission link makes that PO's commission company-paid, which voids its live RMB Flow commission entries.
+
+<a id="erp-bank-payments"></a>
+
+#### `bank_payments`
+
+A payment, shown as `PAY-<n>`: one or more bank_transactions, linked and reconciled as one. Its total is the sum of its transactions that are not passthrough. Created by the `bank_transactions_number` trigger for each new transaction, and by a split (`/leave`, ungrouping a pair, the sync letting go of a failed leg). Migration 0300 created one per existing pair and one per lone transaction.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `uuid` | ✓ | `gen_random_uuid()` |  |
+| `payment_no` | `bigint` | ✓ | `nextval('bank_payments_payment_no_seq')` | The number people read and link to, `PAY-<n>`. |
+| `merged_into` | `uuid` |  |  | → bank_payments: the payment this one was folded into. Its transactions moved there; the row stays so an old `PAY-<n>` link still resolves. |
+| `created_at` | `timestamptz` | ✓ | `now()` |  |
+
+- **Primary key:** `id`
+- **References:** `merged_into` → `bank_payments.id` (on delete set null)
+- **Unique:** `bank_payments_payment_no_key` (payment_no)
+- **Indexes:** `bank_payments_merged_into_idx` (merged_into) where `merged_into IS NOT NULL`
 
 <a id="erp-bank-ignore-rules"></a>
 
@@ -2041,11 +2085,11 @@ One row per tracked part on Market values: identifying specs, the scraper's pric
 | `last_price` | `numeric(12,2)` |  |  | Newest recorded price, USD, denormalised from ref_price_events; the basis for max buy = basis × (1 − target_margin). |
 | `last_price_at` | `timestamptz` |  |  | When last_price was recorded; more than 5 days old reads as stale. |
 | `last_price_source` | `text` |  |  | Source tag of that reading (see ref_price_events.source). |
-| `ebay_price` | `numeric(12,2)` |  |  | Price of the newest eBay Buy It Now listing (EBAY_US) whose title names this part number, USD, as the eBay price refresh last found it (`ebay/marketPrices.ts`). NULL when none matched or the part number was skipped. Not a sold price and never the max-buy basis. |
+| `ebay_price` | `numeric(12,2)` |  |  | Price of the newest single-unit eBay Buy It Now listing (EBAY_US) whose title names this part number (a model number ending in digits, such as i7-9700, as a whole word with no revision word after it, and not in a whole machine: `ebayTitleMatches` in `packages/shared`), USD, as the eBay price refresh last found it (`ebay/marketPrices.ts`). NULL when none matched or the part number was skipped. Not a sold price and never the max-buy basis. |
 | `ebay_item_url` | `text` |  |  | That listing's eBay link. |
 | `ebay_item_title` | `text` |  |  | That listing's title, so a wrong match can be spotted. |
 | `ebay_listed_at` | `timestamptz` |  |  | When that listing went up on eBay. |
-| `ebay_checked_at` | `timestamptz` |  |  | When the refresh last looked at this row; NULL rows go first, then the oldest. |
+| `ebay_checked_at` | `timestamptz` |  |  | When the refresh last looked at this row; NULL rows go first, then the oldest. A row whose search eBay refused is stamped too, keeping its last price, so it can't hold up the rows behind it. |
 | `ebay_skip` | `text` |  |  | Why there is no eBay price: empty (no part number), note (the part number reads as a note or placeholder), no_match (eBay had no listing naming it). NULL when a price was found. |
 
 - **Primary key:** `id`
@@ -2987,7 +3031,8 @@ One message. Those read off Facebook have `source = 'facebook'`; a reply typed i
 | `typing_ms` | `integer` |  |  | How long the extension took to type and submit it. |
 | `claimed_at` | `timestamptz` |  |  |  |
 | `sent_at` | `timestamptz` |  |  |  |
-| `tg_message_id` | `bigint` |  |  | The Telegram message the reply came from. |
+| `tg_message_id` | `bigint` |  |  | The Telegram message the reply came from. Message ids are per group: it names a message only with `tg_chat_id`. |
+| `tg_chat_id` | `text` |  |  | The group `tg_message_id` is in (0298). Rows from before it took the group the hub ran in then; NULL (and acknowledged) where none was recorded. Only replies in the hub's current group are acknowledged; a group change marks the old group's unacknowledged ones acknowledged. |
 | `tg_user_id` | `bigint` |  |  | Who typed it in Telegram. |
 | `tg_user_name` | `text` |  |  |  |
 | `acked_at` | `timestamptz` |  |  | When Telegram was told how the reply ended. Cleared when the reply is retried. |
@@ -2998,7 +3043,7 @@ One message. Those read off Facebook have `source = 'facebook'`; a reply typed i
 
 - **Primary key:** `id`
 - **References:** `thread_id` → `fb_chat_threads.id` (on delete cascade); `erp_user_id` → `users.id` (on delete set null)
-- **Unique:** `(thread_id, seq)`; `(thread_id, tg_message_id)`
+- **Unique:** `(thread_id, seq)`; `(thread_id, tg_chat_id, tg_message_id)` (0298; before it `(thread_id, tg_message_id)`)
 - **Checks:** `direction IN ('in', 'out')`; `source IN ('facebook', 'telegram', 'erp')`; `send_state IN ('queued', 'sending', 'sent', 'failed', 'uncertain')`
 - **Indexes:** `fb_chat_messages_unmirrored_idx` (id) where not mirrored; `fb_chat_messages_outbox_idx` (thread_id, id) where queued or sending; `fb_chat_messages_unacked_idx` (id) where settled and not acknowledged; `fb_chat_messages_erp_user_idx` (erp_user_id) where set; `fb_chat_messages_thread_idx` (thread_id, id); `fb_chat_messages_client_key_idx` unique (thread_id, client_key) where set; `fb_chat_messages_body_trgm_idx` gin (body gin_trgm_ops), for the chats page search
 #### `fb_chat_media`
@@ -3115,6 +3160,8 @@ One row: the reply cursors and the connection's last state. A bot reads updates;
 | `session_fingerprint` | `text` |  |  | The first 16 hex characters of the sha256 of the session (or bot token) the state is about. A different session has a different one, and connects. |
 | `cursor_chat_id` | `text` |  |  | The group `user_last_message_id` and the threads' `telegram_topic_*` columns belong to (0287). When the hub starts on another group, the cursor goes to 0 and every thread's topic is cleared. NULL until the hub first runs, which adopts its group without resetting anything. |
 | `cursor_mode` | `text` |  |  | How the hub last ran in that group: `user` or `bot` (0288). When it changes, `user_last_message_id` goes to 0, so an account back from the bot does not read the bot's posts as replies; topics stay. NULL until the hub first runs after 0288, which adopts its mode without resetting anything. |
+| `bot_cursor_placed` | `boolean` | ✓ | `true` | False from when the hub enters bot mode from the account or another group until the bot's first pass moves `offset` past every update Telegram still holds (`getUpdates` offset -1), handling none of them (0298). Otherwise the bot would read up to a day of the group, the account's own mirror posts included, as replies to send to buyers. |
+| `bot_mode_since` | `timestamptz` |  |  | When the hub last entered bot mode that way (0298). Updates dated before it are never replies. NULL: no such switch since 0298. |
 
 - **Primary key:** `id`
 - **Checks:** `id`; `session_state IN ('off', 'connected', 'dead')`
@@ -3427,11 +3474,12 @@ These are the app's own functions. The rest of `public`'s functions belong to
 | --- | --- | --- |
 | `accounting_entry_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events, reddit_lead_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool, reddit-lead and sell-order versions refuse every update and delete. |
 | `accounting_sync_payer(p_order_id text, p_detail jsonb)` | `void` | Applies a PO's payer to its live paid-out commission and purchase RMB Flow entries: voids them as 'Paid from the Business Account' when the company paid (unless a manager restored the entry), otherwise moves their Paid by to the PO's person payer and clears any review, logging voided or edited events. Called by the orders_sync_accounting_payer and bank_transactions_sync_accounting_payer trigger functions, and by routes/accounting.ts when an entry is restored. |
+| `bank_transactions_number()` | `trigger` | Statement-level AFTER INSERT on bank_transactions: gives every row still without a txn_no the next number from bank_transactions_txn_no_seq, and every row without a payment a new bank_payments row, oldest posting first. Statement-level because the sync re-upserts its whole window, and a default or row-level trigger would use up a number on every row ON CONFLICT then merely updates. |
 | `bank_transactions_sync_accounting_payer()` | `trigger` | Trigger function on bank_transactions (AFTER INSERT or DELETE, and AFTER UPDATE when order_id, link_kind or settle_status actually changes, via the bank_transactions_sync_accounting_payer and _update triggers) that runs accounting_sync_payer for the previously and newly linked PO. |
 | `fb_pool_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
 | `fb_worker_accounts_track()` | `trigger` | Trigger function on fb_pool_accounts (AFTER INSERT, UPDATE OF status or holder_name, or DELETE): closes the account's open fb_worker_accounts stint when it stops being fleet on that worker, with what it became (removed on delete), and opens one when it becomes fleet on a worker. |
 | `inventory_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
-| `mcp_reader_grants()` | `void` | Creates the `mcp_reader` login role if it is missing and brings its attributes and defaults to 0296's (each ALTER only when something differs), then revokes everything it holds in public and grants it SELECT on the erp:sql allowlist (below). A privilege error is a NOTICE, never a failure. EXECUTE is revoked from PUBLIC. Run `SELECT mcp_reader_grants()` after a restore without privileges; the dev sync does. |
+| `mcp_reader_grants()` | `void` | Creates the `mcp_reader` login role if it is missing and brings its attributes and defaults to 0297's (each ALTER only when something differs), then revokes everything it holds in public and grants it SELECT on the erp:sql allowlist (below). A privilege error is a NOTICE, never a failure. EXECUTE is revoked from PUBLIC. Run `SELECT mcp_reader_grants()` after a restore without privileges; the dev sync does. |
 | `order_commission_bank_linked(p_order_id text)` | `boolean` | Returns whether a PO's commission was paid through the bank: a linked bank_transactions row with link_kind commission that has not failed or been reversed. Called by accounting_sync_payer and by banktx/match.ts commissionLinkedFrag, which the PO page and the RMB Flow's refusals use. |
 | `order_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
 | `order_lines_number_product()` | `trigger` | BEFORE INSERT trigger on order_lines (only when product_no is NULL) that gives the new product the PO's next # from orders.next_product_no and bumps that counter, so a product's # is never renumbered or reused. |
@@ -3444,10 +3492,14 @@ These are the app's own functions. The rest of `public`'s functions belong to
 
 The login the MCP tools `erp_sql_query` and `get_erp_schema` (scope `erp:sql`,
 `src/mcp/tools/sql.ts`) read as. Migration 0296 creates it through
-`mcp_reader_grants()`: `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
-NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5`, a member of no role, with
-`default_transaction_read_only = on` and `statement_timeout = '10s'` as its
-defaults. The app opens its own pool (2 connections) that logs in as it and
+`mcp_reader_grants()`, which 0297 replaces: `LOGIN NOSUPERUSER NOCREATEDB
+NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5`, a member of no
+role, with `default_transaction_read_only = on`, `statement_timeout = '10s'`,
+`work_mem = '4MB'` and `temp_file_limit = '256MB'` as its defaults.
+`temp_file_limit` is superuser-only, so the role can't raise it; `work_mem` is
+user-settable in Postgres, so the app also sets it per transaction and the
+tool refuses `set_config`. `temp_file_limit` needs a superuser to set: under
+any other database user it is a NOTICE and the role goes without it. The app opens its own pool (2 connections) that logs in as it and
 runs each query in `BEGIN READ ONLY`, which it always rolls back. Logging in,
 rather than `SET ROLE` from the app's superuser, is the wall: a session with
 no superuser behind it can't `set_config('role', …)` or `SET SESSION
@@ -3460,10 +3512,12 @@ AUTHORIZATION` its way out.
   plaintext never reaches a statement or the server log. A failed login is
   retried once after setting it again.
 - **Allowlist only.** It holds `USAGE` on `public` and `SELECT` on the tables
-  0296 names, with a column list where a table holds a secret. There are no
-  default privileges, so **a new table stays unreadable until a migration adds
-  it** to `mcp_reader_grants()` (CREATE OR REPLACE, then call it). The
-  include/exclude reasoning for every table is the comment at the top of 0296.
+  `mcp_reader_grants()` names, with a column list where a table holds a
+  secret. There are no default privileges, so **a new table stays unreadable
+  until a migration adds it** to `mcp_reader_grants()` (CREATE OR REPLACE,
+  then call it). The include/exclude reasoning for every table is the comment
+  at the top of 0296, and 0297's for what it took out. A table or column a
+  later migration drops must leave the list first, or the function fails.
 - **Never granted:** sign-in and OAuth tables, keys and secrets
   (`ai_provider_keys`, `tracker_secrets`, `ebay_app_keys`, `ebay_connection`,
   the Telegram settings and state, `fb_chat_devices`, `fleet_claim_tickets`),
@@ -3472,7 +3526,11 @@ AUTHORIZATION` its way out.
   `fleet_proxy_checks`, `fleet_proxy_exit_changes`, `fleet_proxy_rounds`: a
   query's rows go to the AI provider), `schema_migrations` and other
   plumbing. No `*_hash` or `*_enc` column, no password, no proxy URL or exit
-  IP, and of `fb_pool_accounts` only status and holder.
+  IP, and of `fb_pool_accounts` only status and holder. Not `fleet_slots.device`
+  (each account's anti-detect profile), and since 0297 not the retired seller
+  tables (`fb_ads`, `fb_threads`, `fb_agent_profiles`, …) or the retired
+  `fleet_slots` columns `role`, `agent_on`, `agent_profile_id` and
+  `home_cities`.
 - **Column-granted tables** (`SELECT *` fails; name the columns): `users`,
   `bank_transactions`, `web_submissions`, `shipments`, `packages`,
   `po_ai_reviews`, `fb_pool_accounts`, `fb_worker_accounts`, `fleet_hosts`,
@@ -3603,7 +3661,7 @@ One watched subreddit, doubling as the poll scheduler: workers claim up to 20 du
 | `last_status` | `text` |  |  | 'ok', or the last failure: http_429, http_<status>, or the error text (up to 200 chars). |
 | `consecutive_errors` | `integer` | ✓ | `0` | Failed polls in a row; the next poll waits interval × 2^(errors+1), capped at 30 min. Reset to 0 on success. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
-| `vendor_status` | `text` |  |  | Where the subreddit stands on the redditapis.com monitor (migration 0014): `synced`, `pending` (changed here, not yet sent), `refused` (the vendor's cap on never-watched subreddits turned it away; retried every pass), or NULL (not checked yet, or disabled). Written by the api's vendor sync and the subreddit routes. |
+| `vendor_status` | `text` |  |  | Where the subreddit stands on the redditapis.com monitor (migration 0014): `synced`, `pending` (changed here, not yet sent), `refused` (the vendor's cap on never-watched subreddits, or a 4xx about the name itself, turned it away; `vendor_error` holds its message; retried every pass), or NULL (not checked yet, or disabled). Written by the api's vendor sync and the subreddit routes. |
 | `vendor_error` | `text` |  |  | The vendor's message for a `refused` subreddit. |
 | `vendor_checked_at` | `timestamptz` |  |  | When `vendor_status` last changed, not when it was last read. The watch pages for an enabled subreddit that has not been `synced` for 45 minutes. |
 
@@ -3626,7 +3684,8 @@ One row: the state of the api's vendor sync (`src/loops/vendorSync.ts`, migratio
 | `requested_at` | `timestamptz` |  |  | When a sync was last asked for: a subreddit added, switched or deleted, the key stored, or "Sync now". |
 | `last_run_at` | `timestamptz` |  |  | When the last pass began, so a change made during it still counts as waiting. |
 | `last_ok_at` | `timestamptz` |  |  | When a pass last finished without an error. |
-| `last_error` | `text` |  |  | Why the last pass failed; NULL after a good one. The watch pages when it has stood for 45 minutes. |
+| `last_error` | `text` |  |  | Why the last pass failed, naming the subreddit when one addition or removal failed; NULL after a good one. A failed pass still writes the `vendor_status` it knows. |
+| `failing_since` | `timestamptz` |  |  | When the current run of failed passes began (migration 0017); NULL after a good one. The watch pages once it is 45 minutes old. `last_ok_at` was the clock before, and it stops moving while the sync idles. |
 
 - **Primary key:** `id`
 - **Checks:** `id`

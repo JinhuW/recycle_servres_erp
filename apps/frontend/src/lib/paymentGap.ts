@@ -40,7 +40,7 @@ export function paymentGap(
  */
 export function reviewApproveTotal(
   order: Pick<Order, 'lines' | 'totalCost' | 'otherFees' | 'goodsFollowsLines'>,
-  toZero: Pick<OrderLine, 'qty' | 'unitCost'>[],
+  toZero: Pick<OrderLine, 'qty' | 'stockQty' | 'unitCost'>[],
 ): number {
   const lineSubtotal = order.lines.reduce((s, l) => s + l.qty * l.unitCost, 0);
   const saved = poEffectiveCost({
@@ -49,5 +49,6 @@ export function reviewApproveTotal(
     otherFees: order.otherFees,
   }).total;
   if (order.goodsFollowsLines === false) return saved;
-  return saved - toZero.reduce((s, l) => s + l.qty * l.unitCost, 0);
+  // Approve zeroes the stock; units already sold stay bought.
+  return saved - toZero.reduce((s, l) => s + (l.stockQty ?? l.qty) * l.unitCost, 0);
 }

@@ -8,17 +8,22 @@
 //      (migration 0296). There is no superuser in the session to switch back
 //      to, so set_config('role', ...) and SET SESSION AUTHORIZATION fail on
 //      privileges.
-//   2. The transaction is BEGIN READ ONLY with a 10 s statement timeout (also
-//      the role's defaults), and is always rolled back, so a session setting a
-//      query manages to change dies with it.
+//   2. The transaction is BEGIN READ ONLY with a 10 s statement timeout and
+//      4 MB work_mem (also the role's defaults, with temp_file_limit 256 MB,
+//      which the role cannot raise), and is always rolled back, so a session
+//      setting a query manages to change dies with it.
 //   3. The query is sent alone over the extended protocol, which refuses a
-//      second statement, wrapped as SELECT * FROM (<q>) AS q LIMIT 2001, which
-//      refuses anything but a query.
+//      second statement, wrapped in a SELECT over (<q>) AS q, which refuses
+//      anything but a query. The wrapper also caps the answer's size inside
+//      Postgres (wrapSized): a row past the byte budget comes back with its
+//      columns NULL, and the rows are read through a cursor, so no more than
+//      about the budget ever reaches this process.
 //   4. A lexical first filter (checkQuery): one statement, no comments,
 //      balanced parentheses, a query keyword first, and none of the functions
 //      in DENIED_FUNCTIONS. Defence in depth only: walls 1 to 3 hold without it
 //      (tests/mcp-sql.test.ts, "under the lexical filter"). It gives the model
-//      a clear refusal and keeps it off functions it has no use for.
+//      a clear refusal and keeps it off functions it has no use for, and off
+//      the ones that build one unbounded value in the server's memory.
 
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import postgres from 'postgres';
@@ -32,10 +37,16 @@ const sqlLog = log.child({ module: 'mcp-sql' });
 export const SQL_ROLE = 'mcp_reader';
 export const ROW_CAP = 2000;
 const TIMEOUT = '10s';
+const WORK_MEM = '4MB';
 const MAX_QUERY_CHARS = 20_000;
-// What one answer may carry, measured as JSON. A wide jsonb column times 2000
-// rows would otherwise be megabytes the model can't use.
-const MAX_RESULT_CHARS = 1_000_000;
+// What one answer may carry: about 1 MB, counted in Postgres as the rows'
+// text (octet_length of each row) and again here as JSON. A wide jsonb column
+// times 2000 rows would otherwise be megabytes the model can't use, and an
+// unbounded one would exhaust this process.
+export const MAX_RESULT_BYTES = 1_000_000;
+// Rows per cursor fetch: what may arrive past the budget is this many rows of
+// NULLs.
+const FETCH_ROWS = 100;
 
 export const NOT_SET_UP = 'the read-only role is not set up on this database';
 
@@ -51,14 +62,24 @@ export const SQL_TOOL_DEFS = [
       'On a table marked selectStar false, name the columns: SELECT * is refused there. ' +
       'Rules: a single SELECT, WITH, VALUES or TABLE query; no comments; no second statement; it runs in a ' +
       'read-only transaction with a 10 second timeout; at most 2000 rows come back (truncated is true when there ' +
-      'were more, or when the rows passed about 1 MB of JSON), so aggregate or add your own LIMIT. ' +
+      'were more, or when the rows passed about 1 MB), so aggregate or add your own LIMIT. A single row over ' +
+      '1 MB is refused: select fewer columns or cut long ones with left(col, n). ' +
       'Functions that change settings or run SQL from a string (set_config, query_to_xml, ts_stat, dblink, ' +
-      'pg_read_file, advisory locks and similar) are refused. ' +
+      'pg_read_file, advisory locks and similar) are refused, and so are those that build one value of ' +
+      'unbounded size: repeat, lpad, rpad, array_fill, ARRAY(subquery), array_agg, json_agg, jsonb_agg, ' +
+      'json_object_agg, jsonb_object_agg, json_arrayagg, json_objectagg, string_agg and xmlagg. Return rows ' +
+      'instead, or count / sum / min / max them. ' +
       'Returns { columns: [{ name, type }], rows: [[value, …], …] in column order, rowCount, truncated }. ' +
       'Money: order_lines.unit_cost, orders.total_cost and sell_order_lines.unit_price are USD; ' +
       'accounting_entries.amount and bank_transactions.amount are in their row\'s currency column, and ' +
       'accounting_entries.amount_cny is RMB. For profit, cost and commission use ' +
       'get_dashboard or get_accounting_summary instead: their numbers apply rules raw rows do not. ' +
+      'Quantities: an order_lines row is one PO line and one stock lot. qty is the units still in stock, ' +
+      'except on a lot whose status is \'Sold\', which keeps the size of its last sale, so count stock as ' +
+      'SUM(qty) WHERE status <> \'Sold\'. What was bought (what get_purchase_order shows) is ' +
+      'COALESCE(qty_purchased, qty): qty_purchased is set once a sale or transfer splits part of the lot off, ' +
+      'and a sale never changes it. status is Draft, In Transit, Reviewing or Done with the PO (Reviewing and ' +
+      'Done are sellable), Sold or Archived. ' +
       'Requires the erp:sql scope.',
     inputSchema: {
       type: 'object',
@@ -86,7 +107,8 @@ export const SQL_TOOL_DEFS = [
 // Defence in depth (wall 4): refused anywhere in the text, string literals
 // included, since a literal is how query_to_xml and ts_stat take their SQL. Identifiers can't be spelled
 // another way once U& escapes are refused: unquoted ones fold to lower case,
-// and a quoted one still contains the name.
+// a quoted one still contains the name, and whitespace or a schema prefix
+// before the parenthesis leaves the name whole.
 const DENIED_FUNCTIONS = new RegExp(
   '\\b(' + [
     'set_config',
@@ -96,6 +118,21 @@ const DENIED_FUNCTIONS = new RegExp(
     'pg_advisory\\w*', 'pg_try_advisory\\w*', 'pg_notify', 'pg_terminate_backend', 'pg_cancel_backend',
     'pg_reload_conf', 'pg_rotate_logfile', 'pg_logical_\\w+', 'pg_\\w*replication\\w*',
   ].join('|') + ')\\b',
+  'i',
+);
+
+// Functions that build one value of unbounded size, in the server's memory
+// and then in this process: a padding or repeat, or an aggregate that folds
+// rows into one array, string, JSON or XML value (the _strict and _unique
+// variants too). work_mem does not bound an aggregate's state. ARRAY(SELECT
+// ...) is the constructor form of array_agg; ARRAY[...] is a literal and
+// stays allowed.
+const UNBOUNDED_BUILDERS = new RegExp(
+  '\\b(' + [
+    'repeat', 'lpad', 'rpad', 'array_fill', 'array_agg\\w*', 'json_agg\\w*', 'jsonb_agg\\w*',
+    'json_object_agg\\w*', 'jsonb_object_agg\\w*', 'json_arrayagg', 'json_objectagg', 'string_agg',
+    'xmlagg',
+  ].join('|') + ')\\b|\\b(array)\\s*\\(',
   'i',
 );
 
@@ -111,6 +148,13 @@ export function checkQuery(raw: unknown): string {
   if (/\bu&/i.test(raw)) throw new Error('U& escaped identifiers and strings are not accepted');
   const denied = raw.match(DENIED_FUNCTIONS);
   if (denied) throw new Error(`${denied[1]} is not allowed in erp_sql_query`);
+  const builder = raw.match(UNBOUNDED_BUILDERS);
+  if (builder) {
+    const name = builder[1] ?? `${builder[2]}(subquery)`;
+    throw new Error(
+      `${name} is not allowed in erp_sql_query: it builds one value of unbounded size. ` +
+      'Return the rows instead (with a LIMIT), or aggregate them with count, sum, min or max');
+  }
 
   const s = raw;
   let depth = 0;
@@ -177,7 +221,25 @@ export function checkQuery(raw: unknown): string {
 
 // The newline before the closing parenthesis is belt and braces: comments are
 // refused already, but a -- that got through could not reach the wrapper.
-export const wrapQuery = (query: string) => `SELECT * FROM (\n${query}\n) AS q LIMIT ${ROW_CAP + 1}`;
+// Run with LIMIT 0 first, for the query's columns: names (duplicates
+// included) and types, before a row is computed.
+export const describeQuery = (query: string) => `SELECT * FROM (\n${query}\n) AS q LIMIT 0`;
+
+// The query again, renamed positionally to c0…cN so duplicate or odd names
+// don't matter, with the running size of its rows (each row's text, a
+// stand-in for its JSON) in front. A row that takes the total past the budget
+// comes back as the total and NULLs: Postgres measures it, and it never
+// crosses the wire. ROWS UNBOUNDED PRECEDING keeps the sum running row by row;
+// without a frame it would be the whole result's, computed before the first
+// row.
+export function wrapSized(query: string, columnCount: number, budget: number = MAX_RESULT_BYTES): string {
+  const names = Array.from({ length: columnCount }, (_, i) => `c${i}`);
+  const cols = names.map(n => `, CASE WHEN w."?size" <= ${budget} THEN w.${n} END`).join('');
+  const alias = columnCount > 0 ? `(${names.join(', ')})` : '';
+  return `SELECT w."?size"${cols} FROM (` +
+    `SELECT sum(octet_length(q::text)) OVER (ROWS UNBOUNDED PRECEDING) AS "?size", q.* ` +
+    `FROM (\n${query}\n) AS q${alias} LIMIT ${ROW_CAP + 1}) AS w`;
+}
 
 function jsonValue(v: unknown): unknown {
   if (Buffer.isBuffer(v)) return `\\x${v.toString('hex')}`;
@@ -318,9 +380,9 @@ class Rollback extends Error {
 }
 
 export async function runErpSql(env: ReaderEnv, rawQuery: unknown, opts: { role?: string } = {}): Promise<SqlResult> {
-  const wrapped = wrapQuery(checkQuery(rawQuery));
+  const query = checkQuery(rawQuery);
   const role = opts.role ?? SQL_ROLE;
-  return withReader(env, role, pool => execReadOnly(pool, wrapped, role));
+  return withReader(env, role, pool => execReadOnly(pool, query, role, { sized: true }));
 }
 
 // postgres.js types leave `simple` out of UnsafeQueryOptions, but unsafe()
@@ -329,37 +391,77 @@ export async function runErpSql(env: ReaderEnv, rawQuery: unknown, opts: { role?
 // protocol, which runs as many statements as it is given.
 const EXTENDED_PROTOCOL = { simple: false } as unknown as postgres.UnsafeQueryOptions;
 
-// Walls 1 to 3 without the lexical filter: `statement` goes to the reader's
-// connection as it is. Exported so the tests can show they hold on their own;
-// everything else goes through runErpSql, which checks and wraps it first.
-export async function execReadOnly(pool: Sql, statement: string, role: string = SQL_ROLE): Promise<SqlResult> {
+type Column = { name: string; type: number };
+
+const tooBig = (bytes: number) => new Error(
+  `the first row alone is about ${bytes} bytes, over the ${MAX_RESULT_BYTES}-byte limit of one answer; ` +
+  'select fewer columns, or cut long values with left(col, 1000)');
+
+// Walls 1 to 3. With `sized`, `query` is a query (runErpSql has checked it):
+// it is described, wrapped by wrapSized and read through a cursor, so Postgres
+// stops each row past the byte budget. Without it, `statement` goes to the
+// reader's connection exactly as it is, which is how the tests show walls 1
+// and 2 hold on their own; the rows are still read through a cursor and
+// counted here. Everything else goes through runErpSql.
+export async function execReadOnly(
+  pool: Sql, statement: string, role: string = SQL_ROLE, opts: { sized?: boolean } = {},
+): Promise<SqlResult> {
   try {
     await pool.begin('read only', async (tx: postgres.TransactionSql) => {
       await tx.unsafe(`SET LOCAL statement_timeout = '${TIMEOUT}'`);
-      const res = await tx.unsafe(statement, [], EXTENDED_PROTOCOL).values();
+      await tx.unsafe(`SET LOCAL work_mem = '${WORK_MEM}'`);
+
+      let cols: Column[] | null = null;
+      let text = statement;
+      if (opts.sized) {
+        const described = await tx.unsafe(describeQuery(statement), [], EXTENDED_PROTOCOL).values();
+        cols = ((described as any).columns ?? []) as Column[];
+        text = wrapSized(statement, cols.length);
+      }
+      // The column set and the brackets around the rows are paid for first.
+      let jsonBytes = 64;
+      let truncated = false;
+      const rows: unknown[][] = [];
+      const pending = tx.unsafe(text, [], EXTENDED_PROTOCOL).values();
+      read: for await (const batch of pending.cursor(FETCH_ROWS)) {
+        cols ??= ((batch as any).columns ?? []) as Column[];
+        for (const raw of batch as unknown as unknown[][]) {
+          if (rows.length === ROW_CAP) { truncated = true; break read; }
+          let row = raw;
+          if (opts.sized) {
+            const runningBytes = Number(raw[0]);
+            if (runningBytes > MAX_RESULT_BYTES) {
+              if (rows.length === 0) throw tooBig(runningBytes);
+              truncated = true;
+              break read;
+            }
+            row = raw.slice(1);
+          }
+          const out = row.map(jsonValue);
+          const bytes = Buffer.byteLength(JSON.stringify(out)) + 1;
+          if (jsonBytes + bytes > MAX_RESULT_BYTES) {
+            if (rows.length === 0) throw tooBig(bytes);
+            truncated = true;
+            break read;
+          }
+          jsonBytes += bytes;
+          rows.push(out);
+        }
+      }
+      // A statement that returned no rows sent its columns all the same.
+      cols ??= (((pending as any).statement?.columns) ?? []) as Column[];
+
       // Can't differ on a login session that holds no other role; checked
       // anyway, and the rows are dropped if it ever does.
       const [who] = await tx<{ cu: string; su: string }[]>`SELECT current_user AS cu, session_user AS su`;
       if (who.cu !== role || who.su !== role) throw new Error('the query changed the role it runs as, so its rows were discarded');
 
-      const cols = ((res as any).columns ?? []) as { name: string; type: number }[];
       const oids = [...new Set(cols.map(c => c.type))];
       const typeRows = oids.length
         ? await tx<{ oid: number; name: string }[]>`
             SELECT oid::int AS oid, format_type(oid, NULL) AS name FROM pg_type WHERE oid = ANY(${oids}::oid[])`
         : [];
       const typeName = new Map(typeRows.map(t => [t.oid, t.name]));
-
-      const all = res as unknown as unknown[][];
-      let truncated = all.length > ROW_CAP;
-      const rows: unknown[][] = [];
-      let size = 0;
-      for (const row of all.slice(0, ROW_CAP)) {
-        const out = row.map(jsonValue);
-        size += JSON.stringify(out).length + 1;
-        if (size > MAX_RESULT_CHARS && rows.length > 0) { truncated = true; break; }
-        rows.push(out);
-      }
       throw new Rollback({
         columns: cols.map(c => ({ name: c.name, type: typeName.get(c.type) ?? String(c.type) })),
         rows,
@@ -433,11 +535,13 @@ function onlyArgs(args: unknown, known: string[]) {
   if (extra.length) throw new Error(`unknown argument(s): ${extra.join(', ')}; accepted: ${known.join(', ') || 'none'}`);
 }
 
-// Every query is logged with the client that sent it: the one audit trail of
-// what was read. Rows are not logged.
+// Every query is logged whole, with the client that sent it: the one audit
+// trail of what was read. Cutting it short would let padding hide the part
+// that reads. A query past MAX_QUERY_CHARS is refused, so the line is
+// bounded. Rows are not logged.
 export async function callErpSqlQuery(env: ReaderEnv, args: any, clientId?: string): Promise<SqlResult> {
   onlyArgs(args, ['sql']);
-  const text = typeof args?.sql === 'string' ? args.sql.slice(0, 4000) : null;
+  const text = typeof args?.sql === 'string' ? args.sql.slice(0, MAX_QUERY_CHARS + 1) : null;
   const started = Date.now();
   try {
     const r = await runErpSql(env, args?.sql);

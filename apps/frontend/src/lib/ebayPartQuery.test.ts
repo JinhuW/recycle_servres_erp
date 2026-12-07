@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ebayPartQuery, ebayTitleMatches } from '@recycle-erp/shared';
+import { ebayPartQuery, ebayTitleIsMultiUnit, ebayTitleMatches } from '@recycle-erp/shared';
 
 // The values are taken from the Market list as it stood.
 describe('ebayPartQuery', () => {
@@ -46,5 +46,86 @@ describe('ebayTitleMatches', () => {
 
   it('refuses a title that names another part', () => {
     expect(ebayTitleMatches('Intel Core i5-10500T CPU', 'i5-10505')).toBe(false);
+  });
+
+  // A model number ending in digits is another product with a suffix or a
+  // revision word after it.
+  it.each([
+    ['Intel Core i7-9700K 3.6GHz', 'i7-9700'],
+    ['Intel Core i5-10500T CPU', 'i5-10500'],
+    ['Intel Xeon Gold 6130T 2.10GHz', 'XEON GOLD 6130'],
+    ['AMD EPYC 7302P 16-Core', 'EPYC 7302'],
+    ['Intel Xeon Gold 6248R', 'Gold 6248'],
+    ['Intel Xeon E5-2680 v4 2.4GHz', 'E5-2680'],
+    ['Intel Xeon E5-2680V4', 'E5-2680'],
+    ['NVIDIA GeForce RTX 3090 Ti 24GB', 'RTX 3090'],
+    ['NVIDIA GeForce RTX 4070 SUPER 12GB', 'RTX 4070'],
+    ['AMD Radeon RX 6800 XT 16GB', 'RX 6800'],
+    ['Intel Core i9-10900X', 'i9-10900'],
+  ])('refuses %j for %j', (title, query) => {
+    expect(ebayTitleMatches(title, query)).toBe(false);
+  });
+
+  it.each([
+    ['Intel Core i5 10500 3.1GHz CPU', 'i5-10500'],
+    ['Intel Core i5-10500 3.1GHz', 'i5-10500'],
+    ['Intel Core i7-9700 3.0GHz LGA1151 Desktop Processor', 'i7-9700'],
+    ['Intel Xeon Gold 6130 2.1GHz SR3B9', 'XEON GOLD 6130'],
+    ['Intel Xeon E5-2680 0 2.7GHz SR0KH', 'E5-2680'],
+    ['NVIDIA GeForce RTX 3090 Founders Edition 24GB', 'RTX 3090'],
+    ['NVIDIA RTX3090 24GB', 'RTX 3090'],
+    ['HPE 936835-001 32GB 2Rx4 PC4-2666V', '936835-001'],
+    ['Samsung PM883 3.84TB SATA 6Gb/s SSD', 'PM883'],
+    // A vendor part number still matches with a suffix the listing adds.
+    ['Samsung 16GB M393A2K40BB1-CRC0Q', 'M393A2K40BB1-CRC'],
+    ['Micron 32GB MTA36ASF4G72PZ-2G9E2', 'MTA36ASF4G72PZ-2G9'],
+  ])('accepts %j for %j', (title, query) => {
+    expect(ebayTitleMatches(title, query)).toBe(true);
+  });
+
+  it.each([
+    ['Dell OptiPlex 7070 SFF Intel i7-9700 3.0GHz 16GB 512GB SSD Win 11 Pro', 'i7-9700'],
+    ['HP Z4 G4 Workstation Xeon W-2135 3.7GHz 32GB 1TB', 'W-2135'],
+    ['Dell PowerEdge R640 1U Xeon Gold 6130 64GB H730P', 'XEON GOLD 6130'],
+    ['Lenovo ThinkCentre M720q Tiny i5-9500T', 'i5-9500'],
+  ])('refuses the whole machine %j for %j', (title, query) => {
+    expect(ebayTitleMatches(title, query)).toBe(false);
+  });
+});
+
+describe('ebayTitleIsMultiUnit', () => {
+  it.each([
+    'NVIDIA Tesla T4 16GB PCIe x16 GPU',
+    'NVIDIA Tesla T4 16GB PCIe 3.0 x16',
+    'Samsung PM983 3.84TB NVMe PCIe 3.0 x4 U.2',
+    'LSI 9300-8i 12Gb/s SAS HBA PCIe x8 IT mode',
+    'Mellanox ConnectX-5 PCI Express x16 100GbE',
+    'Intel X710-DA2 10GbE Dual Port SFP+',
+    'Intel X520-DA2 2x 10GbE SFP+',
+    'AMD Ryzen 9 5950X',
+    'AMD Threadripper 3970X',
+    'Intel Core i9-10900X',
+    'Seagate Exos X18 16TB ST16000NM000J',
+    'Seagate Exos X18',
+    'Samsung PM1733 3.84TB NVMe PCIe Gen4 x4',
+    'Mellanox ConnectX-4 2x 25GbE SFP28',
+    'Intel i350-T4 4x 1GbE',
+    'Samsung 16GB (1x16GB) DDR4',
+  ])('a single unit: %j', (title) => {
+    expect(ebayTitleIsMultiUnit(title)).toBe(false);
+  });
+
+  it.each([
+    'Lot of 4 Samsung 16GB',
+    '4x Samsung 16GB PC4',
+    'Samsung 16GB x4',
+    'Samsung 16GB x4 DDR4 RDIMM',
+    'Samsung 64GB (4 x 16GB) kit',
+    'Samsung 64GB (4x16GB)',
+    'Samsung 16GB (4)',
+    'Kingston 2x8GB DDR4',
+    'Dell PowerEdge R740 2x Xeon Gold 6130 128GB',
+  ])('several units: %j', (title) => {
+    expect(ebayTitleIsMultiUnit(title)).toBe(true);
   });
 });

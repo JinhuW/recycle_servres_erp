@@ -157,18 +157,19 @@ export type MoveHooks = {
  * if refused. A card the board doesn't hold (reopened from the Archive, opened
  * by link outside the assignee filter, just reassigned out of it) has nothing
  * to draw or undo, but the move still goes out, and the board rereads when the
- * card now belongs on it.
+ * card now belongs on it. Resolves to whether the server took the move.
  */
 export async function sendMove(
   id: string, to: ActionStatus, beforeId: string | null,
   where: { onBoard: boolean; belongs: boolean }, hooks: MoveHooks,
-): Promise<void> {
+): Promise<boolean> {
   if (where.onBoard) hooks.optimistic();
   try {
     const r = await actionsApi.move(id, to, beforeId);
     if (where.onBoard) hooks.landed(r.order);
     else if (where.belongs) hooks.reload();
     actionsChanged();
+    return true;
   } catch (err) {
     hooks.failed(err);
     if (where.onBoard) {
@@ -176,7 +177,16 @@ export async function sendMove(
       // The server knows which other moves landed.
       hooks.reload();
     }
+    return false;
   }
+}
+
+/** The Archive's rows after a card opened from it changed: a card moved out
+ *  of Done leaves, one still done is redrawn in place. Pages already loaded
+ *  stay, and the cursor still points past them. */
+export function archiveAfterChange(items: readonly ActionItem[], next: ActionItem): ActionItem[] {
+  if (next.status !== 'done') return items.filter(i => i.id !== next.id);
+  return items.map(i => (i.id === next.id ? next : i));
 }
 
 /** Where a drop lands in a column: above the first card whose middle is below `y`. */

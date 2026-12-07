@@ -9,12 +9,13 @@ import { useT } from '../../lib/i18n';
 import type { Translate } from '../../lib/orderPresentation';
 import { usePersisted } from '../../lib/listMemory';
 import { nextSort, SortTh, type SortState } from '../../components/SortTh';
-import { match, readHashQuery, useRoute } from '../../lib/route';
+import { hrefFor, match, paymentPath, readHashQuery, transactionPath, useRoute } from '../../lib/route';
 import { useDebouncedValue } from '../../lib/useDebouncedValue';
 import { useSentinel } from '../../lib/useSentinel';
 import { useMembers } from '../../lib/useManagers';
 import { RouteLink } from '../../components/RouteLink';
-import { PAYMENT_NOTE_MAX } from '@recycle-erp/shared';
+import { shareOrCopy } from '../../lib/shareOrCopy';
+import { formatPaymentNo, formatTxnNo, PAYMENT_NOTE_MAX } from '@recycle-erp/shared';
 import { PaymentIgnoreRules } from './PaymentIgnoreRules';
 import { useFixedPopover } from './popoverPlacement';
 
@@ -25,6 +26,15 @@ import { useFixedPopover } from './popoverPlacement';
 
 type Leg = {
   id: string;
+  // The transaction's own number (TX-<n>). Optional, like the rest below:
+  // an API older than payments omits them.
+  txnNo?: number;
+  // Whether it counts toward its payment's total, and whether a manager
+  // decided that (true / false) or the automatic rule did (null).
+  passthrough?: boolean;
+  passthroughManual?: boolean | null;
+  // Half of a PayPal↔Mercury pair: the same money seen twice.
+  paired?: boolean;
   source: string;
   externalId: string;
   postedAt: string;
@@ -172,6 +182,9 @@ const disputeLabel = (t: (k: string) => string, code: string | null): string =>
 
 type PaymentRow = Omit<Leg, 'source'> & {
   source: 'mercury' | 'paypal' | 'paired';
+  // The payment's own number (PAY-<n>). `amount` is its total: the sum of
+  // the transactions in `legs` that are not passthrough.
+  paymentNo?: number;
   legs: Leg[];
   // Server-ranked PO candidates. Present only on rows still in the queue —
   // a linked, ignored or transfer row carries null.
@@ -304,7 +317,59 @@ type ActResult = {
   alsoMarked?: number;
   ruleRemoved?: boolean;
   orderTxnFilled?: boolean;
+  // /join and /leave: the payment the transaction ended up in.
+  paymentNo?: number;
 };
+
+// Puts this row's transaction (with its pair, if it has one) into another
+// payment, by the PAY number a manager read off that payment's row.
+function JoinPayment({ rowId, act, onToast }: {
+  rowId: string;
+  act: (path: string, body?: unknown) => Promise<ActResult | null>;
+  onToast: (msg: string) => void;
+}) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState('');
+  const submit = async () => {
+    const no = value.trim();
+    if (!no) return;
+    const r = await act(`${rowId}/join`, { paymentNo: no });
+    if (r?.paymentNo) {
+      onToast(t('payJoinedToast', { id: formatPaymentNo(r.paymentNo) }));
+      setOpen(false);
+      setValue('');
+    }
+  };
+  if (!open) {
+    return (
+      <button type="button" className="btn sm" onClick={() => setOpen(true)}>
+        {t('payJoin')}
+      </button>
+    );
+  }
+  return (
+    <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+      <input
+        className="input mono" autoFocus value={value}
+        placeholder={t('payJoinPlaceholder')} aria-label={t('payJoin')}
+        style={{ width: 110, height: 28, fontSize: 12.5 }}
+        onChange={e => setValue(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === 'Enter') void submit();
+          // Its own Escape, not the page's: the row stays open.
+          if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); }
+        }}
+      />
+      <button type="button" className="btn sm primary" disabled={!value.trim()} onClick={() => void submit()}>
+        {t('payJoinGo')}
+      </button>
+      <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>
+        {t('cancel')}
+      </button>
+    </span>
+  );
+}
 
 // Vertical padding is zeroed because the 32px height is smaller than
 // `.select`'s own 9px-padded box: left alone it clips descenders ("Money out"
@@ -361,6 +426,10 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   const [feed, setFeed] = useState<Feed | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  // A row is keyed by its payment's display transaction, which changes when a
+  // transaction is joined, removed or made passthrough. The payment stays
+  // open as long as the transaction that was opened is still in it.
+  const isOpen = (row: PaymentRow) => openId != null && (row.id === openId || row.legs.some(l => l.id === openId));
   const [loadingMore, setLoadingMore] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const reqId = useRef(0);
@@ -374,6 +443,11 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   // `/payments/so/<id>` — the same page pinned to a sell order instead.
   const focusSo = match('/payments/so/:id', path)?.id ?? null;
   const focusId = focusOrder ?? focusSo;
+  // `/payments/pay/PAY-<n>` — one payment; `/payments/tx/TX-<n>` — the
+  // payment holding that transaction.
+  const focusPay = match('/payments/pay/:no', path)?.no ?? null;
+  const focusTxn = match('/payments/tx/:no', path)?.no ?? null;
+  const pinned = focusId ?? focusPay ?? focusTxn;
   // What the PO list's chip showed — the ledger's net with failed and
   // reversed legs left out — so the manager can reconcile it against the rows
   // below, which list every linked leg, dead ones badged. by-order reports
@@ -395,7 +469,11 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
 
   const params = useCallback((cursor?: string) => {
     const p = new URLSearchParams();
-    if (focusOrder) {
+    if (focusPay) {
+      p.set('paymentNo', focusPay);
+    } else if (focusTxn) {
+      p.set('txnNo', focusTxn);
+    } else if (focusOrder) {
       p.set('orderId', focusOrder);
     } else if (focusSo) {
       p.set('sellOrderId', focusSo);
@@ -412,7 +490,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
     if (sort.dir) p.set('sort', `${sort.col}:${sort.dir}`);
     if (cursor) p.set('cursor', cursor);
     return p.toString();
-  }, [focusOrder, focusSo, status, source, direction, settledQ, hasMatch, disputed, settle, assignee, sort]);
+  }, [focusPay, focusTxn, focusOrder, focusSo, status, source, direction, settledQ, hasMatch, disputed, settle, assignee, sort]);
 
   // The unlinked and suggested tiles are scoped to the same direction as the
   // list, so the number on the tile and the rows under it can never disagree —
@@ -427,10 +505,15 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
 
   const reload = useCallback(() => {
     const id = ++reqId.current;
+    const pin = pinned;
     api.get<Feed>(`/api/bank-transactions?${params()}`)
-      .then(r => { if (id === reqId.current) setFeed(r); })
+      .then(r => {
+        if (id !== reqId.current) return;
+        feedPin.current = pin;
+        setFeed(r);
+      })
       .catch(handleFetchError);
-  }, [params]);
+  }, [params, pinned]);
 
   useEffect(() => { setFeed(null); reload(); }, [reload]);
   useEffect(() => { refreshStats(); }, [refreshStats]);
@@ -441,14 +524,18 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   // focus, so a row the manager then collapses stays collapsed across the
   // reload every mutation triggers.
   const expandedFor = useRef<string | null>(null);
+  // The pin the current feed was fetched for.
+  const feedPin = useRef<string | null>(null);
   useEffect(() => {
     // Leaving focus re-arms it, so coming back to the same PO expands again.
-    if (!focusId) { expandedFor.current = null; return; }
-    if (!feed || expandedFor.current === focusId) return;
-    expandedFor.current = focusId;
+    if (!pinned) { expandedFor.current = null; return; }
+    // Moving from one pin to another keeps the page mounted, and this runs
+    // before the new feed arrives: the old feed's rows are not the ones to open.
+    if (!feed || feedPin.current !== pinned || expandedFor.current === pinned) return;
+    expandedFor.current = pinned;
     const want = readHashQuery().get('txn');
     setOpenId((want && feed.rows.some(r => r.id === want) ? want : feed.rows[0]?.id) ?? null);
-  }, [focusId, feed]);
+  }, [pinned, feed]);
 
   const loadMore = useCallback(() => {
     if (!feed?.nextCursor || loadingMore) return;
@@ -596,13 +683,17 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
         </div>
       </div>
 
-      {focusId ? (
+      {pinned ? (
         // The tiles and filters describe the whole queue; while the page is
         // pinned to one PO they would count and offer things the list below
         // does not show, so the focus banner stands in for both.
         <div className="card" style={{ padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
           <Icon name="cash" size={14} style={{ color: 'var(--fg-subtle)' }} />
-          <span style={{ fontSize: 13, fontWeight: 600 }}>{t('payFocusOrder', { id: focusId })}</span>
+          <span style={{ fontSize: 13, fontWeight: 600 }}>
+            {focusId ? t('payFocusOrder', { id: focusId })
+              : focusPay ? t('payFocusPayment', { id: focusPay })
+              : t('payFocusTxn', { id: focusTxn ?? '' })}
+          </span>
           {focusNet != null && (
             <span className="mono" style={{ fontSize: 13, color: 'var(--fg-subtle)' }}>
               {t(focusOrder ? 'payFocusNet' : 'payFocusNetReceived', { amt: fmtUSD(focusNet, locale) })}
@@ -633,7 +724,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
       )}
 
       <div className="card">
-        {!focusId && (
+        {!pinned && (
         <div className="card-head" style={{ flexWrap: 'wrap', gap: 12 }}>
           <div className="seg" role="tablist">
             {(['all', 'unlinked', 'linked', 'transfer', 'ignored'] as const).map(s => (
@@ -751,7 +842,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
           <div style={{ padding: '36px 16px', textAlign: 'center', color: 'var(--fg-subtle)', fontSize: 13 }}>
             {/* An empty money-out queue IS the drained queue; only the
                 money-in lens makes "nothing left to reconcile" a lie. */}
-            {!focusId && status === 'unlinked' && direction !== 'in' ? t('payEmptyUnlinked') : t('payEmpty')}
+            {!pinned && status === 'unlinked' && direction !== 'in' ? t('payEmptyUnlinked') : t('payEmpty')}
           </div>
         ) : (
           <div className="table-scroll">
@@ -759,6 +850,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
               <thead>
                 <tr>
                   <th style={{ width: 26 }} />
+                  <th>{t('payColTxn')}</th>
                   <SortTh col="posted_at" sort={sort} onSort={onSort}>{t('payColDate')}</SortTh>
                   <SortTh col="source" sort={sort} onSort={onSort}>{t('payColSource')}</SortTh>
                   <SortTh col="counterparty" sort={sort} onSort={onSort}>{t('payColCounterparty')}</SortTh>
@@ -775,8 +867,8 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
                   <PaymentTr
                     key={row.id}
                     row={row}
-                    open={openId === row.id}
-                    onToggle={() => setOpenId(openId === row.id ? null : row.id)}
+                    open={isOpen(row)}
+                    onToggle={() => setOpenId(isOpen(row) ? null : row.id)}
                     locale={locale}
                     act={act}
                     onToast={onToast}
@@ -869,6 +961,17 @@ function PaymentTr({ row, open, onToggle, locale, act, onToast, members, refresh
             name="chevronRight" size={13}
             style={{ transform: open ? 'rotate(90deg)' : undefined, transition: 'transform 120ms', color: 'var(--fg-subtle)' }}
           />
+        </td>
+        {/* The payment's own address. A link rather than text so it can be
+            opened in a new tab or copied with the browser's own menu. */}
+        <td style={{ whiteSpace: 'nowrap' }}>
+          {row.paymentNo != null ? (
+            <span onClick={stopClick}>
+              <RouteLink to={paymentPath(row.paymentNo)} className="mono rec-link">
+                {formatPaymentNo(row.paymentNo)}
+              </RouteLink>
+            </span>
+          ) : <span className="muted">—</span>}
         </td>
         <td style={{ whiteSpace: 'nowrap' }}>{fmtDateShort(row.postedAt, locale)}</td>
         <td style={{ whiteSpace: 'nowrap' }}>
@@ -1072,7 +1175,7 @@ function PaymentTr({ row, open, onToggle, locale, act, onToast, members, refresh
       </tr>
       {open && (
         <tr>
-          <td colSpan={8} style={{ background: 'var(--bg-soft)', padding: '10px 16px 12px' }}>
+          <td colSpan={9} style={{ background: 'var(--bg-soft)', padding: '10px 16px 12px' }}>
             <ExpandedDetail
               row={row} locale={locale} act={act} onToast={onToast}
               onLink={link} onGroup={group} members={members} refresh={refresh}
@@ -1101,6 +1204,11 @@ function ExpandedDetail({ row, locale, act, onToast, onLink, onGroup, members, r
   const recordAnchorRef = useRef<HTMLSpanElement>(null);
   const settled = settleOf(row);
   const dead = settleDead(row);
+  // A payment that is one pair: its two legs are the same money and move
+  // together, so neither can leave on its own, and the whole payment can join
+  // another. A payment of other transactions joins one at a time.
+  const pairOnly = row.legs.length === 2 && row.legs.every(l => l.paired);
+  const canJoin = row.legs.length === 1 || pairOnly;
   return (
     <div className="pay-detail">
       {settled !== 'settled' && (
@@ -1138,13 +1246,70 @@ function ExpandedDetail({ row, locale, act, onToast, onLink, onGroup, members, r
             )}
             <span className="mono muted">{fmtDate(leg.postedAt, locale)}</span>
             <span className="mono">{fmtSigned(leg.amount, locale)}</span>
+            {leg.txnNo != null && (
+              <RouteLink to={transactionPath(leg.txnNo)} className="mono rec-link">
+                {formatTxnNo(leg.txnNo)}
+              </RouteLink>
+            )}
             <span className="muted">{t('payTxnId')}: <span className="mono">{leg.paypalTxnId ?? leg.externalId}</span></span>
             {leg.description && <span className="muted">{leg.description}</span>}
+            {/* Only a payment of several transactions has anything to say
+                here: a lone one always counts as itself. */}
+            {row.legs.length > 1 && leg.passthrough != null && (
+              <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6, alignItems: 'baseline' }}>
+                <span
+                  className={'chip ' + (leg.passthrough ? 'muted' : 'pos')} style={{ fontSize: 10.5 }}
+                  title={t(leg.passthroughManual == null ? 'payPassthroughAutoHint' : 'payPassthroughManualHint')}
+                >
+                  {t(leg.passthrough ? 'payPassthrough' : 'payCounts')}
+                </span>
+                <button
+                  type="button" className="btn sm ghost"
+                  onClick={() => void act(`${leg.id}/passthrough`, { passthrough: !leg.passthrough })}
+                >
+                  {t(leg.passthrough ? 'payMarkCounts' : 'payMarkPassthrough')}
+                </button>
+                {leg.passthroughManual != null && (
+                  <button
+                    type="button" className="btn sm ghost"
+                    onClick={() => void act(`${leg.id}/passthrough`, { passthrough: null })}
+                  >
+                    {t('payPassthroughReset')}
+                  </button>
+                )}
+                {!pairOnly && (
+                  <button
+                    type="button" className="btn sm ghost"
+                    onClick={() => void act(`${leg.id}/leave`).then(r => {
+                      if (r?.paymentNo) onToast(t('payLeftToast', { id: formatPaymentNo(r.paymentNo) }));
+                    })}
+                  >
+                    {t('payLeave')}
+                  </button>
+                )}
+              </span>
+            )}
           </div>
         ))}
       </div>
       <div className="pay-detail-actions">
         <span className="pay-detail-group">
+          {canJoin && !dead && <JoinPayment rowId={row.id} act={act} onToast={onToast} />}
+          {row.paymentNo != null && (
+            <button
+              type="button" className="btn sm"
+              onClick={() => shareOrCopy({
+                url: `${location.origin}${location.pathname}${hrefFor(paymentPath(row.paymentNo!))}`,
+                title: formatPaymentNo(row.paymentNo!),
+                copiedMsg: t('payTxnLinkCopied', { id: formatPaymentNo(row.paymentNo!) }),
+                failedMsg: t('payTxnLinkCopyFailed'),
+                onToast,
+              })}
+            >
+              <Icon name="copy" size={12} />
+              {t('payCopyLink')}
+            </button>
+          )}
           {isLinkedRow(row) && (
             <>
               <span className="muted">
@@ -1161,7 +1326,9 @@ function ExpandedDetail({ row, locale, act, onToast, onLink, onGroup, members, r
               </button>
             </>
           )}
-          {row.source === 'paired' ? (
+          {/* A PayPal and a Mercury transaction joined by hand are not a pair;
+              only the same money seen twice can be ungrouped. */}
+          {row.legs.some(l => l.paired) ? (
             <button type="button" className="btn sm" onClick={() => void act(`${row.id}/unpair`)}>
               {t('payUnpair')}
             </button>

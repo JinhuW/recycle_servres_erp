@@ -307,6 +307,11 @@ A purchaser can drag only their own Draft.
   screenshot upload can record its uploader as payer when nobody is on file,
   or offer a confirmed change to the uploader when someone else is recorded
   (v1.302.0). Commission payer changes are recorded in Activity.
+  **Creating the commission payment asks to finish the PO** (v1.513.0,
+  RS-706): at Ready to Pay, a new paid-out RMB commission entry or a linked
+  Business Account commission opens *Move PO-x to Done?*. Move to Done runs
+  the normal Done step; Not now leaves the PO at Ready to Pay. Edits to an
+  existing entry don't ask. Both shells.
   *Notes & files* (notes and Submission receipts; proof of payment is not
   repeated here), *Activity*. No fact has an input in two places any more: the
   warehouse, purchaser, rate and paid-by that appeared in *Order details*,
@@ -390,8 +395,13 @@ A purchaser can drag only their own Draft.
   revenue and profit, and the PO's change log all read the bought quantity
   (`qty_purchased` once part of a line has sold). A qty edit on the PO sets
   what was bought and moves the stock left by the same amount. It can't go
-  below what has sold, and a sold-out line's qty can't change. The inventory
-  page edits the stock on hand.
+  below what has sold, and a sold-out line's qty can't change, however it
+  sold out (v1.511.5). The inventory page edits the stock on hand. Review mode
+  counts each line against its stock left, and Apply count and Approve write
+  the bought qty that leaves that count, keeping units already sold (v1.511.5,
+  RS-689). A qty edit on a line part of which has sold must name the qty the
+  page loaded, or it is refused with "Reload this PO"; the editors send a qty
+  only when it was changed.
 - **Purchasers edit until the review closes.** A material edit sends the PO
   back to Draft and raises a change-review dialog for the manager, showing the
   full field and line diff (v1.97.0). Notes, photos and attachments don't
@@ -1614,7 +1624,10 @@ The sidebar row shows the number of unread chats.
   seconds with no deploy: a new group, account or token reconnects, and a new
   lead chat or reply list applies to the running connection. On a new group,
   replies are read from its newest message and each thread opens a new topic
-  there (v1.501.0). **Send a test
+  there (v1.501.0). From v1.511.4 (RS-693) api_id takes digits only, so a typo
+  is refused instead of clearing the stored account, and a switch from the
+  account to the bot, or to another group, starts the bot from the newest
+  message: nothing posted before the switch is typed to buyers. **Send a test
   message** posts to the group and the lead chat and says which worked. A bot
   token is checked with Telegram before it is stored; a session is not, since
   checking it is a second sign-in. The old `FB_CHAT_TELEGRAM_*` and
@@ -1741,6 +1754,8 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     only drops at Done; this page takes them off every figure and states them
     once as *Sold, not closed out*. Units on an eBay listing are still stock.
     Sold and archived lots cannot be reached from the page.
+    Filtering to an archived warehouse (from its row in the breakdown) shows
+    it in the Warehouse select as *<name> (archived)* (v1.511.6).
   - Beside the total: cost and units on the shelf (Reviewing, Done) and on the
     way in (Draft, In Transit), and the average age in days since the PO,
     weighted by cost.
@@ -2542,6 +2557,9 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
       labels then fail with the *print failed* toast and Connect takes the
       printer over. The owner refuses a request that reaches it more than
       10 s late, so a label reported as failed is not printed afterwards.
+      A label the owner had already taken before it went quiet fails as
+      *may have printed* instead, with a note to check the printer before
+      printing it again (v1.511.6, RS-704).
     - A label asked for while the printer is *Connecting…* waits for the
       connect. It goes over Bluetooth once the printer is on, or through the
       dialog if the connect fails (v1.332.2, RS-389); until then it was
@@ -2612,7 +2630,11 @@ shown.
   dismissed sales instead, and **Restore to confirm** brings one back
   (v1.490.0). From v1.501.2 a dismissed card says why it was set aside, and
   restore is refused for an order eBay cancelled or one recorded again on the
-  listing since. A possible duplicate can also be dismissed with **Not this
+  listing since. From v1.511.8 (RS-695) that covers any sale eBay cancelled,
+  whatever its status when the sync saw it, a confirmed sale whose sell order
+  was closed included; and linking a live listing to another item # is refused
+  while eBay still sells its current item, so end that item on eBay first.
+  A possible duplicate can also be dismissed with **Not this
   listing**. A sale that arrives after its listing ended or sold out, or for
   more than the listing has left, confirms from the lot's free stock; when the
   lot can't supply it the refusal names who holds the units (v1.490.0). A
@@ -2796,6 +2818,36 @@ it.
   loop behind a manager-only API (v1.91.0), and a Payments page (v1.92.0).
   Search waits 200 ms after typing stops; filter chips apply at once
   (v1.179.0).
+- **Payments and transactions** (v1.514.0, RS-711). Every Mercury or PayPal
+  row is a **transaction** with a permanent `TX-<n>`, and every transaction
+  belongs to a **payment**, `PAY-<n>`, which is what the page lists, links
+  and totals. A payment's amount is the sum of its transactions that are not
+  **passthrough**: money only passing through, counted once. A PayPal charge
+  and the Mercury pull that funded it are one payment, the pull passthrough
+  automatically, as are transfers not linked to an order. The sync puts a
+  pair found in two payments back into one, and the tiles count each
+  payment once at its total. Existing groups were filed when the
+  release migrated: one payment per pair and one per lone row, so no PO's
+  paid figure moved.
+  - The first column is the Payment ID and links to `#/payments/pay/PAY-<n>`,
+    the page pinned to that payment and expanded; `#/payments/tx/TX-<n>`
+    opens the payment holding that transaction. A payment folded into
+    another keeps its number as a pointer, so an old link still opens it.
+    *Copy link* in the expanded row copies the address; searching `PAY-<n>`
+    or `TX-<n>` finds it exactly, and a bare number is still a text search.
+  - **Add to payment…** (expanded row) puts the transaction, with its pair if
+    it has one, into the payment a manager names by its PAY number. Its link,
+    owner, note and internal transaction must agree with the payment's, or
+    one is empty. A lone value spreads to the whole payment. Every
+    transaction of a payment then carries its link, and it counts toward the
+    PO's paid figure unless it is passthrough.
+  - In a payment of several transactions each one shows *Counts* or
+    *Passthrough*, which a manager can flip or hand back to *Automatic*, and
+    *Remove*, which takes it, bare, into a payment of its own. A pair's two
+    legs move together, so a payment that is one pair has no *Remove*;
+    *Ungroup* still splits it, the Mercury leg leaving for its own payment.
+  - A PO's and a sell order's payment ledger lists each payment once, with
+    its PAY number as a link and its total.
 - **The table sorts by Date, Source, Payee, Amount, Owner or Status**
   (v1.401.0). A header click sorts the whole filtered list on the server, not
   just the loaded rows: descending, then ascending, then back to newest first.
@@ -3378,7 +3430,10 @@ over MCP.
   columns, and the phone card lists it when there is one. It is an asking
   price, not a sale, and never moves max buy. A background pass looks each part
   up about once a day (25 parts every 10 minutes). Lot and multi-unit listings,
-  and titles naming another part, don't count; a part number with a trailing
+  and titles naming another part, don't count. From v1.511.8 (RS-696) a model
+  number ending in digits (i7-9700, Gold 6130) must appear as a whole word
+  with no revision after it (v4, Ti), and whole-machine listings don't count;
+  a search eBay refuses no longer stops the pass. A part number with a trailing
   revision (`HMA81GU6CJR8N-XN N0 AD`) is also searched by its first word. A
   blank part number, or one that reads as a note — a `MIXED_*` lot, `n/a`,
   `None`, a row number, a code with no digit, CJK text, brackets, `&`, more
@@ -3644,7 +3699,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   redditapis.com key is pasted there (`/api/tracker/secrets/redditapis_key`):
   it is tested against the vendor, stored encrypted in `tracker_secrets`,
   pushed to the tracker, and shown again only as its last four characters,
-  with Remove and Retry sync as on Settings ▸ AI models. Without a key the
+  with Remove and Retry sync as on Settings ▸ AI models. Remove is refused
+  while the tracker polls by webhook (v1.511.9, RS-701), since the webhook needs
+  the key; switch the poll source to Reddit first. Without a key the
   tracker's sync idles and the bar says so. A tracker older than the sync
   shows the page as before. The nightly prod→dev copy empties the key.
   Fleet shows the worker legend, workers table and recent matches.
@@ -4791,8 +4848,11 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
         now** or **Before reset**;
       - when the count was last restarted and by whom;
       - **Mark reusable** (with a confirm, not on a mirror), which restarts
-        the count from now. Accounts still on the IP count again from the
-        next round. A port that moves to another IP is usable again without
+        the count from now. Accounts on the IP right now keep counting
+        (v1.512.2, RS-697), so waiting slots can't sign in past the limit before
+        the next round. Two claims or two Assigns can no longer both take
+        the last place on an IP, and Unpark refuses a slot whose proxy is no
+        longer on the list until its proxy is changed. A port that moves to another IP is usable again without
         anyone acting, and moving back brings the count back.
     - **Rotate IP.** One red label beside the health says the port's IP must
       be rotated in Decodo before it takes a new account. It shows when the
@@ -5009,7 +5069,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   dropped silently until v1.491.1; now it is stored as **Spam** with what the
   field held, shown on its triage panel, and answered with its reference like
   any other. It keeps no photos, raises no notification or Telegram alert, and
-  stays out of the daily ceiling; at most 50 are kept per UTC day, and one that
+  stays out of the daily ceiling; at most 50 are kept per UTC day, and from
+  v1.511.3 (RS-703) at most 3 from any one sender address (an IPv6 /64 counts as
+  one), and one that
   fails validation or comes past that cap is still dropped. The sidebar item carries a badge with the number still `new`
   (v1.405.0). It polls each minute while the tab is visible, re-reads when the
   tab returns, and follows a triage, conversion or reply at once.
@@ -5037,7 +5099,10 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     1.501.2 the catalog serves them itself, at
     `/api/public/catalog/:token/photos/<tag>`, and only while their line is
     listed: the stored URL named the PO, the line and the uploaded file. A
-    thumbnail asks for `?w=320` or `?w=800`, resized to WebP. Clicking it
+    thumbnail asks for `?w=320` or `?w=800`, resized to WebP. From v1.511.7
+    (RS-699) every photo is re-encoded to WebP without metadata at 320, 800,
+    1600 or 3200 px; the stored original is never sent, and a photo that
+    can't be re-encoded, or a busy server, answers 503. Clicking it
     opens a full-screen viewer with arrows and the arrow keys. Clicking the
     photo there magnifies it where it was clicked, so the label can be read;
     moving pans, and a second click or Esc zooms back out.
@@ -5068,10 +5133,11 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     table and the total at the buyer's prices. It also raises the in-app
     notification and Telegram lead alert, and is answered from the
     recycleservers mailbox. It can't become a PO or a sell order from there.
-  - **Buyers and Customers** (1.500.0, changed in 1.501.2). An offer is linked
-    to the customer already on file with its email (case-insensitive), and the
-    lead's contact card and the Telegram alert name it. An offer from a new
-    email files nobody: anyone can post one. A manager presses **Save as
+  - **Buyers and Customers** (1.500.0, changed in 1.501.2 and v1.511.7). An
+    offer is never linked to a customer by itself, since anyone can type any
+    email (v1.511.7, RS-700). When the email matches a customer on file
+    (case-insensitive), the Telegram alert says "Email matches customer X (not
+    verified)" and the lead shows the match with **Link to X**. A manager presses **Save as
     customer** on the lead (`POST /api/web-submissions/:id/customer`), which
     creates the customer, named by the company or else the person and tagged
     New, or links one filed since. A new sell order no longer starts on the
@@ -5210,14 +5276,24 @@ orders and inventory. `docs/mcp.md` is the setup guide.
 
   Migration 0295 gave these scopes to connectors that registered with every
   scope, so reconnecting is enough.
+  From v1.512.3 (RS-691) a tool drops what a scope the connector wasn't granted
+  guards, and says what it left out (`withheld` / `withheldAreas`): activity
+  ledgers each need their own read scope, Home's bank, ledger and commission
+  money needs `finance:read` (commission also `po:read`), supplier spend needs
+  `po:read`, and a lot's sell orders and eBay listings need `sellorder:read`
+  and `leads:read`. `list_transfer_orders` defaults to every status, and
+  `list_sell_orders` dates, like Inventory ▸ Data's ages, are Denver days.
 - **Read-only SQL over MCP** (v1.511.0, `erp:sql`, opt-in). `erp_sql_query`
   runs one SELECT, for questions the other tools can't answer, and
   `get_erp_schema` lists what it can see. It logs in as its own database role,
   `mcp_reader`, which can read only an allowlist of tables and columns.
   Passwords, tokens, keys, settings, files, proxies and exit IPs are never on
   it. Each query is read-only, stops at 10 seconds and returns at most 2,000
-  rows. The consent page leaves the scope unticked, and no existing connector
-  was given it.
+  rows, or about 1 MB; a single row over 1 MB is refused, and functions that
+  build unbounded values (repeat, json_agg, string_agg and similar) are
+  refused (v1.512.1, RS-690). The consent page leaves the scope unticked, the
+  server grants it only when it was ticked there, service clients can't hold
+  it, and no existing connector was given it.
 - **Settings ▸ Connectors lists the MCP tools you can use** (v1.508.0). Every
   role sees a reference grouped by permission, with each tool's description,
   as the agent reads it, and its parameters. It is built from the server's
@@ -5537,6 +5613,12 @@ One bundle, two lazy-loaded shells chosen in `App.tsx`: viewport under 720px →
 `MobileApp`; else `DesktopApp`. The third, the `/v/<token>` vendor portal, was
 removed in v1.191.0.
 
+- **The dev site warns that it is dev** (v1.512.0). On
+  `inventory-dev.recycleservers.com` an amber bar is pinned above both
+  shells, the login screen included, saying that everything done there is
+  overwritten with production data every night (the `db-sync` copy). The
+  bar comes from the hostname, so production and local `pnpm dev` never
+  show it.
 - **The shell is chosen once per page load** (v1.200.0). Resizing across 720px
   no longer swaps it, which used to unmount the page mid-edit. Instead a
   **Switch to phone / desktop layout** button appears at the top. It asks

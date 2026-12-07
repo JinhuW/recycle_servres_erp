@@ -2,13 +2,13 @@
 id: RS-693
 title: Telegram hub replays old posts to buyers when it falls back to the bot
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-693-telegram-bot-replay
-pr:
-version:
+pr: "#1360"
+version: 1.511.4
 related: []
 ---
 

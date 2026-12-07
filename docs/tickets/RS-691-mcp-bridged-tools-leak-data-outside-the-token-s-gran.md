@@ -2,13 +2,13 @@
 id: RS-691
 title: MCP bridged tools leak data outside the token's granted scopes
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-691-mcp-scope-containment
-pr:
-version:
+pr: "#1372"
+version: 1.512.3
 related: [RS-685, RS-687, RS-688]
 ---
 

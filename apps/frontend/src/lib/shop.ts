@@ -49,16 +49,17 @@ export function productPhotos(p: CatalogProduct): string[] {
 }
 
 // Label photos are 200 KB+ phone shots, so a list of hundreds asks for small
-// copies. The catalog's own photo route makes two widths; past the larger one
-// it serves the original. Cloudflare resizes on our image host. Any other URL
-// is served as is.
+// copies. The catalog's own photo route re-encodes every photo at one of its
+// widths, so a request is rounded up to the next one, capped at the largest.
+// Cloudflare resizes on our image host. Any other URL is served as is.
 const IMAGE_HOST = 'https://static.recycleservers.com/';
 const CATALOG_PHOTO = /\/api\/public\/catalog\/[^/?#]+\/photos\/[^/?#]+$/;
+const CATALOG_PHOTO_WIDTHS = [320, 800, 1600, 3200];
 
 export function photoUrl(url: string, width: number): string {
   if (CATALOG_PHOTO.test(url)) {
-    if (width > 800) return url;
-    return `${url}?w=${width <= 320 ? 320 : 800}`;
+    const w = CATALOG_PHOTO_WIDTHS.find((x) => x >= width) ?? CATALOG_PHOTO_WIDTHS[CATALOG_PHOTO_WIDTHS.length - 1];
+    return `${url}?w=${w}`;
   }
   if (!url.startsWith(IMAGE_HOST) || url.startsWith(`${IMAGE_HOST}cdn-cgi/`)) return url;
   return `${IMAGE_HOST}cdn-cgi/image/width=${width},quality=75,format=auto,fit=scale-down/${url.slice(IMAGE_HOST.length)}`;

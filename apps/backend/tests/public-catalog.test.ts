@@ -8,11 +8,30 @@ import { createSellOrderOn } from './helpers/fixtures';
 import { freeSellableLine } from './helpers/inventory';
 
 // R2 is not reachable from tests; the photo route reads through this map.
-const { stored } = vi.hoisted(() => ({ stored: new Map<string, Buffer>() }));
+// `r2` also counts reads in flight, and a test can hold them open.
+const { stored, r2 } = vi.hoisted(() => ({
+  stored: new Map<string, Buffer>(),
+  r2: { live: 0, peak: 0, hold: null as Promise<void> | null },
+}));
 vi.mock('../src/r2', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/r2')>();
-  return { ...actual, getAttachmentBytes: async (_env: unknown, key: string) => stored.get(key) ?? null };
+  return {
+    ...actual,
+    getAttachmentBytes: async (_env: unknown, key: string) => {
+      r2.live++; r2.peak = Math.max(r2.peak, r2.live);
+      try {
+        if (r2.hold) await r2.hold;
+        return stored.get(key) ?? null;
+      } finally { r2.live--; }
+    },
+  };
 });
+
+// A phone shot as stored: EXIF naming the camera, with a GPS block.
+const exifJpeg = () => sharp({ create: { width: 1200, height: 900, channels: 3, background: { r: 9, g: 90, b: 60 } } })
+  .jpeg().withExif({ IFD0: { Make: 'PhoneCo', Model: 'Pocket 9' }, IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '39/1 44/1 0/1' } })
+  .toBuffer();
+const plainJpeg = () => sharp({ create: { width: 64, height: 48, channels: 3, background: { r: 1, g: 2, b: 3 } } }).jpeg().toBuffer();
 
 // The limiters are module state shared by the whole file, so each request
 // speaks from its own address unless a test means to repeat one.
@@ -174,32 +193,103 @@ describe('GET /api/public/catalog/:token', () => {
 describe('GET /api/public/catalog/:token/photos/:tag', () => {
   beforeEach(async () => { await resetDb(); stored.clear(); });
 
-  it('serves a listed photo and label scan, and a smaller copy on ?w=', async () => {
+  it('re-encodes every photo at an allowed width and never sends the stored bytes or their EXIF', async () => {
     const mgr = (await loginAs(ALEX)).token;
     const { token } = await link();
     const f = await lineWithPhotos(mgr);
-    const jpeg = await sharp({ create: { width: 1200, height: 900, channels: 3, background: { r: 9, g: 90, b: 60 } } }).jpeg().toBuffer();
+    const jpeg = await exifJpeg();
+    // The fixture really carries what must not leave: the camera and a GPS IFD pointer.
+    const exif = (await sharp(jpeg).metadata()).exif!;
+    expect(exif.toString('latin1')).toContain('PhoneCo');
+    expect(exif.indexOf(Buffer.from([0x25, 0x88]))).toBeGreaterThan(-1);
     stored.set('orders/PO-X/lines/a-secret.jpg', jpeg);
     stored.set('label-scans/one-label.jpg', jpeg);
 
+    for (const [tag, q, width] of [
+      [`p${f.a}`, '', 1200], [`p${f.a}`, '?w=1600', 1200], [`p${f.a}`, '?w=3200', 1200],
+      [`p${f.a}`, '?w=5000', 1200], [`s${f.scan}`, '', 1200], [`p${f.a}`, '?w=320', 320], [`p${f.a}`, '?w=800', 800],
+    ] as const) {
+      const r = await photo(`/api/public/catalog/${token}/photos/${tag}${q}`);
+      expect(r.status, `${tag}${q}`).toBe(200);
+      expect(r.headers.get('content-type')).toBe('image/webp');
+      expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(r.headers.get('cache-control')).toBe('public, max-age=86400');
+      const body = Buffer.from(await r.arrayBuffer());
+      expect(body.equals(jpeg)).toBe(false);
+      expect(body.toString('latin1')).not.toContain('PhoneCo');
+      const meta = await sharp(body).metadata();
+      expect(meta.format).toBe('webp');
+      expect(meta.width).toBe(width);
+      expect(meta.exif).toBeUndefined();
+      expect(meta.xmp).toBeUndefined();
+    }
+  });
+
+  it('answers 503, not the original, when the photo will not decode', async () => {
+    const mgr = (await loginAs(ALEX)).token;
+    const { token } = await link();
+    const f = await lineWithPhotos(mgr);
+    const junk = Buffer.from('not really a jpeg, but stored as one');
+    stored.set('orders/PO-X/lines/a-secret.jpg', junk);
     const r = await photo(`/api/public/catalog/${token}/photos/p${f.a}`);
-    expect(r.status).toBe(200);
-    expect(r.headers.get('content-type')).toBe('image/jpeg');
-    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(r.headers.get('cache-control')).toBe('public, max-age=86400');
-    expect(Buffer.from(await r.arrayBuffer()).equals(jpeg)).toBe(true);
+    expect(r.status).toBe(503);
+    expect(r.headers.get('retry-after')).toBe('5');
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(Buffer.from(await r.arrayBuffer()).includes(junk)).toBe(false);
+  });
 
-    const scan = await photo(`/api/public/catalog/${token}/photos/s${f.scan}`);
-    expect(scan.status).toBe(200);
-    expect(scan.headers.get('content-type')).toBe('image/jpeg');
+  it('reads at most two originals at once and turns a flood away with 503', async () => {
+    const mgr = (await loginAs(ALEX)).token;
+    const { token } = await link();
+    const f = await lineWithPhotos(mgr);
+    stored.set('orders/PO-X/lines/a-secret.jpg', await plainJpeg());
+    let release!: () => void;
+    r2.hold = new Promise((r) => { release = r; });
+    r2.peak = 0;
+    try {
+      let settled = 0;
+      const all = Array.from({ length: 20 }, () =>
+        photo(`/api/public/catalog/${token}/photos/p${f.a}?w=320`).finally(() => { settled++; }));
+      // The ones past the queue are refused while the first two are still reading.
+      await vi.waitFor(() => expect(settled).toBe(10), { timeout: 5_000 });
+      expect(r2.live).toBe(2);
+      release();
+      const statuses = (await Promise.all(all)).map((r) => r.status);
+      expect(r2.peak).toBe(2);
+      expect(statuses.filter((s) => s === 200)).toHaveLength(10);
+      expect(statuses.filter((s) => s === 503)).toHaveLength(10);
+    } finally {
+      r2.hold = null;
+      release();
+    }
+  });
 
-    const small = await photo(`/api/public/catalog/${token}/photos/p${f.a}?w=320`);
-    expect(small.status).toBe(200);
-    expect(small.headers.get('content-type')).toBe('image/webp');
-    expect((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width).toBe(320);
-    // Any other width is the original.
-    const odd = await photo(`/api/public/catalog/${token}/photos/p${f.a}?w=5000`);
-    expect(odd.headers.get('content-type')).toBe('image/jpeg');
+  it('lists and serves image/jpg photos and .jfif scans, and lists no photo of a type it will not serve', async () => {
+    const mgr = (await loginAs(ALEX)).token;
+    const sql = getTestDb();
+    const { token } = await link();
+    const f = await lineWithPhotos(mgr);
+    const jpeg = await plainJpeg();
+    await sql`UPDATE order_line_photos SET mime_type = 'image/jpg' WHERE id = ${f.a}`;
+    await sql`UPDATE order_line_photos SET mime_type = 'application/pdf' WHERE id = ${f.b}`;
+    await sql`UPDATE label_scans SET cf_image_id = 'label-scans/one-scan.JFIF' WHERE id = ${f.scan}`;
+    await sql`UPDATE order_lines SET scan_image_id = 'label-scans/one-scan.JFIF' WHERE id = ${f.line.id}`;
+    stored.set('orders/PO-X/lines/a-secret.jpg', jpeg);
+    stored.set('orders/PO-X/lines/b-secret.jpg', jpeg);
+    stored.set('label-scans/one-scan.JFIF', jpeg);
+
+    const p = (await catalog(token)).find((x) => (x.images as string[]).some((u) => tagOf(u) === `p${f.a}`))!;
+    expect((p.images as string[]).map(tagOf)).toEqual([`s${f.scan}`, `p${f.a}`]);
+    expect((await photo(`/api/public/catalog/${token}/photos/p${f.a}`)).status).toBe(200);
+    expect((await photo(`/api/public/catalog/${token}/photos/s${f.scan}`)).status).toBe(200);
+    expect((await photo(`/api/public/catalog/${token}/photos/p${f.b}`)).status).toBe(404);
+
+    // A scan with no image extension (an image dragged off a web page) is left out too.
+    await sql`UPDATE label_scans SET cf_image_id = 'label-scans/one-download' WHERE id = ${f.scan}`;
+    await sql`UPDATE order_lines SET scan_image_id = 'label-scans/one-download' WHERE id = ${f.line.id}`;
+    const again = (await catalog(token)).find((x) => (x.images as string[]).some((u) => tagOf(u) === `p${f.a}`))!;
+    expect((again.images as string[]).map(tagOf)).toEqual([`p${f.a}`]);
+    expect((await photo(`/api/public/catalog/${token}/photos/s${f.scan}`)).status).toBe(404);
   });
 
   it('answers 404 for a bad token, an unknown or stub tag, a missing object, or a line no longer listed', async () => {
@@ -207,7 +297,7 @@ describe('GET /api/public/catalog/:token/photos/:tag', () => {
     const sql = getTestDb();
     const { token } = await link();
     const f = await lineWithPhotos(mgr);
-    stored.set('orders/PO-X/lines/a-secret.jpg', Buffer.from('jpeg'));
+    stored.set('orders/PO-X/lines/a-secret.jpg', await plainJpeg());
     const at = (tag: string, tok = token) => photo(`/api/public/catalog/${tok}/photos/${tag}`);
 
     expect((await at(`p${f.a}`)).status).toBe(200);
@@ -227,7 +317,7 @@ describe('GET /api/public/catalog/:token/photos/:tag', () => {
     const mgr = (await loginAs(ALEX)).token;
     const { token } = await link();
     const f = await lineWithPhotos(mgr);
-    stored.set('orders/PO-X/lines/a-secret.jpg', Buffer.from('jpeg'));
+    stored.set('orders/PO-X/lines/a-secret.jpg', await plainJpeg());
     const so = await createSellOrderOn(mgr, f.line.id, 'X', f.line.qty);
     expect((await photo(`/api/public/catalog/${token}/photos/p${f.a}`)).status).toBe(200);
     await api('POST', `/api/sell-orders/${so}/status`, { token: mgr, body: { to: 'Awaiting payment', note: 'a' } });
@@ -268,7 +358,7 @@ describe('POST /api/public/catalog/:token/offer', () => {
     expect(list.body.items.find((i) => i.id === r.body.ref)?.kind).toBe('catalog_offer');
   });
 
-  it('files no customer, but links one already on file under the email', async () => {
+  it('files and links no customer; one on file under the email is only an unverified hint', async () => {
     const sql = getTestDb();
     const { token } = await link();
     const [a] = await catalog(token);
@@ -285,13 +375,28 @@ describe('POST /api/public/catalog/:token/offer', () => {
 
     const [known] = await sql<{ id: string }[]>`
       INSERT INTO customers (name, contact_email) VALUES ('Rack Company LLC', 'pat@rack.example') RETURNING id`;
+    // Anyone can type a known buyer's address: the offer stays unlinked, and
+    // the alert and the lead only say the email matches.
     const second = await send({ email: 'PAT@rack.EXAMPLE' });
     expect(second.status).toBe(201);
-    const [w2] = await sql<{ customer_id: string }[]>`SELECT customer_id FROM web_submissions WHERE id = ${second.body.ref}`;
-    expect(w2.customer_id).toBe(known.id);
+    const [w2] = await sql<{ customer_id: string | null }[]>`SELECT customer_id FROM web_submissions WHERE id = ${second.body.ref}`;
+    expect(w2.customer_id).toBeNull();
     const [ev2] = await sql<{ alert: string }[]>`SELECT alert FROM fb_chat_events WHERE detail->>'submission_id' = ${second.body.ref}`;
-    expect(ev2.alert).toContain('Customer: Rack Company LLC (existing)');
+    expect(ev2.alert).toContain('Email matches customer Rack Company LLC (not verified)');
+    expect(ev2.alert).not.toContain('Customer:');
+    expect(ev2.alert).not.toContain('existing');
     expect(await sql`SELECT 1 FROM customers WHERE lower(contact_email) = 'pat@rack.example'`).toHaveLength(1);
+
+    type Sub = { customer: { id: string } | null; customerMatch: { id: string; name: string } | null };
+    const mgr = (await loginAs(ALEX)).token;
+    const lead = await api<{ submission: Sub }>('GET', `/api/web-submissions/${second.body.ref}`, { token: mgr });
+    expect(lead.body.submission.customer).toBeNull();
+    expect(lead.body.submission.customerMatch).toEqual({ id: known.id, name: 'Rack Company LLC' });
+    // A manager's Save as customer is what links it.
+    const linked = await api<{ submission: Sub }>('POST', `/api/web-submissions/${second.body.ref}/customer`, { token: mgr });
+    expect(linked.status).toBe(201);
+    expect(linked.body.submission.customer).toMatchObject({ id: known.id });
+    expect(linked.body.submission.customerMatch).toBeNull();
   });
 
   it('refuses more than is free with the available quantity', async () => {
@@ -388,13 +493,12 @@ describe('POST /api/web-submissions/:id/customer', () => {
     expect(c.notes).toContain(ref);
     expect((await api('POST', `/api/web-submissions/${ref}/customer`, { token: mgr })).status).toBe(409);
 
-    // A second offer under the same email is linked at once now; one from
-    // before it was filed links to the same customer, which staff renamed.
+    // A second offer under the same email waits for a manager too, and links
+    // to the same customer, which staff renamed.
     await sql`UPDATE customers SET name = 'Rack Company LLC', notes = 'net 30' WHERE id = ${r.body.customer.id}`;
     const later = await offer(token, a.key, { email: 'PAT@rack.EXAMPLE', company: undefined });
-    const [w] = await sql<{ customer_id: string }[]>`SELECT customer_id FROM web_submissions WHERE id = ${later}`;
-    expect(w.customer_id).toBe(r.body.customer.id);
-    await sql`UPDATE web_submissions SET customer_id = NULL WHERE id = ${later}`;
+    const [w] = await sql<{ customer_id: string | null }[]>`SELECT customer_id FROM web_submissions WHERE id = ${later}`;
+    expect(w.customer_id).toBeNull();
     const again = await api<Filed>('POST', `/api/web-submissions/${later}/customer`, { token: mgr });
     expect(again.status).toBe(201);
     expect(again.body.customer).toEqual({ id: r.body.customer.id, name: 'Rack Company LLC', created: false });

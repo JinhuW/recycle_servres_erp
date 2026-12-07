@@ -86,12 +86,13 @@ detailRoutes.get('/:id', async (c) => {
     // over Done sell orders naming the line — as opposed to `sell_price`, the
     // projection that feeds commission. `qty` is what was bought: a sale
     // lowers the stock column and keeps the original in qty_purchased, and
-    // the PO doesn't change because some of it sold.
+    // the PO doesn't change because some of it sold. `stock_qty` is the
+    // stock column itself, what review mode counts against.
     () => sql`
       SELECT ol.id, ol.category, ol.brand, ol.capacity, ol.generation, ol.type, ol.classification,
              ol.rank, ol.speed, ol.interface, ol.form_factor, ol.description, ol.item_type,
              ol.part_number, ol.serial_number, ol.chip_number, ol.condition,
-             COALESCE(ol.qty_purchased, ol.qty) AS qty,
+             COALESCE(ol.qty_purchased, ol.qty) AS qty, ol.qty AS stock_qty,
              ol.unit_cost::float AS unit_cost, ol.sell_price::float AS sell_price,
              ol.status, ol.scan_image_id, ol.scan_confidence, ol.position, ol.product_no,
              ol.health::float AS health, ol.rpm,
@@ -320,6 +321,7 @@ detailRoutes.get('/:id', async (c) => {
         chipNumber: l.chip_number,
         condition: l.condition,
         qty: l.qty,
+        stockQty: l.stock_qty,
         unitCost: l.unit_cost,
         sellPrice: l.sell_price,
         ...(isManager ? { finalSellPrice: l.final_sell_price, finalSoldQty: l.sold_qty } : {}),

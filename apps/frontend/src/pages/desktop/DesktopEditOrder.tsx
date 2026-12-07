@@ -74,7 +74,7 @@ import { hasLiveCostPayment, showCostPicker, type CostLinkState } from '../../li
 import { AccountingCard } from './accounting/AccountingCard';
 import type { SavedEntry } from '../../lib/useAccountingEntryForm';
 import { StatusChangeDialog, type StatusAttachment } from '../../components/StatusChangeDialog';
-import { CommissionPaidByConfirm, type CommissionShots } from '../../components/CommissionPaymentFields';
+import { CommissionDoneAsk, CommissionPaidByConfirm, type CommissionShots } from '../../components/CommissionPaymentFields';
 import { AttachmentChip } from '../../components/AttachmentChip';
 import { AttachmentDropzone } from '../../components/AttachmentDropzone';
 import { loadWarehouses } from '../../lib/warehouses';
@@ -180,6 +180,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // Optional Done evidence (note + attachments). The dialog live-saves to the
   // backend; these mirror its latest confirmed state for the read-only block.
   const [doneDialogOpen, setDoneDialogOpen] = useState(false);
+  const [doneAsk, setDoneAsk] = useState(false);
   // The Draft → In Transit hand-off: opened from the stepper, it saves its own
   // fields and advances in one call, so it wants a clean page underneath.
   const [handoffOpen, setHandoffOpen] = useState(false);
@@ -479,6 +480,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // nobody was on file; the server says so, and the tab takes it as is.
   const onAccountingRecorded = (r: SavedEntry) => {
     commissionPayments.reload();
+    if (r.created) void askDoneAfterCommission();
     if (r.commissionPaidBy === undefined) return;
     commissionPaidBy.sync(r.commissionPaidBy);
     setActivityKey(k => k + 1);
@@ -995,11 +997,14 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
       });
       // Written back before anything can keep the user on this page: a second
       // save must patch these lines, not append them a second time.
+      // What each written line now holds is the qty its next edit starts from.
+      const sentQty = new Map(saveLines.filter(l => l._dirty || !l._id).map(l => [l._cid, Number(l.qty) || 0]));
       setLines(ls => ls.map(l => {
         const id = idByCid.get(l._cid);
+        const loaded = sentQty.get(l._cid) ?? l._loadedQty;
         return id
-          ? { ...l, _id: id, no: noByCid.get(l._cid), _dirty: false }
-          : (l._dirty ? { ...l, _dirty: false } : l);
+          ? { ...l, _id: id, no: noByCid.get(l._cid), _dirty: false, _loadedQty: loaded }
+          : (l._dirty ? { ...l, _dirty: false, _loadedQty: loaded } : l);
       }));
       setPersistedIds([...persistedIds.filter(id => presentIds.has(id)), ...idByCid.values()]);
       let stillQueued = 0;
@@ -1203,7 +1208,8 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
     const no = l.no ?? r.addedLineNos?.[0];
     // By the row's own key: a row added or removed while the write was out
     // moves the index.
-    setLines(ls => ls.map(x => (x._cid === l._cid ? { ...x, _id: newId, no, _dirty: false } : x)));
+    setLines(ls => ls.map(x => (x._cid === l._cid
+      ? { ...x, _id: newId, no, _dirty: false, _loadedQty: Number(l.qty) || 0 } : x)));
     if (!l._id && newId) {
       setPersistedIds(ids => [...ids, newId]);
       if (await flushPendingPhotos(l._cid, newId)) showErrorDialog(t('linePhotoUploadFailed'));
@@ -1277,6 +1283,14 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
       return;
     }
     moveTo(s);
+  };
+  // A commission payment just created is Done's evidence, so the next step is
+  // offered on the spot. Only a paid-out entry or settled bank row counts.
+  const askDoneAfterCommission = async () => {
+    if (savedStatus !== 'Ready to Pay' || stepDisabled('Done')) return;
+    try {
+      if (await commissionPayments.check()) setDoneAsk(true);
+    } catch (e) { handleFetchError(e); }
   };
   // A drop on the PO board opens its step here, where this page's own checks
   // run: `?step=handoff` from Draft, `?step=done` from Ready to Pay. Read once.
@@ -1888,7 +1902,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
             <CommissionTab
               orderId={order.id}
               commissionPayments={commissionPayments}
-              onPaymentLinked={() => setActivityKey(k => k + 1)}
+              onPaymentLinked={() => { setActivityKey(k => k + 1); void askDoneAfterCommission(); }}
               ownerId={ownerId} onOwner={pickOwner} ownerOptions={ownerOptions}
               commissionPct={commissionPct} onCommissionPct={setCommissionPct}
               isPurchaser={isPurchaser} orderLocked={orderLocked} isArchived={isArchived}
@@ -2291,6 +2305,13 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
         />
       )}
       <CommissionPaidByConfirm paidBy={commissionPaidBy} />
+      {doneAsk && (
+        <CommissionDoneAsk
+          orderId={order.id}
+          onCancel={() => setDoneAsk(false)}
+          onConfirm={() => { setDoneAsk(false); void advanceTo('Done'); }}
+        />
+      )}
       {recActions.overlay}
     </>
   );

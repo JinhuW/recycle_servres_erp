@@ -2,13 +2,13 @@
 id: RS-699
 title: Public catalog serves original photos with EXIF metadata
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-06
 reporter: jinhu
-branch: fix/rs-699-catalog-photos
-pr:
-version:
+branch: fix/rs-699-public-catalog
+pr: "#1366"
+version: 1.511.7
 related: []
 ---
 

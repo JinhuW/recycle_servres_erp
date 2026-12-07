@@ -12,7 +12,7 @@ import { RouteLink } from '../../components/RouteLink';
 import type { Warehouse } from '../../lib/types';
 import {
   INVENTORY_DATA_AGES, INVENTORY_DATA_GROUPS, INVENTORY_DATA_STATUSES, NO_INVENTORY_DATA_FILTERS as NO_FILTERS,
-  costSegments, inventoryDataQuery, pricedReturn, shareOf,
+  costSegments, inventoryDataQuery, pricedReturn, shareOf, unlistedWarehouse,
   type InventoryData, type InventoryDataFilters, type InventoryDataGroupBy,
 } from '../../lib/inventoryData';
 
@@ -36,7 +36,10 @@ export function DesktopInventoryData() {
   const [groupBy, setGroupBy] = usePersisted<InventoryDataGroupBy>('desktop.inventoryData.groupBy', 'category');
   const [data, setData] = useState<InventoryData | null>(null);
   const [busy, setBusy] = useState(false);
-  const [whs, setWhs] = useState<Warehouse[]>([]);
+  const [whs, setWhs] = useState<Warehouse[] | null>(null);
+  // Warehouse names the breakdown has shown. The list above carries only active
+  // warehouses, and stock can still sit in an archived one.
+  const [whNames, setWhNames] = useState<ReadonlyMap<string, string>>(new Map());
 
   useEffect(() => {
     let alive = true;
@@ -57,6 +60,18 @@ export function DesktopInventoryData() {
     }, 200);
     return () => { alive = false; clearTimeout(h); };
   }, [query]);
+
+  useEffect(() => {
+    if (data?.groupBy !== 'warehouse') return;
+    setWhNames(prev => {
+      const next = new Map(prev);
+      for (const g of data.groups) if (g.key && g.label) next.set(g.key, g.label);
+      return next;
+    });
+  }, [data]);
+  // A filter to a warehouse the list leaves out still needs its option, or the
+  // select reads All while the page is filtered and All can't be picked.
+  const archivedWh = unlistedWarehouse(filters.warehouse, whs);
 
   const set = <K extends keyof InventoryDataFilters>(k: K, v: InventoryDataFilters[K]) =>
     setFilters(f => ({ ...f, [k]: v }));
@@ -92,7 +107,10 @@ export function DesktopInventoryData() {
         <label className="an-field"><span>{t('invDataFilterWarehouse')}</span>
           <select className="select sm" value={filters.warehouse} onChange={e => set('warehouse', e.target.value)}>
             <option value="all">{t('invDataAll')}</option>
-            {whs.map(w => <option key={w.id} value={w.id}>{w.short ?? w.id}</option>)}
+            {(whs ?? []).map(w => <option key={w.id} value={w.id}>{w.short ?? w.id}</option>)}
+            {archivedWh && (
+              <option value={archivedWh}>{t('invDataArchivedWarehouse', { name: whNames.get(archivedWh) ?? archivedWh })}</option>
+            )}
             <option value={NO_WAREHOUSE}>{t('invDataNotRecorded')}</option>
           </select>
         </label>

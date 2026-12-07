@@ -134,6 +134,41 @@ describe('the redditapis.com key pasted on Monitors ▸ Reddit', () => {
     expect((await sync()).status).toBe(404);
   });
 
+  it("passes on the tracker's 409 while its post source needs the key, and keeps the key", async () => {
+    stubUpstreams();
+    await put();
+    const reason = 'poll_source is "webhook", and the vendor sync needs this key: set poll_source to "reddit" first';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ error: reason, usedBy: ['poll_source'] }),
+      { status: 409, headers: { 'content-type': 'application/json' } })));
+    const refused = await api<{ error?: string; code?: string }>('DELETE', PATH, { token, env: TRACKER });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('inUse');
+    expect(refused.body.error).toContain(reason);
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it('keeps a key saved while a removal was out, and offers its push again', async () => {
+    stubUpstreams();
+    await put();
+    const NEWER = 'rapi_live_newer_key_abcd1111';
+    // The tracker takes the removal after the new save has stored its row.
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith('http://tracker.test') && init?.method === 'DELETE') {
+        stubUpstreams();
+        expect((await put(NEWER)).status).toBe(200);
+      }
+      return new Response(JSON.stringify({ ok: true, monitors: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    expect((await del()).status).toBe(200);
+
+    expect(await status()).toMatchObject({ configured: true, last4: '1111', trackerSynced: false });
+    const calls = stubUpstreams();
+    expect((await sync()).body).toMatchObject({ ok: true, trackerSynced: true });
+    expect(JSON.parse(trackerCalls(calls)[0]!.body!)).toEqual({ value: NEWER });
+  });
+
   it('removes the key here when the tracker has no such route, or there is no tracker', async () => {
     stubUpstreams();
     await put();

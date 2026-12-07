@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
-  costSegments, inventoryDataQuery, pricedReturn, shareOf, NO_INVENTORY_DATA_FILTERS as NONE,
+  costSegments, inventoryDataQuery, pricedReturn, shareOf, unlistedWarehouse, NO_INVENTORY_DATA_FILTERS as NONE,
 } from './inventoryData';
+import { NO_WAREHOUSE } from '@recycle-erp/shared';
 
 describe('inventoryDataQuery', () => {
   it('sends only the group for the unfiltered page', () => {
@@ -62,5 +63,18 @@ describe('costSegments', () => {
 
   it('is empty for an empty total', () => {
     expect(costSegments([], 0, 5)).toEqual([]);
+  });
+});
+
+describe('unlistedWarehouse', () => {
+  const listed = [{ id: 'WH-DEN' }, { id: 'WH-LA' }];
+  it('names a filter to a warehouse the list leaves out, such as an archived one', () => {
+    expect(unlistedWarehouse('WH-OLD', listed)).toBe('WH-OLD');
+  });
+  it('is null for a listed warehouse, All, not recorded, and while the list loads', () => {
+    expect(unlistedWarehouse('WH-LA', listed)).toBeNull();
+    expect(unlistedWarehouse('all', listed)).toBeNull();
+    expect(unlistedWarehouse(NO_WAREHOUSE, listed)).toBeNull();
+    expect(unlistedWarehouse('WH-OLD', null)).toBeNull();
   });
 });

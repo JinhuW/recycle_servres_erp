@@ -260,6 +260,72 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     expect((await status()).trackerSynced).toBe(true);
   });
 
+  /**
+   * Holds the next tracker push of `method` until `release` is called, and
+   * answers every other push with 200.
+   */
+  function stubHeldPush(method: 'PUT' | 'DELETE') {
+    const calls = stubUpstreams();
+    const inner = globalThis.fetch;
+    let release!: () => void;
+    const released = new Promise<void>((r) => { release = r; });
+    let reached!: () => void;
+    const held = new Promise<void>((r) => { reached = r; });
+    let holding = true;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith('http://tracker.test/api/llm-keys/')) {
+        calls.push({ url, method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: typeof init?.body === 'string' ? init.body : null });
+        if (holding && init?.method === method) {
+          holding = false;
+          reached();
+          await released;
+        }
+        return new Response('{}', { status: 200 });
+      }
+      return inner(input, init);
+    }));
+    return { calls, held, release };
+  }
+
+  it('a removal retry that lands after a new save leaves that key offered for a re-push', async () => {
+    let tracker = 503;
+    stubWithRowCheck(() => tracker);
+    await put();
+    await del();
+    expect(await db()`SELECT provider FROM ai_provider_key_removals`).toEqual([{ provider: 'anthropic' }]);
+    tracker = 200;
+
+    const { held, release } = stubHeldPush('DELETE');
+    const retry = sync();
+    await held;
+    // Saved and pushed while the retry's DELETE is still out.
+    expect((await put()).body).toMatchObject({ trackerSynced: true });
+    release();
+    expect((await retry).body).toMatchObject({ trackerSynced: true });
+
+    // The tracker took the DELETE last, so it holds no key: Retry must be offered.
+    expect((await db()`SELECT tracker_synced FROM ai_provider_keys`)[0]).toEqual({ tracker_synced: false });
+    expect(await db()`SELECT 1 FROM ai_provider_key_removals`).toHaveLength(0);
+  });
+
+  it('a key push that lands after a removal records a removal to push again', async () => {
+    const { calls, held, release } = stubHeldPush('PUT');
+    const save = put();
+    await held;
+    // Removed, with its own push confirmed, while the save's PUT is still out.
+    expect((await del()).body).toMatchObject({ ok: true, trackerSynced: true });
+    expect(await db()`SELECT 1 FROM ai_provider_key_removals`).toHaveLength(0);
+    release();
+    await save;
+
+    expect(await db()`SELECT 1 FROM ai_provider_keys`).toHaveLength(0);
+    expect(await db()`SELECT provider FROM ai_provider_key_removals`).toEqual([{ provider: 'anthropic' }]);
+    expect((await sync()).body).toMatchObject({ ok: true, trackerSynced: true });
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', url: 'http://tracker.test/api/llm-keys/anthropic' });
+    expect(await db()`SELECT 1 FROM ai_provider_key_removals`).toHaveLength(0);
+  });
+
   it('re-pushes a saved key the tracker missed', async () => {
     let tracker = 503;
     const { calls } = stubWithRowCheck(() => tracker);

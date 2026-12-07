@@ -53,7 +53,7 @@ import { useOrderEvents } from '../lib/useOrderEvents';
 import { ApiError } from '../lib/api';
 import { usePaymentProof, type ProofAttachment } from '../lib/usePaymentProof';
 import { PaymentFields } from '../components/PaymentFields';
-import { CommissionPaidByConfirm, CommissionPaymentFields, type CommissionShots } from '../components/CommissionPaymentFields';
+import { CommissionDoneAsk, CommissionPaidByConfirm, CommissionPaymentFields, type CommissionShots } from '../components/CommissionPaymentFields';
 import { useCommissionPayments } from '../lib/useCommissionPayments';
 import { useCommissionPaidBy } from '../lib/useCommissionPaidBy';
 import {
@@ -249,6 +249,7 @@ export function OrderDetail({
   const [saving, setSaving] = useState(false);
   const [advancing, setAdvancing] = useState(false);
   const [doneDialogOpen, setDoneDialogOpen] = useState(false);
+  const [doneAsk, setDoneAsk] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [zeroCostAsk, setZeroCostAsk] = useState<ReadonlyArray<Order['lines'][number]> | null>(null);
   const [zeroCostConfirmed, setZeroCostConfirmed] = useState(false);
@@ -614,6 +615,15 @@ export function OrderDetail({
       } catch (e) { handleFetchError(e); return; }
     }
     await doAdvance(answer);
+  };
+
+  // A commission payment just created is Done's evidence, so the next step is
+  // offered on the spot. Only a paid-out entry or settled bank row counts.
+  const askDoneAfterCommission = async () => {
+    if (nextStatus !== 'Done' || !canAdvance) return;
+    try {
+      if (await commissionPayments.check()) setDoneAsk(true);
+    } catch (e) { handleFetchError(e); }
   };
 
   // The commission sheet's Confirm: write the fields if they changed, then
@@ -1503,7 +1513,7 @@ export function OrderDetail({
               body is shared with the fields above. */}
           <div className="ph-pay">
             <CommissionPaymentFields orderId={order.id} paidBy={commissionPaidBy} shots={commissionShots} editable={!isPurchaser}
-              payments={commissionPayments} onLinked={() => { setAcctVersion(v => v + 1); setActivityRefreshKey(k => k + 1); }}
+              payments={commissionPayments} onLinked={() => { setAcctVersion(v => v + 1); setActivityRefreshKey(k => k + 1); void askDoneAfterCommission(); }}
               rmbFlow={showAccounting && (
                 <PhAccountingSection orderId={order.id} kind="commission" version={acctVersion} onRecord={setAcctPreset} recordLabel="cpCreateRmb" recordHint="cpRmbCreateHint" />
               )} />
@@ -1937,6 +1947,7 @@ export function OrderDetail({
           preset={acctPreset}
           onClose={() => setAcctPreset(null)}
           onSaved={r => {
+            const commissionCreated = acctPreset.kind === 'commission' && r.created;
             setAcctPreset(null);
             setAcctVersion(v => v + 1);
             onSaved(t('acctRecordedToast', { id: r.id }));
@@ -1946,10 +1957,18 @@ export function OrderDetail({
               commissionPayments.reload();
               setActivityRefreshKey(k => k + 1);
             }
+            if (commissionCreated) void askDoneAfterCommission();
           }}
         />
       )}
       <CommissionPaidByConfirm paidBy={commissionPaidBy} />
+      {doneAsk && (
+        <CommissionDoneAsk
+          orderId={order.id}
+          onCancel={() => setDoneAsk(false)}
+          onConfirm={() => { setDoneAsk(false); void advance(); }}
+        />
+      )}
       {takeover.dialog}
       {zeroCostAsk && (
         <ZeroCostConfirmDialog

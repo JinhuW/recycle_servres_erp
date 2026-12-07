@@ -71,7 +71,10 @@ export type OrderLine = {
   serialNumber: string | null;
   chipNumber: string | null;
   condition: string;
+  // What was bought. `stockQty` is what is left of it after any sale, what
+  // review mode counts; an older backend sends none, and its qty was that.
   qty: number;
+  stockQty?: number;
   unitCost: number;
   sellPrice: number | null;
   // What the units actually sold for: the qty-weighted unit price over Done

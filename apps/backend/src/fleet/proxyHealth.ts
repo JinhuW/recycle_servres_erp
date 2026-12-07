@@ -11,10 +11,9 @@ import { log } from '../lib/log';
 import { poolKey, unseal } from '../lib/sealed';
 import { callFacade } from '../routes/coordinator';
 import { managerOnly, unavailable, type ManagerEnv } from './auth';
-import { proxyWithoutLogin } from './claim';
 import { ipCounts } from './ipUsage';
 import { listProxies, proxyStates } from './proxies';
-import { firstLoginHeld, hostPort, recordExitChanges, type ProxyCheckRow } from './proxyExit';
+import { firstLoginHeld, hostPort, proxyWithoutLogin, recordExitChanges, type ProxyCheckRow } from './proxyExit';
 import { probeProxy, type ProbeResult } from './proxyProbe';
 import { notFound } from './sql';
 

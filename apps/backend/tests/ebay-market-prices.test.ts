@@ -20,6 +20,8 @@ let listings: Record<string, Listing[]> = {};
 let searches: string[] = [];
 let tokenOk = true;
 let rateLimited = false;
+// Queries eBay answers with this status instead of results.
+let failing: Record<string, number> = {};
 
 beforeEach(async () => {
   await resetDb();
@@ -28,6 +30,7 @@ beforeEach(async () => {
   searches = [];
   tokenOk = true;
   rateLimited = false;
+  failing = {};
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
     const url = new URL(String(input));
     if (url.pathname === '/identity/v1/oauth2/token') {
@@ -39,6 +42,7 @@ beforeEach(async () => {
       if (rateLimited) return json({ errors: [{ errorId: 2001, message: 'Too many requests' }] }, 429);
       const q = url.searchParams.get('q') ?? '';
       searches.push(q);
+      if (failing[q]) return json({ errors: [{ errorId: 12001, message: 'eBay refused the search' }] }, failing[q]);
       return json({
         itemSummaries: (listings[q] ?? []).map((l, i) => ({
           itemId: `v1|${q}|${i}`,
@@ -150,9 +154,77 @@ describe('refreshEbayPrices', () => {
     const [row] = await getTestDb()`SELECT ebay_checked_at FROM ref_prices WHERE id = 'rp-a'`;
     expect(row.ebay_checked_at).toBeNull();
   });
+
+  it('a search eBay refuses leaves that row checked and the run goes on', async () => {
+    await getTestDb()`DELETE FROM ref_prices`;
+    await saveKeys();
+    await addPart('rp-0', 'ZZBAD12345X');
+    await addPart('rp-a', 'M393A4K40CB2-CTD');
+    await addPart('rp-b', '5950X');
+    failing['ZZBAD12345X'] = 400;
+    listings['M393A4K40CB2-CTD'] = [
+      { title: 'Samsung 32GB M393A4K40CB2-CTD', price: '40.00', created: '2026-12-01T10:00:00Z' },
+    ];
+    listings['5950X'] = [{ title: 'AMD Ryzen 9 5950X 16-Core Processor', price: '299.00', created: '2026-12-01T10:00:00Z' }];
+
+    const run = await refreshEbayPrices(testEnv);
+    expect(run).toMatchObject({ checked: 3, priced: 2, refused: 1 });
+    expect(run.stoppedBy).toBeUndefined();
+    const rows = await getTestDb()<{ id: string; ebay_price: string | null; ebay_checked_at: Date | null }[]>`
+      SELECT id, ebay_price, ebay_checked_at FROM ref_prices WHERE id LIKE 'rp-%' ORDER BY id`;
+    expect(rows.map(r => [r.id, r.ebay_price])).toEqual([['rp-0', null], ['rp-a', '40.00'], ['rp-b', '299.00']]);
+    expect(rows.every(r => r.ebay_checked_at !== null)).toBe(true);
+  });
+
+  it('a row eBay fails on as a whole keeps its stamp, so it can’t hold up the rest', async () => {
+    await getTestDb()`DELETE FROM ref_prices`;
+    await saveKeys();
+    await addPart('rp-0', 'ZZBAD12345X');
+    await addPart('rp-a', 'M393A4K40CB2-CTD');
+    failing['ZZBAD12345X'] = 500;
+    listings['M393A4K40CB2-CTD'] = [
+      { title: 'Samsung 32GB M393A4K40CB2-CTD', price: '40.00', created: '2026-12-01T10:00:00Z' },
+    ];
+
+    const first = await refreshEbayPrices(testEnv);
+    expect(first).toMatchObject({ checked: 0 });
+    expect(first.stoppedBy).toBeDefined();
+    const stamp = async (id: string) =>
+      (await getTestDb()<{ ebay_checked_at: Date | null }[]>`SELECT ebay_checked_at FROM ref_prices WHERE id = ${id}`)[0].ebay_checked_at;
+    expect(await stamp('rp-0')).not.toBeNull();
+    expect(await stamp('rp-a')).toBeNull();
+
+    expect(await refreshEbayPrices(testEnv)).toMatchObject({ checked: 1, priced: 1 });
+  });
 });
 
 describe('POST /api/market/:id/ebay-refresh', () => {
+  it('keeps the row’s internal sales in the reply', async () => {
+    await saveKeys();
+    await addPart('rp-a', 'M393A4K40CB2-CTD');
+    listings['M393A4K40CB2-CTD'] = [
+      { title: 'Samsung M393A4K40CB2-CTD 32GB', price: '40.00', created: '2026-12-01T10:00:00Z' },
+    ];
+    const { token: purchaser } = await loginAs(MARCUS);
+    const po = await api('POST', '/api/orders', {
+      token: purchaser,
+      body: {
+        category: 'RAM', warehouseId: 'WH-LA1',
+        lines: [
+          { category: 'RAM', partNumber: 'M393A4K40CB2-CTD', condition: 'New', qty: 1, unitCost: 10, sellPrice: 30 },
+          { category: 'RAM', partNumber: 'M393A4K40CB2CTD', condition: 'New', qty: 1, unitCost: 12, sellPrice: 50 },
+        ],
+      },
+    });
+    expect(po.status).toBe(201);
+    const { token } = await loginAs(ALEX);
+    const r = await api<{ internalSales: { avgPrice: number | null; samples: number } }>(
+      'POST', '/api/market/rp-a/ebay-refresh', { token, body: {} });
+    expect(r.status).toBe(200);
+    expect(r.body.internalSales.samples).toBe(2);
+    expect(r.body.internalSales.avgPrice).toBeCloseTo(40, 5);
+  });
+
   it('looks one part up and returns the row with its eBay price', async () => {
     await saveKeys();
     await addPart('rp-a', 'M393A4K40CB2-CTD');

@@ -7,7 +7,7 @@ import { nextHumanId } from '../lib/id-seq';
 import { canonPartCol, canonPartArg } from '../lib/part-number';
 import { invLabel } from '../lib/inventoryLabel';
 import {
-  committedClaimsByLine, committedQtySql, committedSellStatuses, isSellableLineStatus, openSellStatuses, proposalSellStatuses,
+  committedClaimsByLine, committedQtySql, committedSellQtySql, isSellableLineStatus, openSellStatuses, proposalSellStatuses,
   sellableLineStatuses,
 } from '../lib/sellCommitment';
 import { allLimited } from '../lib/concurrency';
@@ -20,6 +20,7 @@ import {
   sortSheetRows, type ExportCategory,
 } from '../lib/categoryColumns';
 import { NO_WAREHOUSE, UNTYPED_ITEM, chipMarkingCanon, isInventorySortCol, normSellPrice, ramShortCode, ramShortCodes, sortProductGroups, SPEC_FIELD_TO_DB_COL, specConflicts } from '@recycle-erp/shared';
+import { businessDay } from '../lib/reporting-window';
 import { groupPartLabel, groupPartNumbers, productGroupKey, type GroupKeyRow } from '../lib/productGroup';
 import { goodsTotalIsMirror, syncOrderGoodsTotal } from '../services/orderGoodsTotal';
 import { diff, writeOrderEvent } from '../services/orderAudit';
@@ -685,24 +686,21 @@ inventory.get('/data', async (c) => {
   };
   // Aged from the PO's date: a line added to an old PO later is still that
   // purchase, and it is the purchase the money has been out since.
-  const ageDays = sql`(CURRENT_DATE - o.created_at::date)`;
+  const ageDays = sql`(${businessDay(sql, sql`NOW()`)} - ${businessDay(sql, sql`o.created_at`)})`;
   const age = DATA_AGES.find(a => a.key === c.req.query('age'));
   const ageFrag = !age ? sql`TRUE`
     : age.max === null ? sql`${ageDays} >= ${age.min}`
     : sql`${ageDays} BETWEEN ${age.min} AND ${age.max}`;
   const baseFrag = sql`${inventoryWhereFrag(stockOnly, sql, u)} AND ${purchaserFrag}`;
-  // `h.n` is the line's units on hand: qty less what committed sell orders took.
+  // `h.n` is the line's units on hand: qty less what committed sell orders
+  // took. A unit listed on eBay is still on the shelf, so listings don't count.
   const fromFrag = (where: ReturnType<typeof inventoryWhereFrag>) => sql`
     FROM order_lines l
     JOIN orders o ON o.id = l.order_id
     JOIN users  u ON u.id = o.user_id
     LEFT JOIN warehouses w ON w.id = COALESCE(l.warehouse_id, o.warehouse_id)
     CROSS JOIN LATERAL (
-      SELECT GREATEST(l.qty - COALESCE((
-        SELECT SUM(d_sol.qty) FROM sell_order_lines d_sol
-        JOIN sell_orders d_so ON d_so.id = d_sol.sell_order_id
-        WHERE d_sol.inventory_id = l.id AND d_so.status = ANY(${committedSellStatuses()}::text[])
-      ), 0), 0)::int AS n
+      SELECT GREATEST(l.qty - ${committedSellQtySql(sql, sql`l.id`)}, 0)::int AS n
     ) h
     WHERE ${where}`;
   const from = fromFrag(sql`${baseFrag} AND ${ageFrag}`);
@@ -1524,8 +1522,10 @@ inventory.patch('/:id', async (c) => {
         qty         = COALESCE(${body.qty ?? null}, qty),
         -- A partly sold line keeps what was bought in qty_purchased; a recount
         -- moves both by the same amount, so the units already sold stay sold.
+        -- Nothing of it sold: the two agree, and qty_purchased goes back to NULL.
         qty_purchased = CASE WHEN qty_purchased IS NULL OR ${body.qty ?? null}::int IS NULL
                              THEN qty_purchased
+                             WHEN qty_purchased <= qty THEN NULL
                              ELSE qty_purchased + (${body.qty ?? null}::int - qty) END,
         condition   = COALESCE(${body.condition ?? null}, condition),
         part_number = COALESCE(${body.partNumber ?? null}, part_number),

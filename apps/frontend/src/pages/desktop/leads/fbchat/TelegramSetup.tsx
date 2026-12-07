@@ -21,6 +21,15 @@ export const telegramDraftOf = (v: FbChatTelegramSettingsView): TelegramDraft =>
   apiId: v.apiId === null ? '' : String(v.apiId), apiHash: '', session: '', botToken: '',
 });
 
+/**
+ * An api_id that is not one: typed but not digits. It is never sent, since
+ * the only other thing it could be sent as, null, clears the stored one.
+ */
+export const telegramApiIdInvalid = (d: TelegramDraft): boolean => {
+  const v = d.apiId.trim();
+  return v !== '' && !/^\d{1,10}$/.test(v);
+};
+
 /** Only what changed: a secret left blank is not sent, so the stored one stays. */
 export function telegramWrite(v: FbChatTelegramSettingsView, d: TelegramDraft): FbChatTelegramSettingsWrite {
   const w: FbChatTelegramSettingsWrite = {};
@@ -28,7 +37,9 @@ export function telegramWrite(v: FbChatTelegramSettingsView, d: TelegramDraft): 
   if (d.leadChatId.trim() !== (v.leadChatId ?? '')) w.leadChatId = d.leadChatId.trim() || null;
   const ids = d.userIds.split(',').map((s) => s.trim()).filter(Boolean);
   if (ids.join(',') !== v.userIds.join(',')) w.userIds = ids;
-  if (d.apiId.trim() !== (v.apiId === null ? '' : String(v.apiId))) w.apiId = d.apiId.trim() ? Number(d.apiId) : null;
+  if (d.apiId.trim() !== (v.apiId === null ? '' : String(v.apiId)) && !telegramApiIdInvalid(d)) {
+    w.apiId = d.apiId.trim() ? Number(d.apiId.trim()) : null;
+  }
   if (d.apiHash.trim()) w.apiHash = d.apiHash.trim();
   if (d.session.trim()) w.session = d.session.trim();
   if (d.botToken.trim()) w.botToken = d.botToken.trim();
@@ -46,6 +57,7 @@ export function TelegramSetupForm({ view, onSave, onTest }: {
   const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<FbChatTelegramTestAnswer | null>(null);
   const write = telegramWrite(view, draft);
+  const apiIdInvalid = telegramApiIdInvalid(draft);
   const locked = view.refusal !== null || busy !== null;
 
   const field = (k: keyof TelegramDraft, label: string, opts: { secret?: boolean; placeholder?: string; help?: string } = {}) => (
@@ -91,7 +103,7 @@ export function TelegramSetupForm({ view, onSave, onTest }: {
       <h4>{t('fbcs_tgAccount')}</h4>
       <p className="fbcs-tghint">{t('fbcs_tgAccountSub')}</p>
       <div className="fbcs-tggrid">
-        {field('apiId', 'api_id')}
+        {field('apiId', 'api_id', { help: apiIdInvalid ? t('fbcs_tgApiIdInvalid') : undefined })}
         {field('apiHash', 'api_hash', { secret: true, placeholder: view.apiHashSet ? t('fbcs_tgSecretKept') : t('fbcs_tgSecretPaste') })}
         {field('session', t('fbcs_tgSession'), { secret: true, placeholder: secretHint(view.sessionLast4), help: t('fbcs_tgSessionSub') })}
       </div>
@@ -101,7 +113,7 @@ export function TelegramSetupForm({ view, onSave, onTest }: {
       </div>
       {error && <div className="help rt-help-invalid" role="alert">{error}</div>}
       <div className="fbcs-tgactions">
-        <button className="btn primary" disabled={locked || Object.keys(write).length === 0} onClick={() => void run('save')}>
+        <button className="btn primary" disabled={locked || apiIdInvalid || Object.keys(write).length === 0} onClick={() => void run('save')}>
           {busy === 'save' ? t('fbcs_tgSaving') : t('save')}
         </button>
         <button className="btn" disabled={busy !== null || view.mode === null || view.refusal !== null} onClick={() => void run('test')}>

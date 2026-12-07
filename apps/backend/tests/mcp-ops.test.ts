@@ -135,7 +135,10 @@ describe('MCP ops:read and sell-order extras', () => {
   it('home summary is the Home page\'s answer', async () => {
     const r = await ok(manager, 'get_home_summary');
     const viaUi = await api('GET', '/api/home', { cookies: { at: alexCookie } });
-    expect(r).toEqual(viaUi.body);
+    // Without finance:read or po:read the money is left out; the rest is the page's.
+    const { bank: _b, rmb: _r, cashFlow: _c, readyToPay: { commission: _m, ...readyToPay }, ...rest } =
+      (viaUi.body as any).manager;
+    expect(r).toEqual({ ...(viaUi.body as any), manager: { ...rest, readyToPay }, withheld: r.withheld });
     expect(r.role).toBe('manager');
   });
 

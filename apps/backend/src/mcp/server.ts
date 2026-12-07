@@ -79,10 +79,15 @@ const TOOLS: Record<string, { scope: OAuthScope; call: ToolCall }> = {
       for (const k of t.def.inputSchema.required ?? []) {
         if (args?.[k] === undefined || args?.[k] === '') throw new Error(`${k} is required`);
       }
-      return t.run(readerFor(env, await loadBridgeUser(sql, ctx)), args ?? {});
+      const reader = readerFor(env, await loadBridgeUser(sql, ctx), { tool: t.def.name, clientId: ctx.clientId });
+      return t.run(reader, args ?? {}, new Set(ctx.scopes));
     },
   }])),
 };
+
+// Bridged tools call the SPA's routes as the token's user. A service-client
+// token has none, so every call would fail: tools/list leaves them out.
+const NEEDS_USER = new Set<string>(BRIDGED_TOOLS.map(t => t.def.name));
 
 // Read only through Object.hasOwn: `name` is caller-supplied, and a plain
 // lookup would resolve `toString` and friends to inherited members.
@@ -172,7 +177,7 @@ export async function handleMcp(c: Context<{ Bindings: Env; Variables: any }>): 
       return c.json(rpcOk(req.id, {}));
     case 'tools/list':
       return c.json(rpcOk(req.id, {
-        tools: ALL_TOOLS.filter(t => granted.has(TOOL_SCOPES[t.name])),
+        tools: ALL_TOOLS.filter(t => granted.has(TOOL_SCOPES[t.name]) && (ctx?.userId || !NEEDS_USER.has(t.name))),
       }));
     case 'tools/call': {
       const { name, arguments: args = {} } = (req.params ?? {}) as { name?: unknown; arguments?: any };
@@ -191,8 +196,10 @@ export async function handleMcp(c: Context<{ Bindings: Env; Variables: any }>): 
           mcpToolCallsTotal.inc({ tool: toolLabel, status: 'error' });
           return c.json(rpcErr(req.id, -32001, `insufficient_scope: ${required} required`));
         }
+        const started = Date.now();
         const payload = await TOOLS[name].call(sql, args, ctx!, c.env);
         mcpToolCallsTotal.inc({ tool: toolLabel, status: 'ok' });
+        mcpLog.info('tool call', { tool: toolLabel, clientId: ctx?.clientId, ms: Date.now() - started });
         return c.json(rpcOk(req.id, {
           content: [{ type: 'text', text: JSON.stringify(payload) }],
         }));
