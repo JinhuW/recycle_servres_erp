@@ -5246,7 +5246,7 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   it. Each query is read-only, stops at 10 seconds and returns at most 2,000
   rows, or about 1 MB; a single row over 1 MB is refused, and functions that
   build unbounded values (repeat, json_agg, string_agg and similar) are
-  refused (vNEXT, RS-690). The consent page leaves the scope unticked, the
+  refused (v1.512.1, RS-690). The consent page leaves the scope unticked, the
   server grants it only when it was ticked there, service clients can't hold
   it, and no existing connector was given it.
 - **Settings ▸ Connectors lists the MCP tools you can use** (v1.508.0). Every
