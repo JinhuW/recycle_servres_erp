@@ -74,7 +74,7 @@ import { hasLiveCostPayment, showCostPicker, type CostLinkState } from '../../li
 import { AccountingCard } from './accounting/AccountingCard';
 import type { SavedEntry } from '../../lib/useAccountingEntryForm';
 import { StatusChangeDialog, type StatusAttachment } from '../../components/StatusChangeDialog';
-import { CommissionPaidByConfirm, type CommissionShots } from '../../components/CommissionPaymentFields';
+import { CommissionDoneAsk, CommissionPaidByConfirm, type CommissionShots } from '../../components/CommissionPaymentFields';
 import { AttachmentChip } from '../../components/AttachmentChip';
 import { AttachmentDropzone } from '../../components/AttachmentDropzone';
 import { loadWarehouses } from '../../lib/warehouses';
@@ -180,6 +180,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // Optional Done evidence (note + attachments). The dialog live-saves to the
   // backend; these mirror its latest confirmed state for the read-only block.
   const [doneDialogOpen, setDoneDialogOpen] = useState(false);
+  const [doneAsk, setDoneAsk] = useState(false);
   // The Draft → In Transit hand-off: opened from the stepper, it saves its own
   // fields and advances in one call, so it wants a clean page underneath.
   const [handoffOpen, setHandoffOpen] = useState(false);
@@ -479,6 +480,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // nobody was on file; the server says so, and the tab takes it as is.
   const onAccountingRecorded = (r: SavedEntry) => {
     commissionPayments.reload();
+    if (r.created) void askDoneAfterCommission();
     if (r.commissionPaidBy === undefined) return;
     commissionPaidBy.sync(r.commissionPaidBy);
     setActivityKey(k => k + 1);
@@ -1282,6 +1284,14 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
     }
     moveTo(s);
   };
+  // A commission payment just created is Done's evidence, so the next step is
+  // offered on the spot. Only a paid-out entry or settled bank row counts.
+  const askDoneAfterCommission = async () => {
+    if (savedStatus !== 'Ready to Pay' || stepDisabled('Done')) return;
+    try {
+      if (await commissionPayments.check()) setDoneAsk(true);
+    } catch (e) { handleFetchError(e); }
+  };
   // A drop on the PO board opens its step here, where this page's own checks
   // run: `?step=handoff` from Draft, `?step=done` from Ready to Pay. Read once.
   // Read without side effects: StrictMode calls an initializer twice.
@@ -1892,7 +1902,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
             <CommissionTab
               orderId={order.id}
               commissionPayments={commissionPayments}
-              onPaymentLinked={() => setActivityKey(k => k + 1)}
+              onPaymentLinked={() => { setActivityKey(k => k + 1); void askDoneAfterCommission(); }}
               ownerId={ownerId} onOwner={pickOwner} ownerOptions={ownerOptions}
               commissionPct={commissionPct} onCommissionPct={setCommissionPct}
               isPurchaser={isPurchaser} orderLocked={orderLocked} isArchived={isArchived}
@@ -2295,6 +2305,13 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
         />
       )}
       <CommissionPaidByConfirm paidBy={commissionPaidBy} />
+      {doneAsk && (
+        <CommissionDoneAsk
+          orderId={order.id}
+          onCancel={() => setDoneAsk(false)}
+          onConfirm={() => { setDoneAsk(false); void advanceTo('Done'); }}
+        />
+      )}
       {recActions.overlay}
     </>
   );

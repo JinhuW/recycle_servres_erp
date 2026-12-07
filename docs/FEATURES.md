@@ -307,6 +307,11 @@ A purchaser can drag only their own Draft.
   screenshot upload can record its uploader as payer when nobody is on file,
   or offer a confirmed change to the uploader when someone else is recorded
   (v1.302.0). Commission payer changes are recorded in Activity.
+  **Creating the commission payment asks to finish the PO** (v1.513.0,
+  RS-706): at Ready to Pay, a new paid-out RMB commission entry or a linked
+  Business Account commission opens *Move PO-x to Done?*. Move to Done runs
+  the normal Done step; Not now leaves the PO at Ready to Pay. Edits to an
+  existing entry don't ask. Both shells.
   *Notes & files* (notes and Submission receipts; proof of payment is not
   repeated here), *Activity*. No fact has an input in two places any more: the
   warehouse, purchaser, rate and paid-by that appeared in *Order details*,

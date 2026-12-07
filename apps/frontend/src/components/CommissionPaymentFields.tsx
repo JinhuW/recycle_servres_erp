@@ -81,6 +81,25 @@ export function CommissionPaymentFields({ orderId, paidBy, shots, editable, paym
 // Above the Done dialog (110), whose drop box can be what opened it.
 const DIALOG_ABOVE_DONE = 120;
 
+// Done is the step after the commission is paid, so the manager is asked
+// right when the payment lands instead of having to remember Mark as Done.
+export function CommissionDoneAsk({ orderId, onConfirm, onCancel }: {
+  orderId: string; onConfirm: () => void; onCancel: () => void;
+}) {
+  const { t } = useT();
+  return (
+    <ConfirmDialog
+      title={t('cpDoneAskTitle', { id: orderId })}
+      message={t('cpDoneAskMsg')}
+      confirmLabel={t('cpDoneAskConfirm')}
+      cancelLabel={t('cpDoneAskLater')}
+      zIndex={DIALOG_ABOVE_DONE}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  );
+}
+
 export function CommissionPaidByConfirm({ paidBy }: { paidBy: CommissionPaidBy }) {
   const { t } = useT();
   const change = paidBy.pending;
