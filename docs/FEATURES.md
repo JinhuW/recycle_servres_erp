@@ -2625,7 +2625,7 @@ shown.
   dismissed sales instead, and **Restore to confirm** brings one back
   (v1.490.0). From v1.501.2 a dismissed card says why it was set aside, and
   restore is refused for an order eBay cancelled or one recorded again on the
-  listing since. From vNEXT (RS-695) that covers any sale eBay cancelled,
+  listing since. From v1.511.8 (RS-695) that covers any sale eBay cancelled,
   whatever its status when the sync saw it, a confirmed sale whose sell order
   was closed included; and linking a live listing to another item # is refused
   while eBay still sells its current item, so end that item on eBay first.
@@ -3395,7 +3395,7 @@ over MCP.
   columns, and the phone card lists it when there is one. It is an asking
   price, not a sale, and never moves max buy. A background pass looks each part
   up about once a day (25 parts every 10 minutes). Lot and multi-unit listings,
-  and titles naming another part, don't count. From vNEXT (RS-696) a model
+  and titles naming another part, don't count. From v1.511.8 (RS-696) a model
   number ending in digits (i7-9700, Gold 6130) must appear as a whole word
   with no revision after it (v4, Ti), and whole-machine listings don't count;
   a search eBay refuses no longer stops the pass. A part number with a trailing
