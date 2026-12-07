@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-05:** ERP migration `0296`, Reddit tracker migration `0016`,
+**As of 2026-12-06:** ERP migration `0298`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -2987,7 +2987,8 @@ One message. Those read off Facebook have `source = 'facebook'`; a reply typed i
 | `typing_ms` | `integer` |  |  | How long the extension took to type and submit it. |
 | `claimed_at` | `timestamptz` |  |  |  |
 | `sent_at` | `timestamptz` |  |  |  |
-| `tg_message_id` | `bigint` |  |  | The Telegram message the reply came from. |
+| `tg_message_id` | `bigint` |  |  | The Telegram message the reply came from. Message ids are per group: it names a message only with `tg_chat_id`. |
+| `tg_chat_id` | `text` |  |  | The group `tg_message_id` is in (0298). Rows from before it took the group the hub ran in then; NULL (and acknowledged) where none was recorded. Only replies in the hub's current group are acknowledged; a group change marks the old group's unacknowledged ones acknowledged. |
 | `tg_user_id` | `bigint` |  |  | Who typed it in Telegram. |
 | `tg_user_name` | `text` |  |  |  |
 | `acked_at` | `timestamptz` |  |  | When Telegram was told how the reply ended. Cleared when the reply is retried. |
@@ -2998,7 +2999,7 @@ One message. Those read off Facebook have `source = 'facebook'`; a reply typed i
 
 - **Primary key:** `id`
 - **References:** `thread_id` → `fb_chat_threads.id` (on delete cascade); `erp_user_id` → `users.id` (on delete set null)
-- **Unique:** `(thread_id, seq)`; `(thread_id, tg_message_id)`
+- **Unique:** `(thread_id, seq)`; `(thread_id, tg_chat_id, tg_message_id)` (0298; before it `(thread_id, tg_message_id)`)
 - **Checks:** `direction IN ('in', 'out')`; `source IN ('facebook', 'telegram', 'erp')`; `send_state IN ('queued', 'sending', 'sent', 'failed', 'uncertain')`
 - **Indexes:** `fb_chat_messages_unmirrored_idx` (id) where not mirrored; `fb_chat_messages_outbox_idx` (thread_id, id) where queued or sending; `fb_chat_messages_unacked_idx` (id) where settled and not acknowledged; `fb_chat_messages_erp_user_idx` (erp_user_id) where set; `fb_chat_messages_thread_idx` (thread_id, id); `fb_chat_messages_client_key_idx` unique (thread_id, client_key) where set; `fb_chat_messages_body_trgm_idx` gin (body gin_trgm_ops), for the chats page search
 #### `fb_chat_media`
@@ -3115,6 +3116,8 @@ One row: the reply cursors and the connection's last state. A bot reads updates;
 | `session_fingerprint` | `text` |  |  | The first 16 hex characters of the sha256 of the session (or bot token) the state is about. A different session has a different one, and connects. |
 | `cursor_chat_id` | `text` |  |  | The group `user_last_message_id` and the threads' `telegram_topic_*` columns belong to (0287). When the hub starts on another group, the cursor goes to 0 and every thread's topic is cleared. NULL until the hub first runs, which adopts its group without resetting anything. |
 | `cursor_mode` | `text` |  |  | How the hub last ran in that group: `user` or `bot` (0288). When it changes, `user_last_message_id` goes to 0, so an account back from the bot does not read the bot's posts as replies; topics stay. NULL until the hub first runs after 0288, which adopts its mode without resetting anything. |
+| `bot_cursor_placed` | `boolean` | ✓ | `true` | False from when the hub enters bot mode from the account or another group until the bot's first pass moves `offset` past every update Telegram still holds (`getUpdates` offset -1), handling none of them (0298). Otherwise the bot would read up to a day of the group, the account's own mirror posts included, as replies to send to buyers. |
+| `bot_mode_since` | `timestamptz` |  |  | When the hub last entered bot mode that way (0298). Updates dated before it are never replies. NULL: no such switch since 0298. |
 
 - **Primary key:** `id`
 - **Checks:** `id`; `session_state IN ('off', 'connected', 'dead')`

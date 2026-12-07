@@ -94,15 +94,19 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
 
   let updateId = 0;
   let tgMessageId = 500;
-  function topicReply(topic: number, text: string | undefined, from: Record<string, unknown> = {}) {
+  function topicReply(
+    topic: number, text: string | undefined, from: Record<string, unknown> = {},
+    at: { date?: number; chat?: string; messageId?: number } = {},
+  ) {
+    const messageId = at.messageId ?? ++tgMessageId;
     updates.push({
       update_id: ++updateId,
       message: {
-        message_id: ++tgMessageId, message_thread_id: topic, is_topic_message: true, chat: { id: Number(CHAT) },
-        from: { id: 7, is_bot: false, first_name: 'Jin', ...from }, text,
+        message_id: messageId, message_thread_id: topic, is_topic_message: true, chat: { id: Number(at.chat ?? CHAT) },
+        from: { id: 7, is_bot: false, first_name: 'Jin', ...from }, text, ...(at.date === undefined ? {} : { date: at.date }),
       },
     });
-    return tgMessageId;
+    return messageId;
   }
 
   /** A thread with one buyer message, mirrored into topic 1. */
@@ -510,6 +514,75 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
     expect((await runFbChatTelegramTick(getTestDb(), again)).queued).toBe(1);
     const [typed] = await getTestDb()`SELECT body, tg_message_id FROM fb_chat_messages WHERE tg_message_id = 303`;
     expect(typed).toMatchObject({ body: 'nope', tg_message_id: '303' });
+  });
+
+  it('a bot taking over from the account queues nothing it missed, then relays what comes after', async () => {
+    await seeded();
+    // The hub then ran as the account, which leaves the bot's offset behind
+    // while the account posts the buyers' messages into the topics.
+    await getTestDb()`UPDATE fb_chat_telegram_state SET cursor_mode = 'user'`;
+    resetFbChatTelegramStateForTests();
+    const now = Math.floor(Date.now() / 1000);
+    topicReply(1, '👤 John Smith: Is this still available?', { id: 5, first_name: 'Hub account' }, { date: now - 3600 });
+    topicReply(1, 'Yes it is', {}, { date: now - 3500 });
+    const placed = await tick();
+    expect(placed.queued).toBe(0);
+    expect(sent('getUpdates').map((c) => c.params.offset)).toEqual([-1]);
+    const [state] = await getTestDb()`SELECT "offset"::int AS offset, bot_cursor_placed, bot_mode_since FROM fb_chat_telegram_state`;
+    expect(state).toMatchObject({ offset: updateId + 1, bot_cursor_placed: true });
+    expect(state!.bot_mode_since).not.toBeNull();
+    expect(await getTestDb()`SELECT 1 FROM fb_chat_messages WHERE source = 'telegram'`).toHaveLength(0);
+
+    // Held by Telegram past the placement, yet written before the switch: not a reply either.
+    topicReply(1, 'Typed in account mode', {}, { date: now - 60 });
+    const fresh = topicReply(1, 'Still there?', {}, { date: now + 5 });
+    calls.length = 0;
+    expect((await tick()).queued).toBe(1);
+    expect(sent('getUpdates').map((c) => c.params.offset)).toEqual([updateId - 1]);
+    const queued = await getTestDb()`SELECT body, tg_message_id::int AS id FROM fb_chat_messages WHERE source = 'telegram'`;
+    expect(queued).toEqual([{ body: 'Still there?', id: fresh }]);
+
+    // The bot staying the bot in the same group never places again.
+    resetFbChatTelegramStateForTests();
+    topicReply(1, 'And again', {}, { date: now + 10 });
+    expect((await tick()).queued).toBe(1);
+  });
+
+  it('a reply in a new group is queued even when an old group reply had its id, and old acks stay behind', async () => {
+    const NEW = '-1007777777';
+    const tickIn = (chatId: string) => runFbChatTelegramTick(getTestDb(), fbChatTelegramConfig({ ...settings, chatId }, env)!);
+    await seeded();
+    const oldId = topicReply(1, 'From the old group');
+    expect((await tick()).queued).toBe(1);
+    const claim = await push<FbChatClaimAnswer>('outbox/claim', { account: ACCOUNT });
+    await push(`outbox/${claim.body.id}/result`, { account: ACCOUNT, outcome: 'sent' });
+
+    // The manager moves the hub to another group before the old reply was acknowledged.
+    await push('sync', sync([row('in', 'Is this still available?'), row('out', 'From the old group'), row('in', 'Great')]));
+    calls.length = 0;
+    expect((await tickIn(NEW)).queued).toBe(0);
+    expect(sent('getUpdates').map((c) => c.params.offset)).toEqual([-1]);
+    expect(sent('setMessageReaction')).toEqual([]);
+    expect(sent('createForumTopic').map((c) => c.params.chat_id)).toEqual([NEW]);
+    const newTopic = topicSeq;
+    const [old] = await getTestDb()`SELECT tg_chat_id, acked_at FROM fb_chat_messages WHERE tg_message_id = ${oldId}`;
+    expect(old!.tg_chat_id).toBe(CHAT);
+    expect(old!.acked_at).not.toBeNull();
+
+    // Message ids are per group: the new group's message with the same id is a new reply.
+    topicReply(newTopic, 'From the new group', {}, { chat: NEW, messageId: oldId, date: Math.floor(Date.now() / 1000) + 5 });
+    expect((await tickIn(NEW)).queued).toBe(1);
+    const rows = await getTestDb()`
+      SELECT body, tg_chat_id FROM fb_chat_messages WHERE tg_message_id = ${oldId} ORDER BY id`;
+    expect(rows).toEqual([{ body: 'From the old group', tg_chat_id: CHAT }, { body: 'From the new group', tg_chat_id: NEW }]);
+
+    // Its outcome is told in the new group, on the new group's message.
+    const second = await push<FbChatClaimAnswer>('outbox/claim', { account: ACCOUNT });
+    expect(second.body).toMatchObject({ body: 'From the new group' });
+    await push(`outbox/${second.body.id}/result`, { account: ACCOUNT, outcome: 'sent' });
+    calls.length = 0;
+    await tickIn(NEW);
+    expect(sent('setMessageReaction').map((c) => [c.params.chat_id, c.params.message_id])).toEqual([[NEW, oldId]]);
   });
 
   it('counts an account session as configured, and needs all of it', () => {
