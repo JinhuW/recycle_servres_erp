@@ -19,10 +19,12 @@ installChunkReload();
 // Records how long this load actually took. Reports once, after `load`.
 installTiming();
 
-// iOS zooms into any focused field under 16px (the phone shell's are 14px) and
-// never zooms back out; maximum-scale stops that, and Safari still lets a pinch
-// past it. Android never focus-zooms but takes the cap as a pinch lock, so it
-// keeps the uncapped viewport. iPadOS reports itself as a Mac.
+// iOS zooms into any focused field under 16px and never zooms back out. The
+// phone shell's .ph-field inputs are 16px, but its serial-entry box and any
+// field outside a .ph-field are smaller (and the iPad runs the desktop shell,
+// whose fields are 13px). maximum-scale stops the zoom, and Safari still lets
+// a pinch past it. Android never focus-zooms but takes the cap as a pinch
+// lock, so it keeps the uncapped viewport. iPadOS reports itself as a Mac.
 const ua = navigator.userAgent;
 if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) {
   document.querySelector<HTMLMetaElement>('meta[name="viewport"]')!.content += ', maximum-scale=1';
