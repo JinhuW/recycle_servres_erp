@@ -187,7 +187,12 @@ together with its other side (root AGENTS.md → *Contracts*).
   `SET ROLE` is undone by `set_config('role', …)`.  Don't move it back to
   `SET ROLE`.  Its grants are an allowlist in `mcp_reader_grants()`: a new
   table is invisible to it until added there, which is the point.  Never add
-  `*_hash`, `*_enc`, sign-in, OAuth, key, settings or proxy columns.
+  `*_hash`, `*_enc`, sign-in, OAuth, key, settings, proxy or anti-detect
+  profile (`fleet_slots.device`) columns, and take a table or column out of
+  the list (CREATE OR REPLACE, then call it) before a migration drops it.
+  Its answer is capped in Postgres, not after the fact: keep the cursor and
+  `wrapSized`, and keep `erp:sql` opt-in on the server (`optIn`) and off
+  `client_credentials` clients.
 - **Settings ▸ Connectors lists the tools from the same registry**
   (`GET /api/me/mcp-tools` → `mcpToolCatalog(role)`), filtered by
   `restrictScopesToRole`.  A new tool or scope shows up there with no

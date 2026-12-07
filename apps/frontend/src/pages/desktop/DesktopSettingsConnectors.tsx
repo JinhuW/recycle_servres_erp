@@ -51,6 +51,10 @@ const SCOPE_OPTIONS = [
   { scope: 'fbchat:write', labelKey: 'connectorsScopeFbChatWrite' },
 ] as const;
 
+// A service client's token has no user behind it, so no role check: the
+// backend refuses erp:sql on one (USER_ONLY_SCOPES in oauth/server.ts).
+const SERVICE_SCOPE_OPTIONS = SCOPE_OPTIONS.filter(o => o.scope !== 'erp:sql');
+
 // Callback URLs each host uses for MCP connector OAuth. Presets, not
 // validation — they're a vendor's implementation detail and can change, so the
 // field stays editable and /oauth/authorize echoes back the URI it rejected.
@@ -489,7 +493,7 @@ export function DesktopSettingsConnectors() {
                 {t('connectorsScopeLabel')}
               </span>
               <div style={{ display: 'grid', gap: 8, marginTop: 2 }}>
-                {SCOPE_OPTIONS.map(({ scope, labelKey }) => (
+                {SERVICE_SCOPE_OPTIONS.map(({ scope, labelKey }) => (
                   <label
                     key={scope}
                     style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: creating ? 'default' : 'pointer' }}

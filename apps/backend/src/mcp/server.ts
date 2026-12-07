@@ -84,6 +84,10 @@ const TOOLS: Record<string, { scope: OAuthScope; call: ToolCall }> = {
   }])),
 };
 
+// Bridged tools call the SPA's routes as the token's user. A service-client
+// token has none, so every call would fail: tools/list leaves them out.
+const NEEDS_USER = new Set<string>(BRIDGED_TOOLS.map(t => t.def.name));
+
 // Read only through Object.hasOwn: `name` is caller-supplied, and a plain
 // lookup would resolve `toString` and friends to inherited members.
 const TOOL_SCOPES: Record<string, OAuthScope> = Object.fromEntries(
@@ -172,7 +176,7 @@ export async function handleMcp(c: Context<{ Bindings: Env; Variables: any }>): 
       return c.json(rpcOk(req.id, {}));
     case 'tools/list':
       return c.json(rpcOk(req.id, {
-        tools: ALL_TOOLS.filter(t => granted.has(TOOL_SCOPES[t.name])),
+        tools: ALL_TOOLS.filter(t => granted.has(TOOL_SCOPES[t.name]) && (ctx?.userId || !NEEDS_USER.has(t.name))),
       }));
     case 'tools/call': {
       const { name, arguments: args = {} } = (req.params ?? {}) as { name?: unknown; arguments?: any };

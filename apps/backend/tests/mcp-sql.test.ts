@@ -1,12 +1,12 @@
 import postgres from 'postgres';
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { resetDb, getTestDb, TEST_DATABASE_URL } from './helpers/db';
 import { closeSharedDb } from '../src/db';
 import { createOAuthClient } from '../src/oauth/clients';
 import { signAccessToken, generateSigningKey, restrictScopesToRole } from '../src/oauth/tokens';
 import {
-  NOT_SET_UP, SQL_ROLE, checkQuery, closeSqlReaders, execReadOnly, getErpSchema, readerPassword, runErpSql,
-  scramVerifier, sqlReader,
+  MAX_RESULT_BYTES, NOT_SET_UP, SQL_ROLE, checkQuery, closeSqlReaders, execReadOnly, getErpSchema, readerPassword,
+  runErpSql, scramVerifier, sqlReader, wrapSized,
 } from '../src/mcp/tools/sql';
 import { api, testEnv } from './helpers/app';
 import { loginAs, ALEX } from './helpers/auth';
@@ -41,7 +41,7 @@ describe('erp:sql MCP tools', () => {
     } as any;
     const alex = await loginAs(ALEX);
     const client = await createOAuthClient(getTestDb(), {
-      name: 'sql', redirectUris: [], grantTypes: ['client_credentials'],
+      name: 'sql', redirectUris: ['https://example.com/cb'], grantTypes: ['authorization_code', 'refresh_token'],
       scopes: ['erp:sql', 'market:read'], createdBy: alex.user.id, public: false,
     });
     withSql = await signAccessToken(env, { clientId: client.clientId, userId: alex.user.id, scopes: ['erp:sql'] });
@@ -109,6 +109,38 @@ describe('erp:sql MCP tools', () => {
       expect(exact.json.truncated).toBe(false);
     });
 
+    it('keeps the query\'s row order and its columns when no row comes back', async () => {
+      expect((await q('SELECT g FROM generate_series(1, 5) g ORDER BY g DESC')).json.rows).toEqual([[5], [4], [3], [2], [1]]);
+      const none = await q('SELECT 1 AS a, \'x\'::text AS b WHERE false');
+      expect(none.json).toEqual({ columns: [{ name: 'a', type: 'integer' }, { name: 'b', type: 'text' }], rows: [], rowCount: 0, truncated: false });
+    });
+
+    // 100 KB, then 5 MB, built without the refused builders: a CTE that
+    // concatenates ten copies at each step.
+    const tenfold = (from: string, times: number) => {
+      const steps = [`a0 AS (SELECT ${from}::text AS v)`];
+      for (let i = 1; i <= times; i++) steps.push(`a${i} AS (SELECT ${Array(10).fill('v').join(' || ')} AS v FROM a${i - 1})`);
+      return { cte: `WITH ${steps.join(', ')}`, last: `a${times}` };
+    };
+
+    it('stops the rows at about 1 MB, counted in the server, and says so', async () => {
+      const { cte, last } = tenfold("'0123456789'", 4);   // 100 000 bytes
+      const r = await q(`${cte} SELECT g, v FROM generate_series(1, 50) g, ${last}`);
+      expect(r.isError).toBe(false);
+      expect(r.json.truncated).toBe(true);
+      expect(r.json.rows.length).toBeGreaterThan(5);
+      expect(r.json.rows.length).toBeLessThan(10);
+      expect(Buffer.byteLength(JSON.stringify(r.json))).toBeLessThanOrEqual(MAX_RESULT_BYTES);
+    });
+
+    it('refuses a single row over the budget instead of returning it', async () => {
+      const { cte, last } = tenfold("'01234'", 6);   // 5 000 000 bytes
+      const r = await q(`${cte} SELECT length(v) AS n, v FROM ${last}`);
+      expect(r.isError).toBe(true);
+      expect(r.text).toMatch(/first row alone is about \d+ bytes, over the 1000000-byte limit/);
+      expect(r.text.length).toBeLessThan(1000);
+    });
+
     it('reads granted columns of a column-granted table', async () => {
       const r = await q('SELECT email, role FROM users ORDER BY email LIMIT 1');
       expect(r.isError).toBe(false);
@@ -156,6 +188,26 @@ describe('erp:sql MCP tools', () => {
       await refused("SELECT lo_import('/etc/passwd')", /lo_import is not allowed/);
     });
 
+    it('refuses functions that build one unbounded value, however they are spelt', async () => {
+      await refused('SELECT json_agg(o) FROM orders o', /json_agg is not allowed in erp_sql_query: it builds one value of unbounded size/);
+      await refused('SELECT "jsonb_agg"(o) FROM orders o', /jsonb_agg is not allowed/);
+      await refused('SELECT JSONB_OBJECT_AGG(id, notes) FROM orders', /JSONB_OBJECT_AGG is not allowed/);
+      await refused('SELECT json_object_agg_unique(id, notes) FROM orders', /json_object_agg_unique is not allowed/);
+      await refused("SELECT pg_catalog . string_agg (id, ',') FROM orders", /string_agg is not allowed/);
+      await refused('SELECT Array_Agg(id) FROM orders', /Array_Agg is not allowed/);
+      await refused('SELECT array_agg_strict(id) FROM orders', /array_agg_strict is not allowed/);
+      await refused('SELECT JSON_ARRAYAGG(id) FROM orders', /JSON_ARRAYAGG is not allowed/);
+      await refused('SELECT json_objectagg(id VALUE notes) FROM orders', /json_objectagg is not allowed/);
+      await refused('SELECT xmlagg(xmlelement(name a, id)) FROM orders', /xmlagg is not allowed/);
+      await refused("SELECT repeat('x', 250000000)", /repeat is not allowed/);
+      await refused("SELECT lpad('x', 250000000, 'y')", /lpad is not allowed/);
+      await refused("SELECT rpad('x', 250000000)", /rpad is not allowed/);
+      await refused('SELECT array_fill(1, ARRAY[100000000])', /array_fill is not allowed/);
+      await refused('SELECT ARRAY (SELECT id FROM orders)', /array\(subquery\) is not allowed/i);
+      expect((await q('SELECT ARRAY[1, 2] AS a')).json.rows).toEqual([[[1, 2]]]);
+      expect((await q('SELECT json_build_array(1, 2) AS a')).isError).toBe(false);
+    });
+
     it('refuses a second statement', async () => {
       await refused('SELECT 1; SELECT 2', /one statement/);
       await refused('SELECT 1; DELETE FROM orders', /one statement/);
@@ -186,6 +238,18 @@ describe('erp:sql MCP tools', () => {
       await refused('SELECT * FROM pg_authid', /permission denied/);
       await refused("SELECT current_setting('data_directory')", /pg_read_all_settings|permission denied|must be superuser/);
       await refused('SELECT mcp_reader_grants()', /permission denied/);
+      // The anti-detect profile and the retired seller tables and columns.
+      await refused('SELECT device FROM fleet_slots', /permission denied/);
+      await refused("SELECT device->>'cloak_seed' FROM fleet_slots", /permission denied/);
+      await refused('SELECT * FROM fleet_slots', /permission denied/);
+      for (const col of ['role', 'agent_on', 'agent_profile_id', 'home_cities']) {
+        await refused(`SELECT ${col} FROM fleet_slots`, /permission denied|does not exist/);
+      }
+      for (const t of ['fb_ads', 'fb_ad_placements', 'fb_photo_pools', 'fb_threads', 'fb_messages',
+        'fb_thread_events', 'fb_agent_profiles', 'fb_agent_runs', 'fb_agent_eval_cases', 'fb_agent_eval_runs']) {
+        await refused(`SELECT 1 FROM ${t}`, /permission denied|does not exist/);
+      }
+      expect((await q('SELECT account_no, rest_until FROM fleet_slots LIMIT 1')).isError).toBe(false);
     });
 
     it('times out a query after 10 s', async () => {
@@ -195,6 +259,20 @@ describe('erp:sql MCP tools', () => {
       expect(r.text).toMatch(/10s limit/);
       expect(Date.now() - started).toBeLessThan(11_900);
     }, 20_000);
+
+    it('logs the whole query, however long', async () => {
+      const lines: string[] = [];
+      const spy = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line); });
+      try {
+        const pad = 'x'.repeat(6000);
+        const sql = `SELECT '${pad}' AS pad, count(*)::int FROM orders`;
+        expect((await q(sql)).isError).toBe(false);
+        const logged = lines.map(l => JSON.parse(l)).find(l => l.message === 'erp_sql_query');
+        expect(logged?.sql).toBe(sql);
+      } finally {
+        spy.mockRestore();
+      }
+    });
 
     it('refuses unknown arguments and a missing query', async () => {
       expect((await call(withSql, 'erp_sql_query', { sql: 'SELECT 1', limit: 5 })).text).toMatch(/unknown argument/);
@@ -218,6 +296,17 @@ describe('erp:sql MCP tools', () => {
       expect(workers).toContain('account_no');
       expect(workers).not.toContain('proxy_url');
       expect(workers).not.toContain('exit_ip');
+      const slots = byName.get('fleet_slots')?.columns.map((c: any) => c.name);
+      expect(slots).toContain('account_no');
+      for (const gone of ['device', 'role', 'agent_on', 'agent_profile_id', 'home_cities', 'proxy_url']) {
+        expect(slots, gone).not.toContain(gone);
+      }
+      expect(byName.has('fb_ads')).toBe(false);
+      expect(byName.has('fb_agent_profiles')).toBe(false);
+      const lines = new Map<string, any>(byName.get('order_lines').columns.map((c: any) => [c.name, c]));
+      expect(lines.get('qty').comment).toMatch(/still in stock.*Sold.*last sale/);
+      expect(lines.get('qty_purchased').comment).toMatch(/COALESCE\(qty_purchased, qty\)/);
+      expect(lines.get('status').comment).toMatch(/Sold/);
       for (const hidden of ['refresh_tokens', 'oauth_clients', 'oauth_refresh_tokens', 'login_attempts',
         'ai_provider_keys', 'ebay_app_keys', 'schema_migrations', 'workspace_settings', 'tracker_secrets',
         'fb_chat_telegram_settings', 'fb_proxies', 'fb_ip_accounts', 'fb_ip_resets', 'fleet_proxies',
@@ -243,7 +332,9 @@ describe('erp:sql MCP tools', () => {
         rolcanlogin: true, rolsuper: false, rolcreatedb: false, rolcreaterole: false,
         rolreplication: false, rolbypassrls: false, rolconnlimit: 5, member_of: 0,
       });
-      expect(role.rolconfig).toEqual(expect.arrayContaining(['default_transaction_read_only=on', 'statement_timeout=10s']));
+      expect(role.rolconfig).toEqual(expect.arrayContaining([
+        'default_transaction_read_only=on', 'statement_timeout=10s', 'work_mem=4MB', 'temp_file_limit=256MB',
+      ]));
     });
 
     it('gets a SCRAM verifier, never the password, and logs in with it', async () => {
@@ -315,6 +406,32 @@ describe('erp:sql MCP tools', () => {
       await expect(raw("SELECT lo_import('/etc/passwd')")).rejects.toThrow(/permission denied|read-only/);
       await expect(raw('SELECT password_hash FROM users')).rejects.toThrow(/permission denied/);
       await expect(raw('SELECT * FROM refresh_tokens')).rejects.toThrow(/permission denied/);
+    });
+
+    it('runs with temp_file_limit 256MB, which it cannot raise, and work_mem 4MB', async () => {
+      expect((await raw("SELECT current_setting('temp_file_limit'), current_setting('work_mem')")).rows)
+        .toEqual([['256MB', '4MB']]);
+      await expect(raw("SELECT set_config('temp_file_limit', '-1', true)")).rejects.toThrow(/permission denied to set parameter/);
+      await expect(raw("SET LOCAL temp_file_limit = '1TB'")).rejects.toThrow(/permission denied to set parameter/);
+    });
+
+    it('cuts the rows past the byte budget inside the server', async () => {
+      const pool = await sqlReader(testEnv);
+      const rows = await pool.begin('read only', tx => tx.unsafe(
+        wrapSized("SELECT g, 'abcdefghij'::text AS t, 'same' AS t FROM generate_series(1, 5) g", 3, 60), [],
+      ).values()) as unknown as unknown[][];
+      // Each row's text, (1,abcdefghij,same), is 19 to 20 bytes.
+      expect(rows.map(r => r.slice(1))).toEqual([
+        [1, 'abcdefghij', 'same'], [2, 'abcdefghij', 'same'], [3, 'abcdefghij', 'same'],
+        [null, null, null], [null, null, null],
+      ]);
+      expect(rows.map(r => Number(r[0]))).toEqual([19, 38, 57, 76, 95]);
+    });
+
+    it('refuses a huge first row even with no lexical filter in front', async () => {
+      const pool = await sqlReader(testEnv);
+      await expect(execReadOnly(pool, "SELECT repeat('x', 5000000) AS v", SQL_ROLE, { sized: true }))
+        .rejects.toThrow(/first row alone is about 500000\d bytes/);
     });
 
     it('sends one statement only: the extended protocol refuses a second', async () => {

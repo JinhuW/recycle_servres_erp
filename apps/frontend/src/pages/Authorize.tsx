@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../lib/i18n';
 import { ApiError, rawFetch, responseReason, safeJson } from '../lib/api';
-import { SCOPE_LABEL_KEYS } from '../lib/connectorScopes';
+import { OPT_IN_SCOPES, SCOPE_LABEL_KEYS, consentBody } from '../lib/connectorScopes';
 
 /**
  * OAuth 2.1 consent screen.
@@ -11,7 +11,8 @@ import { SCOPE_LABEL_KEYS } from '../lib/connectorScopes';
  *      302-redirects to `/authorize?req=<handle>` (this page).
  *   2. SPA fetches `GET /oauth/authorize/pending/:req` to display client +
  *      scope details.
- *   3. On approve, SPA `POST /oauth/authorize/consent` with `{ req }` and
+ *   3. On approve, SPA `POST /oauth/authorize/consent` with `{ req, scopes }`
+ *      (plus `optIn`, the ticked opt-in scopes, when there are any) and
  *      `Accept: application/json`. The backend mints a code and replies with
  *      `{ redirectUri }`; the SPA navigates the top-level window there, so
  *      the OAuth client receives a normal browser request (with its `code`
@@ -44,11 +45,6 @@ function readReqParam(): string | null {
   const r = q.get('req');
   return r && r.length > 0 ? r : null;
 }
-
-// Requested scopes that start unticked: the user has to choose them. erp:sql
-// lets the app run its own SQL over the database, so it is never granted by
-// just clicking Approve.
-const OPT_IN_SCOPES = ['erp:sql'];
 
 export function Authorize() {
   const { t } = useT();
@@ -98,7 +94,7 @@ export function Authorize() {
     const clientName = state.pending.clientName;
     setState({ kind: 'approving' });
     try {
-      const res = await rawFetch('POST', '/oauth/authorize/consent', { req, scopes: granted }, {
+      const res = await rawFetch('POST', '/oauth/authorize/consent', consentBody(req, granted), {
         Accept: 'application/json',
       });
       if (res.ok) {

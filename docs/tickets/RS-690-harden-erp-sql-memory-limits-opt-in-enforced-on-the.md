@@ -2,13 +2,13 @@
 id: RS-690
 title: Harden erp:sql: memory limits, opt-in enforced on the server, no fleet fingerprints
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-690-erp-sql-hardening
-pr:
-version:
+pr: "#1370"
+version: 1.512.1
 related: [RS-685, RS-687, RS-688]
 ---
 
