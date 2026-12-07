@@ -2,13 +2,13 @@
 id: RS-695
 title: eBay relink and cancellations lose track of items still selling
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-06
 reporter: jinhu
 branch: fix/rs-695-ebay-live-listings
-pr:
-version:
+pr: "#1365"
+version: 1.511.8
 related: []
 ---
 

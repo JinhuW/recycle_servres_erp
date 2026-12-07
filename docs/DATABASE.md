@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-06:** ERP migration `0298`, Reddit tracker migration `0016`,
+**As of 2026-12-06:** ERP migration `0299`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -1391,7 +1391,7 @@ A row counts only while its fingerprint matches the order's current one, so an e
 
 After-sales cases (AS-n) record a customer coming back about goods on a sell order. Each has a snapshot of the affected lines and a timeline. eBay listings (EB-n) are stock offered on eBay, and their sales become sell orders. The group also holds inbound shipping: `packages` tracks boxes sellers ship to us through Shippo until each becomes a PO. `shipments` is the unread remainder of the removed prepaid-label flow.
 
-Tables: [`after_sales_cases`](#erp-after-sales-cases), [`after_sales_case_lines`](#erp-after-sales-case-lines), [`after_sales_case_events`](#erp-after-sales-case-events), [`ebay_listings`](#erp-ebay-listings), [`ebay_sales`](#erp-ebay-sales), [`ebay_listing_events`](#erp-ebay-listing-events), [`ebay_connection`](#erp-ebay-connection), [`ebay_oauth_states`](#erp-ebay-oauth-states), [`shipments`](#erp-shipments), [`packages`](#erp-packages)
+Tables: [`after_sales_cases`](#erp-after-sales-cases), [`after_sales_case_lines`](#erp-after-sales-case-lines), [`after_sales_case_events`](#erp-after-sales-case-events), [`ebay_listings`](#erp-ebay-listings), [`ebay_sales`](#erp-ebay-sales), [`ebay_listing_events`](#erp-ebay-listing-events), [`ebay_connection`](#erp-ebay-connection), [`ebay_oauth_states`](#erp-ebay-oauth-states), [`ebay_app_keys`](#erp-ebay-app-keys), [`shipments`](#erp-shipments), [`packages`](#erp-packages)
 
 ```mermaid
 erDiagram
@@ -1405,6 +1405,7 @@ erDiagram
   ebay_listings ||--o{ ebay_listing_events : "listing_id"
   users |o--o| ebay_connection : "connected_by"
   users ||--o{ ebay_oauth_states : "user_id"
+  users |o--o{ ebay_app_keys : "updated_by"
   orders ||--o{ shipments : "order_id"
   orders |o--o{ packages : "order_id"
 ```
@@ -1541,6 +1542,7 @@ One sale against a listing; a listing can sell in parts. A Detected row comes fr
 | `confirmed_by` | `uuid` |  |  |  |
 | `confirmed_at` | `timestamptz` |  |  |  |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
+| `ebay_cancelled_at` | `timestamptz` |  |  | When the order sync saw eBay's order cancelled, whatever the sale's status then (a hand record without a line item is linked by its order # first). Restore refuses a sale that has one. Added by 0299. |
 
 - **Primary key:** `id`
 - **References:** `listing_id` → `ebay_listings.id` (on delete cascade); `sell_order_id` → `sell_orders.id` (on delete set null); `confirmed_by` → `users.id` (on delete set null)
@@ -1620,6 +1622,25 @@ The `state` of each eBay consent round trip a manager starts (migration 0255), s
 - **Primary key:** `state_hash`
 - **References:** `user_id` → `users.id` (on delete cascade)
 - **Indexes:** `ebay_oauth_states_user_id_idx` (user_id); `ebay_oauth_states_expires_idx` (expires_at)
+
+<a id="erp-ebay-app-keys"></a>
+
+#### `ebay_app_keys`
+
+The eBay developer app keyset the Market's eBay price lookup (`ebay/marketPrices.ts`) mints application tokens with for the Browse API (migration 0292). One row at most (`id = 1`); a manager pastes it on Settings ▸ eBay, which tests it with eBay before saving (`PUT /api/ebay/price-keys`, `routes/ebayConnection.ts`). It is always a production keyset. While no row is stored, or its secret can't be unsealed, a production `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` pair stands in (`ebay/appKeys.ts`, cached 30 s). No route returns the secret, and `mcp_reader` is never granted the table.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `smallint` | ✓ | `1` | Always 1. |
+| `client_id` | `text` | ✓ |  | The app's client ID (App ID). |
+| `client_secret_enc` | `text` | ✓ |  | The app's client secret, sealed (`lib/sealed.ts`) under a key derived from `FB_POOL_KEY` with the label `ebay-app-keys`. The nightly prod→dev copy blanks it (`scrub.sql` clears every `*_enc` column), so dev never spends production's call quota. |
+| `updated_by` | `uuid` |  |  | The manager who saved it. |
+| `updated_at` | `timestamptz` | ✓ | `now()` |  |
+
+- **Primary key:** `id`
+- **References:** `updated_by` → `users.id` (on delete set null)
+- **Checks:** `id = 1`
+- **Indexes:** `ebay_app_keys_updated_by_idx` (updated_by)
 
 <a id="erp-shipments"></a>
 
@@ -2041,11 +2062,11 @@ One row per tracked part on Market values: identifying specs, the scraper's pric
 | `last_price` | `numeric(12,2)` |  |  | Newest recorded price, USD, denormalised from ref_price_events; the basis for max buy = basis × (1 − target_margin). |
 | `last_price_at` | `timestamptz` |  |  | When last_price was recorded; more than 5 days old reads as stale. |
 | `last_price_source` | `text` |  |  | Source tag of that reading (see ref_price_events.source). |
-| `ebay_price` | `numeric(12,2)` |  |  | Price of the newest eBay Buy It Now listing (EBAY_US) whose title names this part number, USD, as the eBay price refresh last found it (`ebay/marketPrices.ts`). NULL when none matched or the part number was skipped. Not a sold price and never the max-buy basis. |
+| `ebay_price` | `numeric(12,2)` |  |  | Price of the newest single-unit eBay Buy It Now listing (EBAY_US) whose title names this part number (a model number ending in digits, such as i7-9700, as a whole word with no revision word after it, and not in a whole machine: `ebayTitleMatches` in `packages/shared`), USD, as the eBay price refresh last found it (`ebay/marketPrices.ts`). NULL when none matched or the part number was skipped. Not a sold price and never the max-buy basis. |
 | `ebay_item_url` | `text` |  |  | That listing's eBay link. |
 | `ebay_item_title` | `text` |  |  | That listing's title, so a wrong match can be spotted. |
 | `ebay_listed_at` | `timestamptz` |  |  | When that listing went up on eBay. |
-| `ebay_checked_at` | `timestamptz` |  |  | When the refresh last looked at this row; NULL rows go first, then the oldest. |
+| `ebay_checked_at` | `timestamptz` |  |  | When the refresh last looked at this row; NULL rows go first, then the oldest. A row whose search eBay refused is stamped too, keeping its last price, so it can't hold up the rows behind it. |
 | `ebay_skip` | `text` |  |  | Why there is no eBay price: empty (no part number), note (the part number reads as a note or placeholder), no_match (eBay had no listing naming it). NULL when a price was found. |
 
 - **Primary key:** `id`

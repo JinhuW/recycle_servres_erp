@@ -417,6 +417,8 @@ export type EbaySale = {
   ebayOrderId: string | null; ebayLineItemId: string | null; buyer: string | null; soldAt: string;
   status: 'Detected' | 'Confirmed' | 'Dismissed'; sellOrderId: string | null; confirmedAt: string | null;
   confirmedBy: EbayPerson | null; createdAt: string;
+  /** When the eBay sync saw the buyer's order cancelled; such a sale can't be restored. */
+  ebayCancelledAt: string | null;
 };
 export type EbayEvent = {
   id: string;

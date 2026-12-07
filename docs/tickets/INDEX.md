@@ -13,8 +13,8 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-699](./RS-699-public-catalog-serves-original-photos-with-exif-meta.md) | done | bug | P1 | Public catalog serves original photos with EXIF metadata | 1.511.7 |
 | [RS-698](./RS-698-fleet-ip-usage-display-and-healthy-counts-disagree.md) | backlog | bug | P3 | Fleet IP-usage display and Healthy counts disagree | — |
 | [RS-697](./RS-697-orphaned-parked-fleet-slots-escape-the-per-ip-accoun.md) | backlog | bug | P1 | Orphaned parked fleet slots escape the per-IP account limit | — |
-| [RS-696](./RS-696-market-ebay-price-matches-the-wrong-part.md) | backlog | bug | P2 | Market eBay price matches the wrong part | — |
-| [RS-695](./RS-695-ebay-relink-and-cancellations-lose-track-of-items-st.md) | backlog | bug | P1 | eBay relink and cancellations lose track of items still selling | — |
+| [RS-696](./RS-696-market-ebay-price-matches-the-wrong-part.md) | done | bug | P2 | Market eBay price matches the wrong part | 1.511.8 |
+| [RS-695](./RS-695-ebay-relink-and-cancellations-lose-track-of-items-st.md) | done | bug | P1 | eBay relink and cancellations lose track of items still selling | 1.511.8 |
 | [RS-694](./RS-694-changing-a-card-s-status-from-the-actions-drawer-doe.md) | done | bug | P2 | Changing a card's status from the Actions drawer does nothing off-board | 1.511.1 |
 | [RS-693](./RS-693-telegram-hub-replays-old-posts-to-buyers-when-it-fal.md) | done | bug | P1 | Telegram hub replays old posts to buyers when it falls back to the bot | 1.511.4 |
 | [RS-692](./RS-692-design-token-rework-regressions-hover-contrast-focus.md) | done | bug | P2 | Design-token rework regressions: hover contrast, focus ring, touch targets | 1.511.2 |

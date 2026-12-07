@@ -2,13 +2,13 @@
 id: RS-696
 title: Market eBay price matches the wrong part
 type: bug
-status: backlog
+status: done
 priority: P2
 created: 2026-12-06
 reporter: jinhu
-branch: fix/rs-696-market-ebay-price
-pr:
-version:
+branch: fix/rs-695-ebay-live-listings
+pr: "#1365"
+version: 1.511.8
 related: []
 ---
 
