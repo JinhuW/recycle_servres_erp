@@ -3,7 +3,7 @@ import { ACTION_STATUSES, actionIsOverdue, type ActionItem, type ActionStatus } 
 import { Icon } from '../../components/Icon';
 import { TableSkeleton } from '../../components/Skeleton';
 import {
-  actionsApi, actionsChanged, applyOrder, moveCard, pollIsFresh, STATUS_KEY, toColumns, undoMove, upsertCard,
+  actionsApi, applyOrder, matchesAssignee, moveCard, pollIsFresh, sendMove, STATUS_KEY, toColumns, undoMove, upsertCard,
 } from '../../lib/actions';
 import { useBoardDrag } from '../../lib/boardDrag';
 import { ApiError } from '../../lib/api';
@@ -69,26 +69,26 @@ export function DesktopActions({ showToast }: Props) {
     setItems(cur => cur && upsertCard(cur, next, assignee, user?.id ?? null));
   };
 
-  const doMove = async (id: string, to: ActionStatus, beforeId: string | null) => {
+  // `card` is the drawer's copy, for a card that may not be on this board.
+  const doMove = async (id: string, to: ActionStatus, beforeId: string | null, card?: ActionItem) => {
     const was = items?.find(i => i.id === id);
-    if (!was) return;
-    touched();
-    setItems(cur => cur && moveCard(cur, id, to, beforeId));
-    try {
-      const r = await actionsApi.move(id, to, beforeId);
-      touched();
-      setItems(cur => cur && applyOrder(cur, r.order));
-      actionsChanged();
-    } catch (err) {
+    await sendMove(id, to, beforeId, {
+      onBoard: was !== undefined,
+      belongs: !card || matchesAssignee(card, assignee, user?.id ?? null),
+    }, {
+      optimistic: () => { touched(); setItems(cur => cur && moveCard(cur, id, to, beforeId)); },
+      landed: order => { touched(); setItems(cur => cur && applyOrder(cur, order)); },
       // Only this card goes back: the board as it was drawn when the drag
       // began would also undo a move that has landed since.
-      setItems(cur => cur && undoMove(cur, was));
-      if (err instanceof ApiError && err.status === 404) showWarnToast(t('actGoneToast'));
-      else handleFetchError(err);
-      // The server knows which other moves landed. Quiet: the failure has its
-      // toast already, and a read that a newer change overtakes is dropped.
-      load(true);
-    }
+      revert: () => { if (was) setItems(cur => cur && undoMove(cur, was)); },
+      // Quiet: a failure has its toast already, and a read that a newer
+      // change overtakes is dropped.
+      reload: () => load(true),
+      failed: err => {
+        if (err instanceof ApiError && err.status === 404) showWarnToast(t('actGoneToast'));
+        else handleFetchError(err);
+      },
+    });
   };
 
   const drag = useBoardDrag({
@@ -176,7 +176,7 @@ export function DesktopActions({ showToast }: Props) {
             onChanged={() => {}}
             onRemoved={() => setArchiveOpen(null)}
             onEdit={item => setDialog({ item })}
-            onMove={async (item, to) => { await doMove(item.id, to, null); }}
+            onMove={async (item, to) => { await doMove(item.id, to, null, item); }}
           />
         )}
         {dialogs}
@@ -226,7 +226,7 @@ export function DesktopActions({ showToast }: Props) {
           onChanged={patch}
           onRemoved={id => { touched(); setItems(cur => cur && cur.filter(i => i.id !== id)); navigate(ACTIONS_PATH); showToast?.(t('actRemovedToast', { id })); }}
           onEdit={item => setDialog({ item })}
-          onMove={async (item, to) => { await doMove(item.id, to, null); }}
+          onMove={async (item, to) => { await doMove(item.id, to, null, item); }}
         />
       )}
       {dialogs}
