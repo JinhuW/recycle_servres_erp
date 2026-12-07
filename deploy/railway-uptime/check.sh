@@ -22,6 +22,11 @@
 #   ALERT_TOKEN  the relay's ALERT_TOKEN bearer
 set -eu
 
+# The cron slot this run belongs to. Runs start a little after their slot, by
+# a varying amount, so the probe's own time can't place an alert window.
+started="$(date +%s)"
+slot=$((started - started % 300))
+
 PUBLIC_URL="${PUBLIC_URL:-https://inventory.recycleservers.com/api/health}"
 ORIGIN_URL="${ORIGIN_URL:-https://backend-production-7b10.up.railway.app/api/health}"
 
@@ -69,9 +74,13 @@ while :; do
   if [ "$public_status" = "200" ]; then
     echo "[uptime] ok: $PUBLIC_URL -> 200"
     # This job keeps no state, so the age the backend reports is what spaces
-    # the alerts: the run that falls in the first five minutes of each day.
+    # the alerts: the run whose cron slot is the first one at or after the
+    # death, and each day after. Measured from the slot, not the probe time,
+    # one run of every day's window always fires however late it started.
     dead_for="$(sed -n 's/.*"fbChatTelegramDeadForSec":\([0-9][0-9]*\).*/\1/p' "$body_file")"
-    if [ -n "$dead_for" ] && [ $((dead_for % 86400)) -lt 300 ]; then
+    since_slot=0
+    [ -n "$dead_for" ] && since_slot=$((slot - ($(date +%s) - dead_for)))
+    if [ -n "$dead_for" ] && [ "$since_slot" -ge 0 ] && [ $((since_slot % 86400)) -lt 300 ]; then
       alert "Facebook chat: Telegram is signed out" \
         "Dead for $((dead_for / 3600)) h: no buyer messages or website lead alerts reach Telegram." \
         "Set a new session (Leads > Facebook > Settings shows the reason)." || exit 1
