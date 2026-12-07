@@ -43,7 +43,10 @@ const CAPACITY = {
 /** A vendor with one monitor. `refuse` names subreddits its capacity cap turns away. */
 function vendor(
   subreddits: string[],
-  options: {refuse?: string[]; monitors?: number; fail?: string; reject?: string[]} = {},
+  options: {
+    refuse?: string[]; monitors?: number; fail?: string; reject?: string[];
+    rejectStatus?: number; rejectBody?: unknown;
+  } = {},
 ) {
   const state = {subreddits: [...subreddits], updates: [] as string[][], lists: 0};
   const api: VendorApi = {
@@ -68,7 +71,8 @@ function vendor(
         throw new VendorError('POST', '/api/reddit/monitor/update', 503, CAPACITY);
       }
       if (spec.subreddit.some((s) => options.reject?.includes(s))) {
-        throw new VendorError('POST', '/api/reddit/monitor/update', 400, {error: 'invalid_subreddit'});
+        throw new VendorError('POST', '/api/reddit/monitor/update', options.rejectStatus ?? 400,
+          options.rejectBody ?? {error: 'invalid_subreddit'});
       }
       state.subreddits = [...spec.subreddit];
       state.updates.push([...spec.subreddit]);
@@ -156,20 +160,51 @@ describe('vendorSyncOnce', () => {
     expect((await syncState()).last_error).toBeNull();
   });
 
-  it('writes what it knows when an addition fails, and names the subreddit', async () => {
+  it('marks a subreddit the vendor rejects by name and still adds the rest', async () => {
     await subs('homelabsales', 'aaa_sub', 'bad_sub', 'zzz_sub');
     await db.sql`UPDATE subreddits SET vendor_status = 'pending'`;
-    const {api, state} = vendor(['homelabsales'], {reject: ['bad_sub']});
+    const {api, state} = vendor(['homelabsales'], {
+      reject: ['bad_sub'],
+      rejectBody: {error: 'invalid_subreddit', message: 'r/bad_sub is banned'},
+    });
 
     await vendorSyncOnce(deps(api));
 
-    expect(state.subreddits).toEqual(['homelabsales', 'aaa_sub']);
+    expect(state.subreddits).toEqual(['homelabsales', 'aaa_sub', 'zzz_sub']);
     expect(await statuses()).toEqual({
-      aaa_sub: 'synced', bad_sub: 'pending', homelabsales: 'synced', zzz_sub: 'pending',
+      aaa_sub: 'synced', bad_sub: 'refused', homelabsales: 'synced', zzz_sub: 'synced',
     });
-    expect((await syncState()).last_error)
-      .toBe('adding r/bad_sub: POST /api/reddit/monitor/update → HTTP 400');
+    const [row] = await db.sql<Array<{vendor_error: string}>>`
+      SELECT vendor_error FROM subreddits WHERE name = 'bad_sub'`;
+    expect(row?.vendor_error).toBe('HTTP 400: r/bad_sub is banned');
+    expect((await syncState()).last_error).toBeNull();
+
+    // The next pass tries it again, and it is synced once the vendor takes it.
+    await requestVendorSync(db.sql);
+    const fixed = vendor(state.subreddits);
+    await vendorSyncOnce(deps(fixed.api));
+    expect(await statuses()).toMatchObject({bad_sub: 'synced'});
+    const [after] = await db.sql<Array<{vendor_error: string | null}>>`
+      SELECT vendor_error FROM subreddits WHERE name = 'bad_sub'`;
+    expect(after?.vendor_error).toBeNull();
   });
+
+  it.each([401, 403, 404, 429, 500])(
+    'stops the pass on an HTTP %i to an addition, writes what it knows, and names the subreddit',
+    async (status) => {
+      await subs('homelabsales', 'aaa_sub', 'bad_sub', 'zzz_sub');
+      await db.sql`UPDATE subreddits SET vendor_status = 'pending'`;
+      const {api, state} = vendor(['homelabsales'], {reject: ['bad_sub'], rejectStatus: status});
+
+      await vendorSyncOnce(deps(api));
+
+      expect(state.subreddits).toEqual(['homelabsales', 'aaa_sub']);
+      expect(await statuses()).toEqual({
+        aaa_sub: 'synced', bad_sub: 'pending', homelabsales: 'synced', zzz_sub: 'pending',
+      });
+      expect((await syncState()).last_error)
+        .toBe(`adding r/bad_sub: POST /api/reddit/monitor/update → HTTP ${status}`);
+    });
 
   it('moves vendor_checked_at only when the status changes', async () => {
     await subs('homelabsales', 'minerswap');

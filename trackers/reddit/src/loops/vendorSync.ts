@@ -16,6 +16,7 @@ import {
   newSubredditCapacityMessage,
   recordList,
   RedditApisClient,
+  VendorError,
   withSubreddits,
 } from '../redditapis.ts';
 import {readSecret} from '../secrets.ts';
@@ -111,8 +112,8 @@ async function reconcile(deps: VendorSyncDeps, api: VendorApi): Promise<string> 
   const current = monitorSubreddits(monitor);
   const wanted = (await sql<Array<{name: string}>>`
     SELECT name FROM subreddits WHERE enabled ORDER BY name`).map((r) => r.name);
-  // Lower-cased names known to be on the monitor, and those the vendor's
-  // capacity cap turned away. A pass that stops part way still writes these,
+  // Lower-cased names known to be on the monitor, and those the vendor
+  // turned away by name. A pass that stops part way still writes these,
   // so a subreddit already on the monitor never reads as missing from it.
   const onMonitor = new Set(current.map((s) => s.toLowerCase()));
   const refused = new Map<string, string>();
@@ -156,11 +157,16 @@ async function reconcile(deps: VendorSyncDeps, api: VendorApi): Promise<string> 
         applied.push(sub);
         onMonitor.add(sub.toLowerCase());
       } catch (e) {
-        if (!isNewSubredditCapacityError(e)) {
+        if (isNewSubredditCapacityError(e)) {
+          refused.set(sub.toLowerCase(),
+            newSubredditCapacityMessage(e.status, e.body)?.message || 'vendor new-subreddit capacity');
+        } else if (isPerNameRejection(e)) {
+          // A name the vendor will never take (banned, private, misspelled)
+          // would otherwise stop every pass here, holding back the rest.
+          refused.set(sub.toLowerCase(), `HTTP ${e.status}: ${vendorMessage(e.body)}`.slice(0, 500));
+        } else {
           throw new Error(`adding r/${sub}: ${messageOf(e)}`, {cause: e});
         }
-        refused.set(sub.toLowerCase(),
-          newSubredditCapacityMessage(e.status, e.body)?.message || 'vendor new-subreddit capacity');
       }
       await sleep(deps.pauseMs ?? UPDATE_PAUSE_MS);
     }
@@ -179,12 +185,37 @@ async function reconcile(deps: VendorSyncDeps, api: VendorApi): Promise<string> 
   return monitorId;
 }
 
+/**
+ * A 4xx answer to one addition is about that name. The key (401, 403), the
+ * monitor or route (404), and pacing (408, 429) are about the whole run.
+ */
+const RUN_WIDE_4XX: ReadonlySet<number> = new Set([401, 403, 404, 408, 429]);
+
+function isPerNameRejection(e: unknown): e is VendorError {
+  return e instanceof VendorError && e.status >= 400 && e.status < 500
+    && !RUN_WIDE_4XX.has(e.status);
+}
+
+/** The vendor's own words from an error body, whatever its shape. */
+function vendorMessage(body: unknown): string {
+  if (typeof body === 'string') return body.trim() || 'no message';
+  const top = asRecord(body);
+  const nested = asRecord(top['error']);
+  const detail = asRecord(top['detail'] ?? nested['detail']);
+  for (const v of [detail['message'], top['message'], nested['message'],
+    typeof top['detail'] === 'string' ? top['detail'] : undefined,
+    typeof top['error'] === 'string' ? top['error'] : nested['code']]) {
+    if (typeof v === 'string' && v.trim()) return v.trim();
+  }
+  return 'no message';
+}
+
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
 /**
- * An enabled subreddit is 'refused' if the capacity cap turned it away,
+ * An enabled subreddit is 'refused' if the capacity cap or a per-name 4xx turned it away,
  * 'synced' if it is on the monitor, and otherwise 'pending': a pass that
  * stopped before reaching it leaves it waiting. A disabled one gets NULL.
  * A subreddit enabled while the pass ran is not in `wanted`: it keeps

@@ -4,6 +4,7 @@ import { isModelRef, parseModelRef } from '@recycle-erp/shared';
 import { aiImageJson, aiJson, aiScan } from '../src/ai/llm';
 import { describeOcr, pickProvider } from '../src/ai/index';
 import { _resetCapsForTests, anthropicProvider } from '../src/ai/providers/anthropic';
+import { lookUpPartNumber } from '../src/ai/poReview';
 import { _resetEffortForTests, minimalReasoning } from '../src/ai/providers/openai';
 import { fallbackModel, invalidateAiModelsSetting, resolveModel } from '../src/ai/llm';
 import type { Env } from '../src/types';
@@ -268,6 +269,43 @@ describe('the Anthropic provider', () => {
     expect(reask).toContain('https://ex.com/pn');
   });
 
+  describe('a part-number lookup', () => {
+    const PN = 'M393A4K40BB1-CRC0Q';
+    const opts = { model: 'anthropic:claude-sonnet-5-5' };
+    const searched = (text: string) => message([
+      { type: 'web_search_tool_result', tool_use_id: 's1', content: [
+        { type: 'web_search_result', url: 'https://ex.com/search-hit/', title: 't', encrypted_content: 'e', page_age: null },
+      ] },
+      { type: 'text', text, citations: [
+        { type: 'web_search_result_location', url: 'https://ex.com/pn', title: 't', encrypted_index: 'i', cited_text: 'c' },
+      ] },
+    ]);
+
+    it('keeps only the sources its search returned or cited', async () => {
+      capture([searched(JSON.stringify({
+        specs: { capacity: '32GB' },
+        sourceUrls: ['https://ex.com/pn#spec', 'https://ex.com/search-hit', 'https://made-up.example/pn'],
+      }))]);
+      expect(await lookUpPartNumber(env, 'RAM', PN, opts)).toEqual({
+        specs: { capacity: '32GB' },
+        sourceUrls: ['https://ex.com/pn#spec', 'https://ex.com/search-hit'],
+      });
+    });
+
+    it('checks the sources a JSON re-ask lists against the first reply\'s search', async () => {
+      capture([
+        searched('It is a 32GB RDIMM.'),
+        message([{ type: 'text', text: '{"specs":{"capacity":"32GB"},"sourceUrls":["https://made-up.example/pn","https://ex.com/pn"]}' }]),
+      ]);
+      expect((await lookUpPartNumber(env, 'RAM', PN, opts))?.sourceUrls).toEqual(['https://ex.com/pn']);
+    });
+
+    it('is no witness when it cites only pages its search never returned', async () => {
+      capture([searched('{"specs":{"capacity":"32GB"},"sourceUrls":["https://made-up.example/pn"]}')]);
+      expect(await lookUpPartNumber(env, 'RAM', PN, opts)).toBeNull();
+    });
+  });
+
   it('re-asks for JSON without the search tool', async () => {
     const { bodies } = capture([
       message([{ type: 'text', text: 'It is DDR4 16GB.' }]),
@@ -484,6 +522,13 @@ describe('the OpenAI provider', () => {
     const usage: unknown[] = [];
     await expect(aiImageJson(env, 'p', jpg, { onUsage: (u) => usage.push(u) })).rejects.toThrow(/no content/);
     expect(usage).toHaveLength(2);
+  });
+
+  it('keeps a lookup\'s sources as the model lists them, since it reports none of its own', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      response('{"specs":{"capacity":"32GB"},"sourceUrls":["https://ex.com/pn"]}')));
+    expect(await lookUpPartNumber(env, 'RAM', 'M393A4K40BB1-CRC0Q', { model: 'openai:gpt-6-luna' }))
+      .toEqual({ specs: { capacity: '32GB' }, sourceUrls: ['https://ex.com/pn'] });
   });
 
   it('swaps JSON mode for the web_search tool on a lookup', async () => {

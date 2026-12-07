@@ -3,7 +3,7 @@ import { ACTION_STATUSES, actionIsOverdue, type ActionItem, type ActionStatus } 
 import { Icon } from '../../components/Icon';
 import { TableSkeleton } from '../../components/Skeleton';
 import {
-  actionsApi, applyOrder, matchesAssignee, moveCard, pollIsFresh, sendMove, STATUS_KEY, toColumns, undoMove, upsertCard,
+  actionsApi, applyOrder, archiveAfterChange, matchesAssignee, moveCard, pollIsFresh, sendMove, STATUS_KEY, toColumns, undoMove, upsertCard,
 } from '../../lib/actions';
 import { useBoardDrag } from '../../lib/boardDrag';
 import { ApiError } from '../../lib/api';
@@ -44,6 +44,7 @@ export function DesktopActions({ showToast }: Props) {
   const [q, setQ] = useState('');
   const [dialog, setDialog] = useState<{ item?: ActionItem; status?: ActionStatus } | null>(null);
   const [archiveOpen, setArchiveOpen] = useState<string | null>(null);
+  const archived = useArchive(archive);
   const lastChange = useRef(0);
   const dragging = useRef(false);
 
@@ -72,7 +73,7 @@ export function DesktopActions({ showToast }: Props) {
   // `card` is the drawer's copy, for a card that may not be on this board.
   const doMove = async (id: string, to: ActionStatus, beforeId: string | null, card?: ActionItem) => {
     const was = items?.find(i => i.id === id);
-    await sendMove(id, to, beforeId, {
+    return sendMove(id, to, beforeId, {
       onBoard: was !== undefined,
       belongs: !card || matchesAssignee(card, assignee, user?.id ?? null),
     }, {
@@ -155,6 +156,7 @@ export function DesktopActions({ showToast }: Props) {
           onClose={() => setDialog(null)}
           onSaved={next => {
             patch(next);
+            if (archive) archived.changed(next);
             setDialog(null);
             showToast?.(dialog.item ? t('actSavedToast') : t('actCreatedToast', { id: next.id }));
           }}
@@ -167,16 +169,18 @@ export function DesktopActions({ showToast }: Props) {
     return (
       <>
         {header}
-        <Archive onOpen={setArchiveOpen} />
+        <Archive {...archived} onOpen={setArchiveOpen} />
         {archiveOpen && (
           <ActionDrawer
             key={archiveOpen}
             id={archiveOpen}
             onClose={() => setArchiveOpen(null)}
-            onChanged={() => {}}
-            onRemoved={() => setArchiveOpen(null)}
+            onChanged={archived.changed}
+            onRemoved={id => { archived.removed(id); setArchiveOpen(null); }}
             onEdit={item => setDialog({ item })}
-            onMove={async (item, to) => { await doMove(item.id, to, null, item); }}
+            onMove={async (item, to) => {
+              if (await doMove(item.id, to, null, item)) archived.changed({ ...item, status: to });
+            }}
           />
         )}
         {dialogs}
@@ -282,19 +286,39 @@ function Card({ item, today, lifted, dragProps, onOpen, onMove }: CardProps) {
   );
 }
 
-function Archive({ onOpen }: { onOpen: (id: string) => void }) {
-  const { t, locale } = useT();
+// Held by the page rather than the table, so a change made in the drawer
+// reaches the rows without a reload that would drop the pages loaded so far.
+function useArchive(active: boolean) {
   const [items, setItems] = useState<ActionItem[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const more = (from: string | null) => {
+  const more = useCallback((from: string | null) => {
     setBusy(true);
     actionsApi.archive(from)
       .then(r => { setItems(cur => [...(from ? cur ?? [] : []), ...r.items]); setCursor(r.nextCursor); }, handleFetchError)
       .finally(() => setBusy(false));
-  };
-  useEffect(() => { more(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!active) return;
+    setItems(null);
+    setCursor(null);
+    more(null);
+  }, [active, more]);
+  const changed = useCallback((next: ActionItem) => {
+    setItems(cur => cur && archiveAfterChange(cur, next));
+  }, []);
+  const removed = useCallback((id: string) => {
+    setItems(cur => cur && cur.filter(i => i.id !== id));
+  }, []);
+  return { items, cursor, busy, more, changed, removed };
+}
 
+type ArchiveProps = Pick<ReturnType<typeof useArchive>, 'items' | 'cursor' | 'busy' | 'more'> & {
+  onOpen: (id: string) => void;
+};
+
+function Archive({ items, cursor, busy, more, onOpen }: ArchiveProps) {
+  const { t, locale } = useT();
   if (!items) return <TableSkeleton rows={6} cols={4} />;
   if (!items.length) return <div className="card act-empty-card"><p>{t('actArchiveEmpty')}</p></div>;
   return (

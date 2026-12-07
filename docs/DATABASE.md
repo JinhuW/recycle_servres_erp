@@ -3637,7 +3637,7 @@ One watched subreddit, doubling as the poll scheduler: workers claim up to 20 du
 | `last_status` | `text` |  |  | 'ok', or the last failure: http_429, http_<status>, or the error text (up to 200 chars). |
 | `consecutive_errors` | `integer` | ✓ | `0` | Failed polls in a row; the next poll waits interval × 2^(errors+1), capped at 30 min. Reset to 0 on success. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
-| `vendor_status` | `text` |  |  | Where the subreddit stands on the redditapis.com monitor (migration 0014): `synced`, `pending` (changed here, not yet sent), `refused` (the vendor's cap on never-watched subreddits turned it away; retried every pass), or NULL (not checked yet, or disabled). Written by the api's vendor sync and the subreddit routes. |
+| `vendor_status` | `text` |  |  | Where the subreddit stands on the redditapis.com monitor (migration 0014): `synced`, `pending` (changed here, not yet sent), `refused` (the vendor's cap on never-watched subreddits, or a 4xx about the name itself, turned it away; `vendor_error` holds its message; retried every pass), or NULL (not checked yet, or disabled). Written by the api's vendor sync and the subreddit routes. |
 | `vendor_error` | `text` |  |  | The vendor's message for a `refused` subreddit. |
 | `vendor_checked_at` | `timestamptz` |  |  | When `vendor_status` last changed, not when it was last read. The watch pages for an enabled subreddit that has not been `synced` for 45 minutes. |
 
