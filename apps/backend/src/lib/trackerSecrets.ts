@@ -24,7 +24,11 @@ export function trackerSecretsKey(env: Env): Buffer | null {
   return Buffer.from(hkdfSync('sha256', env.JWT_SECRET, '', 'tracker-secrets', 32));
 }
 
-export type SecretSync = { trackerSynced: boolean; trackerError?: string };
+/**
+ * `inUse`: the tracker refused a removal (409) because a setting there still
+ * needs the secret; `trackerError` is then the tracker's own reason.
+ */
+export type SecretSync = { trackerSynced: boolean; trackerError?: string; inUse?: boolean };
 
 /**
  * Writes (or with null, removes) a secret on the Reddit tracker. Never
@@ -49,6 +53,11 @@ export async function pushSecretToTracker(
       // nothing to remove.
       if (plain === null) return { trackerSynced: true };
       return { trackerSynced: false, trackerError: 'This tracker is too old to take the key; deploy it, then retry' };
+    }
+    if (res.status === 409 && plain === null) {
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      const why = typeof body?.error === 'string' ? body.error : 'a tracker setting still uses it';
+      return { trackerSynced: false, trackerError: why, inUse: true };
     }
     slog.warn('tracker refused a secret push', { name, upstreamStatus: res.status });
     return { trackerSynced: false, trackerError: `Tracker answered ${res.status}` };

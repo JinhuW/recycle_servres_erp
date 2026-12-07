@@ -174,11 +174,30 @@ export async function pushKeyToTracker(env: Env, provider: AiProviderId, plain: 
   }
 }
 
-// Matched on the sealed value: a save that landed meanwhile owns the flag.
-export async function recordSync(sql: SqlLike, provider: AiProviderId, sealed: string, synced: boolean): Promise<void> {
-  await sql`
+/**
+ * Records a key push's outcome, matched on the sealed value: a save that
+ * landed meanwhile owns the flag. A push that finds no row at all was still
+ * out when the key was removed, and may have put the key back on the tracker
+ * after the removal's own push: a removal row says so, and the page offers to
+ * push the removal again. Recorded whatever the outcome, since a push that
+ * timed out may still land.
+ */
+export async function recordSync(
+  sql: ReturnType<typeof getDb>, provider: AiProviderId, sealed: string, synced: boolean,
+): Promise<void> {
+  const updated = await sql`
     UPDATE ai_provider_keys SET tracker_synced = ${synced}
-    WHERE provider = ${provider} AND sealed = ${sealed}`;
+    WHERE provider = ${provider} AND sealed = ${sealed}
+    RETURNING provider`;
+  if (updated.length > 0) return;
+  await sql.begin(async (tx) => {
+    await lockAiConfig(tx);
+    const [key] = await tx`SELECT 1 FROM ai_provider_keys WHERE provider = ${provider}`;
+    if (key) return;
+    await tx`
+      INSERT INTO ai_provider_key_removals (provider) VALUES (${provider})
+      ON CONFLICT (provider) DO NOTHING`;
+  });
 }
 
 /** The `ai_env_imported` workspace setting: what the boot import took from env. */

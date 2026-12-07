@@ -203,6 +203,71 @@ describe('the Anthropic provider', () => {
     expect(usage[0]!.costUsd).toBeGreaterThanOrEqual(0.06);
   });
 
+  describe('a search leg that fails after an earlier one finished', () => {
+    const paused = () => message(
+      [{ type: 'server_tool_use', id: 's1', name: 'web_search', input: { query: 'x' } }], 'pause_turn',
+      { input_tokens: 100, output_tokens: 10, server_tool_use: { web_search_requests: 1 } },
+      { id: 'container_1', expires_at: '2026-12-01T00:00:00Z' },
+    );
+
+    it('reports the spent legs on a 529, and does not ask again', async () => {
+      const { bodies } = capture([
+        paused(),
+        new Response(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }),
+          { status: 529, headers: { 'content-type': 'application/json' } }),
+      ]);
+      const usage: Array<{ costUsd: number }> = [];
+      await expect(aiJson(env, 'look it up', [], { webSearch: true, onUsage: (u) => usage.push(u) }))
+        .rejects.toThrow(/529 mid-search/);
+      expect(bodies()).toHaveLength(2);
+      expect(usage).toHaveLength(1);
+      // One search at a cent, plus the leg's tokens.
+      expect(usage[0]!.costUsd).toBeGreaterThanOrEqual(0.01);
+    });
+
+    it('reports the spent legs when the deadline cuts the next one off', async () => {
+      let legs = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const m = /\/v1\/models\/([^/?]+)/.exec(String(url));
+        if (m) {
+          return new Response(JSON.stringify(modelInfo(decodeURIComponent(m[1]!))),
+            { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (legs++ === 0) return paused();
+        // Hangs until the attempt's signal fires.
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+        });
+      }));
+      const usage: Array<{ costUsd: number }> = [];
+      await expect(aiJson(env, 'look it up', [], { webSearch: true, timeoutMs: 200, onUsage: (u) => usage.push(u) }))
+        .rejects.toThrow(/timed out mid-search/);
+      // Not asked again from scratch: that would pay for the same search twice.
+      expect(legs).toBe(2);
+      expect(usage).toHaveLength(1);
+      expect(usage[0]!.costUsd).toBeGreaterThanOrEqual(0.01);
+    });
+  });
+
+  it('re-asks for JSON with the pages the first reply cited', async () => {
+    const { bodies } = capture([
+      message([
+        { type: 'web_search_tool_result', tool_use_id: 's1', content: [
+          { type: 'web_search_result', url: 'https://ex.com/search-hit', title: 't', encrypted_content: 'e', page_age: null },
+        ] },
+        { type: 'text', text: 'It is a 32GB RDIMM.', citations: [
+          { type: 'web_search_result_location', url: 'https://ex.com/pn', title: 't', encrypted_index: 'i', cited_text: 'c' },
+        ] },
+      ]),
+      message([{ type: 'text', text: '{"specs":{"capacity":"32GB"},"sourceUrls":["https://ex.com/pn"]}' }]),
+    ]);
+    expect(await aiJson(env, 'look it up', [], { webSearch: true }))
+      .toEqual({ specs: { capacity: '32GB' }, sourceUrls: ['https://ex.com/pn'] });
+    const reask = bodies()[1].messages[2].content.at(-1).text as string;
+    expect(reask).toContain('https://ex.com/search-hit');
+    expect(reask).toContain('https://ex.com/pn');
+  });
+
   it('re-asks for JSON without the search tool', async () => {
     const { bodies } = capture([
       message([{ type: 'text', text: 'It is DDR4 16GB.' }]),
