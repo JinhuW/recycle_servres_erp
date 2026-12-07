@@ -2830,24 +2830,39 @@ it.
   release migrated: one payment per pair and one per lone row, so no PO's
   paid figure moved.
   - The first column is the Payment ID and links to `#/payments/pay/PAY-<n>`,
-    the page pinned to that payment and expanded; `#/payments/tx/TX-<n>`
+    the page pinned to that payment with its drawer open; `#/payments/tx/TX-<n>`
     opens the payment holding that transaction. A payment folded into
     another keeps its number as a pointer, so an old link still opens it.
-    *Copy link* in the expanded row copies the address; searching `PAY-<n>`
+    *Copy link* in the drawer copies the address; searching `PAY-<n>`
     or `TX-<n>` finds it exactly, and a bare number is still a text search.
-  - **Add to payment…** (expanded row) puts the transaction, with its pair if
-    it has one, into the payment a manager names by its PAY number. Its link,
+  - **Add transaction** (drawer, v1.515.0) searches the other transactions
+    by TX or PAY number, amount, payee or description, nearest in time and
+    same amount first, and puts the one picked, with its pair if it has one,
+    into this payment. It lists only what the payment can take: its link,
     owner, note and internal transaction must agree with the payment's, or
-    one is empty. A lone value spreads to the whole payment. Every
+    one is empty. A lone value spreads to the whole payment. (Until v1.515.0
+    this was *Add to payment…*, typed on the other payment's row.) Every
     transaction of a payment then carries its link, and it counts toward the
     PO's paid figure unless it is passthrough.
-  - In a payment of several transactions each one shows *Counts* or
+  - The drawer lists every transaction of the payment. Each one shows *Counts* or
     *Passthrough*, which a manager can flip or hand back to *Automatic*, and
     *Remove*, which takes it, bare, into a payment of its own. A pair's two
     legs move together, so a payment that is one pair has no *Remove*;
     *Ungroup* still splits it, the Mercury leg leaving for its own payment.
   - A PO's and a sell order's payment ledger lists each payment once, with
     its PAY number as a link and its total.
+- **A payment opens in a side drawer** (v1.515.0, RS-713), docked to the right
+  like an RMB Flow entry. A row click opens it; nothing expands in the table.
+  It shows the total, payee, date, owner and what it is linked to; *Link…*,
+  *Group with…*, *Mark as transfer*, *Ignore*, *Add to internal…* and the
+  owner; every transaction; any PayPal case; and the note. It reads its
+  payment by PAY number, so it stays on a payment that a link or an ignore
+  takes out of the filtered list. The row's own rail (Ignore, Group, Link…)
+  still works without opening it.
+- **Grouping by itself stays exact.** The sync pairs a PayPal charge with a
+  Mercury pull only when the amounts match one for one; a split pull or any
+  other match it can't be sure of stays on its own until a manager adds it
+  with *Add transaction* (RS-713).
 - **The table sorts by Date, Source, Payee, Amount, Owner or Status**
   (v1.401.0). A header click sorts the whole filtered list on the server, not
   just the loaded rows: descending, then ascending, then back to newest first.
@@ -2968,9 +2983,10 @@ it.
   with nothing on the button saying so. Now every row's `Link…` opens the PO
   picker — ranked suggestions first under a "Suggested purchase orders" heading
   (with "showing X of Y" when the pool is capped), "Search results" once the
-  manager types — and the link happens when they click a PO in it. The
-  per-suggestion button in the expanded row is labelled with its PO
-  (`Link PO-1414`) because it does link on the click. `Not it` is gone; it
+  manager types — and the link happens when they click a PO in it. Since
+  v1.515.0 the suggestions are only there: each carries the chips the expanded
+  row's list used to (best match, days apart, off by, seller, usual
+  purchaser, already paid), and the list in the row is gone. `Not it` is gone; it
   existed only to escape the one-click path. A transfer row has no `Link…`
   (v1.331.1). The server refuses it, because the PayPal leg of the same
   payment is the one that links, so the button could only fail. *Not a
