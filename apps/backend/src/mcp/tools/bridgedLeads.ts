@@ -201,8 +201,9 @@ export const LEADS_TOOLS: BridgedTool[] = [
     'eBay sales in one queue, newest sold first: id, listingId, qty, unitPrice and fees (USD), ebayOrderId, ' +
     'ebayLineItemId, buyer, soldAt, status, sellOrderId (the sell order a confirmed sale became), confirmedBy, ' +
     'the listing (id, status, title, spec, remaining), possibleDuplicateOf (a hand-recorded sale that looks like ' +
-    'the same one) and dismissedReason. Default queue: Detected (sales the eBay sync found, waiting to be ' +
-    'confirmed). Returns at most the newest 200; for the full sales history of one listing use get_ebay_listing.',
+    'the same one), dismissedReason and ebayCancelledAt (when the eBay sync saw the buyer\'s order cancelled). ' +
+    'Default queue: Detected (sales the eBay sync found, waiting to be confirmed). Returns at most the newest ' +
+    '200; for the full sales history of one listing use get_ebay_listing.',
     { status: S('which queue; default Detected', { enum: ['Detected', 'Confirmed', 'Dismissed'] }) },
     async (r, a) => {
       const res = await r.get('/api/ebay/sales', { status: str(a, 'status'), limit: '200' });

@@ -305,13 +305,16 @@ export async function withdrawTx(
   }
 }
 
-/**
- * Whether a buyer can still buy from this offer. An out-of-stock item is
- * alive on eBay but offers nothing, and nothing in the ERP raises its
- * quantity, so for stock it counts as down.
- */
+// eBay's listing statuses under which nobody can buy the item. An
+// out-of-stock item is alive on eBay but offers nothing, and nothing in the
+// ERP raises its quantity, so for stock it counts as down; EBAY_ENDED is a
+// listing eBay's customer service ended. NOT_LISTED isn't here: it may yet go
+// live, so it is treated as selling.
+const NOT_SELLING = new Set(['ENDED', 'EBAY_ENDED', 'INACTIVE', 'OUT_OF_STOCK']);
+
+/** Whether a buyer can still buy from this offer. */
 export function ebayStillSells(offer: EbayOffer | undefined): boolean {
   if (offer?.status !== 'PUBLISHED') return false;
   const s = offer.listing?.listingStatus;
-  return s !== 'ENDED' && s !== 'OUT_OF_STOCK';
+  return s === undefined || !NOT_SELLING.has(s);
 }

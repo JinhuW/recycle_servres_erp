@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-06:** ERP migration `0298`, Reddit tracker migration `0016`,
+**As of 2026-12-06:** ERP migration `0299`, Reddit tracker migration `0016`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -1541,6 +1541,7 @@ One sale against a listing; a listing can sell in parts. A Detected row comes fr
 | `confirmed_by` | `uuid` |  |  |  |
 | `confirmed_at` | `timestamptz` |  |  |  |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
+| `ebay_cancelled_at` | `timestamptz` |  |  | When the order sync saw eBay's order cancelled, whatever the sale's status then (a hand record without a line item is linked by its order # first). Restore refuses a sale that has one. Added by 0299. |
 
 - **Primary key:** `id`
 - **References:** `listing_id` → `ebay_listings.id` (on delete cascade); `sell_order_id` → `sell_orders.id` (on delete set null); `confirmed_by` → `users.id` (on delete set null)
