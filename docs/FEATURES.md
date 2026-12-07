@@ -390,8 +390,13 @@ A purchaser can drag only their own Draft.
   revenue and profit, and the PO's change log all read the bought quantity
   (`qty_purchased` once part of a line has sold). A qty edit on the PO sets
   what was bought and moves the stock left by the same amount. It can't go
-  below what has sold, and a sold-out line's qty can't change. The inventory
-  page edits the stock on hand.
+  below what has sold, and a sold-out line's qty can't change, however it
+  sold out (vNEXT). The inventory page edits the stock on hand. Review mode
+  counts each line against its stock left, and Apply count and Approve write
+  the bought qty that leaves that count, keeping units already sold (vNEXT,
+  RS-689). A qty edit on a line part of which has sold must name the qty the
+  page loaded, or it is refused with "Reload this PO"; the editors send a qty
+  only when it was changed.
 - **Purchasers edit until the review closes.** A material edit sends the PO
   back to Draft and raises a change-review dialog for the manager, showing the
   full field and line diff (v1.97.0). Notes, photos and attachments don't
