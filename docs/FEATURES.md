@@ -5323,7 +5323,8 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   Claude or ChatGPT can read memtrade's report. A manager can grant it;
   anyone else's consent drops it, because the posts carry traders' names and
   numbers. Connectors that registered with every scope got it added to
-  their client (migration 0259), so reconnecting is enough. Six read-only tools:
+  their client (migration 0259), so reconnecting is enough. Six read-only tools,
+  and two that refresh the report:
   - `wechat_list_report_days`.
   - `wechat_get_market_day`: Claude's notes, totals, mood, top traders, and
     the board lines, filtered by terms, brand, DDR, capacity, speed and form
@@ -5333,6 +5334,12 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   - `wechat_get_line_history`.
   - `wechat_get_line_posts`.
   - `wechat_get_activity`.
+  - `wechat_refresh_day` (v1.516.0): the page's Run now / Re-run. With no
+    date it asks memtrade to read the day in progress up to now; with a
+    stored past date, to rebuild that day. memtrade picks it up within about
+    a minute and pushes the day back. It changes no data by itself.
+  - `wechat_get_refresh_status` (v1.516.0): queued, running, done or failed,
+    when memtrade last polled, and the stored day's `readThrough`.
 
   Moves and spreads compare within one price bucket only, as on the page.
   Each description explains the day naming and the buckets.
