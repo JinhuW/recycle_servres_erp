@@ -13,7 +13,7 @@ import {
 } from './tools/sellOrders';
 import {
   WECHAT_TOOL_DEFS, callActivity, callGetMarketDay, callLineHistory, callLinePosts, callListReportDays,
-  callMarketMovers,
+  callMarketMovers, callRefreshDay, callRefreshStatus,
 } from './tools/wechat';
 import { BRIDGED_TOOLS, readerFor } from './tools/bridged';
 import { SQL_TOOL_DEFS, callErpSqlQuery, callGetErpSchema } from './tools/sql';
@@ -68,6 +68,8 @@ const TOOLS: Record<string, { scope: OAuthScope; call: ToolCall }> = {
   wechat_get_line_history: { scope: 'wechat:read', call: (sql, args) => callLineHistory(sql, args) },
   wechat_get_line_posts: { scope: 'wechat:read', call: (sql, args) => callLinePosts(sql, args) },
   wechat_get_activity: { scope: 'wechat:read', call: (sql, args) => callActivity(sql, args) },
+  wechat_refresh_day: { scope: 'wechat:read', call: (sql, args, ctx) => callRefreshDay(sql, args, ctx.userId) },
+  wechat_get_refresh_status: { scope: 'wechat:read', call: (sql, args) => callRefreshStatus(sql, args) },
   erp_sql_query: { scope: 'erp:sql', call: (_sql, args, ctx, env) => callErpSqlQuery(env, args, ctx.clientId) },
   get_erp_schema: { scope: 'erp:sql', call: (_sql, args, _ctx, env) => callGetErpSchema(env, args) },
   ...Object.fromEntries(BRIDGED_TOOLS.map(t => [t.def.name, {

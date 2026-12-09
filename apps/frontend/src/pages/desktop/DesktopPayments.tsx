@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Icon } from '../../components/Icon';
+import { Modal } from '../../components/Modal';
 import { ListSkeleton } from '../../components/Skeleton';
 import { api } from '../../lib/api';
 import { disputeLadder } from '../../lib/disputeLadder';
@@ -9,14 +10,16 @@ import { useT } from '../../lib/i18n';
 import type { Translate } from '../../lib/orderPresentation';
 import { usePersisted } from '../../lib/listMemory';
 import { nextSort, SortTh, type SortState } from '../../components/SortTh';
-import { match, readHashQuery, useRoute } from '../../lib/route';
+import { hrefFor, match, paymentPath, readHashQuery, transactionPath, useRoute } from '../../lib/route';
 import { useDebouncedValue } from '../../lib/useDebouncedValue';
 import { useSentinel } from '../../lib/useSentinel';
 import { useMembers } from '../../lib/useManagers';
 import { RouteLink } from '../../components/RouteLink';
-import { PAYMENT_NOTE_MAX } from '@recycle-erp/shared';
+import { shareOrCopy } from '../../lib/shareOrCopy';
+import { formatPaymentNo, formatTxnNo, PAYMENT_NOTE_MAX } from '@recycle-erp/shared';
 import { PaymentIgnoreRules } from './PaymentIgnoreRules';
 import { useFixedPopover } from './popoverPlacement';
+import '../../styles/accounting.css';
 
 // Manager-only reconciliation of Mercury/PayPal transactions against POs.
 // The list serves logical payments: a PayPal charge and its Mercury
@@ -25,6 +28,15 @@ import { useFixedPopover } from './popoverPlacement';
 
 type Leg = {
   id: string;
+  // The transaction's own number (TX-<n>). Optional, like the rest below:
+  // an API older than payments omits them.
+  txnNo?: number;
+  // Whether it counts toward its payment's total, and whether a manager
+  // decided that (true / false) or the automatic rule did (null).
+  passthrough?: boolean;
+  passthroughManual?: boolean | null;
+  // Half of a PayPal↔Mercury pair: the same money seen twice.
+  paired?: boolean;
   source: string;
   externalId: string;
   postedAt: string;
@@ -172,6 +184,9 @@ const disputeLabel = (t: (k: string) => string, code: string | null): string =>
 
 type PaymentRow = Omit<Leg, 'source'> & {
   source: 'mercury' | 'paypal' | 'paired';
+  // The payment's own number (PAY-<n>). `amount` is its total: the sum of
+  // the transactions in `legs` that are not passthrough.
+  paymentNo?: number;
   legs: Leg[];
   // Server-ranked PO candidates. Present only on rows still in the queue —
   // a linked, ignored or transfer row carries null.
@@ -304,6 +319,8 @@ type ActResult = {
   alsoMarked?: number;
   ruleRemoved?: boolean;
   orderTxnFilled?: boolean;
+  // /join and /leave: the payment the transaction ended up in.
+  paymentNo?: number;
 };
 
 // Vertical padding is zeroed because the 32px height is smaller than
@@ -314,7 +331,7 @@ const FILTER_SELECT: CSSProperties = {
   paddingTop: 0, paddingBottom: 0,
 };
 
-const PICKER_W = 320;
+const PICKER_W = 400;
 const PAIR_W = 380;
 const GAP = 4;
 
@@ -360,7 +377,15 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   const members: Member[] = useMembers();
   const [feed, setFeed] = useState<Feed | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // The payment in the side drawer. Held by its PAY number, not by the row:
+  // a link or an ignore can take the row out of the filtered list, and the
+  // drawer stays on the payment while the manager keeps working on it.
+  const [drawer, setDrawer] = useState<{ paymentNo: number | null; seed: PaymentRow } | null>(null);
+  // Bumped by every write, so the drawer re-reads its payment.
+  const [drawerVersion, setDrawerVersion] = useState(0);
+  const openRow = (row: PaymentRow) => setDrawer({ paymentNo: row.paymentNo ?? null, seed: row });
+  const isOpen = (row: PaymentRow) => drawer != null && (drawer.paymentNo != null
+    ? row.paymentNo === drawer.paymentNo : row.id === drawer.seed.id);
   const [loadingMore, setLoadingMore] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const reqId = useRef(0);
@@ -374,6 +399,11 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   // `/payments/so/<id>` — the same page pinned to a sell order instead.
   const focusSo = match('/payments/so/:id', path)?.id ?? null;
   const focusId = focusOrder ?? focusSo;
+  // `/payments/pay/PAY-<n>` — one payment; `/payments/tx/TX-<n>` — the
+  // payment holding that transaction.
+  const focusPay = match('/payments/pay/:no', path)?.no ?? null;
+  const focusTxn = match('/payments/tx/:no', path)?.no ?? null;
+  const pinned = focusId ?? focusPay ?? focusTxn;
   // What the PO list's chip showed — the ledger's net with failed and
   // reversed legs left out — so the manager can reconcile it against the rows
   // below, which list every linked leg, dead ones badged. by-order reports
@@ -395,7 +425,11 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
 
   const params = useCallback((cursor?: string) => {
     const p = new URLSearchParams();
-    if (focusOrder) {
+    if (focusPay) {
+      p.set('paymentNo', focusPay);
+    } else if (focusTxn) {
+      p.set('txnNo', focusTxn);
+    } else if (focusOrder) {
       p.set('orderId', focusOrder);
     } else if (focusSo) {
       p.set('sellOrderId', focusSo);
@@ -412,7 +446,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
     if (sort.dir) p.set('sort', `${sort.col}:${sort.dir}`);
     if (cursor) p.set('cursor', cursor);
     return p.toString();
-  }, [focusOrder, focusSo, status, source, direction, settledQ, hasMatch, disputed, settle, assignee, sort]);
+  }, [focusPay, focusTxn, focusOrder, focusSo, status, source, direction, settledQ, hasMatch, disputed, settle, assignee, sort]);
 
   // The unlinked and suggested tiles are scoped to the same direction as the
   // list, so the number on the tile and the rows under it can never disagree —
@@ -427,10 +461,15 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
 
   const reload = useCallback(() => {
     const id = ++reqId.current;
+    const pin = pinned;
     api.get<Feed>(`/api/bank-transactions?${params()}`)
-      .then(r => { if (id === reqId.current) setFeed(r); })
+      .then(r => {
+        if (id !== reqId.current) return;
+        feedPin.current = pin;
+        setFeed(r);
+      })
       .catch(handleFetchError);
-  }, [params]);
+  }, [params, pinned]);
 
   useEffect(() => { setFeed(null); reload(); }, [reload]);
   useEffect(() => { refreshStats(); }, [refreshStats]);
@@ -441,14 +480,19 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   // focus, so a row the manager then collapses stays collapsed across the
   // reload every mutation triggers.
   const expandedFor = useRef<string | null>(null);
+  // The pin the current feed was fetched for.
+  const feedPin = useRef<string | null>(null);
   useEffect(() => {
     // Leaving focus re-arms it, so coming back to the same PO expands again.
-    if (!focusId) { expandedFor.current = null; return; }
-    if (!feed || expandedFor.current === focusId) return;
-    expandedFor.current = focusId;
+    if (!pinned) { expandedFor.current = null; return; }
+    // Moving from one pin to another keeps the page mounted, and this runs
+    // before the new feed arrives: the old feed's rows are not the ones to open.
+    if (!feed || feedPin.current !== pinned || expandedFor.current === pinned) return;
+    expandedFor.current = pinned;
     const want = readHashQuery().get('txn');
-    setOpenId((want && feed.rows.some(r => r.id === want) ? want : feed.rows[0]?.id) ?? null);
-  }, [focusId, feed]);
+    const row = (want ? feed.rows.find(r => r.id === want || r.legs.some(l => l.id === want)) : null) ?? feed.rows[0];
+    if (row) openRow(row);
+  }, [pinned, feed]);
 
   const loadMore = useCallback(() => {
     if (!feed?.nextCursor || loadingMore) return;
@@ -468,7 +512,9 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
 
   // Mutations refetch both the feed and the tiles — the row's group may span
   // legs the current page doesn't show, so local patching would drift.
-  const afterMutation = useCallback(() => { reload(); refreshStats(); }, [reload, refreshStats]);
+  const afterMutation = useCallback(() => {
+    reload(); refreshStats(); setDrawerVersion(v => v + 1);
+  }, [reload, refreshStats]);
 
   const syncNow = async () => {
     if (syncing) return;
@@ -596,13 +642,17 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
         </div>
       </div>
 
-      {focusId ? (
+      {pinned ? (
         // The tiles and filters describe the whole queue; while the page is
         // pinned to one PO they would count and offer things the list below
         // does not show, so the focus banner stands in for both.
         <div className="card" style={{ padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
           <Icon name="cash" size={14} style={{ color: 'var(--fg-subtle)' }} />
-          <span style={{ fontSize: 13, fontWeight: 600 }}>{t('payFocusOrder', { id: focusId })}</span>
+          <span style={{ fontSize: 13, fontWeight: 600 }}>
+            {focusId ? t('payFocusOrder', { id: focusId })
+              : focusPay ? t('payFocusPayment', { id: focusPay })
+              : t('payFocusTxn', { id: focusTxn ?? '' })}
+          </span>
           {focusNet != null && (
             <span className="mono" style={{ fontSize: 13, color: 'var(--fg-subtle)' }}>
               {t(focusOrder ? 'payFocusNet' : 'payFocusNetReceived', { amt: fmtUSD(focusNet, locale) })}
@@ -633,7 +683,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
       )}
 
       <div className="card">
-        {!focusId && (
+        {!pinned && (
         <div className="card-head" style={{ flexWrap: 'wrap', gap: 12 }}>
           <div className="seg" role="tablist">
             {(['all', 'unlinked', 'linked', 'transfer', 'ignored'] as const).map(s => (
@@ -751,14 +801,14 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
           <div style={{ padding: '36px 16px', textAlign: 'center', color: 'var(--fg-subtle)', fontSize: 13 }}>
             {/* An empty money-out queue IS the drained queue; only the
                 money-in lens makes "nothing left to reconcile" a lie. */}
-            {!focusId && status === 'unlinked' && direction !== 'in' ? t('payEmptyUnlinked') : t('payEmpty')}
+            {!pinned && status === 'unlinked' && direction !== 'in' ? t('payEmptyUnlinked') : t('payEmpty')}
           </div>
         ) : (
           <div className="table-scroll">
             <table className="table pay-table">
               <thead>
                 <tr>
-                  <th style={{ width: 26 }} />
+                  <th>{t('payColTxn')}</th>
                   <SortTh col="posted_at" sort={sort} onSort={onSort}>{t('payColDate')}</SortTh>
                   <SortTh col="source" sort={sort} onSort={onSort}>{t('payColSource')}</SortTh>
                   <SortTh col="counterparty" sort={sort} onSort={onSort}>{t('payColCounterparty')}</SortTh>
@@ -775,13 +825,11 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
                   <PaymentTr
                     key={row.id}
                     row={row}
-                    open={openId === row.id}
-                    onToggle={() => setOpenId(openId === row.id ? null : row.id)}
+                    open={isOpen(row)}
+                    onOpen={() => openRow(row)}
                     locale={locale}
                     act={act}
                     onToast={onToast}
-                    members={members}
-                    refresh={afterMutation}
                   />
                 ))}
               </tbody>
@@ -795,6 +843,20 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
           </div>
         )}
       </div>
+      {drawer && (
+        <PaymentDrawer
+          key={drawer.paymentNo ?? drawer.seed.id}
+          paymentNo={drawer.paymentNo}
+          seed={drawer.seed}
+          version={drawerVersion}
+          locale={locale}
+          act={act}
+          onToast={onToast}
+          members={members}
+          refresh={afterMutation}
+          onClose={() => setDrawer(null)}
+        />
+      )}
       {rulesOpen && (
         <PaymentIgnoreRules onClose={() => setRulesOpen(false)} onChanged={afterMutation} onToast={onToast} />
       )}
@@ -802,14 +864,29 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   );
 }
 
-function PaymentTr({ row, open, onToggle, locale, act, onToast, members, refresh }: {
+// Links a payment and says what happened. Shared by the row's rail and the
+// drawer, so both toast the same thing.
+async function linkPayment(
+  rowId: string, target: LinkTarget, act: Act, onToast: (msg: string) => void, t: Translate,
+): Promise<boolean> {
+  const r = await act(`${rowId}/link`, target);
+  if (!r) return false;
+  // The link filled the PO's empty transaction field, which is a second
+  // thing that happened to a screen the manager isn't looking at.
+  const id = 'orderId' in target ? target.orderId : target.sellOrderId;
+  onToast(t('orderId' in target && target.kind === 'commission' ? 'payLinkedCommissionToast'
+    : r.orderTxnFilled ? 'payLinkedFilledToast' : 'payLinkedToast', { id }));
+  return true;
+}
+
+type Act = (path: string, body?: unknown) => Promise<ActResult | null>;
+
+function PaymentTr({ row, open, onOpen, locale, act, onToast }: {
   row: PaymentRow;
   open: boolean;
-  members: Member[];
-  refresh: () => void;
-  onToggle: () => void;
+  onOpen: () => void;
   locale: string;
-  act: (path: string, body?: unknown) => Promise<ActResult | null>;
+  act: Act;
   onToast: (msg: string) => void;
 }) {
   const { t } = useT();
@@ -823,15 +900,7 @@ function PaymentTr({ row, open, onToggle, locale, act, onToast, members, refresh
   const stopClick = (e: React.MouseEvent) => e.stopPropagation();
 
   const link = async (target: LinkTarget) => {
-    const r = await act(`${row.id}/link`, target);
-    if (r) {
-      // The link filled the PO's empty transaction field, which is a second
-      // thing that happened to a screen the manager isn't looking at.
-      const id = 'orderId' in target ? target.orderId : target.sellOrderId;
-      onToast(t('orderId' in target && target.kind === 'commission' ? 'payLinkedCommissionToast'
-        : r.orderTxnFilled ? 'payLinkedFilledToast' : 'payLinkedToast', { id }));
-      setPicking(false);
-    }
+    if (await linkPayment(row.id, target, act, onToast, t)) setPicking(false);
   };
 
   // A sole, high-confidence candidate earns the row a named chip and a primary
@@ -863,12 +932,21 @@ function PaymentTr({ row, open, onToggle, locale, act, onToast, members, refresh
 
   return (
     <>
-      <tr className="row-hover" style={{ cursor: 'pointer' }} onClick={onToggle}>
-        <td style={{ paddingRight: 0 }}>
-          <Icon
-            name="chevronRight" size={13}
-            style={{ transform: open ? 'rotate(90deg)' : undefined, transition: 'transform 120ms', color: 'var(--fg-subtle)' }}
-          />
+      <tr
+        className="row-hover" aria-selected={open}
+        style={{ cursor: 'pointer', background: open ? 'var(--accent-soft)' : undefined }}
+        onClick={onOpen}
+      >
+        {/* The payment's own address. A link rather than text so it can be
+            opened in a new tab or copied with the browser's own menu. */}
+        <td style={{ whiteSpace: 'nowrap' }}>
+          {row.paymentNo != null ? (
+            <span onClick={stopClick}>
+              <RouteLink to={paymentPath(row.paymentNo)} className="mono rec-link">
+                {formatPaymentNo(row.paymentNo)}
+              </RouteLink>
+            </span>
+          ) : <span className="muted">—</span>}
         </td>
         <td style={{ whiteSpace: 'nowrap' }}>{fmtDateShort(row.postedAt, locale)}</td>
         <td style={{ whiteSpace: 'nowrap' }}>
@@ -1070,128 +1148,211 @@ function PaymentTr({ row, open, onToggle, locale, act, onToast, members, refresh
           )}
         </td>
       </tr>
-      {open && (
-        <tr>
-          <td colSpan={8} style={{ background: 'var(--bg-soft)', padding: '10px 16px 12px' }}>
-            <ExpandedDetail
-              row={row} locale={locale} act={act} onToast={onToast}
-              onLink={link} onGroup={group} members={members} refresh={refresh}
-            />
-          </td>
-        </tr>
-      )}
     </>
   );
 }
 
-function ExpandedDetail({ row, locale, act, onToast, onLink, onGroup, members, refresh }: {
-  row: PaymentRow;
+// One payment, docked to the right of the list like an RMB Flow entry: what
+// it came to, what it is linked to, every transaction it holds, and what can
+// still be done to it. It reads its own payment by PAY number rather than
+// trusting the list's row, which a link or an ignore can filter away.
+function PaymentDrawer({ paymentNo, seed, version, locale, act, onToast, members, refresh, onClose }: {
+  paymentNo: number | null;
+  seed: PaymentRow;
+  version: number;
   locale: string;
+  act: Act;
+  onToast: (msg: string) => void;
   members: Member[];
   refresh: () => void;
-  act: (path: string, body?: unknown) => Promise<ActResult | null>;
-  onToast: (msg: string) => void;
-  onLink: (target: LinkTarget) => void;
-  onGroup: (otherId: string) => void;
+  onClose: () => void;
 }) {
   const { t } = useT();
+  const [row, setRow] = useState<PaymentRow>(seed);
+  const [pickingLink, setPickingLink] = useState(false);
+  const linkBtnRef = useRef<HTMLButtonElement>(null);
   const [pickingPair, setPickingPair] = useState(false);
   const pairBtnRef = useRef<HTMLButtonElement>(null);
   const [pickingRecord, setPickingRecord] = useState(false);
   const recordAnchorRef = useRef<HTMLSpanElement>(null);
+  const [pickingTxn, setPickingTxn] = useState(false);
+  const addTxnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (paymentNo == null) return;
+    let live = true;
+    api.get<Feed>(`/api/bank-transactions?paymentNo=${paymentNo}`)
+      .then(r => { if (live && r.rows[0]) setRow(r.rows[0]); })
+      .catch(handleFetchError);
+    return () => { live = false; };
+  }, [paymentNo, version]);
+
   const settled = settleOf(row);
   const dead = settleDead(row);
+  const linked = isLinkedRow(row);
+  // A payment that is one pair: its two legs are the same money and move
+  // together, so neither can leave on its own.
+  const pairOnly = row.legs.length === 2 && row.legs.every(l => l.paired);
+  const canLink = !linked && !dead && !row.ignored && row.category !== 'transfer';
+  const payId = row.paymentNo != null ? formatPaymentNo(row.paymentNo) : null;
+
+  const link = async (target: LinkTarget) => {
+    if (await linkPayment(row.id, target, act, onToast, t)) setPickingLink(false);
+  };
+  const group = async (otherId: string) => {
+    if (await act(`${row.id}/pair`, { otherId })) onToast(t('payGroupedToast'));
+  };
+
   return (
-    <div className="pay-detail">
-      {settled !== 'settled' && (
-        <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
-          <span className={'chip dot ' + SETTLE_CHIP[settled].tone} style={{ fontSize: 10.5 }}>
-            {t(SETTLE_CHIP[settled].key)}
-          </span>
-          {/* The date the row already carries is the one that matters here:
-              for a pending PayPal charge it is when the payment was started,
-              so "pending since" is a number of days a reader can act on. */}
-          <span className="muted">
-            {settled === 'pending'
-              ? t('paySettlePendingSince', { when: fmtDate(row.postedAt, locale) })
-              : t(settled === 'reversed' ? 'paySettleReversedHint' : 'paySettleFailedHint')}
+    <Modal onClose={onClose} shellClassName="acct-drawer pay-drawer" ariaLabel={payId ?? t('payColTxn')}>
+      <div className="modal-head">
+        <div className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="mono">{payId ?? '—'}</span>
+          <span className={'chip ' + (row.source === 'paired' ? 'accent' : row.source === 'mercury' ? 'info' : '')} style={{ fontSize: 10.5 }}>
+            {SOURCE_LABEL[row.source]}
           </span>
         </div>
-      )}
-      {(row.disputes ?? []).map(d => (
-        <DisputeDetail key={d.disputeId} dispute={d} locale={locale} />
-      ))}
-      {row.match && !isLinkedRow(row) && !row.ignored && !dead && (
-        <MatchList txnId={row.id} ownerId={row.assignee?.id ?? null} locale={locale} onLink={onLink} />
-      )}
-      <div style={{ display: 'grid', gap: 4 }}>
-        {row.legs.map(leg => (
-          <div key={leg.id} style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
-            <span className={'chip ' + (leg.source === 'mercury' ? 'info' : '')} style={{ fontSize: 10.5 }}>
-              {leg.source === 'mercury' ? 'Mercury' : 'PayPal'}
-            </span>
-            {/* The group's chip says the worst of its legs; this says which. */}
-            {settleChipOf(leg) && (
-              <span className={'chip dot ' + settleChipOf(leg)!.tone} style={{ fontSize: 10.5 }}>
-                {t(settleChipOf(leg)!.key)}
+        <span style={{ display: 'inline-flex', gap: 6 }}>
+          {payId && (
+            <button
+              type="button" className="btn sm"
+              onClick={() => shareOrCopy({
+                url: `${location.origin}${location.pathname}${hrefFor(paymentPath(row.paymentNo!))}`,
+                title: payId,
+                copiedMsg: t('payTxnLinkCopied', { id: payId }),
+                failedMsg: t('payTxnLinkCopyFailed'),
+                onToast,
+              })}
+            >
+              <Icon name="copy" size={12} />
+              {t('payCopyLink')}
+            </button>
+          )}
+          <button type="button" className="btn icon" onClick={onClose} aria-label={t('close')}>
+            <Icon name="x" size={14} />
+          </button>
+        </span>
+      </div>
+      <div className="modal-body pay-detail">
+        <div className="acct-hero">
+          <div className="acct-hero-dir">{row.counterparty ?? '—'}</div>
+          <div className="acct-fig mono" style={{ color: row.amount > 0 ? 'var(--pos)' : undefined }}>
+            {fmtSigned(row.amount, locale)}
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+            {settled !== 'settled' && (
+              <span className={'chip dot ' + SETTLE_CHIP[settled].tone} style={{ fontSize: 10.5 }}>
+                {t(SETTLE_CHIP[settled].key)}
               </span>
             )}
-            <span className="mono muted">{fmtDate(leg.postedAt, locale)}</span>
-            <span className="mono">{fmtSigned(leg.amount, locale)}</span>
-            <span className="muted">{t('payTxnId')}: <span className="mono">{leg.paypalTxnId ?? leg.externalId}</span></span>
-            {leg.description && <span className="muted">{leg.description}</span>}
+            {row.currency && row.currency !== 'USD' && (
+              <span className="chip warn" style={{ fontSize: 10.5 }} title={t('payForeignHint')}>
+                {t('payForeignChip', { cur: row.currency })}
+              </span>
+            )}
+            {row.ignored && (
+              <span className="chip muted" style={{ fontSize: 10.5 }}>
+                {row.ignoreRuleLabel ? t('payStatusIgnoredBy', { label: row.ignoreRuleLabel }) : t('payStatusIgnored')}
+              </span>
+            )}
+            {row.category === 'transfer' && <span className="chip muted" style={{ fontSize: 10.5 }}>{t('payStatusTransfer')}</span>}
           </div>
-        ))}
-      </div>
-      <div className="pay-detail-actions">
-        <span className="pay-detail-group">
-          {isLinkedRow(row) && (
-            <>
-              <span className="muted">
-                {row.linkAuto
-                  ? t('payLinkedAuto')
-                  : t('payLinkedBy', { name: row.linkedByName ?? '—' })}
+          {settled !== 'settled' && (
+            <div className="acct-sub muted" style={{ marginTop: 6 }}>
+              {settled === 'pending'
+                ? t('paySettlePendingSince', { when: fmtDate(row.postedAt, locale) })
+                : t(settled === 'reversed' ? 'paySettleReversedHint' : 'paySettleFailedHint')}
+            </div>
+          )}
+        </div>
+
+        <dl className="acct-facts">
+          <dt>{t('payColDate')}</dt>
+          <dd>{fmtDate(row.postedAt, locale)}</dd>
+          <dt>{t('payColOwner')}</dt>
+          <dd>{row.assignee?.name ?? '—'}</dd>
+          <dt>{t('payDrawerLinkedTo')}</dt>
+          <dd style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            {row.sellOrderId ? (
+              <>
+                <RouteLink to={`/sell-orders/${row.sellOrderId}`} className="ship-po-pill">{row.sellOrderId}</RouteLink>
+                {row.sellOrderTotal != null && <span className="mono muted">{fmtUSD(row.sellOrderTotal, locale)}</span>}
+              </>
+            ) : row.orderId ? (
+              <>
+                <RouteLink to={`/purchase-orders/${row.orderId}`} className="ship-po-pill">{row.orderId}</RouteLink>
+                {row.orderCost != null && row.linkKind !== 'commission' && (
+                  <span className="mono muted">{fmtUSD(row.orderCost, locale)}</span>
+                )}
+                {row.linkKind === 'commission' && <span className="chip dot accent">{t('payKindCommission')}</span>}
+              </>
+            ) : row.match && !row.ignored ? (
+              <span className="muted">{t('payMatchCount', { n: row.match.count })}</span>
+            ) : <span className="muted">—</span>}
+            {linked && (
+              <span className="muted" style={{ flexBasis: '100%', fontSize: 12 }}>
+                {row.linkAuto ? t('payLinkedAuto') : t('payLinkedBy', { name: row.linkedByName ?? '—' })}
                 {row.linkedAt ? ` · ${fmtDate(row.linkedAt, locale)}` : ''}
               </span>
-              <button
-                type="button" className="btn sm"
-                onClick={() => { void act(`${row.id}/unlink`).then(ok => { if (ok) onToast(t('payUnlinkedToast')); }); }}
-              >
-                {t('payUnlink')}
-              </button>
+            )}
+          </dd>
+          {row.internalTxn && (
+            <>
+              <dt>{t('payDrawerRecord')}</dt>
+              <dd>{row.internalTxn.title || t('payIntUntitled')}</dd>
             </>
           )}
-          {row.source === 'paired' ? (
+        </dl>
+
+        <div className="pay-detail-group">
+          {canLink && (
+            <span style={{ display: 'inline-flex' }}>
+              <button
+                ref={linkBtnRef} type="button" className="btn sm primary"
+                aria-expanded={pickingLink} onClick={() => setPickingLink(p => !p)}
+              >
+                {t('payLink')}
+                <Icon name="chevronDown" size={12} className="caret" />
+              </button>
+              {pickingLink && (
+                <LinkPicker
+                  txnId={row.id} amount={row.amount} anchor={linkBtnRef} align="left"
+                  onPick={link} onClose={() => setPickingLink(false)} locale={locale}
+                />
+              )}
+            </span>
+          )}
+          {linked && (
+            <button
+              type="button" className="btn sm"
+              onClick={() => { void act(`${row.id}/unlink`).then(ok => { if (ok) onToast(t('payUnlinkedToast')); }); }}
+            >
+              {t('payUnlink')}
+            </button>
+          )}
+          {row.legs.some(l => l.paired) ? (
             <button type="button" className="btn sm" onClick={() => void act(`${row.id}/unpair`)}>
               {t('payUnpair')}
             </button>
           ) : !row.ignored && row.category === 'external' && !dead && (
-            // A pending leg groups like a settled one; only failed and reversed
-            // are refused by POST /:id/pair.
-            // The picker is fixed-positioned, so the wrapper is layout only —
-            // it's the button's rect that places the popover.
             <span style={{ display: 'inline-flex' }}>
               <button
-                ref={pairBtnRef}
-                type="button" className="btn sm"
-                aria-expanded={pickingPair}
-                onClick={() => setPickingPair(p => !p)}
+                ref={pairBtnRef} type="button" className="btn sm"
+                aria-expanded={pickingPair} onClick={() => setPickingPair(p => !p)}
               >
                 {t('payGroupWith')}
                 <Icon name="chevronDown" size={12} className="caret" />
               </button>
               {pickingPair && (
                 <PairPicker
-                  txnId={row.id}
-                  anchor={pairBtnRef}
-                  locale={locale}
-                  onPick={id => { onGroup(id); setPickingPair(false); }}
+                  txnId={row.id} anchor={pairBtnRef} locale={locale}
+                  onPick={id => { void group(id); setPickingPair(false); }}
                   onClose={() => setPickingPair(false)}
                 />
               )}
             </span>
           )}
-          {!isLinkedRow(row) && !row.internalTxn && !dead && (
+          {!linked && !row.internalTxn && !dead && (
             row.category === 'transfer' ? (
               <button
                 type="button" className="btn sm"
@@ -1216,20 +1377,24 @@ function ExpandedDetail({ row, locale, act, onToast, onLink, onGroup, members, r
               </button>
             )
           )}
-        </span>
+          {!linked && !dead && (
+            <button
+              type="button" className="btn sm ghost"
+              onClick={() => void act(`${row.id}/${row.ignored ? 'unignore' : 'ignore'}`)}
+            >
+              {t(row.ignored ? 'payUnignore' : 'payIgnore')}
+            </button>
+          )}
+        </div>
 
-        {/* What this money was, and — while no PO answers that — whose it is. */}
-        <span className="pay-detail-group">
+        <div className="pay-detail-group">
           {row.internalTxn ? (
             <>
-              <RouteLink to="/payments/internal" className="btn sm">
-                {t('payIntOpen')}
-              </RouteLink>
+              <RouteLink to="/payments/internal" className="btn sm">{t('payIntOpen')}</RouteLink>
               <button
                 type="button" className="btn sm"
                 onClick={() => {
-                  const recordId = row.internalTxn!.id;
-                  api.delete(`/api/internal-transactions/${recordId}/members/${row.id}`)
+                  api.delete(`/api/internal-transactions/${row.internalTxn!.id}/members/${row.id}`)
                     .then(() => { onToast(t('payIntRemovedToast')); refresh(); })
                     .catch(handleFetchError);
                 }}
@@ -1237,57 +1402,238 @@ function ExpandedDetail({ row, locale, act, onToast, onLink, onGroup, members, r
                 {t('payIntRemove')}
               </button>
             </>
-          ) : !isLinkedRow(row) && !dead && (
+          ) : !linked && !dead && (
             <span ref={recordAnchorRef} style={{ display: 'inline-flex' }}>
               <button
                 type="button" className="btn sm"
-                aria-expanded={pickingRecord}
-                onClick={() => setPickingRecord(p => !p)}
+                aria-expanded={pickingRecord} onClick={() => setPickingRecord(p => !p)}
               >
                 {t('payIntAdd')}
                 <Icon name="chevronDown" size={12} className="caret" />
               </button>
               {pickingRecord && (
                 <RecordPicker
-                  txnId={row.id}
-                  anchor={recordAnchorRef}
+                  txnId={row.id} anchor={recordAnchorRef}
                   onDone={(msg) => { setPickingRecord(false); onToast(msg); refresh(); }}
                   onClose={() => setPickingRecord(false)}
                 />
               )}
             </span>
           )}
-          {!isLinkedRow(row) && !dead && (
+          {!linked && !dead && (
             row.assignee ? (
               <button
                 type="button" className="btn sm"
-                onClick={() => void act(`${row.id}/unassign`).then(ok => {
-                  if (ok) onToast(t('payUnassignedToast'));
-                })}
+                onClick={() => void act(`${row.id}/unassign`).then(ok => { if (ok) onToast(t('payUnassignedToast')); })}
               >
                 {t('payUnassign')}
               </button>
             ) : (
               <select
-                className="select"
-                value=""
+                className="select" value=""
                 onChange={e => {
                   const m = members.find(x => x.id === e.target.value);
                   if (!m) return;
                   void act(`${row.id}/assign`, { userId: m.id })
                     .then(ok => { if (ok) onToast(t('payAssignedToast', { name: m.name })); });
                 }}
-                // Sized to its neighbours in the bar, not to the filter row.
-              style={{ ...FILTER_SELECT, minWidth: 150, height: 27, fontSize: 12 }}
+                style={{ ...FILTER_SELECT, minWidth: 150, height: 27, fontSize: 12 }}
               >
                 <option value="">{t('payAssignTo')}</option>
                 {members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
             )
           )}
-        </span>
+        </div>
+
+        <section className="pay-drawer-section">
+          <div className="pay-drawer-head">
+            <span>{t('payDrawerTxns', { n: row.legs.length })}</span>
+            {row.paymentNo != null && !dead && (
+              <span style={{ display: 'inline-flex', marginLeft: 'auto' }}>
+                <button
+                  ref={addTxnRef} type="button" className="btn sm"
+                  aria-expanded={pickingTxn} onClick={() => setPickingTxn(p => !p)}
+                >
+                  <Icon name="plus" size={12} />
+                  {t('payAddTxn')}
+                </button>
+                {pickingTxn && (
+                  <AddTxnPicker
+                    txnId={row.id} anchor={addTxnRef} locale={locale}
+                    onPick={c => {
+                      void act(`${c.id}/join`, { paymentNo: row.paymentNo }).then(r => {
+                        if (r?.paymentNo) onToast(t('payJoinedToast', { id: formatPaymentNo(r.paymentNo) }));
+                      });
+                      setPickingTxn(false);
+                    }}
+                    onClose={() => setPickingTxn(false)}
+                  />
+                )}
+              </span>
+            )}
+          </div>
+          {row.legs.map(leg => (
+            <div key={leg.id} className="pay-txn">
+              <div className="pay-txn-line">
+                <span className={'chip ' + (leg.source === 'mercury' ? 'info' : '')} style={{ fontSize: 10.5 }}>
+                  {leg.source === 'mercury' ? 'Mercury' : 'PayPal'}
+                </span>
+                {leg.txnNo != null && (
+                  <RouteLink to={transactionPath(leg.txnNo)} className="mono rec-link">{formatTxnNo(leg.txnNo)}</RouteLink>
+                )}
+                <span className="mono muted">{fmtDateShort(leg.postedAt, locale)}</span>
+                {settleChipOf(leg) && (
+                  <span className={'chip dot ' + settleChipOf(leg)!.tone} style={{ fontSize: 10.5 }}>
+                    {t(settleChipOf(leg)!.key)}
+                  </span>
+                )}
+                <span
+                  className="mono"
+                  style={{ marginLeft: 'auto', textDecoration: leg.passthrough ? 'line-through' : undefined, color: leg.passthrough ? 'var(--fg-subtle)' : undefined }}
+                >
+                  {fmtSigned(leg.amount, locale)}
+                </span>
+              </div>
+              <div className="muted pay-txn-sub">
+                {leg.description && <span>{leg.description}</span>}
+                <span>{t('payTxnId')}: <span className="mono">{leg.paypalTxnId ?? leg.externalId}</span></span>
+              </div>
+              {leg.passthrough != null && (
+                <div className="pay-txn-line">
+                  <span
+                    className={'chip ' + (leg.passthrough ? 'muted' : 'pos')} style={{ fontSize: 10.5 }}
+                    title={t(leg.passthroughManual == null ? 'payPassthroughAutoHint' : 'payPassthroughManualHint')}
+                  >
+                    {t(leg.passthrough ? 'payPassthrough' : 'payCounts')}
+                  </span>
+                  <button
+                    type="button" className="btn sm ghost"
+                    onClick={() => void act(`${leg.id}/passthrough`, { passthrough: !leg.passthrough })}
+                  >
+                    {t(leg.passthrough ? 'payMarkCounts' : 'payMarkPassthrough')}
+                  </button>
+                  {leg.passthroughManual != null && (
+                    <button
+                      type="button" className="btn sm ghost"
+                      onClick={() => void act(`${leg.id}/passthrough`, { passthrough: null })}
+                    >
+                      {t('payPassthroughReset')}
+                    </button>
+                  )}
+                  {row.legs.length > 1 && !pairOnly && (
+                    <button
+                      type="button" className="btn sm ghost" style={{ marginLeft: 'auto' }}
+                      onClick={() => void act(`${leg.id}/leave`).then(r => {
+                        if (r?.paymentNo) onToast(t('payLeftToast', { id: formatPaymentNo(r.paymentNo) }));
+                      })}
+                    >
+                      <Icon name="x" size={12} />
+                      {t('payLeave')}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </section>
+
+        {(row.disputes ?? []).map(d => (
+          <DisputeDetail key={d.disputeId} dispute={d} locale={locale} />
+        ))}
+
+        <NoteEditor row={row} locale={locale} act={act} onToast={onToast} />
       </div>
-      <NoteEditor row={row} locale={locale} act={act} onToast={onToast} />
+    </Modal>
+  );
+}
+
+type JoinCandidate = Leg & { paymentNo: number };
+
+// Other transactions this payment can take in. Opens on the ones near it in
+// time (same amount first); the search takes a TX or PAY number, an amount,
+// or words from the payee or description. Only what POST /join accepts is
+// listed: the server judges each candidate by the same rule.
+function AddTxnPicker({ txnId, anchor, locale, onPick, onClose }: {
+  txnId: string;
+  anchor: React.RefObject<HTMLElement | null>;
+  locale: string;
+  onPick: (c: JoinCandidate) => void;
+  onClose: () => void;
+}) {
+  const { t } = useT();
+  const [query, setQuery] = useState('');
+  const [rows, setRows] = useState<JoinCandidate[] | null>(null);
+  const ref = useRef<HTMLDivElement | null>(null);
+  const reqId = useRef(0);
+  const pos = useFixedPopover(anchor, ref, { align: 'right', gap: GAP }, onClose);
+
+  useEffect(() => {
+    const id = ++reqId.current;
+    setRows(null);
+    const timer = setTimeout(() => {
+      const q = query.trim();
+      api.get<{ candidates: JoinCandidate[] }>(
+        `/api/bank-transactions/${txnId}/join-candidates${q ? `?q=${encodeURIComponent(q)}` : ''}`)
+        .then(r => { if (id === reqId.current) setRows(r.candidates); })
+        .catch(handleFetchError);
+    }, query ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [txnId, query]);
+
+  return (
+    <div
+      ref={ref}
+      onClick={e => e.stopPropagation()}
+      style={{
+        position: 'fixed', top: pos?.top ?? 0, left: pos?.left ?? 0, width: PAIR_W, maxHeight: pos?.maxHeight,
+        visibility: pos && !pos.hidden ? 'visible' : 'hidden',
+        background: 'var(--bg-elev)', border: '1px solid var(--border)', borderRadius: 10,
+        boxShadow: '0 12px 28px rgba(15,23,42,0.14)', zIndex: 90, overflow: 'hidden',
+        cursor: 'default', textAlign: 'left',
+      }}
+    >
+      <div style={{ padding: 8, borderBottom: '1px solid var(--border)', position: 'relative' }}>
+        <Icon name="search" size={13} style={{
+          position: 'absolute', left: 18, top: '50%', transform: 'translateY(-50%)', color: 'var(--fg-subtle)',
+        }} />
+        <input
+          autoFocus className="input" value={query}
+          onChange={e => setQuery(e.target.value)}
+          placeholder={t('payAddTxnSearch')}
+          style={{ paddingLeft: 30, height: 32, fontSize: 13 }}
+        />
+      </div>
+      <div style={{ maxHeight: 300, overflowY: 'auto' }}>
+        {rows === null ? (
+          <div style={{ padding: 12, color: 'var(--fg-subtle)', fontSize: 12.5 }}>{t('payMoreLoading')}</div>
+        ) : rows.length === 0 ? (
+          <div style={{ padding: 12, color: 'var(--fg-subtle)', fontSize: 12.5 }}>{t('payAddTxnNone')}</div>
+        ) : rows.map(c => (
+          <button
+            key={c.id} type="button" onClick={() => onPick(c)}
+            style={{
+              width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', background: 'transparent',
+              cursor: 'pointer', fontFamily: 'inherit', display: 'grid', gap: 2,
+            }}
+          >
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className={'chip ' + (c.source === 'mercury' ? 'info' : '')} style={{ fontSize: 10.5 }}>
+                {c.source === 'mercury' ? 'Mercury' : 'PayPal'}
+              </span>
+              {c.txnNo != null && <span className="mono" style={{ fontWeight: 600 }}>{formatTxnNo(c.txnNo)}</span>}
+              <span className="mono muted" style={{ fontSize: 12 }}>{formatPaymentNo(c.paymentNo)}</span>
+              <span className="mono" style={{ marginLeft: 'auto' }}>{fmtSigned(c.amount, locale)}</span>
+            </span>
+            <span className="muted" style={{ fontSize: 12, whiteSpace: 'normal' }}>
+              {fmtDateShort(c.postedAt, locale)}
+              {c.counterparty ? ` · ${c.counterparty}` : ''}
+              {c.description ? ` · ${c.description}` : ''}
+              {c.paired ? ` · ${t('payAddTxnWithPair')}` : ''}
+            </span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -1352,9 +1698,6 @@ function NoteEditor({ row, locale, act, onToast }: {
   );
 }
 
-// The ranked candidate list behind the row's "{n} matches" badge. Fetched when
-// the row opens rather than with the feed: the badge only needs the count, and
-// most rows are never expanded.
 // The case, as PayPal tells it: where it has got to, and what has happened.
 // Rendered from the row — the whole case rides along with the feed, so
 // expanding a transaction costs no round trip.
@@ -1443,98 +1786,6 @@ function DisputeDetail({ dispute: d, locale }: { dispute: Dispute; locale: strin
   );
 }
 
-function MatchList({ txnId, ownerId, locale, onLink }: {
-  txnId: string;
-  ownerId: string | null;
-  locale: string;
-  onLink: (target: LinkTarget) => void;
-}) {
-  const { t } = useT();
-  const [rows, setRows] = useState<Suggestion[] | null>(null);
-  const [total, setTotal] = useState(0);
-
-  // The owner gates the pool server-side, and Assign / Unassign reload the
-  // rows without collapsing this one — so it refetches on the owner too, or
-  // it keeps showing the other members' POs the badge just stopped counting.
-  useEffect(() => {
-    let live = true;
-    api.get<{ suggestions: Suggestion[]; total: number }>(`/api/bank-transactions/${txnId}/suggestions`)
-      .then(r => { if (live) { setRows(r.suggestions); setTotal(r.total); } })
-      .catch(e => { if (live) setRows([]); handleFetchError(e); });
-    return () => { live = false; };
-  }, [txnId, ownerId]);
-
-  if (rows === null) return <div className="muted">{t('payMoreLoading')}</div>;
-  if (rows.length === 0) return null;
-
-  return (
-    <div style={{ display: 'grid', gap: 6 }}>
-      <div className="muted" style={{ fontWeight: 600 }}>
-        {t('payMatchSuggested')}
-        {total > rows.length && (
-          <span style={{ fontWeight: 400, marginLeft: 6 }}>
-            ({t('payMatchShowing', { shown: rows.length, total })})
-          </span>
-        )}
-      </div>
-      {rows.map((s, i) => (
-        <div
-          key={s.id}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-            padding: '6px 8px', borderRadius: 8,
-            background: 'var(--bg-elev)', border: '1px solid var(--border)',
-          }}
-        >
-          <RouteLink to={`/purchase-orders/${s.id}`} className="mono rec-link" style={{ fontWeight: 600 }}>{s.id}</RouteLink>
-          <span className="mono">{fmtUSD(s.totalCost, locale)}</span>
-          <span className="muted">{fmtDateShort(s.createdAt, locale)}</span>
-          {s.dayGap !== null && (
-            <span className={'chip ' + CONFIDENCE_TONE[s.confidence]} style={{ fontSize: 10.5 }}>
-              {gapLabel(s.dayGap, t)}
-            </span>
-          )}
-          {/* Ranked first overall, which is not always the closest in time —
-              a seller-name or txn-id hit outweighs the date gap. */}
-          {i === 0 && rows.length > 1 && (
-            <span className="chip info" style={{ fontSize: 10.5 }}>{t('payMatchBest')}</span>
-          )}
-          {s.createdByName && <span className="muted">{s.createdByName}</span>}
-          {s.reason === 'near' && s.amountDiff !== null && (
-            <span className="chip muted" style={{ fontSize: 10.5 }}>
-              {t('payMatchAmountOff', { amt: fmtUSD(Math.abs(s.amountDiff), locale) })}
-            </span>
-          )}
-          {s.reason === 'txn' && (
-            <span className="chip accent" style={{ fontSize: 10.5 }}>{t('payReasonTxn')}</span>
-          )}
-          {s.sellerName && (
-            <span className="chip pos" style={{ fontSize: 10.5 }}>
-              {t('payMatchSeller', { name: s.sellerName })}
-            </span>
-          )}
-          {s.affinity && !s.sellerName && (
-            <span className="chip info" style={{ fontSize: 10.5 }}>{t('payMatchAffinity')}</span>
-          )}
-          {s.covered && (
-            <span className="chip warn" style={{ fontSize: 10.5 }}>
-              {t('payMatchAlreadyPaid', { amt: fmtUSD(Math.max(0, s.linkedTotal), locale) })}
-            </span>
-          )}
-          {/* Named, not "Link…": this one acts on the click, and the PO it
-              acts on is the row it sits in. */}
-          <button
-            type="button" className="btn sm" style={{ marginLeft: 'auto' }}
-            onClick={() => onLink({ orderId: s.id })}
-          >
-            {t('payLinkTo', { id: s.id })}
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 // Searchable PO dropdown (CustomerPicker shape). Opens with the server's
 // ranked suggestions — txn-id match first, then same-amount orders — and
 // switches to free search as the manager types.
@@ -1543,10 +1794,12 @@ function MatchList({ txnId, ownerId, locale, onLink }: {
 // search over recent candidates — neither carries a transaction id — with an
 // exact amount badged. Money in opens on the sell-order tab, money out on the
 // PO, because that is what each almost always is.
-function LinkPicker({ txnId, amount, anchor, onPick, onClose, locale }: {
+function LinkPicker({ txnId, amount, anchor, align = 'right', onPick, onClose, locale }: {
   txnId: string;
   amount: number;
   anchor: React.RefObject<HTMLElement | null>;
+  // Right under the row's rail, left in the drawer, where the button opens the bar.
+  align?: 'left' | 'right';
   onPick: (target: LinkTarget) => void;
   onClose: () => void;
   locale: string;
@@ -1565,7 +1818,7 @@ function LinkPicker({ txnId, amount, anchor, onPick, onClose, locale }: {
   // back to `auto` — so the popover has to leave the scroll container instead.
   // Right-aligned: the anchor is the Link button at the row's right edge.
   const pos = useFixedPopover(
-    anchor, ref, { align: 'right', gap: GAP }, onClose);
+    anchor, ref, { align, gap: GAP }, onClose);
 
   useEffect(() => {
     const id = ++reqId.current;
@@ -1603,7 +1856,7 @@ function LinkPicker({ txnId, amount, anchor, onPick, onClose, locale }: {
     fontFamily: 'inherit', display: 'grid', gap: 2,
   };
   // Two lines: the id and why it is here, then the figures. The popover is
-  // 320px and the actions cell it renders in is `white-space: nowrap`, so one
+  // narrow and the actions cell it renders in is `white-space: nowrap`, so one
   // flex line clipped the chip.
   const head = (id: string, chip: string | null) => (
     <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1650,7 +1903,7 @@ function LinkPicker({ txnId, amount, anchor, onPick, onClose, locale }: {
           style={{ paddingLeft: 30, height: 32, fontSize: 13 }}
         />
       </div>
-      <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+      <div style={{ maxHeight: 360, overflowY: 'auto' }}>
         {/* The heading scrolls with the list, so the 260px cap holds for the
             whole panel below the search field. */}
         {rows !== null && rows.length > 0 && (
@@ -1667,15 +1920,43 @@ function LinkPicker({ txnId, amount, anchor, onPick, onClose, locale }: {
           <div style={{ padding: 12, color: 'var(--fg-subtle)', fontSize: 12.5 }}>{t('payMoreLoading')}</div>
         ) : rows.length === 0 ? (
           <div style={{ padding: 12, color: 'var(--fg-subtle)', fontSize: 12.5 }}>{t(empty)}</div>
-        ) : target === 'po' ? (rows as Suggestion[]).map(s => {
+        ) : target === 'po' ? (rows as Suggestion[]).map((s, i) => {
           const reasonKey = REASON_TKEY[s.reason];
+          // The ranked list carries every hint the server gave: why the PO is
+          // here, how far apart in time, how far off in amount, and whether
+          // something already paid it.
           return (
             <button key={s.id} type="button" onClick={() => onPick({ orderId: s.id })} style={rowStyle}>
               {head(s.id, reasonKey && t(reasonKey))}
               <span className="muted" style={{ fontSize: 12, whiteSpace: 'normal' }}>
                 {fmtUSD(s.totalCost, locale)} · {fmtDateShort(s.createdAt, locale)}
-                {s.dayGap !== null ? ` · ${gapLabel(s.dayGap, t)}` : ''}
                 {s.createdByName ? ` · ${s.createdByName}` : ''}
+              </span>
+              <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {!searching && i === 0 && rows.length > 1 && (
+                  <span className="chip info" style={{ fontSize: 10.5 }}>{t('payMatchBest')}</span>
+                )}
+                {s.dayGap !== null && (
+                  <span className={'chip ' + CONFIDENCE_TONE[s.confidence]} style={{ fontSize: 10.5 }}>
+                    {gapLabel(s.dayGap, t)}
+                  </span>
+                )}
+                {s.reason === 'near' && s.amountDiff !== null && (
+                  <span className="chip muted" style={{ fontSize: 10.5 }}>
+                    {t('payMatchAmountOff', { amt: fmtUSD(Math.abs(s.amountDiff), locale) })}
+                  </span>
+                )}
+                {s.sellerName && (
+                  <span className="chip pos" style={{ fontSize: 10.5 }}>{t('payMatchSeller', { name: s.sellerName })}</span>
+                )}
+                {s.affinity && !s.sellerName && (
+                  <span className="chip info" style={{ fontSize: 10.5 }}>{t('payMatchAffinity')}</span>
+                )}
+                {s.covered && (
+                  <span className="chip warn" style={{ fontSize: 10.5 }}>
+                    {t('payMatchAlreadyPaid', { amt: fmtUSD(Math.max(0, s.linkedTotal), locale) })}
+                  </span>
+                )}
               </span>
             </button>
           );

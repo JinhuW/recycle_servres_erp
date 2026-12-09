@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ActivityArea } from '@recycle-erp/shared';
+import { formatPaymentNo, formatTxnNo, type ActivityArea } from '@recycle-erp/shared';
 import { SHELL_PATHS } from './shellPaths';
 
 /**
@@ -422,7 +422,8 @@ export function knownDesktopView(path: string): DesktopViewId | null {
   if (path === '/activity') return 'activity';
   // A tab under Payments, like Inventory under Analysis.
   if (path === '/payments/internal') return 'internaltx';
-  if (path === '/payments' || match('/payments/po/:id', path) || match('/payments/so/:id', path)) return 'payments';
+  if (path === '/payments' || match('/payments/po/:id', path) || match('/payments/so/:id', path)
+    || match('/payments/pay/:no', path) || match('/payments/tx/:no', path)) return 'payments';
   if (path === '/accounting' || match('/accounting/:id', path)) return 'accounting';
   if (path === '/tracker' || path === '/tracker/workflow' || path === '/tracker/prompts' || path === '/tracker/analytics' || path === '/tracker/seen') return 'tracker';
   if (path === '/wechat' || matchWechatDay(path)) return 'wechat';
@@ -598,6 +599,17 @@ export function paymentsForOrderPath(orderId: string, txnId?: string): string {
 // The page reads both back with takeHashParam.
 export function accountingForOrderPath(orderId: string, kind: 'purchase' | 'commission'): string {
   return `/accounting?po=${encodeURIComponent(orderId)}&kind=${kind}`;
+}
+
+// One payment's own address: the page pinned to it, read back with
+// match('/payments/pay/:no'). A number folded into another payment opens that.
+export function paymentPath(paymentNo: number): string {
+  return `/payments/pay/${formatPaymentNo(paymentNo)}`;
+}
+
+// The payment holding one transaction, read back with match('/payments/tx/:no').
+export function transactionPath(txnNo: number): string {
+  return `/payments/tx/${formatTxnNo(txnNo)}`;
 }
 
 // The same page pinned to a sell order's payments, read back with
