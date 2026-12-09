@@ -86,6 +86,11 @@ export async function listDays(sql: Sql, limit?: number): Promise<WechatDaySumma
   return rows.map(daySummary);
 }
 
+export async function readDaySummary(sql: Sql, date: string): Promise<WechatDaySummary | null> {
+  const [row] = await sql<DayRow[]>`SELECT ${DAY_COLUMNS(sql)} FROM wechat_market_days d WHERE d.report_date = ${date}`;
+  return row ? daySummary(row) : null;
+}
+
 export async function newestDate(sql: Sql): Promise<string | null> {
   const [r] = await sql<{ date: string | null }[]>`
     SELECT to_char(MAX(report_date), 'YYYY-MM-DD') AS date FROM wechat_market_days

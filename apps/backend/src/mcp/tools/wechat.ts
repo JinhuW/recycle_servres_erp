@@ -1,25 +1,34 @@
 import type { Sql } from 'postgres';
 import {
   WECHAT_ACTIVITY_DAYS_MAX,
+  WECHAT_POLL_LATE_MS,
   WECHAT_ROW_KINDS,
+  currentReportDate,
   headlinePrice,
   isWechatRowKind,
   priceChange,
   priceSpread,
   type WechatPrice,
+  type WechatRerun,
   type WechatRow,
   type WechatRowKind,
 } from '@recycle-erp/shared';
 import { isReportDate } from '../../lib/wechatMarket';
 import {
-  EVIDENCE_LIMIT, HISTORY_DAYS_MAX, listDays, newestDate, readActivity, readDay, readHistory, readPoints,
+  EVIDENCE_LIMIT, HISTORY_DAYS_MAX, listDays, newestDate, readActivity, readDay, readDaySummary, readHistory,
+  readPoints,
 } from '../../lib/wechatMarketRead';
+import { latestRerun, queueRerun } from '../../lib/wechatMarketRerun';
 
-// The WeChat market report (Monitors ▸ WeChat) for Claude and ChatGPT. Read
-// only, and manager only: the posts carry traders' names and phone numbers,
-// and restrictScopesToRole keeps wechat:read from anyone else's grant.
+// The WeChat market report (Monitors ▸ WeChat) for Claude and ChatGPT. Manager
+// only: the posts carry traders' names and phone numbers, and
+// restrictScopesToRole keeps wechat:read from anyone else's grant. Read only
+// but for the refresh, which is the page's Run now / Re-run button and rides
+// on wechat:read for that reason: it changes no data, it asks memtrade to
+// read the groups again sooner than its schedule.
 
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
+const REFRESH = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
 const BACKGROUND =
   'Source: memtrade reads the team\'s Chinese WeChat memory-module (RAM) trading groups and builds one report per ' +
@@ -259,6 +268,41 @@ export const WECHAT_TOOL_DEFS = [
     },
     annotations: { title: 'Get WeChat group activity', ...READ_ONLY },
   },
+  {
+    name: 'wechat_refresh_day',
+    description:
+      'Ask memtrade to read the WeChat groups again now instead of waiting for its scheduled run just past midnight ' +
+      'ET: the same as the Run now / Re-run button on Monitors ▸ WeChat. With no date (or today\'s) it re-reads the ' +
+      'day in progress up to the minute memtrade picks the request up, and the day is stored as partial. With a past ' +
+      'date it rebuilds that stored day in full. It changes nothing else, and asking again while one is queued or ' +
+      'running joins it. memtrade runs on the office Mac and polls for requests about once a minute, then needs a ' +
+      'few minutes to read and push; call wechat_get_refresh_status until status is done or failed, then read the ' +
+      'day with the other wechat_ tools. ' + BACKGROUND + ' Requires the wechat:read scope.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'report day YYYY-MM-DD; defaults to today, the day in progress' },
+      },
+      additionalProperties: false,
+    },
+    annotations: { title: 'Refresh WeChat report', ...REFRESH },
+  },
+  {
+    name: 'wechat_get_refresh_status',
+    description:
+      'Read-only. The latest refresh asked for one report day (wechat_refresh_day, or the page\'s Run now / Re-run): ' +
+      'queued (memtrade has not picked it up), running, done or failed (with the error), when memtrade last polled, ' +
+      'and the stored day\'s readThrough and pushedAt, so you can tell whether the data you read is fresh. ' +
+      BACKGROUND + ' Requires the wechat:read scope.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'report day YYYY-MM-DD; defaults to today, the day in progress' },
+      },
+      additionalProperties: false,
+    },
+    annotations: { title: 'WeChat refresh status', ...READ_ONLY },
+  },
 ];
 
 export async function callListReportDays(sql: Sql, args: any) {
@@ -367,4 +411,53 @@ export async function callActivity(sql: Sql, args: any) {
     groups: a.groups.slice(0, intArg(args.groups, 15, 0, 100, 'groups')).map(g => ({ name: g.name || g.id, messages: g.messages })),
     lastDayPostsByHour: a.hours,
   };
+}
+
+// What a model needs to decide whether to wait: a queue memtrade isn't
+// reading looks the same as one it is about to take, but for the heartbeat.
+function refreshOut(rerun: WechatRerun | null, now = Date.now()) {
+  if (!rerun) return { refresh: null };
+  const pollerLate = !rerun.pollSeenAt || now - Date.parse(rerun.pollSeenAt) > WECHAT_POLL_LATE_MS;
+  const note =
+    rerun.status === 'queued' && pollerLate
+      ? 'memtrade has not polled for requests in over 5 minutes (the office Mac may be asleep or memtrade stopped); ' +
+        'the request stays queued until it does.'
+      : rerun.status === 'queued' || rerun.status === 'running'
+        ? 'In progress: check again in a minute or two with wechat_get_refresh_status.'
+        : rerun.status === 'done'
+          ? `Done: read ${rerun.date} with wechat_get_market_day.`
+          : 'Failed: memtrade reported the error above; the stored day is unchanged.';
+  return {
+    refresh: {
+      id: rerun.id, date: rerun.date, status: rerun.status, untilNow: rerun.untilNow, requestedBy: rerun.requestedBy,
+      requestedAt: rerun.requestedAt, claimedAt: rerun.claimedAt, finishedAt: rerun.finishedAt,
+      degraded: rerun.degraded, error: rerun.error,
+    },
+    memtradeLastPolledAt: rerun.pollSeenAt,
+    note,
+  };
+}
+
+async function storedDay(sql: Sql, date: string) {
+  const d = await readDaySummary(sql, date);
+  return d && { readThrough: d.readThrough, partial: d.partial, degraded: d.degraded, pushedAt: d.pushedAt };
+}
+
+export async function callRefreshDay(sql: Sql, args: any, userId: string | null) {
+  const today = currentReportDate();
+  const date = dateArg(args.date) ?? today;
+  const untilNow = date === today;
+  if (date > today) throw new Error(`invalid_date: ${date} has not started; today is ${today}`);
+  const stored = await storedDay(sql, date);
+  if (!stored && !untilNow) {
+    throw new Error(`not_found: no report for ${date}; call wechat_list_report_days for the stored days`);
+  }
+  return { today, date, stored, ...refreshOut(await queueRerun(sql, date, userId, untilNow)) };
+}
+
+export async function callRefreshStatus(sql: Sql, args: any) {
+  const today = currentReportDate();
+  const date = dateArg(args.date) ?? today;
+  const [rerun, stored] = await Promise.all([latestRerun(sql, date), storedDay(sql, date)]);
+  return { today, date, stored, ...refreshOut(rerun) };
 }

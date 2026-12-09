@@ -2,14 +2,12 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import {
   WECHAT_ACTIVITY_DAYS_MAX,
   WECHAT_PROMPT_MAX,
-  WECHAT_RERUN_STALE_MS,
   currentReportDate,
   shiftDate,
   isWechatRowKind,
   type WechatDay,
   type WechatDayPush,
   type WechatPoint,
-  type WechatRerun,
   type WechatRerunClaim,
   type WechatSettings,
   type WechatSettingsPulled,
@@ -23,6 +21,7 @@ import { isReportDate, isUuid, parseDayPush, parsePointsPush, parseRerunFinish, 
 import {
   EVIDENCE_LIMIT, HISTORY_DAYS_MAX, listDays, readActivity, readDay, readHistory, readPoints,
 } from '../lib/wechatMarketRead';
+import { expireStale, latestRerun, queueRerun } from '../lib/wechatMarketRerun';
 import { bearerGuard } from '../oauth/guard';
 import type { Env, OAuthCtx, User } from '../types';
 
@@ -243,71 +242,8 @@ wechat.post('/push/days/:date/points', async (c) => {
 });
 
 // ── Re-run ────────────────────────────────────────────────────────────────────
-// The ERP can't reach the Mac, so a manager's Re-run waits in
-// wechat_market_reruns until memtrade's poller claims it. The day itself comes
-// back through the ordinary push above.
-
-const STALE_ERROR = 'memtrade did not report back within 2 hours';
-const staleCutoff = () => new Date(Date.now() - WECHAT_RERUN_STALE_MS);
-
-type RerunRow = {
-  id: string;
-  date: string;
-  status: WechatRerun['status'];
-  until_now: boolean;
-  requested_by: string | null;
-  requested_at: Date;
-  claimed_at: Date | null;
-  finished_at: Date | null;
-  degraded: boolean;
-  error: string | null;
-  poll_seen_at: Date | null;
-};
-
-const RERUN_COLUMNS = (sql: ReturnType<typeof getDb>) => sql`
-  r.id, to_char(r.report_date, 'YYYY-MM-DD') AS date, r.status, r.until_now, u.name AS requested_by,
-  r.requested_at, r.claimed_at, r.finished_at, r.degraded, r.error,
-  (SELECT seen_at FROM wechat_market_heartbeats WHERE kind = 'rerun_poll') AS poll_seen_at
-`;
-
-const rerunOut = (r: RerunRow): WechatRerun => ({
-  id: r.id,
-  date: r.date,
-  status: r.status,
-  untilNow: r.until_now,
-  requestedBy: r.requested_by,
-  requestedAt: r.requested_at.toISOString(),
-  claimedAt: r.claimed_at?.toISOString() ?? null,
-  finishedAt: r.finished_at?.toISOString() ?? null,
-  degraded: r.degraded,
-  error: r.error,
-  pollSeenAt: r.poll_seen_at?.toISOString() ?? null,
-});
-
-// A claim memtrade never finished (the Mac slept, the process was killed)
-// would hold the day's one open slot for good; past the cutoff it has failed.
-async function expireStale(sql: ReturnType<typeof getDb>) {
-  await sql`
-    UPDATE wechat_market_reruns
-       SET status = 'failed', finished_at = NOW(), error = ${STALE_ERROR}
-     WHERE status = 'running' AND claimed_at < ${staleCutoff()}
-  `;
-}
-
-async function latestRerun(sql: ReturnType<typeof getDb>, date: string): Promise<WechatRerun | null> {
-  const [r] = await sql<RerunRow[]>`
-    SELECT ${RERUN_COLUMNS(sql)}
-      FROM wechat_market_reruns r LEFT JOIN users u ON u.id = r.requested_by
-     WHERE r.report_date = ${date}
-     ORDER BY r.requested_at DESC LIMIT 1
-  `;
-  if (!r) return null;
-  // Read-only here: the next request or claim writes the expiry down.
-  if (r.status === 'running' && r.claimed_at && r.claimed_at < staleCutoff()) {
-    return rerunOut({ ...r, status: 'failed', error: STALE_ERROR });
-  }
-  return rerunOut(r);
-}
+// The queue itself is lib/wechatMarketRerun.ts; the day comes back through the
+// ordinary push above.
 
 wechat.post('/push/reruns/claim', async (c) => {
   const sql = getDb(c.env);
@@ -368,20 +304,6 @@ wechat.post('/push/reruns/:id/finish', async (c) => {
   log.info('wechat market rerun finished', { module: 'wechatMarket', id, ...result });
   return c.json({ id, status: result.ok ? 'done' : 'failed' });
 });
-
-/** Queues a re-run of `date`, or joins the one already open, and answers the day's latest. */
-async function queueRerun(
-  sql: ReturnType<typeof getDb>, date: string, userId: string, untilNow: boolean,
-): Promise<WechatRerun | null> {
-  await expireStale(sql);
-  // A second click while one is open joins it.
-  await sql`
-    INSERT INTO wechat_market_reruns (report_date, requested_by, until_now)
-    VALUES (${date}, ${userId}, ${untilNow})
-    ON CONFLICT (report_date) WHERE status IN ('queued', 'running') DO NOTHING
-  `;
-  return latestRerun(sql, date);
-}
 
 // Run now: the day in progress, read up to the minute memtrade takes the
 // request. The server names the day; a page open across midnight ET, or a

@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { WechatDayPush } from '@recycle-erp/shared';
+import { currentReportDate, shiftDate, type WechatDayPush } from '@recycle-erp/shared';
 import { createOAuthClient } from '../src/oauth/clients';
 import { generateSigningKey, restrictScopesToRole, signAccessToken } from '../src/oauth/tokens';
 import type { OAuthScope } from '../src/types';
@@ -95,7 +95,7 @@ describe('MCP WeChat tools', () => {
     const names = (await rpc(read, 'tools/list')).result.tools.map((t: any) => t.name).sort();
     expect(names).toEqual([
       'wechat_get_activity', 'wechat_get_line_history', 'wechat_get_line_posts', 'wechat_get_market_day',
-      'wechat_list_report_days', 'wechat_market_movers',
+      'wechat_get_refresh_status', 'wechat_list_report_days', 'wechat_market_movers', 'wechat_refresh_day',
     ]);
     const other = (await rpc(market, 'tools/list')).result.tools.map((t: any) => t.name);
     expect(other.some((n: string) => n.startsWith('wechat_'))).toBe(false);
@@ -155,5 +155,52 @@ describe('MCP WeChat tools', () => {
     const a = await call('wechat_get_activity', { days: 7 });
     expect(a.days.map((d: any) => d.date)).toEqual(['2026-11-26', '2026-11-27']);
     expect(a.groups[0]).toEqual({ name: '深圳内存群', messages: [100, 100] });
+  });
+
+  describe('refresh', () => {
+    const memtrade = () => ({ authorization: `Bearer ${pushBearer}`, 'X-Requested-By': '' });
+    const claim = () => api<any>('POST', '/api/wechat-market/push/reruns/claim', { headers: memtrade() });
+    const finish = (id: string, body: unknown) =>
+      api('POST', `/api/wechat-market/push/reruns/${id}/finish`, { headers: memtrade(), body });
+
+    it('queues a Run now for the day in progress, which memtrade claims up to now', async () => {
+      const today = currentReportDate();
+      expect(await call('wechat_get_refresh_status')).toMatchObject({ today, date: today, refresh: null, stored: null });
+
+      const first = await call('wechat_refresh_day');
+      expect(first).toMatchObject({
+        today, date: today, stored: null,
+        refresh: { date: today, status: 'queued', untilNow: true, requestedBy: null },
+        memtradeLastPolledAt: null, note: expect.stringMatching(/not polled/),
+      });
+      // Asking again joins the open request.
+      expect((await call('wechat_refresh_day', { date: today })).refresh.id).toBe(first.refresh.id);
+
+      const c = await claim();
+      expect(c.body).toMatchObject({ id: first.refresh.id, date: shiftDate(today, 1), untilNow: true });
+      const running = await call('wechat_get_refresh_status');
+      expect(running).toMatchObject({ refresh: { status: 'running' }, note: expect.stringMatching(/In progress/) });
+      expect(Date.now() - Date.parse(running.memtradeLastPolledAt)).toBeLessThan(60_000);
+
+      expect((await finish(first.refresh.id, { ok: true })).status).toBe(200);
+      expect(await call('wechat_get_refresh_status', { date: today })).toMatchObject({
+        refresh: { status: 'done' }, note: expect.stringMatching(/wechat_get_market_day/),
+      });
+    });
+
+    it('rebuilds a stored past day in full, and refuses a day that is not stored or not begun', async () => {
+      const r = await call('wechat_refresh_day', { date: '2026-11-27' });
+      expect(r).toMatchObject({ date: '2026-11-27', stored: { partial: false }, refresh: { status: 'queued', untilNow: false } });
+      expect((await claim()).body).toEqual({ id: r.refresh.id, date: '2026-11-28' });
+      expect((await finish(r.refresh.id, { ok: false, error: 'claude exited 1' })).status).toBe(200);
+      expect(await call('wechat_get_refresh_status', { date: '2026-11-27' })).toMatchObject({
+        refresh: { status: 'failed', error: 'claude exited 1' }, note: expect.stringMatching(/Failed/),
+      });
+
+      expect((await call('wechat_refresh_day', { date: '2026-11-01' })).isError).toMatch(/not_found/);
+      expect((await call('wechat_refresh_day', { date: shiftDate(currentReportDate(), 1) })).isError).toMatch(/has not started/);
+      expect((await call('wechat_refresh_day', { date: 'now' })).isError).toMatch(/invalid_date/);
+      expect((await call('wechat_refresh_day', {}, market)).error.message).toMatch(/insufficient_scope/);
+    });
   });
 });
