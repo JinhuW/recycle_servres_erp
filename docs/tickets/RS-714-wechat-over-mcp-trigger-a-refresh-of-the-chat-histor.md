@@ -2,13 +2,13 @@
 id: RS-714
 title: WeChat over MCP: trigger a refresh of the chat history
 type: story
-status: in-review
+status: done
 priority: P2
 created: 2026-12-08
 reporter: Jinhu Wang
 branch: JinhuW/wechat-mcp-refresh
-pr:
-version:
+pr: 1378
+version: 1.516.0
 related: [RS-587, RS-588]
 ---
 

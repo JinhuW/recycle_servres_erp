@@ -5,7 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-714](./RS-714-wechat-over-mcp-trigger-a-refresh-of-the-chat-histor.md) | in-review | story | P2 | WeChat over MCP: trigger a refresh of the chat history | — |
+| [RS-714](./RS-714-wechat-over-mcp-trigger-a-refresh-of-the-chat-histor.md) | done | story | P2 | WeChat over MCP: trigger a refresh of the chat history | 1.516.0 |
 | [RS-713](./RS-713-payments-a-payment-opens-in-a-side-drawer-link-offer.md) | done | story | P2 | Payments: a payment opens in a side drawer; Link offers the suggestions; add or remove its transactions | 1.515.0 |
 | [RS-712](./RS-712-review-follow-ups-vendor-sync-skip-cited-sources-arc.md) | done | bug | P3 | Review follow-ups: vendor sync skip, cited sources, Archive refresh | 1.512.4 |
 | [RS-711](./RS-711-give-every-payment-a-transaction-id-and-a-link.md) | done | story | P2 | Give every payment a transaction ID and a link | 1.514.0 |
