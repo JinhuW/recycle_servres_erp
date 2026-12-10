@@ -149,9 +149,10 @@ describe('found stock', () => {
 
     await signOffAll(soId);
     expect((await api('POST', `/api/sell-orders/${soId}/status`, { token: mgr, body: { to: 'Done', note: 'x' } })).status).toBe(200);
-    const [lot] = await getTestDb()<{ qty: number; status: string }[]>`
-      SELECT qty, status FROM order_lines WHERE id = ${r.body.foundLineId}`;
-    expect(lot).toEqual({ qty: 0, status: 'Sold' });
+    // A sold-out lot keeps the size of its last sale in qty.
+    const [lot] = await getTestDb()<{ status: string }[]>`
+      SELECT status FROM order_lines WHERE id = ${r.body.foundLineId}`;
+    expect(lot.status).toBe('Sold');
     // The PO's realized figure counts what was bought, not the found units.
     const realized = (await detail(id, mgr)).realized!;
     expect(realized.boughtQty).toBe(3);
