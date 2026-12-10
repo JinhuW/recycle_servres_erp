@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-06:** ERP migration `0300`, Reddit tracker migration `0017`,
+**As of 2026-12-10:** ERP migration `0301`, Reddit tracker migration `0017`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -507,11 +507,13 @@ One product on a PO, and at the same time one inventory lot: there is no separat
 | `item_type` | `text` |  |  | Other category's type, the `item_types.name` text (no FK). A rename rewrites it in the same transaction. |
 | `qty_purchased` | `integer` |  |  | Units originally bought, written only once a partial sale or transfer splits that from `qty`. NULL = same as qty; cost and goods-total maths use COALESCE(qty_purchased, qty). |
 | `product_no` | `integer` | ✓ |  | The product's # on its PO, given once at insert and never renumbered or reused. |
+| `found_of` | `uuid` |  |  | → order_lines, cascade. Set on a found lot: units found on the shelf beyond the lot it names, held at unit_cost 0 under the same product #. Never part of what the PO bought: its goods total, projection, commission and realized figures leave it out. |
+| `found_note` | `text` |  |  | Why the latest found units were added, as the manager wrote it. |
 
 - **Primary key:** `id`
-- **References:** `order_id` → `orders.id` (on delete cascade); `transfer_order_id` → `transfer_orders.id` (on delete no action); `warehouse_id` → `warehouses.id` (on delete no action)
+- **References:** `found_of` → `order_lines.id` (on delete cascade); `order_id` → `orders.id` (on delete cascade); `transfer_order_id` → `transfer_orders.id` (on delete no action); `warehouse_id` → `warehouses.id` (on delete no action)
 - **Checks:** `(health IS NULL) OR ((health >= 0) AND (health <= 100))`; `product_no > 0`; `qty >= 0`; `qty_purchased > 0`; `(rpm IS NULL) OR (rpm > 0)`; `(sell_price IS NULL) OR (sell_price > 0)`; `unit_cost >= 0`
-- **Indexes:** `order_lines_category_order_idx` (category, order_id); `order_lines_created_at_idx` (created_at DESC); `order_lines_item_type_idx` (item_type); `order_lines_order_id_idx` (order_id); `order_lines_order_product_no_idx` (order_id, product_no); `order_lines_part_number_status_idx` (part_number, status); `order_lines_scan_image_idx` (scan_image_id); `order_lines_status_created_idx` (status, created_at DESC); `order_lines_transfer_order_idx` (transfer_order_id); `order_lines_warehouse_idx` (warehouse_id)
+- **Indexes:** `order_lines_category_order_idx` (category, order_id); `order_lines_created_at_idx` (created_at DESC); `order_lines_found_of_idx` (found_of) WHERE found_of IS NOT NULL; `order_lines_item_type_idx` (item_type); `order_lines_order_id_idx` (order_id); `order_lines_order_product_no_idx` (order_id, product_no); `order_lines_part_number_status_idx` (part_number, status); `order_lines_scan_image_idx` (scan_image_id); `order_lines_status_created_idx` (status, created_at DESC); `order_lines_transfer_order_idx` (transfer_order_id); `order_lines_warehouse_idx` (warehouse_id)
 - **Triggers:** `order_lines_number_product` (before insert → `order_lines_number_product()`)
 
 `product_no` comes from the BEFORE INSERT trigger 0169 when an insert names none; a partial transfer clones the row into a second lot carrying the same `product_no`, so (order_id, product_no) is not unique. Which spec columns apply depends on `category` (packages/shared lineSpecFields.ts), and changing the category clears the others.
@@ -1090,7 +1092,7 @@ Append-only history of one inventory lot (`order_lines` row): status moves from 
 | `id` | `uuid` | ✓ | `gen_random_uuid()` |  |
 | `order_line_id` | `uuid` | ✓ |  | → order_lines, cascade. |
 | `actor_id` | `uuid` |  |  | → users. NULL for migration backfills. |
-| `kind` | `text` | ✓ |  | 'status', 'edited', 'priced' (sell price), 'sold', 'unsold' (sell order reopened), 'transferred', 'received', 'reopened' (transfer reopened), 'transfer_discarded', 'ebay_listed' (units sent to an eBay listing; {listing, qty}), 'ebay_ended' (a listing ended; {listing, reason, returnedQty}). |
+| `kind` | `text` | ✓ |  | 'status', 'edited', 'priced' (sell price), 'sold', 'unsold' (sell order reopened), 'transferred', 'received', 'reopened' (transfer reopened), 'transfer_discarded', 'ebay_listed' (units sent to an eBay listing; {listing, qty}), 'ebay_ended' (a listing ended; {listing, reason, returnedQty}), 'found' (units found beyond the lot; {qty, note, sourceLine, foundLine, sellOrder?}, on both lots). |
 | `detail` | `jsonb` | ✓ | `'{}'::jsonb` | Kind-specific JSON: {field, from, to} for status/edited/priced; {soldQty, remainingQty, sellOrder, priorStatus, priorQty} for sold; {from, to, qty, transfer_order_id, prior_status, peer_line_id?} for transferred. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
 

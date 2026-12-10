@@ -45,6 +45,7 @@ const KIND_ICON: Record<OrderEvent['kind'], IconName> = {
   unarchived:   'rotate',
   box_check_flagged: 'flag',
   ai_review_done: 'sparkles',
+  line_found:   'plus',
 };
 
 type Tone = 'pos' | 'info' | 'warn' | 'muted';
@@ -72,6 +73,7 @@ const KIND_TONE: Record<OrderEvent['kind'], Tone> = {
   unarchived:   'info',
   box_check_flagged: 'warn',
   ai_review_done: 'muted',
+  line_found:   'warn',
 };
 
 // Tone palette mirrors the .chip rules in tokens.css so the bubbles read as
@@ -205,6 +207,11 @@ function summary(ev: OrderEvent, locale: string, t: Translate): { title: string;
     }
     case 'ai_review_done':
       return { title: aiReviewEventText(d, t), lines: [] };
+    case 'line_found':
+      return {
+        title: t('acLineFound', { n: String(d.qty ?? ''), no: String(d.no ?? '') }),
+        lines: [d.note ? `"${String(d.note)}"` : '', d.sellOrder ? String(d.sellOrder) : ''].filter(Boolean),
+      };
     // The backend and this bundle deploy independently, so a browser holding
     // an older build can be handed a kind it has never heard of. Returning
     // undefined here would throw on `s.title` and unmount the whole app —

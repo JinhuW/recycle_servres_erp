@@ -25,6 +25,8 @@ export type EventKind =
   | 'line_added'
   | 'line_removed'
   | 'line_edited'
+  // Found stock: units the lot didn't account for, put in a $0 sibling lot.
+  | 'line_found'
   | 'meta_changed'
   // The Draft → In Transit hand-off: how the goods reach the warehouse (a
   // local pickup, or the tracked package it created). The field changes it

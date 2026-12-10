@@ -16,6 +16,15 @@
 
 import type { SqlLike } from '../db';
 
+// What a PO line counts as bought. A partial sale or transfer parks the
+// original in `qty_purchased`; a found lot (`found_of`) was never bought at
+// all, so it adds nothing to what the PO paid for, its projected margin or the
+// purchaser's commission. `alias` names the order_lines row; identifiers only.
+export function boughtQtySql(sql: SqlLike, alias: string) {
+  const l = sql.unsafe(alias);
+  return sql`(CASE WHEN ${l}.found_of IS NULL THEN COALESCE(${l}.qty_purchased, ${l}.qty) ELSE 0 END)`;
+}
+
 
 // Allocation basis for one PO. Must appear after the join that introduces `po`.
 //
@@ -27,8 +36,8 @@ import type { SqlLike } from '../db';
 export function poFeeBasis(sql: SqlLike) {
   return sql`
     LEFT JOIN LATERAL (
-      SELECT COALESCE(SUM(COALESCE(fl.qty_purchased, fl.qty) * fl.unit_cost), 0) AS goods,
-             COALESCE(SUM(COALESCE(fl.qty_purchased, fl.qty)),                0) AS units
+      SELECT COALESCE(SUM(${boughtQtySql(sql, 'fl')} * fl.unit_cost), 0) AS goods,
+             COALESCE(SUM(${boughtQtySql(sql, 'fl')}),                0) AS units
       FROM order_lines fl
       WHERE fl.order_id = po.id
     ) fee ON TRUE
@@ -48,6 +57,7 @@ export function poFeeBasis(sql: SqlLike) {
 // split keeps the money.
 export function effUnitCost(sql: SqlLike) {
   return sql`(ol.unit_cost + CASE
+      WHEN ol.found_of IS NOT NULL THEN 0
       WHEN COALESCE(fee.goods, 0) > 0 THEN po.other_fees * ol.unit_cost / fee.goods
       WHEN COALESCE(fee.units, 0) > 0 THEN po.other_fees / fee.units
       ELSE 0
@@ -68,6 +78,7 @@ export function effUnitCost(sql: SqlLike) {
 // the cost of everything sold from it.
 export function paidUnitCost(sql: SqlLike) {
   return sql`(CASE
+      WHEN ol.found_of IS NOT NULL THEN 0
       WHEN COALESCE(fee.goods, 0) > 0 THEN
         (CASE WHEN po.total_cost > 0 THEN po.total_cost ELSE fee.goods END + po.other_fees)
           * ol.unit_cost / fee.goods
@@ -111,16 +122,16 @@ export function poRealizedLateral(sql: SqlLike, on: boolean) {
                SUM(sol.qty * sol.unit_price)::float                        AS revenue,
                SUM(sol.qty * ${paidUnitCost(sql)})::float                  AS cost
         FROM orders po
-        JOIN order_lines ol      ON ol.order_id = po.id
+        JOIN order_lines ol      ON ol.order_id = po.id AND ol.found_of IS NULL
         JOIN sell_order_lines sol ON sol.inventory_id = ol.id
         JOIN sell_orders so       ON so.id = sol.sell_order_id
         ${poFeeBasis(sql)}
         WHERE po.id = o.id AND so.status = 'Done'
       ) sold,
       (
-        SELECT SUM(COALESCE(ol.qty_purchased, ol.qty))::int                              AS bought_qty,
+        SELECT SUM(${boughtQtySql(sql, 'ol')})::int                                      AS bought_qty,
                SUM((ol.sell_price - ${effUnitCost(sql)})
-                   * COALESCE(ol.qty_purchased, ol.qty))::float                          AS projected_profit
+                   * ${boughtQtySql(sql, 'ol')})::float                                  AS projected_profit
         FROM orders po
         JOIN order_lines ol ON ol.order_id = po.id
         ${poFeeBasis(sql)}

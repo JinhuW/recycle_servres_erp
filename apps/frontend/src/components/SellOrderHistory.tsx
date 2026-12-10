@@ -30,6 +30,7 @@ const KIND_ICON: Record<SellOrderEvent['kind'], IconName> = {
   reopened:            'rotate',
   signed_off:          'check',
   signoff_withdrawn:   'rotate',
+  stock_found:         'plus',
 };
 
 type Tone = 'pos' | 'info' | 'warn' | 'muted';
@@ -50,6 +51,7 @@ const KIND_TONE: Record<SellOrderEvent['kind'], Tone> = {
   reopened:            'info',
   signed_off:          'pos',
   signoff_withdrawn:   'warn',
+  stock_found:         'warn',
 };
 
 // Tone palette mirrors the .chip rules in tokens.css so the bubbles read as
@@ -238,6 +240,8 @@ function summarize(event: SellOrderEvent, locale: string, t: TFn): React.ReactNo
     }
     case 'signed_off':        return <>{t('historySignedOff')}</>;
     case 'signoff_withdrawn': return <>{t('historySignoffWithdrawn')}</>;
+    case 'stock_found':
+      return <>{t('historyStockFound', { n: String(d.qty ?? ''), lot: String(d.lot ?? '') })}{d.note ? <> · "{String(d.note)}"</> : null}</>;
   }
 }
 

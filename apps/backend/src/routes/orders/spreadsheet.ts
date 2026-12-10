@@ -83,7 +83,7 @@ spreadsheetRoutes.get('/:id/spreadsheet', async (c) => {
            interface, form_factor, description, item_type, part_number, chip_number, serial_number,
            condition, COALESCE(qty_purchased, qty) AS qty, health::float AS health, rpm,
            unit_cost::float AS unit_cost, sell_price::float AS sell_price
-    FROM order_lines WHERE order_id = ${id} ORDER BY ${poLineOrder(sql, 'order_lines')}
+    FROM order_lines WHERE order_id = ${id} AND found_of IS NULL ORDER BY ${poLineOrder(sql, 'order_lines')}
   ` as unknown as Record<string, unknown>[];
 
   // Mirror the invoice's payment summary: subtotal is the sum of line costs;

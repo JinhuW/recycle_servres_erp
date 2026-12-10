@@ -78,7 +78,9 @@ export const SQL_TOOL_DEFS = [
       'except on a lot whose status is \'Sold\', which keeps the size of its last sale, so count stock as ' +
       'SUM(qty) WHERE status <> \'Sold\'. What was bought (what get_purchase_order shows) is ' +
       'COALESCE(qty_purchased, qty): qty_purchased is set once a sale or transfer splits part of the lot off, ' +
-      'and a sale never changes it. status is Draft, In Transit, Reviewing or Done with the PO (Reviewing and ' +
+      'and a sale never changes it. A row with found_of set is a found lot: units found beyond the lot it ' +
+      'names, at unit_cost 0; it is stock but was never bought, so leave it out of what a PO bought. ' +
+      'status is Draft, In Transit, Reviewing or Done with the PO (Reviewing and ' +
       'Done are sellable), Sold or Archived. ' +
       'Requires the erp:sql scope.',
     inputSchema: {

@@ -17,6 +17,7 @@ import { getDb } from '../db';
 import { clampLimit } from '../lib/pagination';
 import { effectiveRole } from '../lib/role';
 import type { Env, User } from '../types';
+import { boughtQtySql } from '../lib/po-cost';
 import {
   loadCrmSettings, tierFor, cadenceFor, healthFor, effectiveGap, dueStateFor,
   isoDatePlus, type CrmSettings, type Tier,
@@ -500,8 +501,8 @@ suppliers.get('/:id', async (c) => {
     // it cannot go stale.
     sql`SELECT COALESCE(NULLIF(btrim(ol.item_type), ''), ol.category, 'Other') AS item_type,
                -- As bought: a partial sale lowers qty, not what we bought.
-               SUM(COALESCE(ol.qty_purchased, ol.qty))::int AS qty,
-               SUM(COALESCE(ol.qty_purchased, ol.qty) * COALESCE(ol.unit_cost, 0))::float AS spend
+               SUM(${boughtQtySql(sql, 'ol')})::int AS qty,
+               SUM(${boughtQtySql(sql, 'ol')} * COALESCE(ol.unit_cost, 0))::float AS spend
         FROM order_lines ol JOIN orders o ON o.id = ol.order_id
         WHERE o.supplier_id = ${id} AND o.archived_at IS NULL AND ${orderScope}
         GROUP BY 1 ORDER BY qty DESC LIMIT 12`,

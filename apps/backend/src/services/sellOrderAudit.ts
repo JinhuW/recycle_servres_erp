@@ -15,6 +15,9 @@ export type SellOrderEventKind =
   | 'line_added'
   | 'line_removed'
   | 'line_edited'
+  // Units found on the shelf beyond what the lot held, added to stock at $0
+  // for this order.
+  | 'stock_found'
   | 'meta_changed'
   | 'price_adjusted'
   | 'status_meta_changed'
