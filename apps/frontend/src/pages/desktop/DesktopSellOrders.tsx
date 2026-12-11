@@ -141,8 +141,12 @@ type SellOrderLine = LineSpec & {
   sourceOrderId?: string | null;
   // The lot's # on that PO's page. Absent from a backend older than this bundle.
   sourceLineNo?: number | null;
+  // The lot holds units found beyond what the PO lot counted, added at $0.
+  found?: FoundMark;
   maxQty: number;
 };
+
+type FoundMark = { note: string | null };
 
 // Editable line shape used by the edit modal (mirrors the new-order builder).
 type EditLine = LineSpec & {
@@ -158,6 +162,7 @@ type EditLine = LineSpec & {
   inventoryId: string | null;
   sourceOrderId: string | null; // display only — the server derives it from the lot
   sourceLineNo: number | null;  // display only, as sourceOrderId
+  found?: FoundMark;
   category: SellOrderLine['category'];
   label: string;
   subLabel: string | null;
@@ -193,6 +198,7 @@ const toEditLine = (l: SellOrderLine): EditLine => ({
   condition:   l.condition,
   sourceOrderId: l.sourceOrderId ?? null,
   sourceLineNo: l.sourceLineNo ?? null,
+  found:       l.found,
   ...specOf(l),
 });
 
@@ -927,6 +933,7 @@ type ItemCellLine = LineSpec & {
   condition: string | null;
   sourceOrderId?: string | null;
   sourceLineNo?: number | null;
+  found?: FoundMark;
 };
 
 function LineItemCell({ line, lineNo, sub, showPo, showLineNo }: {
@@ -973,6 +980,15 @@ function LineItemCell({ line, lineNo, sub, showPo, showLineNo }: {
             title={t('sodPoLineTitle', { po: line.sourceOrderId, n })}
           >
             {t('sodPoLineBadge', { n })}
+          </span>
+        )}
+        {line.found && (
+          <span
+            className="chip warn"
+            style={{ fontSize: 10, padding: '1px 6px', marginLeft: 6 }}
+            title={line.found.note ? t('sodFoundTitle', { note: line.found.note }) : undefined}
+          >
+            {t('sodFoundBadge')}
           </span>
         )}
       </div>
@@ -1187,6 +1203,7 @@ function SellOrderDetail({ id, onToast }: {
   const recActions = useRecordActions('so', id, { label: id });
   const { t, locale } = useT();
   const { user } = useAuth();
+  const isManager = user?.role === 'manager';
   // Lots Inventory's "Add to sell order" left for this order to append. That
   // path only wants a line save out of the page, so the lifecycle exits
   // (Archive / Discard / Unarchive) are hidden while it is in play. Held in
@@ -1234,6 +1251,9 @@ function SellOrderDetail({ id, onToast }: {
   // save, so the ✕ asks first.
   const [packedIds, setPackedIds] = useState<ReadonlySet<string>>(new Set());
   const [confirmRemove, setConfirmRemove] = useState<EditLine | null>(null);
+  // A manager asked a lot line for more than the lot has free: the shelf had
+  // more than the ERP counted. Confirming adds the rest as found units, $0.
+  const [foundAsk, setFoundAsk] = useState<{ line: EditLine; free: number; qty: number; note: string; busy: boolean } | null>(null);
   const [adding, setAdding] = useState(false);
   const [unarchiving, setUnarchiving] = useState(false);
   // Close (Draft/Shipped/Awaiting → Closed) and Reopen (Closed → Draft).
@@ -1524,6 +1544,32 @@ function SellOrderDetail({ id, onToast }: {
   // By client id, not index: the dialog can outlive a re-sort of the lines.
   const removeLine = (cid: string) =>
     setDraft(d => d && { ...d, lines: d.lines.filter(l => l._cid !== cid) });
+  const confirmFound = async () => {
+    if (!foundAsk || !order || !foundAsk.line.inventoryId) return;
+    const { line, qty, note } = foundAsk;
+    setFoundAsk(a => a && { ...a, busy: true });
+    try {
+      const r = await api.post<{ foundLineId: string }>(`/api/inventory/${line.inventoryId}/found`, {
+        qty, note: note.trim(), sellOrderId: order.id,
+      });
+      // The found lot is its own line of the same product, at the same price;
+      // the editor's Save puts it on the order.
+      setDraft(d => d && {
+        ...d,
+        lines: d.lines.some(l => l.inventoryId === r.foundLineId)
+          ? d.lines.map(l => (l.inventoryId === r.foundLineId ? { ...l, qty: l.qty + qty, maxQty: l.maxQty + qty } : l))
+          : [...d.lines, {
+            ...line, _cid: crypto.randomUUID(), saved: false, id: null, no: null,
+            inventoryId: r.foundLineId, qty, maxQty: qty, found: { note: note.trim() },
+          }],
+      });
+      setJustAdded(new Set([r.foundLineId]));
+      setFoundAsk(null);
+    } catch (e) {
+      setFoundAsk(a => a && { ...a, busy: false });
+      handleFetchError(e);
+    }
+  };
   const askRemoveLine = (l: EditLine) => {
     if (l.id && packedIds.has(l.id)) setConfirmRemove(l);
     else removeLine(l._cid);
@@ -2152,12 +2198,18 @@ function SellOrderDetail({ id, onToast }: {
                                     className="so-mini-input"
                                     type="number"
                                     min={minQty}
-                                    max={cap}
+                                    // A manager may go past the lot's free units: that asks to
+                                    // add found stock, so the spinner must not stop at the cap.
+                                    max={isManager && l.inventoryId !== null ? undefined : cap}
                                     value={l.qty}
                                     disabled={unavailable && !l.saved}
-                                    onChange={e => setLine(idx, {
-                                      qty: Math.max(minQty, Math.min(cap, Number(e.target.value) || 0)),
-                                    })}
+                                    onChange={e => {
+                                      const want = Number(e.target.value) || 0;
+                                      setLine(idx, { qty: Math.max(minQty, Math.min(cap, want)) });
+                                      if (isManager && l.inventoryId !== null && want > cap && want <= MAX_LINE_QTY) {
+                                        setFoundAsk({ line: l, free: cap, qty: want - cap, note: '', busy: false });
+                                      }
+                                    }}
                                     style={{ width: 64 }}
                                   />
                                   {unavailable ? (
@@ -2580,6 +2632,56 @@ function SellOrderDetail({ id, onToast }: {
           onClose={() => setAdding(false)}
           onAdd={addLines}
         />
+      )}
+      {foundAsk && (
+        <Modal onClose={() => { if (!foundAsk.busy) setFoundAsk(null); }} shellStyle={{ maxWidth: 460, width: 'calc(100vw - 80px)' }}>
+          <div className="modal-head">
+            <div className="modal-title">{t('sodFoundAskTitle')}</div>
+          </div>
+          <div className="modal-body" style={{ padding: 20, display: 'grid', gap: 12 }}>
+            <p style={{ margin: 0, fontSize: 13.5 }}>
+              {t('sodFoundAskBody', {
+                lot: foundAsk.line.sourceOrderId
+                  ? `${foundAsk.line.sourceOrderId}${foundAsk.line.sourceLineNo != null ? ` #${foundAsk.line.sourceLineNo}` : ''}`
+                  : (foundAsk.line.partNumber || foundAsk.line.label),
+                free: foundAsk.free, n: foundAsk.qty,
+              })}
+            </p>
+            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+              {t('sodFoundQty')}
+              <input
+                className="input"
+                type="number"
+                min={1}
+                value={foundAsk.qty}
+                onChange={e => setFoundAsk(a => a && { ...a, qty: Math.max(1, Math.floor(Number(e.target.value) || 1)) })}
+                style={{ width: 100 }}
+              />
+            </label>
+            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+              {t('sodFoundNote')}
+              <textarea
+                className="input"
+                autoFocus
+                rows={2}
+                maxLength={200}
+                placeholder={t('sodFoundNotePlaceholder')}
+                value={foundAsk.note}
+                onChange={e => setFoundAsk(a => a && { ...a, note: e.target.value })}
+              />
+            </label>
+          </div>
+          <div className="modal-foot">
+            <button className="btn" disabled={foundAsk.busy} onClick={() => setFoundAsk(null)}>{t('cancel')}</button>
+            <button
+              className="btn primary"
+              disabled={foundAsk.busy || !foundAsk.note.trim()}
+              onClick={() => { void confirmFound(); }}
+            >
+              {t('sodFoundConfirm', { n: foundAsk.qty })}
+            </button>
+          </div>
+        </Modal>
       )}
       {confirmRemove && (
         <Modal onClose={() => setConfirmRemove(null)} shellStyle={{ maxWidth: 420, width: 'calc(100vw - 80px)' }}>

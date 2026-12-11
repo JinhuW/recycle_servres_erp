@@ -831,6 +831,16 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
     () => new Map(order.lines.map(ol => [ol.id, ol] as const)),
     [order.lines],
   );
+  const foundBySource = useMemo(() => {
+    const m = new Map<string, { qty: number; notes: string[] }>();
+    for (const f of order.found ?? []) {
+      const e = m.get(f.sourceLineId) ?? { qty: 0, notes: [] };
+      e.qty += f.qty;
+      if (f.note) e.notes.push(f.note);
+      m.set(f.sourceLineId, e);
+    }
+    return m;
+  }, [order.found]);
   const activeLine = activeIdx !== null ? lines[activeIdx] : undefined;
   const activeShippedOn = lineShippedOn(activeLine?._id ? serverLineById.get(activeLine._id) : undefined);
   const changesSerialFields = (l: EditLine): boolean => {
@@ -1571,6 +1581,15 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                               <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{itemSpec(l)}</div>
                               {shippedOn.length > 0 && (
                                 <LineHeldChips holders={shippedOn} t={t} style={{ marginTop: 4 }} />
+                              )}
+                              {l._id && foundBySource.has(l._id) && (
+                                <span
+                                  className="chip warn"
+                                  style={{ fontSize: 10, padding: '1px 6px', marginTop: 4, display: 'inline-block' }}
+                                  title={foundBySource.get(l._id)!.notes.join(' · ') || undefined}
+                                >
+                                  {t('poFoundChip', { n: foundBySource.get(l._id)!.qty })}
+                                </span>
                               )}
                             </>
                           ) : (

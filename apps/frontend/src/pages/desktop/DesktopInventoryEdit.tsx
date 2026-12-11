@@ -28,6 +28,8 @@ import {
 import { FormSkeleton } from '../../components/Skeleton';
 import { ActionsPanel, useRecordActions } from './actions/ActionsPanel';
 import { ebayListingPath } from '../../lib/route';
+import { Modal } from '../../components/Modal';
+import { useAuth } from '../../lib/auth';
 import { SendToEbayDialog } from './ebay/ListingRows';
 
 type DetailRow = {
@@ -49,6 +51,9 @@ type DetailRow = {
   order_closed_book?: boolean;
   // Held for a shipped sale on a PO back at Reviewing: frozen the same way.
   line_held?: boolean;
+  // A $0 lot of units found beyond the lot it names.
+  found_of?: string | null;
+  found_note?: string | null;
 };
 
 type Event = {
@@ -71,6 +76,7 @@ const KIND_ICON: Record<string, IconName> = {
   edited:  'edit',
   status:  'flag',
   priced:  'tag',
+  found:   'plus',
 };
 
 type Tab = 'details' | 'pricing' | 'history';
@@ -141,6 +147,8 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
   // to an open sell order, render an inline workflow banner that names the
   // blocking orders. Cleared at the start of each save attempt.
   const [blocked, setBlocked] = useState<{ orders: LinkedSellOrder[]; fields: string[] } | null>(null);
+  const { user } = useAuth();
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -167,7 +175,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
       })
       .catch(handleFetchError);
     return () => { alive = false; };
-  }, [itemId]);
+  }, [itemId, reload]);
 
   // Peers: other inventory lines that share this part_number. Drives the
   // "Stock across warehouses" aggregation. /api/inventory?q= does a LIKE on
@@ -473,7 +481,12 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
           revenue={revenue}
           profit={profit}
           margin={margin}
-          actions={<ActionsPanel {...recActions.panel} />}
+          actions={<>
+            {user?.role === 'manager' && (
+              <FoundUnitsCard item={item} onAdded={() => { setReload(n => n + 1); onSaved(); }} />
+            )}
+            <ActionsPanel {...recActions.panel} />
+          </>}
         />
       </div>
       {recActions.overlay}
@@ -1108,7 +1121,74 @@ function summarizeEvent(e: Event, locale = 'en-US'): string {
   if (e.kind === 'status')  return `Status → ${String(d.to ?? '?')}`;
   if (e.kind === 'priced')  return `Sell price → ${fmtUSD0(Number(d.to ?? 0), locale)}`;
   if (e.kind === 'edited')  return `${String(d.field ?? 'field')}: ${String(d.from ?? '?')} → ${String(d.to ?? '?')}`;
+  if (e.kind === 'found')   return `Found +${String(d.qty ?? '?')} at $0${d.note ? ` · "${String(d.note)}"` : ''}${d.sellOrder ? ` · ${String(d.sellOrder)}` : ''}`;
   return e.kind;
+}
+
+// Units on the shelf the lot didn't count. They go into a $0 lot of the same
+// product, so the PO's paid total and the purchaser's commission don't move.
+function FoundUnitsCard({ item, onAdded }: { item: DetailRow; onAdded: () => void }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const [qty, setQty] = useState(1);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/api/inventory/${item.id}/found`, { qty, note: note.trim() });
+      showSuccessToast(t('ieFoundAdded', { n: qty }));
+      setOpen(false); setQty(1); setNote('');
+      onAdded();
+    } catch (e) {
+      handleFetchError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card">
+      <div className="card-head">
+        <div>
+          <div className="card-title">{t('ieFoundTitle')}</div>
+          <div className="card-sub">
+            {item.found_of ? t('ieFoundIsFound', { note: item.found_note ?? '—' }) : t('ieFoundSub')}
+          </div>
+        </div>
+      </div>
+      <div className="card-body">
+        <button className="btn" onClick={() => setOpen(true)}>
+          <Icon name="plus" size={13} /> {t('ieFoundButton')}
+        </button>
+      </div>
+      {open && (
+        <Modal onClose={() => { if (!busy) setOpen(false); }} shellStyle={{ maxWidth: 420, width: 'calc(100vw - 80px)' }}>
+          <div className="modal-head">
+            <div className="modal-title">{t('ieFoundTitle')}</div>
+          </div>
+          <div className="modal-body" style={{ padding: 20, display: 'grid', gap: 12 }}>
+            <p style={{ margin: 0, fontSize: 13 }}>{t('ieFoundSub')}</p>
+            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+              {t('sodFoundQty')}
+              <input className="input" type="number" min={1} value={qty} style={{ width: 100 }}
+                onChange={e => setQty(Math.max(1, Math.floor(Number(e.target.value) || 1)))} />
+            </label>
+            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+              {t('sodFoundNote')}
+              <textarea className="input" autoFocus rows={2} maxLength={200} value={note}
+                placeholder={t('sodFoundNotePlaceholder')} onChange={e => setNote(e.target.value)} />
+            </label>
+          </div>
+          <div className="modal-foot">
+            <button className="btn" disabled={busy} onClick={() => setOpen(false)}>{t('cancel')}</button>
+            <button className="btn primary" disabled={busy || !note.trim()} onClick={() => { void submit(); }}>
+              {t('sodFoundConfirm', { n: qty })}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
 }
 
 // ─── Right summary column ────────────────────────────────────────────────────
