@@ -2198,7 +2198,9 @@ function SellOrderDetail({ id, onToast }: {
                                     className="so-mini-input"
                                     type="number"
                                     min={minQty}
-                                    max={cap}
+                                    // A manager may go past the lot's free units: that asks to
+                                    // add found stock, so the spinner must not stop at the cap.
+                                    max={isManager && l.inventoryId !== null ? undefined : cap}
                                     value={l.qty}
                                     disabled={unavailable && !l.saved}
                                     onChange={e => {
