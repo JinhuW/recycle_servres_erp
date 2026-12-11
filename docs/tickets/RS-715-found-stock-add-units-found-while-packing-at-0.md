@@ -2,13 +2,13 @@
 id: RS-715
 title: Found stock: add units found while packing at $0
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-10
 reporter: jinhu
 branch: JinhuW/lionfish-2
-pr:
-version:
+pr: 1380
+version: 1.517.0
 related: []
 ---
 
