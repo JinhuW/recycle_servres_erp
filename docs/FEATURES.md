@@ -1743,6 +1743,29 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 `Archived` status and are out of every stock view until the PO is unarchived
 (v1.137.0); like Sold, they are reachable through an explicit status filter.
 
+- **Found stock: units the lot didn't count go in at $0** (v1.517.0, RS-715).
+  When the shelf holds more of a product than its lot says, usually a PO box
+  undercounted at review, a manager adds the extra as found units.
+  - **Where.** On the lot editor, *Add found units*. On a sell order, typing
+    a lot line's qty above what the lot has free opens *Add found units?* to
+    confirm (below).
+  - **A note is required.** It is kept on the lot, in the lot's history, in
+    the PO's activity log and, from a sell order, in the order's History.
+  - **The found lot.** The units go into a sibling lot of the same product on
+    the same PO, at the same #, with a unit cost of $0. A second find on the
+    lot adds to it. The lot is never raised itself: one lot has one unit cost,
+    and raising its qty would book units nobody paid for.
+  - **The PO is untouched.** Its goods total, projected profit, commission,
+    realized profit and the purchaser's dashboard and contribution figures
+    count what was bought and leave found lots out. The PO page shows them
+    as a *Found +N* chip on the product. Because no cost moves, a find works
+    on a Ready to Pay or Done PO too, where a qty edit is refused.
+  - **The rest is ordinary stock.** Found units are sellable, move with the
+    PO's stage and archive, transfer and sell like any lot, at $0 cost, so
+    their sale shows its full margin. A found lot's unit cost can't be
+    changed. `POST /api/inventory/:id/found` (managers; `qty`, `note`,
+    optional `sellOrderId`).
+
 - **Inventory ▸ Data states what the stock on hand cost** (v1.496.0, RS-665).
   On desktop the sidebar's Inventory entry folds out, for managers, into
   **Stock**, the list, and **Data** (`/inventory/data`) (a sidebar subpage
@@ -2355,6 +2378,15 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
   warehouse picker at the foot when there is one to make. The rows for the
   packing lists are greyed when every line is at 0; the button is disabled
   while a file is being prepared; Escape and an outside click close it.
+- **A line can ask for more than its lot holds** (v1.517.0, RS-715). In the
+  order editor a manager who types a lot line's qty past the lot's free units
+  gets *Add found units?*. It names the lot and what it has free, and takes
+  the extra count and a required note. Confirming adds the units to stock at
+  $0 (*Found stock* under *Inventory*). The order gains a line for the found
+  lot, at the same price and under the same product, which Save puts on the
+  order. History records *Found +N on PO-x #n* with the note, and the line
+  carries a *Found* chip whose tooltip is the note. Cancel leaves the qty at
+  what the lot has.
 - **Pack mode: a manager ticks the order into the box** (v1.218.0, desktop
   shell, built for an iPad). **Pack mode** in the sell order's page head opens
   `#/sell-orders/<id>/pack`, a full-window page with no sidebar, top bar or

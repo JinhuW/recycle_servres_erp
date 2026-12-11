@@ -24,6 +24,7 @@ import { businessDay } from '../lib/reporting-window';
 import { groupPartLabel, groupPartNumbers, productGroupKey, type GroupKeyRow } from '../lib/productGroup';
 import { goodsTotalIsMirror, syncOrderGoodsTotal } from '../services/orderGoodsTotal';
 import { diff, writeOrderEvent } from '../services/orderAudit';
+import { writeSellOrderEvent } from '../services/sellOrderAudit';
 import { poLineNo } from '../lib/poLineNo';
 import { ebayFilterFrag, ebayLinksByLine, lotListings } from '../services/ebayListings';
 import type { Env, User } from '../types';
@@ -1477,6 +1478,11 @@ inventory.patch('/:id', async (c) => {
       }
     }
 
+    // Found units were never bought: a cost on them would enter the PO's
+    // goods total without anyone having paid it.
+    if (before.found_of && body.unitCost !== undefined && Number(body.unitCost) !== 0) {
+      return { kind: 'specConflict', error: 'found units cost $0; their unit cost cannot change' };
+    }
     const touchesGoods = body.qty !== undefined || body.unitCost !== undefined;
 
     // A Done PO's costs are closed-book, and PATCH /api/orders refuses exactly
@@ -1677,6 +1683,152 @@ inventory.patch('/:id', async (c) => {
   return c.json({ ok: true, warnings });
 });
 
+// Found stock: units on the shelf the lot didn't account for, usually a box
+// undercounted at review. They go into a $0 sibling lot of the same product,
+// never into the lot itself: one lot has one unit cost, and raising its qty
+// would book units nobody paid for into the PO's goods total and the
+// purchaser's commission. That is also why this skips the closed-book check
+// the PATCH above enforces — nothing the PO paid moves.
+inventory.post('/:id/found', async (c) => {
+  const u = c.var.user;
+  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+  const id = c.req.param('id');
+  if (!UUID_RE.test(id)) return c.json({ error: 'Not found' }, 404);
+  const body = (await c.req.json().catch(() => null)) as {
+    qty?: unknown; note?: unknown; sellOrderId?: unknown;
+  } | null;
+  if (!body) return c.json({ error: 'invalid body' }, 400);
+  const qty = body.qty;
+  if (typeof qty !== 'number' || !Number.isInteger(qty) || qty < 1 || qty > 100000) {
+    return c.json({ error: 'qty must be a whole number of at least 1' }, 400);
+  }
+  const note = typeof body.note === 'string' ? body.note.trim() : '';
+  if (!note) return c.json({ error: 'note is required: say why these units were found' }, 400);
+  if (note.length > 200) return c.json({ error: 'note must be ≤200 characters' }, 400);
+  const sellOrderId = typeof body.sellOrderId === 'string' && body.sellOrderId.trim()
+    ? body.sellOrderId.trim() : null;
+
+  const sql = getDb(c.env);
+  type Outcome =
+    | { kind: 'notFound' }
+    | { kind: 'archived' }
+    | { kind: 'notStock'; status: string }
+    | { kind: 'soNotFound' }
+    | { kind: 'soClosed'; status: string }
+    | { kind: 'ok'; foundId: string; sourceId: string; ref: string };
+  const outcome: Outcome = await sql.begin(async (tx): Promise<Outcome> => {
+    await lockOrdersForLinesTx(tx, [id]);
+    const picked = (await tx<{ id: string; found_of: string | null }[]>`
+      SELECT id, found_of FROM order_lines WHERE id = ${id}
+    `)[0];
+    if (!picked) return { kind: 'notFound' };
+    // Found again on a found lot: it is still the original lot's product.
+    const sourceId = picked.found_of ?? picked.id;
+    const src = (await tx<Record<string, unknown>[]>`
+      SELECT * FROM order_lines WHERE id = ${sourceId} FOR UPDATE
+    `)[0];
+    if (!src) return { kind: 'notFound' };
+    const [po] = await tx<{ lifecycle: string; archived_at: Date | null }[]>`
+      SELECT lifecycle, archived_at FROM orders WHERE id = ${src.order_id as string}
+    `;
+    if (!po || po.archived_at) return { kind: 'archived' };
+    // A sold-out lot can still turn out to have had more; the found units
+    // take the stage's stock status, not Sold.
+    const status = LINE_STATUS_FOR_LIFECYCLE[po.lifecycle] ?? (src.status as string);
+    if (!isSellableLineStatus(status)) return { kind: 'notStock', status };
+
+    let so: { status: string } | undefined;
+    if (sellOrderId) {
+      [so] = await tx<{ status: string; archived_at: Date | null }[]>`
+        SELECT status, archived_at FROM sell_orders WHERE id = ${sellOrderId} FOR NO KEY UPDATE
+      `;
+      if (!so) return { kind: 'soNotFound' };
+      if (!openSellStatuses().includes(so.status)) return { kind: 'soClosed', status: so.status };
+    }
+
+    // One found lot per source lot where it stands; a lot already moved off
+    // on a transfer is somewhere else and gets its own.
+    const existing = (await tx<{ id: string }[]>`
+      SELECT id FROM order_lines
+      WHERE found_of = ${sourceId} AND transfer_order_id IS NULL
+        AND warehouse_id IS NOT DISTINCT FROM ${(src.warehouse_id as string | null) ?? null}
+      ORDER BY created_at LIMIT 1 FOR UPDATE
+    `)[0];
+    let foundId: string;
+    if (existing) {
+      foundId = existing.id;
+      await tx`
+        UPDATE order_lines SET qty = qty + ${qty}, status = ${status}, found_note = ${note}
+        WHERE id = ${foundId}
+      `;
+    } else {
+      // Names the source's # (as a partial transfer's clone does): the same
+      // product, and 0169's numbering trigger stays out of this transaction.
+      const [ins] = await tx<{ id: string }[]>`
+        INSERT INTO order_lines (
+          order_id, category, brand, capacity, generation, type, classification, rank, speed,
+          interface, form_factor, description, item_type, part_number, chip_number, condition,
+          qty, unit_cost, sell_price, status,
+          scan_image_id, scan_confidence, position, product_no,
+          health, rpm, warehouse_id, found_of, found_note
+        )
+        VALUES (
+          ${src.order_id as string}, ${src.category as string}, ${src.brand as string | null},
+          ${src.capacity as string | null}, ${src.generation as string | null}, ${src.type as string | null},
+          ${src.classification as string | null}, ${src.rank as string | null}, ${src.speed as string | null},
+          ${src.interface as string | null}, ${src.form_factor as string | null}, ${src.description as string | null},
+          ${src.item_type as string | null}, ${src.part_number as string | null}, ${src.chip_number as string | null},
+          ${src.condition as string | null},
+          ${qty}, 0, ${src.sell_price as string | null}, ${status},
+          ${src.scan_image_id as string | null}, ${src.scan_confidence as number | null},
+          ${src.position as number}, ${src.product_no as number},
+          ${src.health as number | null}, ${src.rpm as number | null}, ${src.warehouse_id as string | null},
+          ${sourceId}, ${note}
+        )
+        RETURNING id
+      `;
+      foundId = ins.id;
+    }
+    const ref = `${src.order_id as string} #${src.product_no as number}`;
+    const detail = { qty, note, sourceLine: sourceId, foundLine: foundId, ...(sellOrderId ? { sellOrder: sellOrderId } : {}) };
+    await tx`
+      INSERT INTO inventory_events (order_line_id, actor_id, kind, detail)
+      VALUES (${foundId}, ${u.id}, 'found', ${tx.json(detail)})
+    `;
+    if (foundId !== sourceId) {
+      await tx`
+        INSERT INTO inventory_events (order_line_id, actor_id, kind, detail)
+        VALUES (${sourceId}, ${u.id}, 'found', ${tx.json(detail)})
+      `;
+    }
+    await writeOrderEvent(tx, src.order_id as string, u.id, 'line_found', {
+      lineId: sourceId, foundLineId: foundId, no: src.product_no,
+      partNumber: src.part_number ?? null, qty, note,
+      ...(sellOrderId ? { sellOrder: sellOrderId } : {}),
+    });
+    if (sellOrderId) {
+      await writeSellOrderEvent(tx, sellOrderId, u.id, 'stock_found', {
+        lot: ref, lineId: foundId, sourceLineId: sourceId,
+        partNumber: src.part_number ?? null, qty, note,
+      });
+    }
+    return { kind: 'ok', foundId, sourceId, ref };
+  });
+
+  if (outcome.kind === 'notFound') return c.json({ error: 'Not found' }, 404);
+  if (outcome.kind === 'archived') {
+    return c.json({ error: 'the purchase order is archived; unarchive it before adding found units' }, 409);
+  }
+  if (outcome.kind === 'notStock') {
+    return c.json({ error: `the purchase order's lots are ${outcome.status}, not stock yet` }, 409);
+  }
+  if (outcome.kind === 'soNotFound') return c.json({ error: 'sell order not found' }, 404);
+  if (outcome.kind === 'soClosed') {
+    return c.json({ error: `the sell order is ${outcome.status}; found units can only go on an open order` }, 409);
+  }
+  return c.json({ ok: true, foundLineId: outcome.foundId, sourceLineId: outcome.sourceId, ref: outcome.ref });
+});
+
 // Bulk warehouse-to-warehouse transfer. Manager-only.
 //
 // Body: { toWarehouseId, note?, lines: [{ id, qty }, ...] }
@@ -1768,6 +1920,8 @@ inventory.post('/transfer', async (c) => {
     rpm: number | null;
     scan_image_id: string | null;
     scan_confidence: number | null;
+    found_of: string | null;
+    found_note: string | null;
     effective_wh: string | null;
     archived_at: Date | null;
   };
@@ -1795,7 +1949,7 @@ inventory.post('/transfer', async (c) => {
       SELECT l.id, l.order_id, l.category, l.brand, l.capacity, l.generation, l.type, l.classification,
              l.rank, l.speed, l.interface, l.form_factor, l.description, l.item_type, l.part_number,
              l.chip_number, l.condition, l.qty, l.unit_cost, l.sell_price, l.status, l.position, l.product_no,
-             l.health, l.rpm, l.scan_image_id, l.scan_confidence,
+             l.health, l.rpm, l.scan_image_id, l.scan_confidence, l.found_of, l.found_note,
              COALESCE(l.warehouse_id, o.warehouse_id) AS effective_wh,
              o.archived_at
       FROM order_lines l
@@ -1909,7 +2063,7 @@ inventory.post('/transfer', async (c) => {
             interface, form_factor, description, item_type, part_number, chip_number, condition,
             qty, unit_cost, sell_price, status,
             scan_image_id, scan_confidence, position, product_no,
-            health, rpm, warehouse_id, transfer_order_id
+            health, rpm, warehouse_id, transfer_order_id, found_of, found_note
           )
           VALUES (
             ${s.order_id}, ${s.category}, ${s.brand}, ${s.capacity}, ${s.generation}, ${s.type},
@@ -1917,7 +2071,7 @@ inventory.post('/transfer', async (c) => {
             ${s.form_factor}, ${s.description}, ${s.item_type}, ${s.part_number}, ${s.chip_number}, ${s.condition},
             ${r.qty}, ${s.unit_cost}, ${s.sell_price}, 'In Transit',
             ${s.scan_image_id}, ${s.scan_confidence}, ${s.position}, ${s.product_no},
-            ${s.health}, ${s.rpm}, ${toWarehouseId}, ${transferOrderId}
+            ${s.health}, ${s.rpm}, ${toWarehouseId}, ${transferOrderId}, ${s.found_of}, ${s.found_note}
           )
           RETURNING id
         `) as unknown as Array<{ id: string }>;

@@ -106,7 +106,7 @@ export async function listMembers(
            COALESCE((
              SELECT SUM((sol.unit_price - ${effUnitCost(sql)}) * sol.qty)
              FROM orders po
-             JOIN order_lines ol ON ol.order_id = po.id
+             JOIN order_lines ol ON ol.order_id = po.id AND ol.found_of IS NULL
              JOIN sell_order_lines sol ON sol.inventory_id = ol.id
              JOIN sell_orders so ON so.id = sol.sell_order_id AND so.status = 'Done'
              ${poFeeBasis(sql)}

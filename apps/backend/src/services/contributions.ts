@@ -15,7 +15,7 @@
 import type postgres from 'postgres';
 import { REVIEWED_LIFECYCLES } from './orderAdvance';
 import type { SqlLike } from '../db';
-import { effUnitCost, paidUnitCost, poFeeBasis } from '../lib/po-cost';
+import { boughtQtySql, effUnitCost, paidUnitCost, poFeeBasis } from '../lib/po-cost';
 import type { Role } from '../types';
 
 type Frag = postgres.Fragment;
@@ -135,8 +135,8 @@ export async function contributions(
   const linesFrom = sql`order_lines ol JOIN orders po ON po.id = ol.order_id ${feeBasis}`;
   const spendFrom = sql`orders po ${feeBasis}`;
   // Over the PO as bought, like the dashboard's purchaser tiles.
-  const revenue = sql`ol.sell_price * COALESCE(ol.qty_purchased, ol.qty)`;
-  const profit  = sql`(ol.sell_price - ${eff}) * COALESCE(ol.qty_purchased, ol.qty)`;
+  const revenue = sql`ol.sell_price * ${boughtQtySql(sql, 'ol')}`;
+  const profit  = sql`(ol.sell_price - ${eff}) * ${boughtQtySql(sql, 'ol')}`;
   const lineDims = (amount: Frag): Record<'supplier' | 'category', Grouping> => ({
     supplier: { key: sql`po.supplier_id`, name: sql`s.name`, amount, count: poCount, where: own,
                 from: sql`${linesFrom} LEFT JOIN suppliers s ON s.id = po.supplier_id` },

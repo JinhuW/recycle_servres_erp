@@ -108,7 +108,8 @@ detailRoutes.get('/:id', async (c) => {
         -- A sell line held at 0 sold nothing; alone it would divide by zero.
         WHERE sol.inventory_id = ol.id AND so.status = 'Done' AND sol.qty > 0
       ) fs ON TRUE
-      WHERE ol.order_id = ${id}
+      -- Found lots were never bought; they ride beside the lines as found.
+      WHERE ol.order_id = ${id} AND ol.found_of IS NULL
       ORDER BY ${poLineOrder(sql, 'ol')}
     `,
     // The sell orders that sold this PO's units — Done only, the same set the
@@ -228,6 +229,13 @@ detailRoutes.get('/:id', async (c) => {
   // purchaser may still change the payer.
   const payerLocked = u.role !== 'manager' && await orderCostBooked(sql, id);
 
+  // Units found on the shelf beyond what a lot held: $0 sibling lots, shown
+  // under the product they were found against and never edited from the PO.
+  const found = await sql<{ id: string; found_of: string; product_no: number; qty: number; status: string; found_note: string | null }[]>`
+    SELECT id, found_of, product_no, qty, status, found_note
+    FROM order_lines WHERE order_id = ${id} AND found_of IS NOT NULL
+    ORDER BY product_no, created_at
+  `;
   return c.json({
     order: {
       id: order.id,
@@ -301,6 +309,9 @@ detailRoutes.get('/:id', async (c) => {
       // have to download the labels themselves (those live on /shipping).
       // Optional and additive: a stale SPA that never reads it is unaffected.
       package: packageFromJson(order.pkg),
+      found: found.map(f => ({
+        id: f.id, sourceLineId: f.found_of, no: f.product_no, qty: f.qty, status: f.status, note: f.found_note,
+      })),
       lines: lines.map(l => ({
         id: l.id,
         category: l.category,

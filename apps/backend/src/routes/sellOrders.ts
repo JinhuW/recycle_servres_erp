@@ -300,6 +300,7 @@ sellOrders.get('/:id', async (c) => {
     inventory_id: string | null; warehouse_id: string | null;
     source_order_id: string | null;
     source_line_no: number | null;
+    found_note: string | null; is_found: boolean;
     inventory_qty: number | null;
     type: string | null; classification: string | null; rank: string | null;
     speed: string | null; interface: string | null; form_factor: string | null;
@@ -315,6 +316,7 @@ sellOrders.get('/:id', async (c) => {
            sol.condition, sol.position, sol.product_no, sol.append_batch,
            sol.inventory_id, sol.warehouse_id, ol.order_id AS source_order_id,
            ${poLineNo(sql, 'ol')} AS source_line_no,
+           (ol.found_of IS NOT NULL) AS is_found, ol.found_note,
            w.short AS warehouse_short, pw.short AS pack_warehouse_short,
            -- The lot's spec, read live: sell_order_lines keeps only a text
            -- snapshot. Null for a hand-typed line or a deleted lot.
@@ -467,6 +469,8 @@ sellOrders.get('/:id', async (c) => {
         sourceOrderId: l.source_order_id,
         // The line's # on that PO's page.
         sourceLineNo: l.source_line_no,
+        // Units found on the shelf beyond the lot, added at $0; the note says why.
+        ...(l.is_found ? { found: { note: l.found_note } } : {}),
         type: l.type, classification: l.classification, rank: l.rank,
         speed: l.speed, interface: l.interface, formFactor: l.form_factor,
         health: l.health,
