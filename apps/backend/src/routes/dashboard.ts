@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { isPricedSellPrice } from '@recycle-erp/shared';
 import { getDb } from '../db';
 import { effectiveRole } from '../lib/role';
-import { effUnitCost, paidUnitCost, poFeeBasis } from '../lib/po-cost';
+import { boughtQtySql, effUnitCost, paidUnitCost, poFeeBasis } from '../lib/po-cost';
 import { parseReportingWindow, windowBounds } from '../lib/reporting-window';
 import { contributions } from '../services/contributions';
 import { REVIEWED_LIFECYCLES } from '../services/orderAdvance';
@@ -94,7 +94,7 @@ dashboard.get('/', async (c) => {
   // The purchaser lens projects over the PO as bought: a partial sale lowers
   // qty, and reading it shrank the projected revenue, profit and commission
   // with every unit sold.
-  const bought = sql`COALESCE(ol.qty_purchased, ol.qty)`;
+  const bought = boughtQtySql(sql, 'ol');
   const headerCost = sql`COALESCE(po.total_cost, fee.goods) + po.other_fees`;
 
   // Chart buckets are business-zone calendar units. Each row is keyed by the

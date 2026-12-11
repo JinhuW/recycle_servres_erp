@@ -263,6 +263,9 @@ export type Order =
   Omit<OrderSummary, 'lineCount' | 'qty' | 'revenue' | 'profit'>
   & {
     lines: OrderLine[]; statusMeta?: OrderStatusMeta;
+    // Units found on the shelf beyond a lot, held at $0 in lots of their own
+    // and never part of what the PO bought. Absent from an older backend.
+    found?: { id: string; sourceLineId: string; no: number; qty: number; status: string; note: string | null }[];
     // The newest package linked to the PO; optional for the deploy-skew reason.
     package?: OrderPackage | null;
     // Managers only — absent for everyone else: the purchaser's changes since
@@ -321,7 +324,8 @@ export type OrderEventKind =
   | 'archived'
   | 'unarchived'
   | 'box_check_flagged'
-  | 'ai_review_done';
+  | 'ai_review_done'
+  | 'line_found';
 
 export type OrderEventChange = { field: string; from: unknown; to: unknown };
 
@@ -349,7 +353,8 @@ export type SellOrderEventKind =
   | 'closed'
   | 'reopened'
   | 'signed_off'
-  | 'signoff_withdrawn';
+  | 'signoff_withdrawn'
+  | 'stock_found';
 
 // Done needs a current sign-off from every manager marked `required` (every
 // active one). `stale`: signed, but the order changed since.
