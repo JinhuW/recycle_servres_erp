@@ -9,6 +9,7 @@
 
 import type { TransactionSql } from 'postgres';
 import { getDb } from '../db';
+import { countsFrag, paymentTotalFrag } from './payments';
 
 type SqlClient = ReturnType<typeof getDb>;
 
@@ -109,9 +110,8 @@ function dayGapOf(createdAt: Date, postedAt: Date): number {
   return Math.floor(Math.abs(createdAt.getTime() - postedAt.getTime()) / MS_PER_DAY);
 }
 
-export function tolFrag(sql: SqlClient, legAlias: string) {
-  const a = sql(legAlias);
-  return sql`LEAST(${TOL_MAX}, GREATEST(${TOL_MIN}, ABS(${a}.amount) * ${TOL_PCT}))`;
+export function tolFrag(sql: SqlClient, legAlias: string, amount = sql`${sql(legAlias)}.amount`) {
+  return sql`LEAST(${TOL_MAX}, GREATEST(${TOL_MIN}, ABS(${amount}) * ${TOL_PCT}))`;
 }
 
 // Same-ish amount, near-ish in time. Drafts stay in — a payment very often
@@ -134,17 +134,21 @@ export function tolFrag(sql: SqlClient, legAlias: string) {
 // with the list. The txn-id branch is deliberately not gated: an identifier
 // written on a PO outranks a guess about who paid, and if it lands on another
 // member's PO it is the assignment that is probably wrong.
-function amountDateFrag(sql: SqlClient, legAlias: string, orderAlias = 'o') {
+//
+// `amount` is what the payment came to. The candidate pool is handed it
+// already; hasMatchFrag reads it from the payment, so the filter and the tile
+// judge the same figure the row's badge was ranked on.
+function amountDateFrag(sql: SqlClient, legAlias: string, orderAlias = 'o', amount = sql`${sql(legAlias)}.amount`) {
   const a = sql(legAlias);
   const o = sql(orderAlias);
-  const tol = tolFrag(sql, legAlias);
+  const tol = tolFrag(sql, legAlias, amount);
   return sql`
     ${o}.created_at BETWEEN ${a}.posted_at - ${WINDOW_INTERVAL}::interval
                         AND ${a}.posted_at + ${WINDOW_INTERVAL}::interval
     AND (
-      ${o}.total_cost BETWEEN ABS(${a}.amount) - ${tol} AND ABS(${a}.amount) + ${tol}
+      ${o}.total_cost BETWEEN ABS(${amount}) - ${tol} AND ABS(${amount}) + ${tol}
       OR ${o}.total_cost + ${o}.other_fees
-           BETWEEN ABS(${a}.amount) - ${tol} AND ABS(${a}.amount) + ${tol}
+           BETWEEN ABS(${amount}) - ${tol} AND ABS(${amount}) + ${tol}
     )
     AND (${a}.assignee_id IS NULL OR ${o}.user_id = ${a}.assignee_id)`;
 }
@@ -202,7 +206,7 @@ export function linkedPaidFrag(sql: SqlClient, orderAlias = 'o') {
   return sql`(
     SELECT -SUM(bt.amount) FROM bank_transactions bt
     WHERE bt.order_id = ${o}.id AND bt.link_kind <> 'commission' AND NOT bt.ignored
-      AND NOT bt.passthrough
+      AND ${countsFrag(sql, 'bt')}
       AND bt.settle_status <> 'failed' AND bt.settle_status <> 'reversed'
   )`;
 }
@@ -289,7 +293,8 @@ export function groupSettleFrag(sql: SqlClient, legAlias: string) {
 export function hasMatchFrag(sql: SqlClient, legAlias: string) {
   return sql`(
     EXISTS (SELECT 1 FROM orders o
-            WHERE o.archived_at IS NULL AND ${amountDateFrag(sql, legAlias)})
+            WHERE o.archived_at IS NULL
+              AND ${amountDateFrag(sql, legAlias, 'o', paymentTotalFrag(sql, legAlias))})
     OR EXISTS (SELECT 1 FROM orders o
                WHERE o.archived_at IS NULL AND ${txnHitFrag(sql, legAlias)})
   )`;
