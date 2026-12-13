@@ -228,6 +228,8 @@ describe('POST /api/public/intake', () => {
         expect((await submitQuote({ ...quote, rs_hp: 'x' }, v6(i))).status).toBe(201);
       }
       expect((await submitQuote({ ...quote, rs_hp: 'x' }, v6(4))).body).toEqual({ ref: null });
+      // And its /56: another /64 of the same line is the same sender.
+      expect((await submitQuote({ ...quote, rs_hp: 'x' }, { 'X-Client-IP': '2001:db8:1:ff::9' })).body).toEqual({ ref: null });
       // Someone else's autofilled form is still kept.
       const other = await submit({ email: 'pat@example.com', rs_hp: 'x', source: 'web', lines: [ramLine] },
         { 'X-Client-IP': '192.0.2.11' });

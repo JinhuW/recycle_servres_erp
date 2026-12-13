@@ -160,19 +160,31 @@ const PHOTO_WIDTHS = [320, 800, 1600, 3200];
 const DEFAULT_WIDTH = 1600;
 
 class PhotoBusyError extends Error {}
+class PhotoUnservableError extends Error {}
 
 // The slot is taken before the original is read from storage, so a burst of
-// requests holds at most two originals in memory; a few more wait, and the
-// rest are told to come back.
-const photoSlot = createSemaphore(2, 10_000, () => new PhotoBusyError('photo busy'), 8);
+// requests holds at most two originals in memory. A waiter holds no bytes, so
+// the queue is deep enough for a page of thumbnails (a browser never retries
+// an <img>); past it, or after ten seconds waiting, a caller is told to come back.
+const photoSlot = createSemaphore(2, 10_000, () => new PhotoBusyError('photo busy'), 96);
 
-function reencode(bytes: Buffer, width: number): Promise<Buffer> {
-  return sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS })
-    .rotate()
-    .resize({ width, withoutEnlargement: true })
-    .timeout({ seconds: 10 })
-    .webp({ quality: 80 })
-    .toBuffer();
+// WebP's largest side.
+const WEBP_MAX_SIDE = 16383;
+
+async function reencode(bytes: Buffer, width: number): Promise<Buffer> {
+  try {
+    return await sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS })
+      .rotate()
+      .resize({ width, height: WEBP_MAX_SIDE, fit: 'inside', withoutEnlargement: true })
+      .timeout({ seconds: 10 })
+      .webp({ quality: 80 })
+      .toBuffer();
+  } catch (e) {
+    // A timeout is load and may pass; anything else sharp says about these
+    // bytes (past the pixel cap, not an image) it will say every time.
+    if (e instanceof Error && /timeout/i.test(e.message)) throw e;
+    throw new PhotoUnservableError(e instanceof Error ? e.message : String(e));
+  }
 }
 
 publicCatalog.get('/:token/photos/:tag', limiter(photoLimited, 'too many requests, try again shortly'), async (c) => {
@@ -193,6 +205,12 @@ publicCatalog.get('/:token/photos/:tag', limiter(photoLimited, 'too many request
     // Busy is the flood's own answer; a photo that won't decode is ours to fix.
     if (!(e instanceof PhotoBusyError)) {
       log.warn('catalog photo not served', { error: e instanceof Error ? e.message : String(e) });
+    }
+    // Never the original, which carries its EXIF. One that can't be
+    // re-encoded never will be, so it isn't worth asking again.
+    if (e instanceof PhotoUnservableError) {
+      c.header('Cache-Control', 'public, max-age=3600');
+      return c.json({ error: 'This photo cannot be shown.' }, 404);
     }
     c.header('Retry-After', '5');
     c.header('Cache-Control', 'no-store');

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clientIp, limiterKey } from '../src/lib/clientIp';
+import { clientIp, limiterKey, subscriberKey } from '../src/lib/clientIp';
 
 const headers = (h: Record<string, string>) => (name: string) => h[name.toLowerCase()];
 
@@ -37,5 +37,15 @@ describe('limiterKey', () => {
 
   it('leaves text that is not an address alone rather than guessing', () => {
     expect(limiterKey('not:an:ip:zzzz')).toBe('not:an:ip:zzzz');
+  });
+});
+
+describe('subscriberKey', () => {
+  it('widens an IPv6 /64 key to its /56 and leaves IPv4 alone', () => {
+    expect(subscriberKey('2001:db8:1:2::/64')).toBe('2001:db8:1:0::/56');
+    expect(subscriberKey('2001:db8:1:ff::/64')).toBe('2001:db8:1:0::/56');
+    expect(subscriberKey('2001:db8:1:1ff::/64')).toBe('2001:db8:1:100::/56');
+    expect(subscriberKey('192.0.2.10')).toBe('192.0.2.10');
+    expect(subscriberKey(limiterKey('2001:db8:aa:bb:1::2'))).toBe('2001:db8:aa:0::/56');
   });
 });

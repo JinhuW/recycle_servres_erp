@@ -61,15 +61,20 @@ export async function proxyMarks(sql: SqlLike, url?: string): Promise<FbProxyMar
   }));
 }
 
-const portName = (host: string, port: number) => `${host.toLowerCase()}:${port}`;
+/** `host:port` of an exit or proxy URL, the host lowercased, as exhausted ports are matched. */
+export const portName = (exit: string) => { const { host, port } = hostPort(exit); return `${host.toLowerCase()}:${port}`; };
+
+/** The ports (`host:port`) whose current IP is exhausted. */
+export async function exhaustedPorts(sql: SqlLike): Promise<Set<string>> {
+  return new Set((await proxyMarks(sql)).filter((m) => m.exhausted).map((m) => portName(m.url)));
+}
 
 /** The listed proxies no account may be put on or claimed through right now. */
 export async function exhaustedProxyIds(sql: SqlLike): Promise<number[]> {
-  const spent = (await proxyMarks(sql)).filter((m) => m.exhausted);
-  if (!spent.length) return [];
-  const ports = new Set(spent.map((m) => { const { host, port } = hostPort(m.url); return portName(host, port); }));
+  const ports = await exhaustedPorts(sql);
+  if (!ports.size) return [];
   const listed = await sql<{ id: number; host: string; port: number }[]>`SELECT id, host, port FROM fleet_proxies`;
-  return listed.filter((p) => ports.has(portName(p.host, p.port))).map((p) => p.id);
+  return listed.filter((p) => ports.has(`${p.host.toLowerCase()}:${p.port}`)).map((p) => p.id);
 }
 
 type IpStintRow = {

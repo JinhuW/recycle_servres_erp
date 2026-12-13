@@ -293,6 +293,11 @@ async function runEnvImport(env: Env, awaitPush: boolean): Promise<AiEnvImported
 
   invalidateAiKeys();
   if (done.model) invalidateAiModelsSetting();
+  // A dev database (the nightly prod copy marks it) re-imports every night,
+  // and its TRACKER_API_URL may name prod's tracker, whose keys a push would
+  // overwrite. The keys stay unsynced there, for a manager to push by hand.
+  const [dev] = await sql<{ present: boolean }[]>`SELECT to_regclass('public.env_marker') IS NOT NULL AS present`;
+  if (dev.present) imported.length = 0;
   const push = async () => {
     for (const { provider, plain, sealed } of imported) {
       const sync = await pushKeyToTracker(env, provider, plain);

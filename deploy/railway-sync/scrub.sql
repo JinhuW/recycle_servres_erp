@@ -76,6 +76,8 @@ END $$;
 -- prod gains these only when its release reaches main. Prod's marker that its
 -- boot already imported env keys goes as well: left in place, it stops dev's
 -- redeployed backend from importing dev's own, and dev has no AI key at all.
+-- That import sees env_marker and pushes nothing to the tracker, whose URL on
+-- dev may be prod's.
 DO $$
 BEGIN
   IF pg_catalog.to_regclass('public.ai_provider_keys') IS NOT NULL THEN

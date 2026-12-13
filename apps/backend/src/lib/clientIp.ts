@@ -37,6 +37,17 @@ export function limiterKey(ip: string): string {
   return groups.slice(0, 4).map((g) => g.toString(16)).join(':') + '::/64';
 }
 
+/**
+ * A limiter key widened to the /56 its /64 sits in, the block a home line is
+ * usually handed: for a share one sender must not get many of by rotating /64s.
+ * An IPv4 key is itself.
+ */
+export function subscriberKey(key: string): string {
+  if (!key.endsWith('::/64')) return key;
+  const g = key.slice(0, -'::/64'.length).split(':').map((x) => parseInt(x, 16));
+  return `${g[0]!.toString(16)}:${g[1]!.toString(16)}:${g[2]!.toString(16)}:${(g[3]! & 0xff00).toString(16)}::/56`;
+}
+
 // Eight 16-bit groups, or null when the text is not an IPv6 address.
 function expandIpv6(text: string): number[] | null {
   let s = text.toLowerCase().replace(/^\[|\]$/g, '').split('%')[0]!;

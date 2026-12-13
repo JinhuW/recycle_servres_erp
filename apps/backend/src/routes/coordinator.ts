@@ -21,7 +21,7 @@ const SCREENSHOT_TIMEOUT_MS = 20_000;
 
 const NOT_CONFIGURED =
   'The worker control plane is not configured — set COORDINATOR_API_URL and COORDINATOR_API_TOKEN';
-const UNREACHABLE = 'The worker control plane is unreachable';
+export const UNREACHABLE = 'The worker control plane is unreachable';
 
 const coordinator = new Hono<{ Bindings: Env; Variables: { user: User } }>()
   .use('*', authMiddleware)
