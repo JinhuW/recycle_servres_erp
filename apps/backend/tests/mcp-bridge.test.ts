@@ -210,7 +210,7 @@ describe('MCP route bridge', () => {
     expect(await scopesOf(svc.clientId)).toEqual(['sellorder:read']);
   });
 
-  it('0304 takes 0293\'s scopes back from narrow connectors, and from no one else', async () => {
+  it('0303 takes 0293\'s scopes back from narrow connectors, and from no one else', async () => {
     const sql = getTestDb();
     const owner = (await sql<{ id: string }[]>`SELECT id FROM users WHERE role = 'manager' LIMIT 1`)[0].id;
     const full = ['market:read', 'market:write', 'sellorder:read', 'sellorder:write', 'wechat:read'];
@@ -229,8 +229,8 @@ describe('MCP route bridge', () => {
     const run = (name: string) => sql.unsafe(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
     await run('0293_oauth_erp_read_scopes.sql');
     const deliberate = await make('minted-since', ['sellorder:read', 'po:read'], owner);
-    await run('0304_oauth_undo_0293_narrow_backfill.sql');
-    await run('0304_oauth_undo_0293_narrow_backfill.sql');
+    await run('0303_oauth_undo_0293_narrow_backfill.sql');
+    await run('0303_oauth_undo_0293_narrow_backfill.sql');
 
     const scopesOf = async (id: string) =>
       (await sql<{ scopes: string[] }[]>`SELECT scopes FROM oauth_clients WHERE id = ${id}`)[0].scopes;

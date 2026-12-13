@@ -8,7 +8,7 @@ created: 2026-12-13
 reporter: jinhu
 branch: fix/review-2026-12-13
 pr:
-version:
+version: 1.517.1
 related: [RS-705, RS-706, RS-711, RS-713, RS-714, RS-715]
 ---
 
