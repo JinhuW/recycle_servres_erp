@@ -28,6 +28,7 @@
 //                  transaction id: a self-paid order is reimbursed from
 //                  commission, not matched against the bank.
 
+import { countsFrag } from '../banktx/payments';
 import { getWorkspaceSetting } from '../lib/settings';
 import { wasEverSubmitted } from './orderAudit';
 import type { SqlLike } from './orderAudit';
@@ -93,10 +94,10 @@ export async function txnRequiredFor(
  *  settled beside it. */
 export async function hasLiveCostPayment(tx: SqlLike, orderId: string): Promise<boolean> {
   const rows = await tx`
-    SELECT 1 FROM bank_transactions
-    WHERE order_id = ${orderId} AND link_kind = 'payment'
-      AND NOT passthrough
-      AND settle_status <> 'failed' AND settle_status <> 'reversed' LIMIT 1`;
+    SELECT 1 FROM bank_transactions bt
+    WHERE bt.order_id = ${orderId} AND bt.link_kind = 'payment'
+      AND ${countsFrag(tx, 'bt')}
+      AND bt.settle_status <> 'failed' AND bt.settle_status <> 'reversed' LIMIT 1`;
   return rows.length > 0;
 }
 

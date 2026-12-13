@@ -81,6 +81,8 @@ type LegRow = {
   linked_at: Date | null;
   settle_status: string;
   ignored: boolean;
+  // Unpaired, yet sharing its payment: a manager put it there.
+  shared: boolean;
 };
 
 export type SyncOptions = {
@@ -412,7 +414,10 @@ async function syncOne(
           link_auto = CASE WHEN source = 'paypal' THEN link_auto ELSE FALSE END,
           linked_by = CASE WHEN source = 'paypal' THEN linked_by END,
           linked_at = CASE WHEN source = 'paypal' THEN linked_at END,
-          no_auto_link = no_auto_link OR (source <> 'paypal' AND linked_at IS NOT NULL)
+          no_auto_link = no_auto_link OR (source <> 'paypal' AND linked_at IS NOT NULL),
+          -- The freed leg leaves the payment below, and a verdict on how it
+          -- counted there does not follow it.
+          passthrough_manual = CASE WHEN source = 'paypal' THEN passthrough_manual END
       WHERE pair_id IN (SELECT pair_id FROM bank_transactions
                         WHERE pair_id IS NOT NULL AND settle_status = 'failed'
                           AND category = 'external')
@@ -464,7 +469,10 @@ async function autoPair(tx: Tx): Promise<number> {
   const legs = await tx<LegRow[]>`
     SELECT id, payment_id, source, external_id, amount::text AS amount, posted_at, paypal_txn_id,
            description, counterparty, category, category_manual, order_id, sell_order_id, link_kind,
-           link_auto, linked_by, linked_at, settle_status, ignored
+           link_auto, linked_by, linked_at, settle_status, ignored,
+           EXISTS (SELECT 1 FROM bank_transactions pm
+                   WHERE pm.payment_id = bank_transactions.payment_id
+                     AND pm.id <> bank_transactions.id) AS shared
     FROM bank_transactions
     -- A human's Ignore is a verdict on the row and takes it out of pairing. A
     -- rule's is not: the PayPal charge a rule dismissed still has a Mercury
@@ -505,8 +513,14 @@ async function autoPair(tx: Tx): Promise<number> {
   const taken = new Set<string>();
   const pairs: Array<[LegRow, LegRow]> = [];
 
+  // A transaction a manager put into a payment is theirs to pair, with one
+  // exception: the Mercury pull that names its PayPal charge by id is that
+  // charge's money whatever payment the charge sits in, and left out it would
+  // be linked to the same order on its own and count a second time. A guess
+  // by amount and date is not that sure, and would fold an unrelated charge
+  // into the manager's payment along with their link.
   for (const m of mercury) {
-    if (!m.paypal_txn_id) continue;
+    if (!m.paypal_txn_id || m.shared) continue;
     const p = paypalById.get(m.paypal_txn_id);
     if (p && !taken.has(p.id) && Number(p.amount) === Number(m.amount)) {
       pairs.push([m, p]);
@@ -519,7 +533,7 @@ async function autoPair(tx: Tx): Promise<number> {
   // only candidate there. The Mercury leg also has to say PayPal: an amount
   // alone pairs a card charge with whatever PayPal payment happened to match
   // it, and every real pair in production carried the marker.
-  const leftover = external.filter((l) => !taken.has(l.id));
+  const leftover = external.filter((l) => !taken.has(l.id) && !l.shared);
   for (const [m, p] of uniqueWindowPairs(
     leftover.filter((l) => l.source === 'mercury' && saysPaypal(l)),
     leftover.filter((l) => l.source === 'paypal'),
@@ -568,7 +582,7 @@ async function autoPair(tx: Tx): Promise<number> {
 // the window pairs; the Mercury side is then a transfer too — unless a human
 // already ruled otherwise.
 async function transferPair(tx: Tx, legs: LegRow[], taken: Set<string>): Promise<number> {
-  const free = legs.filter((l) => !taken.has(l.id) && !isLinked(l));
+  const free = legs.filter((l) => !taken.has(l.id) && !isLinked(l) && !l.shared);
   // PayPal candidates must already be transfers (event code). A Mercury one
   // must carry the PayPal ACH descriptor, which names its sibling as PayPal; a
   // plain external Mercury row of the opposite amount is just as likely an

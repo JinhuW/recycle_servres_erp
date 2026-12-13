@@ -480,7 +480,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // nobody was on file; the server says so, and the tab takes it as is.
   const onAccountingRecorded = (r: SavedEntry) => {
     commissionPayments.reload();
-    if (r.created) void askDoneAfterCommission();
+    if (r.created && r.kind === 'commission' && r.direction === 'out') void askDoneAfterCommission();
     if (r.commissionPaidBy === undefined) return;
     commissionPaidBy.sync(r.commissionPaidBy);
     setActivityKey(k => k + 1);
@@ -1295,7 +1295,9 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
     moveTo(s);
   };
   // A commission payment just created is Done's evidence, so the next step is
-  // offered on the spot. Only a paid-out entry or settled bank row counts.
+  // offered on the spot. Only a paid-out entry or settled bank row counts, and
+  // only one just paid out asks: a refund recorded on a PO that was paid
+  // before is no reason to close it.
   const askDoneAfterCommission = async () => {
     if (savedStatus !== 'Ready to Pay' || stepDisabled('Done')) return;
     try {

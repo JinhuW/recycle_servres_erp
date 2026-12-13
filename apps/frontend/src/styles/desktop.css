@@ -3487,18 +3487,19 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 .pay-detail-actions:not(:has(.pay-detail-group:not(:empty))) { display: none; }
 
 /* The payment drawer: the RMB Flow drawer's shell, a little wider for the
-   transaction lines. Sections sit on the drawer's own grid gap. */
-.pay-drawer { width: min(100%, 580px); }
-.pay-drawer .modal-body { display: grid; align-content: start; gap: 14px; }
+   transaction lines. Sections sit on the drawer's own grid gap.
+   Doubled, to outrank .acct-drawer: accounting.css loads after this file. */
+.pay-drawer.acct-drawer { width: min(100%, 580px); }
+.pay-drawer .modal-body { display: grid; align-content: start; gap: var(--space-4); }
 .pay-drawer .acct-hero { margin-bottom: 0; }
-.pay-drawer-section { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
-.pay-drawer-head { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--fg-muted); }
+.pay-drawer-section { display: grid; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.pay-drawer-head { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; color: var(--fg-muted); }
 .pay-txn {
-  display: grid; gap: 4px; padding: 8px 10px;
+  display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elev);
 }
-.pay-txn-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.pay-txn-sub { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 12px; overflow-wrap: anywhere; }
+.pay-txn-line { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.pay-txn-sub { display: flex; gap: var(--space-1) var(--space-3); flex-wrap: wrap; font-size: var(--text-xs); overflow-wrap: anywhere; }
 
 /* ===== Facebook fleet (coordinator page) =====
    What the fleet tab, the worker page and the viewer still share from the
