@@ -1,0 +1,7 @@
+# Verdicts F (fleet)
+F1 CONFIRMED pre_existing: unpark/delete race (workers.ts:543-547,558,559,561; proxies.ts:265,269,273; 0213:25 SET NULL). Fix if (!proxy) conflict.
+F2 PLAUSIBLE important 0fc94e2f: proxyExit.ts:113 COALESCE(...,FALSE) makes unlisted slot whose own port is exhausted claimable / counted free (claim.ts:385; hosts.ts:258,267); ipUsage.ts:155,159 unlisted branch counts accounts only; needs account already counted on IP (mine, typical seeded), limit 0, Mark reusable, or limit > failures. Test fleet-ip-usage.test.ts:340-349 only exhausted elsewhere. Fix: unlisted branch also waits on exhausted proxyMarks entry for its exit; never-measured unlisted wait.
+F3 PLAUSIBLE important 0fc94e2f: ipWaitingSlots unseals every proxy_id-NULL slot's proxy_url w/o try (ipUsage.ts:150-153); unseal throws on '' or foreign key (sealed.ts:50-51,56); callers claim.ts:350, hosts.ts:255 (desired -> /desired + Hosts tab routes 307,328,352,456/462). fleet-link-proxies.mjs:78-79 leaves unreadable rows unlinked = exactly these rows. Before: only claimed slot unsealed (claim.ts:425 tolerated ''). Fix: per-row catch -> waiting; restrict to claimable slots.
+F4 PLAUSIBLE nit 0fc94e2f: assign gate row remains on unseal throw (facebookPool.ts:717,724,743,745,749,753-755; sealed.ts:65-66). Safe side.
+F5 CONFIRMED nit 0fc94e2f: last_seen_at bump on failed assign (ipUsage.ts:123-125,67,282; facebookPool.ts:755). Safe side.
+F6 CONFIRMED nit 0fc94e2f: healthy chip rows vs accounts (deliberate WP-2 tradeoff).

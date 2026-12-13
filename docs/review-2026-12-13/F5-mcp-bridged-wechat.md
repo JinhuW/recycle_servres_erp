@@ -1,0 +1,9 @@
+# F5 MCP bridged + WeChat (8 candidates)
+1. list_activity leaks per-ledger counts for withheld ledgers when `area` set and `areas` has no readable ledger -> areas='' dropped by bridge (bridge.ts:70), route treats missing areas as all six (activity.ts:52). bridgedOps.ts:118/123. introduced 85e9bfa3 (incomplete fix). Scenario: token [ops:read, sellorder:read], list_activity {area:'so', areas:'', q:'acme'} -> counts.acct leaks.
+2. r.get 300k-char cap makes list_reddit_leads fail every call in prod (unpaged /api/leads/reddit ~2170 sellers). bridgeKit.ts:51-54, bridgedLeads.ts:66, redditLeads.ts:148. Also cap measured before trimming (get_fb_chat_thread, list_fb_chat_threads 500 default). introduced 85e9bfa3. Fix: {cap:false}+trim/page, or cap after trimming.
+3. get_purchase_order returns sellOrders (customer, qty) + finalSellPrice/finalSoldQty to po:read-only token; get_purchase_order_checks sellOrderPrices. bridged.ts:191; detail.ts:118,338. pre-existing (RS-691 didn't cover).
+4. search_inventory/list_inventory_products return ebay listing links w/o leads:read. bridged.ts:234; inventory.ts:330,1253. pre-existing; contradicts consent text.
+5. wechat_refresh_day on wechat:read scope -> read token can rebuild/replace stored days (DELETE+INSERT); consent text says read-only; destructiveHint:false. server.ts:71, wechat.ts:31, wechatMarket.ts:101. introduced 325fb127.
+6. refresh just before midnight ET disappears from wechat_get_refresh_status polls (status defaults to today; note doesn't pass date). wechat.ts:426,460. introduced 325fb127.
+7. list_sell_orders to:'9999-12-31' -> addDays gives '+010000-01' -> ::date error. sellOrders.ts:199; shared reporting.ts:40. introduced 85e9bfa3.
+8. list_activity date-only since = UTC midnight not Denver day. bridgedOps.ts:99; activity.ts:76. pre-existing route, 85e9bfa3 advertises date-only.

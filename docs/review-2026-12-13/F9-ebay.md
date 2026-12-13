@@ -1,0 +1,7 @@
+# F9 eBay/market (6 candidates)
+1. Migration 0299 backfill only from sale_dismissed via sync events (Detected sales); Confirmed sales flagged cancelled_after_confirm before deploy (ids in ebay_connection.last_result->'flags') get no ebay_cancelled_at -> Restore allowed (ebay.ts:1201) -> new SO for cancelled order. 0299:13. 7deae7ff incomplete. Fix: follow-up migration from flags.
+2. LAST_TOKEN_DIGITS (ebayPartQuery.ts:79,109-110) treats HP spares 850880-001 / vendor PNs ending in digits as model numbers -> MACHINE_TITLE rejects titles naming ProLiant/PowerEdge/EliteBook -> no_match -> saveEbayPrice nulls existing ebay_price (marketPrices.ts:80). 7deae7ff. Regex verified via node -e.
+3. Cancellation stamped on one row; Mark sold dup check (ebay.ts:943-946) and Restore (1208) skip Dismissed rows; applyCancellation (sync.ts:125-135) doesn't stamp hand records -> SO for cancelled order. pre-existing; WE-5 fix leaves open.
+4. Multi-unit filter (ebayPartQuery.ts:124-131) drops 'x 2' mid-title/(x4) forms old one caught; '4PCS' never caught; NIC '2x 10Gb' wrongly multi. 7deae7ff for dropped forms.
+5. Live-item protection only for relink with offer id; Queued hand link while eBay unavailable drops offer id (ebay.ts:712,699,713-727,795) -> End doesn't withdraw -> item still sells. pre-existing partial.
+6. NOT_LISTED counted as selling: recheck clears flag, End 422 forever (publish.ts:313,301; sync.ts:275-277). pre-existing, low confidence.
