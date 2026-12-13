@@ -198,9 +198,10 @@ export function slotFromRects(cards: readonly { id: string; top: number; bottom:
 /**
  * Whether a poll answer may replace the board. A read that started before the
  * last local change, or lands mid-drag, would put back what the user just did.
+ * One started in the same millisecond is the reread that change asked for.
  */
 export function pollIsFresh(startedAt: number, lastChangeAt: number, dragging: boolean): boolean {
-  return !dragging && startedAt > lastChangeAt;
+  return !dragging && startedAt >= lastChangeAt;
 }
 
 // ─── My open cards (sidebar count, Home) ──────────────────────────────────────

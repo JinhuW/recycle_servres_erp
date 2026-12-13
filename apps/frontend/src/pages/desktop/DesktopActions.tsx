@@ -83,8 +83,9 @@ export function DesktopActions({ showToast }: Props) {
       // began would also undo a move that has landed since.
       revert: () => { if (was) setItems(cur => cur && undoMove(cur, was)); },
       // Quiet: a failure has its toast already, and a read that a newer
-      // change overtakes is dropped.
-      reload: () => load(true),
+      // change overtakes is dropped. The move is a change too, so a poll
+      // that started before it can't put the card back.
+      reload: () => { touched(); load(true); },
       failed: err => {
         if (err instanceof ApiError && err.status === 404) showWarnToast(t('actGoneToast'));
         else handleFetchError(err);
@@ -155,8 +156,12 @@ export function DesktopActions({ showToast }: Props) {
           status={dialog.status}
           onClose={() => setDialog(null)}
           onSaved={next => {
-            patch(next);
-            if (archive) archived.changed(next);
+            // A card edited from the Archive stays off the board unless it is
+            // on it already; a new one belongs there.
+            if (archive && dialog.item) {
+              archived.changed(next);
+              if (items?.some(i => i.id === next.id)) patch(next);
+            } else patch(next);
             setDialog(null);
             showToast?.(dialog.item ? t('actSavedToast') : t('actCreatedToast', { id: next.id }));
           }}

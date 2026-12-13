@@ -194,9 +194,11 @@ export async function recordSync(
     await lockAiConfig(tx);
     const [key] = await tx`SELECT 1 FROM ai_provider_keys WHERE provider = ${provider}`;
     if (key) return;
+    // A newer requested_at tells a removal push already out that this push
+    // may have landed after it (settleRemoval).
     await tx`
       INSERT INTO ai_provider_key_removals (provider) VALUES (${provider})
-      ON CONFLICT (provider) DO NOTHING`;
+      ON CONFLICT (provider) DO UPDATE SET requested_at = NOW()`;
   });
 }
 

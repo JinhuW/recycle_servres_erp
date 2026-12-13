@@ -153,7 +153,10 @@ describe('the chat hub’s Telegram session', () => {
         expect(connect).toHaveBeenCalledTimes(1);
         expect(fbChatTelegramState().state).toBe('dead');
         expect(fbChatTelegramState().error).toContain('AUTH_KEY_DUPLICATED');
-        expect(fbChatTelegramHealth()).toEqual({ fbChatTelegram: 'dead', fbChatTelegramDeadForSec: 7200 });
+        expect(fbChatTelegramHealth()).toEqual({
+          fbChatTelegram: 'dead', fbChatTelegramDeadForSec: 7200,
+          fbChatTelegramDeadSince: Math.floor(fbChatTelegramState().since.getTime() / 1000),
+        });
         const [row] = await sql`SELECT session_state, session_error, session_fingerprint FROM fb_chat_telegram_state`;
         expect(row).toMatchObject({ session_state: 'dead', session_fingerprint: telegramFingerprint('session-one') });
         expect(row!.session_error).toContain('AUTH_KEY_DUPLICATED');
