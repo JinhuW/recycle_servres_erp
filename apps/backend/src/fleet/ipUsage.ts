@@ -8,6 +8,7 @@ import { managerOnly, type ManagerEnv } from './auth';
 import { loadSettings } from './cities';
 import { ENGINE_LOCK } from './profile';
 import { exitIpForStint, hostPort, latestExitOf, proxyWithoutLogin } from './proxyExit';
+import { exhaustedPorts, portName } from './proxyMarks';
 import { conflict, iso, type Refusal } from './sql';
 
 // ─── How many accounts an IP has carried ──────────────────────────────────────
@@ -106,12 +107,14 @@ export async function ipUsedUpRefusal(tx: SqlLike, proxyId: number, name: string
  * last measured it: Assign's gate and record in one. Under the lock, it refuses
  * account `no` when the IP `url` exits from is used up, and otherwise, with
  * `record`, notes the account there at once, since the login Assign is about to
- * queue can't wait for the stint. `inserted` says the row is new, for the
- * caller to take back if nothing reached the worker after all.
+ * queue can't wait for the stint. The answer carries what the row held before,
+ * for releaseIpTake to put back if nothing reached the worker after all.
  */
+export type IpTake = { ip: string; inserted: boolean; prevSeenAt: Date | null };
+
 export async function takeIpOnExit(
   tx: SqlLike, url: string, no: number, uid: string, record: boolean,
-): Promise<{ usedUp: UsedUp } | { ip: string; inserted: boolean } | null> {
+): Promise<{ usedUp: UsedUp } | IpTake | null> {
   await tx`SELECT pg_advisory_xact_lock(hashtext(${ENGINE_LOCK}))`;
   await lockIpUse(tx);
   const ip = await exitIpForStint(tx, url);
@@ -119,11 +122,22 @@ export async function takeIpOnExit(
   const usedUp = await usedUpFor(tx, ip, no);
   if (usedUp) return { usedUp };
   if (!record) return null;
-  const [row] = await tx<{ inserted: boolean }[]>`
+  const [prev] = await tx<{ last_seen_at: Date }[]>`
+    SELECT last_seen_at FROM fb_ip_accounts WHERE exit_ip = ${ip} AND account_no = ${no} FOR UPDATE`;
+  await tx`
     INSERT INTO fb_ip_accounts AS a (exit_ip, account_no, uid, proxy_url) VALUES (${ip}, ${no}, ${uid}, ${url})
-    ON CONFLICT (exit_ip, account_no) DO UPDATE SET last_seen_at = NOW(), uid = EXCLUDED.uid
-    RETURNING (xmax = 0) AS inserted`;
-  return { ip, inserted: row.inserted };
+    ON CONFLICT (exit_ip, account_no) DO UPDATE SET last_seen_at = NOW(), uid = EXCLUDED.uid`;
+  return { ip, inserted: !prev, prevSeenAt: prev?.last_seen_at ?? null };
+}
+
+/**
+ * Takes back what takeIpOnExit recorded, for an Assign that never reached the
+ * worker. A row it only bumped gets its old time back: an account seen there
+ * before a Mark reusable would otherwise count on the IP again.
+ */
+export async function releaseIpTake(sql: SqlLike, take: IpTake, no: number): Promise<void> {
+  if (take.inserted) await sql`DELETE FROM fb_ip_accounts WHERE exit_ip = ${take.ip} AND account_no = ${no}`;
+  else await sql`UPDATE fb_ip_accounts SET last_seen_at = ${take.prevSeenAt} WHERE exit_ip = ${take.ip} AND account_no = ${no}`;
 }
 
 /**
@@ -131,27 +145,45 @@ export async function takeIpOnExit(
  * counted max_accounts_per_ip accounts, none of them this slot's. The claim is
  * a login, and this one would be a new account on that IP. A slot whose proxy
  * isn't listed (seeded before linking, or its proxy removed while parked) is
- * judged by the IP its own URL last exited from, unsealed with `key`; one never
- * measured has nothing to judge it by.
+ * judged by the IP its own URL last exited from, unsealed with `key`, and has
+ * no proxy id for exhaustedProxyIds to catch, so its port's exhausted mark is
+ * checked here. One whose URL won't unseal or parse waits, logged, rather than
+ * failing every claim. One never measured has no IP to count against; nothing
+ * measures an unlisted URL, so holding those would stop every one of them.
  */
 export async function ipWaitingSlots(tx: SqlLike, key: Buffer | null): Promise<number[]> {
   const limit = (await loadSettings(tx)).max_accounts_per_ip;
-  if (limit === 0) return [];
-  const rows = await tx<{ account_no: number }[]>`
+  const waiting = limit === 0 ? [] : (await tx<{ account_no: number }[]>`
     WITH c AS (${counted(tx)}),
          full_ips AS (SELECT exit_ip FROM c GROUP BY exit_ip HAVING COUNT(*) >= ${limit})
     SELECT s.account_no FROM fleet_slots s
     CROSS JOIN LATERAL (${latestExitOf(tx, tx`s.proxy_id`)}) latest
     JOIN full_ips f ON f.exit_ip = latest.exit_ip
     WHERE s.proxy_id IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM c WHERE c.exit_ip = latest.exit_ip AND c.account_no = s.account_no)`;
-  const waiting = rows.map((r) => r.account_no);
+      AND NOT EXISTS (SELECT 1 FROM c WHERE c.exit_ip = latest.exit_ip AND c.account_no = s.account_no)`)
+    .map((r) => r.account_no);
   if (!key) return waiting;
+  // Parked slots are left out: none is claimed, and Unpark refuses one off the list.
   const unlisted = await tx<{ account_no: number; proxy_url: string }[]>`
-    SELECT account_no, proxy_url FROM fleet_slots WHERE proxy_id IS NULL AND proxy_url IS NOT NULL`;
+    SELECT account_no, proxy_url FROM fleet_slots
+    WHERE proxy_id IS NULL AND proxy_url IS NOT NULL AND proxy_url <> ''
+      AND lease_expires_at IS DISTINCT FROM 'infinity'::timestamptz`;
+  if (!unlisted.length) return waiting;
+  const spent = await exhaustedPorts(tx);
   for (const slot of unlisted) {
-    const exit = proxyWithoutLogin(unseal(slot.proxy_url, key));
-    const ip = exit ? await exitIpForStint(tx, exit) : null;
+    let exit: string | null;
+    try {
+      exit = proxyWithoutLogin(unseal(slot.proxy_url, key));
+    } catch (err) {
+      ilog.warn('fleet slot proxy unreadable; slot waits', { account_no: slot.account_no, err: String(err) });
+      waiting.push(slot.account_no);
+      continue;
+    }
+    if (!exit || spent.has(portName(exit))) {
+      waiting.push(slot.account_no);
+      continue;
+    }
+    const ip = limit === 0 ? null : await exitIpForStint(tx, exit);
     if (!ip) continue;
     const [row] = await tx<{ n: number; mine: boolean }[]>`
       WITH c AS (${counted(tx)})

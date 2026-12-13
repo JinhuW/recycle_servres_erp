@@ -71,6 +71,19 @@ describe('importing the old AI env vars at boot', () => {
     expect(await db()`SELECT tracker_synced FROM ai_provider_keys`).toEqual([{ tracker_synced: false }]);
   });
 
+  it('pushes nothing on a dev copy of prod, whose tracker URL may be prod\'s', async () => {
+    const pushes = stubTracker();
+    await db()`CREATE TABLE env_marker (name TEXT PRIMARY KEY)`;
+    try {
+      await importEnvAiSettings(env({ OPENROUTER_API_KEY: KEY }));
+      expect(pushes).toEqual([]);
+      expect(await db()`SELECT provider, tracker_synced FROM ai_provider_keys`).toEqual([{ provider: 'openrouter', tracker_synced: false }]);
+      expect(await aiKeys(testEnv)).toEqual({ openrouter: KEY });
+    } finally {
+      await db()`DROP TABLE env_marker`;
+    }
+  });
+
   it('runs once: a later boot imports nothing, even a new env key', async () => {
     stubTracker();
     await importEnvAiSettings(env({ OPENROUTER_API_KEY: KEY }));
