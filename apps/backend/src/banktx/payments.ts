@@ -16,9 +16,9 @@ type Frag = SqlLike;
 export function displayLegFrag(sql: Frag, legAlias: string) {
   const a = sql(legAlias);
   return sql`${a}.id = (
-    SELECT l.id FROM bank_transactions l
-    WHERE l.payment_id = ${a}.payment_id
-    ORDER BY l.passthrough, (l.source = 'paypal') DESC, l.posted_at, l.id
+    SELECT dl.id FROM bank_transactions dl
+    WHERE dl.payment_id = ${a}.payment_id
+    ORDER BY dl.passthrough, (dl.source = 'paypal') DESC, dl.posted_at, dl.id
     LIMIT 1)`;
 }
 
@@ -31,6 +31,19 @@ export function paymentTotalFrag(sql: Frag, legAlias: string) {
     (SELECT SUM(l.amount) FROM bank_transactions l
      WHERE l.payment_id = ${a}.payment_id AND NOT l.passthrough),
     ${a}.amount)`;
+}
+
+// Whether transaction `legAlias` counts toward what its payment paid: it is
+// not passthrough, or nothing in its payment is and it is the one the payment
+// is shown by. The same fallback paymentTotalFrag reads, so a PO's paid figure
+// and the payment's total cannot disagree about a payment that is passthrough
+// through and through.
+export function countsFrag(sql: Frag, legAlias: string) {
+  const a = sql(legAlias);
+  return sql`(NOT ${a}.passthrough OR (
+    NOT EXISTS (SELECT 1 FROM bank_transactions cl
+                WHERE cl.payment_id = ${a}.payment_id AND NOT cl.passthrough)
+    AND ${displayLegFrag(sql, legAlias)}))`;
 }
 
 // The payment `legAlias` belongs to holds the transaction numbered `txnNo`:
@@ -138,6 +151,27 @@ export async function healSplitPairsTx(tx: Tx): Promise<number> {
   return healed;
 }
 
+// A transfer counts once it is linked, because on its own it can only be a
+// pair's PayPal half the bank classed as a transfer. One a manager put into a
+// payment beside a charge is not that: it is the pull that funded the charge,
+// or some other money passing through, and linked with the charge it would
+// be counted on top of it. It is pinned passthrough, as a manager's verdict, while
+// something else in the payment counts; a payment of nothing but transfers is
+// left to the automatic rule. A transaction that moves to another payment
+// leaves the pin behind with every other passthrough verdict, and this runs
+// again for the payment it lands in.
+export async function pinJoinedTransfersTx(tx: Tx, paymentId: string): Promise<void> {
+  await tx`
+    UPDATE bank_transactions t SET passthrough_manual = TRUE
+    WHERE t.payment_id = ${paymentId}
+      AND t.category = 'transfer' AND t.pair_id IS NULL AND t.passthrough_manual IS NULL
+      AND EXISTS (
+        SELECT 1 FROM bank_transactions m
+        WHERE m.payment_id = t.payment_id
+          AND NOT (m.category = 'transfer' AND m.pair_id IS NULL AND m.passthrough_manual IS NULL)
+          AND NOT COALESCE(m.passthrough_manual, m.pair_id IS NOT NULL AND m.source = 'mercury'))`;
+}
+
 export async function spreadPaymentStateTx(tx: Tx, paymentId: string, actorId: string | null): Promise<void> {
   await tx`
     UPDATE bank_transactions t
@@ -173,6 +207,8 @@ export async function spreadPaymentStateTx(tx: Tx, paymentId: string, actorId: s
       WHERE t.payment_id = ${paymentId} AND t.assignee_id IS NULL
         AND t.order_id IS NULL AND t.sell_order_id IS NULL`;
   }
+  // Last: the internal transaction above can turn members into transfers.
+  await pinJoinedTransfersTx(tx, paymentId);
 }
 
 // Moves transactions out into a payment of their own. Whatever they carried as

@@ -87,12 +87,14 @@ detailRoutes.get('/:id', async (c) => {
     // projection that feeds commission. `qty` is what was bought: a sale
     // lowers the stock column and keeps the original in qty_purchased, and
     // the PO doesn't change because some of it sold. `stock_qty` is the
-    // stock column itself, what review mode counts against.
+    // stock column itself, what review mode counts against — 0 on a Sold
+    // line, whose qty keeps its last sale's size, not units in the box.
     () => sql`
       SELECT ol.id, ol.category, ol.brand, ol.capacity, ol.generation, ol.type, ol.classification,
              ol.rank, ol.speed, ol.interface, ol.form_factor, ol.description, ol.item_type,
              ol.part_number, ol.serial_number, ol.chip_number, ol.condition,
-             COALESCE(ol.qty_purchased, ol.qty) AS qty, ol.qty AS stock_qty,
+             COALESCE(ol.qty_purchased, ol.qty) AS qty,
+             CASE WHEN ol.status = 'Sold' THEN 0 ELSE ol.qty END AS stock_qty,
              ol.unit_cost::float AS unit_cost, ol.sell_price::float AS sell_price,
              ol.status, ol.scan_image_id, ol.scan_confidence, ol.position, ol.product_no,
              ol.health::float AS health, ol.rpm,
@@ -390,9 +392,14 @@ detailRoutes.get('/:id/events', async (c) => {
   const restaged = rows.flatMap((r) => restageSoldEvent(r) ?? []);
   // Sell orders are a manager's: the archive refusal names none to a
   // purchaser, so the archive event mustn't count them either. The AI review
-  // is a manager's tool too; its runs are not the purchaser's history.
+  // is a manager's tool too; its runs are not the purchaser's history. A find
+  // made while packing names its sell order, which goes the same way.
   const visible = role === 'manager' ? restaged : restaged.flatMap((r) => {
     if (r.kind === 'ai_review_done') return [];
+    if (r.kind === 'line_found') {
+      const { sellOrder: _so, ...rest } = r.detail;
+      return [{ ...r, detail: rest }];
+    }
     if (r.kind !== 'archived') return [r];
     const { removedSellOrderLines: _dropped, ...rest } = r.detail;
     return [{ ...r, detail: rest }];

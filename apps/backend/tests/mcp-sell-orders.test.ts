@@ -216,6 +216,9 @@ describe('MCP list_sell_orders / get_sell_order', () => {
 
     const past = payload(await tool(bearerRead, 'list_sell_orders', { to: '2000-01-01' }));
     expect(past.count).toBe(0);
+    // The last day there is: the day after it is a year past 9999.
+    const ever = payload(await tool(bearerRead, 'list_sell_orders', { to: '9999-12-31' }));
+    expect(ever.orders.map((o: any) => o.id)).toContain(created.body.id);
 
     const badStatus = await tool(bearerRead, 'list_sell_orders', { status: 'Lost' });
     expect(badStatus.result.isError).toBe(true);

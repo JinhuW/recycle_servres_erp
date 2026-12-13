@@ -107,7 +107,8 @@ async function loadLines(sql: SqlLike, orderId: string): Promise<LineRow[]> {
       SELECT delivery_url, extracted FROM label_scans
       WHERE cf_image_id = ol.scan_image_id ORDER BY created_at DESC LIMIT 1
     ) ls ON TRUE
-    WHERE ol.order_id = ${orderId} AND ol.qty > 0
+    -- Found lots are not on the PO page; the review reads what was bought.
+    WHERE ol.order_id = ${orderId} AND ol.qty > 0 AND ol.found_of IS NULL
     ORDER BY ol.product_no NULLS LAST, ol.position, ol.id
   `;
 }

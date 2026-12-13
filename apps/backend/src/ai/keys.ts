@@ -194,9 +194,11 @@ export async function recordSync(
     await lockAiConfig(tx);
     const [key] = await tx`SELECT 1 FROM ai_provider_keys WHERE provider = ${provider}`;
     if (key) return;
+    // A newer requested_at tells a removal push already out that this push
+    // may have landed after it (settleRemoval).
     await tx`
       INSERT INTO ai_provider_key_removals (provider) VALUES (${provider})
-      ON CONFLICT (provider) DO NOTHING`;
+      ON CONFLICT (provider) DO UPDATE SET requested_at = NOW()`;
   });
 }
 
@@ -293,6 +295,11 @@ async function runEnvImport(env: Env, awaitPush: boolean): Promise<AiEnvImported
 
   invalidateAiKeys();
   if (done.model) invalidateAiModelsSetting();
+  // A dev database (the nightly prod copy marks it) re-imports every night,
+  // and its TRACKER_API_URL may name prod's tracker, whose keys a push would
+  // overwrite. The keys stay unsynced there, for a manager to push by hand.
+  const [dev] = await sql<{ present: boolean }[]>`SELECT to_regclass('public.env_marker') IS NOT NULL AS present`;
+  if (dev.present) imported.length = 0;
   const push = async () => {
     for (const { provider, plain, sealed } of imported) {
       const sync = await pushKeyToTracker(env, provider, plain);

@@ -29,9 +29,9 @@ import { bearerGuard } from '../oauth/guard';
 import type { Env, OAuthCtx, User } from '../types';
 import { dropSlot, sealSessionView, sessionView } from '../fleet/claim';
 import { exitIpForStint } from '../fleet/proxyExit';
-import { recordIpUse, takeIpOnExit } from '../fleet/ipUsage';
+import { recordIpUse, releaseIpTake, takeIpOnExit, type IpTake } from '../fleet/ipUsage';
 import { proxyMarks, workerIpGroups } from '../fleet/proxyMarks';
-import { ACCOUNT_ID, WORKER_ID, callFacade } from './coordinator';
+import { ACCOUNT_ID, UNREACHABLE, WORKER_ID, callFacade } from './coordinator';
 
 // ─── Facebook account pool ────────────────────────────────────────────────────
 // Shared Marketplace logins. Purchasers take, return and report; managers add,
@@ -703,13 +703,19 @@ pool.post('/:no/assign', async (c) => {
     return c.json({ error: `#${held[0].no} is already on ${worker}`, code: 'fpWorkerTaken' }, 409);
   const password = unsealOrEmpty(row.password_enc, key);
   if (!password) return c.json({ error: 'This account has no password to sign in with', code: 'fpNoPassword' }, 409);
+  // Every secret is read before the gate records the account on an IP, so one
+  // that won't unseal fails the Assign with nothing to take back.
+  const cookie = unsealOrEmpty(row.cookie_enc, key);
+  const totp = totpKey(unsealOrEmpty(row.totp_enc, key));
+  const emailPassword = unsealOrEmpty(row.email_password_enc, key);
+  const fbToken = unsealOrEmpty(row.token_enc, key);
   // Read before anything reaches the worker: an account sent through an IP that
   // has burned more than FB_PROXY_EXHAUSTED_AFTER is the next one it burns.
   const proxy = await workerProxy(c.env, worker);
   const checked = proxy.known ? proxy.url : await lastProxy(sql, worker);
   // The account is noted on a known proxy's IP as it passes the gate, under
   // the claim's lock: the login goes out before the stint can record it.
-  let taken: { ip: string; inserted: boolean } | null = null;
+  let taken: IpTake | null = null;
   if (checked) {
     const [mark] = await proxyMarks(sql, checked);
     if (mark?.exhausted)
@@ -721,7 +727,6 @@ pool.post('/:no/assign', async (c) => {
     }
     taken = gate;
   }
-  const cookie = unsealOrEmpty(row.cookie_enc, key);
   // Cookie-first: a cookie that is this account's own (its c_user matches) can
   // be restored as the worker's session — logged in with no password login,
   // which replayed from the worker's IP is what gets accounts checkpointed. The
@@ -740,19 +745,20 @@ pool.post('/:no/assign', async (c) => {
     allow_password_login: true,
     secrets: {
       password,
-      totp_secret: orNull(totpKey(unsealOrEmpty(row.totp_enc, key))),
+      totp_secret: orNull(totp),
       email: orNull(row.email),
-      email_password: orNull(unsealOrEmpty(row.email_password_enc, key)),
+      email_password: orNull(emailPassword),
       // The access token lets the worker mint a fresh session when its cookie
       // lapses — a softer signal than a password login — so it travels even in
       // password mode, as the worker's own refresh before the password.
-      fb_token: orNull(unsealOrEmpty(row.token_enc, key)),
+      fb_token: orNull(fbToken),
     },
     ...legacyDevice(cookie, row.cookie_uid, row.uid),
   });
   if (write.error) {
-    // Nothing reached the worker, so the account was never on that IP.
-    if (taken?.inserted) await sql`DELETE FROM fb_ip_accounts WHERE exit_ip = ${taken.ip} AND account_no = ${no}`;
+    // Nothing reached the worker, so the account was never on that IP. A call
+    // that timed out may have landed, so its record stays.
+    if (taken && write.error !== UNREACHABLE) await releaseIpTake(sql, taken, no);
     return c.json({ error: write.error }, write.status);
   }
 

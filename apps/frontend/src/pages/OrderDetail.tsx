@@ -1947,7 +1947,7 @@ export function OrderDetail({
           preset={acctPreset}
           onClose={() => setAcctPreset(null)}
           onSaved={r => {
-            const commissionCreated = acctPreset.kind === 'commission' && r.created;
+            const commissionCreated = r.kind === 'commission' && r.direction === 'out' && r.created;
             setAcctPreset(null);
             setAcctVersion(v => v + 1);
             onSaved(t('acctRecordedToast', { id: r.id }));

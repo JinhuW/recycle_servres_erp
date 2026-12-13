@@ -43,8 +43,10 @@ patchRoutes.patch('/:id', async (c) => {
 
   const body = (await c.req.json().catch(() => null)) as
     | {
-        // `expectQty` is the bought qty the page loaded, sent with a qty edit.
-        lines?: (LinePatch & { expectQty?: number })[];
+        // `expectQty` is the bought qty the page loaded, sent with a qty edit;
+        // `expectStockQty` the stock it loaded, from a page that worked the
+        // new qty out of it (Review mode's count).
+        lines?: (LinePatch & { expectQty?: number; expectStockQty?: number })[];
         addLines?: (LineFields & { category?: string })[];
         removeLineIds?: string[];
         totalCost?: number | null;
@@ -185,6 +187,9 @@ patchRoutes.patch('/:id', async (c) => {
     if (l.expectQty !== undefined && (typeof l.expectQty !== 'number' || !Number.isInteger(l.expectQty) || l.expectQty < 0)) {
       return c.json({ error: 'expectQty must be a whole number of 0 or more' }, 400);
     }
+    if (l.expectStockQty !== undefined && (typeof l.expectStockQty !== 'number' || !Number.isInteger(l.expectStockQty) || l.expectStockQty < 0)) {
+      return c.json({ error: 'expectStockQty must be a whole number of 0 or more' }, 400);
+    }
   }
   // A new line through PATCH has the INSERT's defaults (qty 1, cost 0) for
   // what it leaves out, so only what it carries is checked.
@@ -285,7 +290,12 @@ patchRoutes.patch('/:id', async (c) => {
       Number(merged.qty) !== Number(row.qty) ||
       (merged.serialNumber ?? '') !== (row.serial_number ?? '');
     if (!changes) continue;
-    const issue = serialIssue({ category: mergedCat ?? null, ...merged });
+    // A partly sold line set to what sold (Approve zeroing an absent one)
+    // leaves no module on the shelf, the same as a line counted down to 0;
+    // its qty is the sold count, which its serials never matched.
+    const leavesNone = l.qty != null && row.qty_purchased != null
+      && row.stock_qty + Number(l.qty) - row.qty <= 0;
+    const issue = serialIssue({ category: mergedCat ?? null, ...merged, ...(leavesNone ? { qty: 0 } : {}) });
     if (issue) return c.json({ error: serialErr(`#${row.product_no}`, issue) }, 400);
   }
 
@@ -585,14 +595,19 @@ patchRoutes.patch('/:id', async (c) => {
         // Locked, in id order after the order: a sell order locks the lines it
         // names, a 0-held one included, before raising its claim, so a raise
         // that commits while this waits is seen by the check below rather
-        // than having its lot deleted out from under it.
+        // than having its lot deleted out from under it. A removed lot's
+        // found lots go with it (found_of cascades), so they are checked,
+        // locked and logged here as well.
         const doomed = await tx`
-          SELECT id, product_no, category, scan_image_id, part_number,
+          SELECT id, product_no, category, scan_image_id, part_number, found_of,
                  COALESCE(qty_purchased, qty) AS qty, unit_cost::float AS unit_cost FROM order_lines
-          WHERE order_id = ${id} AND id = ANY(${body.removeLineIds}::uuid[])
+          WHERE order_id = ${id}
+            AND (id = ANY(${body.removeLineIds}::uuid[]) OR found_of = ANY(${body.removeLineIds}::uuid[]))
           ORDER BY id
           FOR UPDATE
-        ` as (LineSnapRow & { scan_image_id: string | null })[];
+        ` as (LineSnapRow & { scan_image_id: string | null; found_of: string | null })[];
+        // A refusal names the PO line the user picked, not its found lot.
+        const pickedLine = new Map(doomed.map(r => [r.id, r.found_of ?? r.id]));
         removedSnapshots = doomed.map(r => ({
           id: r.id, product_no: r.product_no, category: r.category, part_number: r.part_number,
           qty: r.qty, unit_cost: r.unit_cost,
@@ -635,7 +650,7 @@ patchRoutes.patch('/:id', async (c) => {
         if (stillNamed.length || stillListed.length) {
           throw new OrderRefusal({
             kind: 'removeReferenced',
-            lineIds: [...new Set([...stillNamed, ...stillListed].map(r => r.line_id))],
+            lineIds: [...new Set([...stillNamed, ...stillListed].map(r => pickedLine.get(r.line_id) ?? r.line_id))],
             sellOrderIds: [...new Set(stillNamed.map(r => r.sell_order_id))].sort(),
             ebayListingIds: [...new Set(stillListed.map(r => r.listing_id))].sort(),
           });
@@ -683,7 +698,7 @@ patchRoutes.patch('/:id', async (c) => {
         // moves the stock by the same amount and the sold units stay sold.
         const belowSold: { no: number; sold: number; soldOut: boolean }[] = [];
         const stale: number[] = [];
-        const lines = body.lines.map(({ expectQty, ...l }) => {
+        const lines = body.lines.map(({ expectQty, expectStockQty, ...l }) => {
           const stored = lockedById.get(l.id.toLowerCase());
           if (l.qty == null || !stored) return l;
           const bought = stored.qty_purchased ?? stored.stock_qty;
@@ -700,7 +715,10 @@ patchRoutes.patch('/:id', async (c) => {
           // a page loaded then still sends that. The two agree while nothing
           // has sold; once something has, only a qty naming the bought qty it
           // was edited from can be read safely.
-          if (expectQty === undefined ? !nothingSold : expectQty !== bought) {
+          // A count turned into a bought qty is only right against the stock
+          // it was counted from: a sale since would come off twice.
+          if ((expectQty === undefined ? !nothingSold : expectQty !== bought)
+              || (expectStockQty !== undefined && expectStockQty !== stored.stock_qty)) {
             stale.push(stored.product_no);
             return l;
           }

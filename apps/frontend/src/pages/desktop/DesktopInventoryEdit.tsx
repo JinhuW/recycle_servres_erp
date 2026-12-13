@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
 import { RouteLink, linkedSentence } from '../../components/RouteLink';
 import { useT } from '../../lib/i18n';
+import type { Translate } from '../../lib/orderPresentation';
+import { foundQty } from '../../lib/foundStock';
 import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
 import { api, ApiError, lotEbayListings, type LotEbayListing } from '../../lib/api';
 import { handleFetchError, showErrorDialog, showSuccessToast } from '../../lib/errorToast';
@@ -1101,7 +1103,7 @@ function HistoryPanel({ events }: { events: Event[] }) {
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 13, fontWeight: 500 }}>
-                  {summarizeEvent(e, locale)}
+                  {summarizeEvent(e, t, locale)}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--fg-subtle)', marginTop: 2 }}>
                   {e.actor_name ?? 'system'} · {relTime(e.created_at, locale)}
@@ -1115,13 +1117,16 @@ function HistoryPanel({ events }: { events: Event[] }) {
   );
 }
 
-function summarizeEvent(e: Event, locale = 'en-US'): string {
+function summarizeEvent(e: Event, t: Translate, locale = 'en-US'): string {
   const d = e.detail as Record<string, unknown>;
   if (e.kind === 'created') return 'Item created';
   if (e.kind === 'status')  return `Status → ${String(d.to ?? '?')}`;
   if (e.kind === 'priced')  return `Sell price → ${fmtUSD0(Number(d.to ?? 0), locale)}`;
   if (e.kind === 'edited')  return `${String(d.field ?? 'field')}: ${String(d.from ?? '?')} → ${String(d.to ?? '?')}`;
-  if (e.kind === 'found')   return `Found +${String(d.qty ?? '?')} at $0${d.note ? ` · "${String(d.note)}"` : ''}${d.sellOrder ? ` · ${String(d.sellOrder)}` : ''}`;
+  if (e.kind === 'found') {
+    return [t('ieFoundEvent', { n: String(d.qty ?? '?') }), d.note ? `"${String(d.note)}"` : null, d.sellOrder ? String(d.sellOrder) : null]
+      .filter(Boolean).join(' · ');
+  }
   return e.kind;
 }
 
@@ -1130,15 +1135,18 @@ function summarizeEvent(e: Event, locale = 'en-US'): string {
 function FoundUnitsCard({ item, onAdded }: { item: DetailRow; onAdded: () => void }) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
-  const [qty, setQty] = useState(1);
+  // Text, so the field can sit empty while a number is retyped.
+  const [qtyText, setQtyText] = useState('1');
+  const qty = foundQty(qtyText);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async () => {
+    if (qty === null) return;
     setBusy(true);
     try {
       await api.post(`/api/inventory/${item.id}/found`, { qty, note: note.trim() });
       showSuccessToast(t('ieFoundAdded', { n: qty }));
-      setOpen(false); setQty(1); setNote('');
+      setOpen(false); setQtyText('1'); setNote('');
       onAdded();
     } catch (e) {
       handleFetchError(e);
@@ -1166,14 +1174,14 @@ function FoundUnitsCard({ item, onAdded }: { item: DetailRow; onAdded: () => voi
           <div className="modal-head">
             <div className="modal-title">{t('ieFoundTitle')}</div>
           </div>
-          <div className="modal-body" style={{ padding: 20, display: 'grid', gap: 12 }}>
-            <p style={{ margin: 0, fontSize: 13 }}>{t('ieFoundSub')}</p>
-            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+          <div className="modal-body found-form">
+            <p className="found-form-lead">{t('ieFoundSub')}</p>
+            <label className="found-field">
               {t('sodFoundQty')}
-              <input className="input" type="number" min={1} value={qty} style={{ width: 100 }}
-                onChange={e => setQty(Math.max(1, Math.floor(Number(e.target.value) || 1)))} />
+              <input className="input found-qty" type="number" min={1} step={1} value={qtyText}
+                onChange={e => setQtyText(e.target.value)} />
             </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+            <label className="found-field">
               {t('sodFoundNote')}
               <textarea className="input" autoFocus rows={2} maxLength={200} value={note}
                 placeholder={t('sodFoundNotePlaceholder')} onChange={e => setNote(e.target.value)} />
@@ -1181,8 +1189,8 @@ function FoundUnitsCard({ item, onAdded }: { item: DetailRow; onAdded: () => voi
           </div>
           <div className="modal-foot">
             <button className="btn" disabled={busy} onClick={() => setOpen(false)}>{t('cancel')}</button>
-            <button className="btn primary" disabled={busy || !note.trim()} onClick={() => { void submit(); }}>
-              {t('sodFoundConfirm', { n: qty })}
+            <button className="btn primary" disabled={busy || qty === null || !note.trim()} onClick={() => { void submit(); }}>
+              {t('sodFoundConfirm', { n: qty ?? 0 })}
             </button>
           </div>
         </Modal>

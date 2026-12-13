@@ -32,7 +32,8 @@ me.get('/', async (c) => {
                    * COALESCE(po.commission_rate, 0)), 0)::float                   AS commission
     FROM sell_order_lines sol
     JOIN sell_orders so ON so.id = sol.sell_order_id
-    JOIN order_lines ol ON ol.id = sol.inventory_id
+    -- Found units were never bought, so they credit the purchaser nothing.
+    JOIN order_lines ol ON ol.id = sol.inventory_id AND ol.found_of IS NULL
     JOIN orders po      ON po.id = ol.order_id
     ${poFeeBasis(sql)}
     WHERE so.status = 'Done' AND po.user_id = ${u.id}

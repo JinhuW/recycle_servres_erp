@@ -45,7 +45,7 @@ export async function syncOrderCategory(
   orderId: string,
 ): Promise<{ category: string | null; categories: string[] }> {
   const rows = await tx<{ category: string }[]>`
-    SELECT DISTINCT category FROM order_lines WHERE order_id = ${orderId}
+    SELECT DISTINCT category FROM order_lines WHERE order_id = ${orderId} AND found_of IS NULL
   `;
   const categories = sortCategories(rows.map(r => r.category).filter(Boolean));
   const category = deriveCategory(categories);

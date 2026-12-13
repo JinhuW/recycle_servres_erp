@@ -56,6 +56,21 @@ async function createPO(token: string): Promise<string> {
   return r.body.id;
 }
 
+async function createPOAt(token: string, unitCost: number): Promise<string> {
+  const r = await api<{ id: string }>('POST', '/api/orders', {
+    token,
+    body: { category: 'RAM', lines: [{ category: 'RAM', qty: 1, unitCost, condition: 'New' }] },
+  });
+  expect(r.status).toBe(201);
+  return r.body.id;
+}
+
+async function manual(externalId: string): Promise<{ passthroughManual: boolean | null; noAutoLink: boolean }> {
+  const [r] = await getTestDb()`
+    SELECT passthrough_manual, no_auto_link FROM bank_transactions WHERE external_id = ${externalId}`;
+  return { passthroughManual: r.passthrough_manual as boolean | null, noAutoLink: r.no_auto_link as boolean };
+}
+
 async function linkedPaid(token: string, orderId: string): Promise<number | null> {
   const r = await api<{ order: { linkedPaid: number | null } }>('GET', `/api/orders/${orderId}`, { token });
   return r.body.order.linkedPaid;
@@ -329,5 +344,163 @@ describe('payments and their transactions', () => {
       SELECT txn_no, payment_id FROM bank_transactions WHERE external_id LIKE 'direct-%'`;
     expect(rows.every((r) => r.txn_no !== null && r.payment_id !== null)).toBe(true);
     expect(new Set(rows.map((r) => r.payment_id)).size).toBe(2);
+  });
+
+  it('a transfer joined into a linked payment stays passthrough, and counts no more once it leaves', async () => {
+    await seed();
+    await syncBankTransactions(testEnv, [fakeProvider('mercury', [
+      { externalId: 'm-xfer', amount: -300, category: 'transfer', description: 'To savings', postedAt: new Date(NOW - 2 * DAY) },
+    ])]);
+    const { token } = await loginAs(ALEX);
+    const po = await createPO(token);
+    const pp = await leg(TXN_A);
+    await api('POST', `/api/bank-transactions/${pp.id}/link`, { token, body: { orderId: po } });
+    const xfer = await leg('m-xfer');
+    expect((await api('POST', `/api/bank-transactions/${xfer.id}/join`, {
+      token, body: { paymentNo: pp.paymentNo },
+    })).status).toBe(200);
+    // The link spread onto the transfer, and still it pays nothing.
+    const [row] = await list(token, `?paymentNo=${pp.paymentNo}`);
+    expect(row.legs).toHaveLength(3);
+    expect(row.legs.find((l) => l.id === xfer.id)!.passthrough).toBe(true);
+    expect(row.amount).toBe(-1240);
+    expect(await linkedPaid(token, po)).toBe(1240);
+    // Handed back to the rule, the rule still says passthrough.
+    const back = await api<{ passthrough: boolean }>('POST', `/api/bank-transactions/${xfer.id}/passthrough`, {
+      token, body: { passthrough: null },
+    });
+    expect(back.body.passthrough).toBe(true);
+
+    expect((await api('POST', `/api/bank-transactions/${xfer.id}/leave`, { token })).status).toBe(200);
+    expect((await manual('m-xfer')).passthroughManual).toBeNull();
+    expect(await linkedPaid(token, po)).toBe(1240);
+  });
+
+  it('refuses a passthrough that leaves a payment with nothing counting', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const wire = await leg('m-wire');
+    const lone = await api<{ error: string }>('POST', `/api/bank-transactions/${wire.id}/passthrough`, {
+      token, body: { passthrough: true },
+    });
+    expect(lone.status).toBe(400);
+    expect((await manual('m-wire')).passthroughManual).toBeNull();
+    // The pair's PayPal leg is all that counts; its pull already does not.
+    const pp = await leg(TXN_A);
+    expect((await api('POST', `/api/bank-transactions/${pp.id}/passthrough`, {
+      token, body: { passthrough: true },
+    })).status).toBe(400);
+    // Beside another that counts, it may.
+    const bal = await leg('9PP00000AA000000B');
+    await api('POST', `/api/bank-transactions/${bal.id}/join`, { token, body: { paymentNo: wire.paymentNo } });
+    expect((await api('POST', `/api/bank-transactions/${bal.id}/passthrough`, {
+      token, body: { passthrough: true },
+    })).status).toBe(200);
+    expect((await api('POST', `/api/bank-transactions/${wire.id}/passthrough`, {
+      token, body: { passthrough: true },
+    })).status).toBe(400);
+  });
+
+  it('a payment with nothing counting reads the same on the PO as on the Payments page', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const po = await createPO(token);
+    const wire = await leg('m-wire');
+    await api('POST', `/api/bank-transactions/${wire.id}/link`, { token, body: { orderId: po } });
+    // What the drawer let a manager do before the guard came back.
+    await getTestDb()`UPDATE bank_transactions SET passthrough_manual = TRUE WHERE id = ${wire.id}`;
+    const [row] = await list(token, `?paymentNo=${wire.paymentNo}`);
+    expect(row.amount).toBe(-560);
+    expect(await linkedPaid(token, po)).toBe(560);
+    const ledger = await api<{ net: number }>('GET', `/api/bank-transactions/by-order/${po}`, { token });
+    expect(ledger.body.net).toBe(-560);
+  });
+
+  it('a transaction that moves to another payment leaves its passthrough verdict and its link behind', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const po = await createPO(token);
+    const wire = await leg('m-wire');
+    const bal = await leg('9PP00000AA000000B');
+    const pp = await leg(TXN_A);
+    await api('POST', `/api/bank-transactions/${bal.id}/join`, { token, body: { paymentNo: wire.paymentNo } });
+    await api('POST', `/api/bank-transactions/${wire.id}/link`, { token, body: { orderId: po } });
+    await api('POST', `/api/bank-transactions/${bal.id}/passthrough`, { token, body: { passthrough: true } });
+    expect((await manual('9PP00000AA000000B')).passthroughManual).toBe(true);
+
+    // Part of a linked payment joins another: bare, and tombstoned against
+    // autoLink handing the payment it joined to the old order.
+    expect((await api('POST', `/api/bank-transactions/${bal.id}/join`, {
+      token, body: { paymentNo: pp.paymentNo },
+    })).status).toBe(200);
+    expect(await manual('9PP00000AA000000B')).toEqual({ passthroughManual: null, noAutoLink: true });
+
+    await api('POST', `/api/bank-transactions/${bal.id}/passthrough`, { token, body: { passthrough: true } });
+    expect((await api('POST', `/api/bank-transactions/${bal.id}/leave`, { token })).status).toBe(200);
+    expect((await manual('9PP00000AA000000B')).passthroughManual).toBeNull();
+
+    // Ungrouping a pair frees its pull of the verdict too.
+    await api('POST', `/api/bank-transactions/${(await leg('m-settle')).id}/passthrough`, {
+      token, body: { passthrough: false },
+    });
+    await api('POST', `/api/bank-transactions/${pp.id}/passthrough`, { token, body: { passthrough: true } });
+    expect((await api('POST', `/api/bank-transactions/${pp.id}/unpair`, { token })).status).toBe(200);
+    expect((await manual('m-settle')).passthroughManual).toBeNull();
+  });
+
+  it('the sync pairs a transaction a manager put into a payment only by its PayPal id', async () => {
+    await seed();
+    await syncBankTransactions(testEnv, [fakeProvider('paypal', [
+      { externalId: 'PPJOINED000000001', amount: -300, counterparty: 'Seller', postedAt: new Date(NOW - 2 * DAY) },
+      { externalId: 'PPJOINED000000002', amount: -45, counterparty: 'Other', postedAt: new Date(NOW - 2 * DAY) },
+    ])]);
+    const { token } = await loginAs(ALEX);
+    const po = await createPO(token);
+    const wire = await leg('m-wire');
+    for (const id of ['PPJOINED000000001', 'PPJOINED000000002']) {
+      await api('POST', `/api/bank-transactions/${(await leg(id)).id}/join`, { token, body: { paymentNo: wire.paymentNo } });
+    }
+    await api('POST', `/api/bank-transactions/${wire.id}/link`, { token, body: { orderId: po } });
+    expect(await linkedPaid(token, po)).toBe(905);
+
+    await syncBankTransactions(testEnv, [fakeProvider('mercury', [
+      // The pull that names the charge: the same money, so it joins as passthrough.
+      { externalId: 'm-late', amount: -300, paypalTxnId: 'PPJOINED000000001', postedAt: new Date(NOW - DAY) },
+      // Only the amount and date agree: not the manager's to be handed.
+      { externalId: 'm-card', amount: -45, description: 'PAYPAL *OTHER', postedAt: new Date(NOW - DAY) },
+    ])]);
+    expect((await leg('m-late')).paymentNo).toBe(wire.paymentNo);
+    const card = await leg('m-card');
+    expect(card.paymentNo).not.toBe(wire.paymentNo);
+    const [r] = await getTestDb()`SELECT order_id, pair_id FROM bank_transactions WHERE id = ${card.id}`;
+    expect(r).toEqual({ order_id: null, pair_id: null });
+    expect(await linkedPaid(token, po)).toBe(905);
+  });
+
+  it('the match filter and the Suggested tile read a joined payment at its total', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const lone = await leg('9PP00000AA000000B');
+    const wire = await leg('m-wire');
+    await createPOAt(token, 635);
+    const suggested = async () => (await api<{ suggested: { count: number } }>(
+      'GET', '/api/bank-transactions/stats', { token })).body.suggested.count;
+    const before = await suggested();
+    await api('POST', `/api/bank-transactions/${wire.id}/join`, { token, body: { paymentNo: lone.paymentNo } });
+    const rows = await list(token, '?status=all&hasMatch=1');
+    expect(rows.map((r) => r.paymentNo)).toContain(lone.paymentNo);
+    // Two payments that matched nothing became one that matches the PO.
+    expect(await suggested()).toBe(before + 1);
+  });
+
+  it('join refuses a PAY number too large to be one', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const wire = await leg('m-wire');
+    for (const paymentNo of [1e21, 2 ** 60, 1.5, -3]) {
+      expect((await api('POST', `/api/bank-transactions/${wire.id}/join`, {
+        token, body: { paymentNo },
+      })).status).toBe(400);
+    }
   });
 });

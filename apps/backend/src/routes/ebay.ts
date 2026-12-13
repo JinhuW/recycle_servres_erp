@@ -699,6 +699,11 @@ ebay.patch('/listings/:id', async (c) => {
       } else if (relink) {
         throw new EbayRefusal(ctx.status, `${ctx.error} — eBay has to say whether item ${String(cur.ebay_item_id)}`
           + ' is still for sale before this listing links to another item');
+      } else {
+        // The publish that left the offer id may be the live item; dropping
+        // the id unasked would leave End unable to withdraw it.
+        throw new EbayRefusal(ctx.status, `${ctx.error} — eBay has to say whether this listing's earlier publish`
+          + ' went live before it links to an item');
       }
       if (listing && offer?.status === 'PUBLISHED' && offer.listing?.listingId !== patch.ebay_item_id) {
         throw new EbayRefusal(409, `this listing's publish already went live on eBay${offer.listing?.listingId
@@ -940,14 +945,17 @@ async function confirmSaleTx(
     saleId = '';
     // The sync links a hand-recorded sale by its order #, so one order # is
     // one sale per listing: a second copy would become a second sell order.
-    const [same] = await tx<Twin[]>`
-      SELECT id, status, sell_order_id FROM ebay_sales
+    // A dismissed copy counts once eBay cancelled its order.
+    const [same] = await tx<(Twin & { cancelled: boolean })[]>`
+      SELECT id, status, sell_order_id, ebay_cancelled_at IS NOT NULL AS cancelled FROM ebay_sales
       WHERE listing_id = ${listingId} AND ebay_order_id = ${input.ebayOrderId}
-        AND status <> 'Dismissed'
-      ORDER BY created_at LIMIT 1
+        AND (status <> 'Dismissed' OR ebay_cancelled_at IS NOT NULL)
+      ORDER BY ebay_cancelled_at IS NOT NULL DESC, created_at LIMIT 1
     `;
     if (same) {
-      throw new EbayRefusal(409, same.status === 'Detected'
+      throw new EbayRefusal(409, same.cancelled
+        ? `eBay cancelled order ${input.ebayOrderId} — it can’t be recorded as a sale`
+        : same.status === 'Detected'
         ? `eBay already reported order ${input.ebayOrderId} on this listing — confirm it under Sales to confirm`
         : `order ${input.ebayOrderId} is already recorded on this listing${same.sell_order_id ? ` as ${same.sell_order_id}` : ''}`);
     }
@@ -1202,14 +1210,16 @@ ebay.post('/sales/:id/restore', async (c) => {
     // Mark sold's rule: one order # is one sale per listing, or confirming
     // this one would raise a second sell order for it.
     if (row.ebay_order_id !== null) {
-      const [same] = await tx<{ status: string; sell_order_id: string | null }[]>`
-        SELECT status, sell_order_id FROM ebay_sales
+      const [same] = await tx<{ status: string; sell_order_id: string | null; cancelled: boolean }[]>`
+        SELECT status, sell_order_id, ebay_cancelled_at IS NOT NULL AS cancelled FROM ebay_sales
         WHERE listing_id = ${listingId} AND ebay_order_id = ${row.ebay_order_id} AND id <> ${saleId}
-          AND status <> 'Dismissed'
-        ORDER BY created_at LIMIT 1
+          AND (status <> 'Dismissed' OR ebay_cancelled_at IS NOT NULL)
+        ORDER BY ebay_cancelled_at IS NOT NULL DESC, created_at LIMIT 1
       `;
       if (same) {
-        throw new EbayRefusal(409, same.status === 'Detected'
+        throw new EbayRefusal(409, same.cancelled
+          ? 'eBay cancelled this order — it can’t be restored'
+          : same.status === 'Detected'
           ? `eBay order ${row.ebay_order_id} is already waiting on this listing — confirm it under Sales to confirm`
           : `order ${row.ebay_order_id} is already recorded on this listing${same.sell_order_id ? ` as ${same.sell_order_id}` : ''}`);
       }

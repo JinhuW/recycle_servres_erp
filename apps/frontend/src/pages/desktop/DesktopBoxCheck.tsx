@@ -273,9 +273,14 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
         const c = checkOf(l.id);
         return { line: l, check: { ...c, counted: countOf(l, c), checkedAt: c.checkedAt ?? now } };
       });
+      // The bought qty is worked out of the stock this page loaded; the
+      // server refuses it if a sale has moved that stock since.
       await api.patch(`/api/orders/${order.id}`, {
         expectStage: order.lifecycle,
-        lines: next.map(x => ({ id: x.line.id, qty: boughtForCount(x.line, x.check.counted), expectQty: x.line.qty })),
+        lines: next.map(x => ({
+          id: x.line.id, qty: boughtForCount(x.line, x.check.counted),
+          expectQty: x.line.qty, expectStockQty: shelfQty(x.line),
+        })),
       });
       for (const x of next) {
         editedQty.current.set(x.line.id, x.check.counted);
@@ -691,7 +696,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
       if (toZero.length) {
         await api.patch(`/api/orders/${order.id}`, {
           expectStage: 'reviewing',
-          lines: toZero.map(l => ({ id: l.id, qty: boughtForCount(l, 0), expectQty: l.qty })),
+          lines: toZero.map(l => ({ id: l.id, qty: boughtForCount(l, 0), expectQty: l.qty, expectStockQty: shelfQty(l) })),
         });
         zeroed = true;
       }

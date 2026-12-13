@@ -80,9 +80,11 @@ checksRoutes.put('/:id/checks/:lineId', async (c) => {
   const body = (await c.req.json().catch(() => null)) as
     { counted?: unknown; checked?: unknown; flagReason?: unknown; flagNote?: unknown } | null;
   if (!body) return c.json({ error: 'invalid body' }, 400);
-  // The stock column, not what was bought: units already sold aren't in the box.
+  // The stock column, not what was bought: units already sold aren't in the
+  // box. A Sold line's qty is its last sale, so it has none.
   const line = (await sql<{ qty: number }[]>`
-    SELECT qty FROM order_lines WHERE id = ${lineId} AND order_id = ${id} LIMIT 1`)[0];
+    SELECT CASE WHEN status = 'Sold' THEN 0 ELSE qty END AS qty
+    FROM order_lines WHERE id = ${lineId} AND order_id = ${id} LIMIT 1`)[0];
   if (!line) return c.json({ error: 'Not found' }, 404);
   const counted = body.counted;
   if (typeof counted !== 'number' || !Number.isInteger(counted) || counted < 0 || counted > line.qty) {

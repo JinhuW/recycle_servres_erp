@@ -223,6 +223,31 @@ describe('MCP leads:read tools', () => {
     expect(leads.json.history).toEqual([]);
   });
 
+  it('list_reddit_leads answers past the size cap a slice at a time', async () => {
+    const sql = getTestDb();
+    // About 500 KB of leads: past the 300 000 characters one answer carries.
+    await sql`
+      INSERT INTO reddit_leads (username, display_name, sales, buys, subreddits, items_sold, stage)
+      SELECT 'bulk_' || g, 'bulk_' || g, 1, 0, '{homelabsales}', ARRAY[repeat('x', 1000)], 'claimed'
+        FROM generate_series(1, 500) g`;
+    const total = (await sql<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM reddit_leads`)[0].n;
+    const seen: string[] = [];
+    let offset: number | undefined;
+    for (let i = 0; i < 10; i++) {
+      const r = await call(manager, 'list_reddit_leads', offset === undefined ? {} : { offset });
+      expect(r.isError).toBe(false);
+      expect(r.text.length).toBeLessThan(320_000);
+      expect(r.json.total).toBe(total);
+      seen.push(...r.json.leads.map((l: any) => l.username));
+      if (r.json.complete) break;
+      expect(r.json.nextOffset).toBe(seen.length);
+      offset = r.json.nextOffset;
+    }
+    expect(seen.length).toBe(total);
+    expect(new Set(seen).size).toBe(total);
+    expect((await call(manager, 'list_reddit_leads', { offset: -1 })).isError).toBe(true);
+  });
+
   it('is invisible without the leads:read scope', async () => {
     const r = await call(noLeads, 'list_reddit_leads');
     expect(r.isError).toBe(true);

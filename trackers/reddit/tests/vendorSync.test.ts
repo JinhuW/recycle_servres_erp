@@ -189,7 +189,35 @@ describe('vendorSyncOnce', () => {
     expect(after?.vendor_error).toBeNull();
   });
 
-  it.each([401, 403, 404, 429, 500])(
+  it('marks a subreddit the vendor answers 404 for while the monitor is still there', async () => {
+    await subs('homelabsales', 'aaa_sub', 'misspeled_sub', 'zzz_sub');
+    const {api, state} = vendor(['homelabsales'], {reject: ['misspeled_sub'], rejectStatus: 404});
+
+    await vendorSyncOnce(deps(api));
+
+    expect(state.subreddits).toEqual(['homelabsales', 'aaa_sub', 'zzz_sub']);
+    expect(await statuses()).toMatchObject({misspeled_sub: 'refused', zzz_sub: 'synced'});
+    expect((await syncState()).last_error).toBeNull();
+  });
+
+  it('stops the pass on a 404 once the monitor is gone', async () => {
+    await subs('homelabsales', 'aaa_sub', 'zzz_sub');
+    const {api, state} = vendor(['homelabsales'], {reject: ['aaa_sub'], rejectStatus: 404});
+    const gone: VendorApi = {
+      ...api,
+      async get(path) {
+        return state.lists === 0 ? api.get(path) : (state.lists++, {monitors: []});
+      },
+    };
+
+    await vendorSyncOnce(deps(gone));
+
+    expect(state.subreddits).toEqual(['homelabsales']);
+    expect((await syncState()).last_error)
+      .toBe('adding r/aaa_sub: POST /api/reddit/monitor/update → HTTP 404');
+  });
+
+  it.each([401, 403, 429, 500])(
     'stops the pass on an HTTP %i to an addition, writes what it knows, and names the subreddit',
     async (status) => {
       await subs('homelabsales', 'aaa_sub', 'bad_sub', 'zzz_sub');
@@ -232,6 +260,18 @@ describe('vendorSyncOnce', () => {
 
     expect(state.lists).toBe(0);
     expect((await syncState()).ran).toBe(false);
+  });
+
+  it('starts a failure\'s clock afresh after the sync idled', async () => {
+    await subs('homelabsales');
+    await db.sql`UPDATE vendor_sync_state SET failing_since = NOW() - INTERVAL '3 hours', last_error = 'old'`;
+    await db.sql`UPDATE settings SET value = to_jsonb('reddit'::text) WHERE key = 'poll_source'`;
+    await vendorSyncOnce(deps(vendor(['homelabsales']).api));
+    expect(await failingSince()).toBeNull();
+
+    await db.sql`UPDATE settings SET value = to_jsonb('webhook'::text) WHERE key = 'poll_source'`;
+    await vendorSyncOnce(deps(vendor([], {fail: 'down'}).api));
+    expect((await failingSince())!.getTime()).toBeGreaterThan(Date.now() - 60_000);
   });
 
   it('refuses to remove more than half the list in one pass', async () => {

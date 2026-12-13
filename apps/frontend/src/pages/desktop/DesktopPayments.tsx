@@ -482,6 +482,9 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   const expandedFor = useRef<string | null>(null);
   // The pin the current feed was fetched for.
   const feedPin = useRef<string | null>(null);
+  // A new pin (Back included) is another page: its drawer was the old one's.
+  // Declared before the opener below, which runs in the same commit.
+  useEffect(() => { setDrawer(null); }, [pinned]);
   useEffect(() => {
     // Leaving focus re-arms it, so coming back to the same PO expands again.
     if (!pinned) { expandedFor.current = null; return; }
@@ -512,9 +515,15 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
 
   // Mutations refetch both the feed and the tiles — the row's group may span
   // legs the current page doesn't show, so local patching would drift.
+  // Read through refs: `act` awaits the write, and the render it closed over
+  // may hold filters (and a pin) the manager has since changed, whose reload
+  // would replace the current list with the old one.
+  const reloadRef = useRef(reload);
+  const refreshStatsRef = useRef(refreshStats);
+  useEffect(() => { reloadRef.current = reload; refreshStatsRef.current = refreshStats; }, [reload, refreshStats]);
   const afterMutation = useCallback(() => {
-    reload(); refreshStats(); setDrawerVersion(v => v + 1);
-  }, [reload, refreshStats]);
+    reloadRef.current(); refreshStatsRef.current(); setDrawerVersion(v => v + 1);
+  }, []);
 
   const syncNow = async () => {
     if (syncing) return;
@@ -1499,7 +1508,9 @@ function PaymentDrawer({ paymentNo, seed, version, locale, act, onToast, members
                 {leg.description && <span>{leg.description}</span>}
                 <span>{t('payTxnId')}: <span className="mono">{leg.paypalTxnId ?? leg.externalId}</span></span>
               </div>
-              {leg.passthrough != null && (
+              {/* A lone transaction always counts as itself: the server
+                  refuses a payment with nothing counting. */}
+              {leg.passthrough != null && row.legs.length > 1 && (
                 <div className="pay-txn-line">
                   <span
                     className={'chip ' + (leg.passthrough ? 'muted' : 'pos')} style={{ fontSize: 10.5 }}
@@ -1606,9 +1617,9 @@ function AddTxnPicker({ txnId, anchor, locale, onPick, onClose }: {
       </div>
       <div style={{ maxHeight: 300, overflowY: 'auto' }}>
         {rows === null ? (
-          <div style={{ padding: 12, color: 'var(--fg-subtle)', fontSize: 12.5 }}>{t('payMoreLoading')}</div>
+          <div style={{ padding: 12, color: 'var(--fg-subtle)', fontSize: 'var(--text-xs)' }}>{t('payMoreLoading')}</div>
         ) : rows.length === 0 ? (
-          <div style={{ padding: 12, color: 'var(--fg-subtle)', fontSize: 12.5 }}>{t('payAddTxnNone')}</div>
+          <div style={{ padding: 12, color: 'var(--fg-subtle)', fontSize: 'var(--text-xs)' }}>{t('payAddTxnNone')}</div>
         ) : rows.map(c => (
           <button
             key={c.id} type="button" onClick={() => onPick(c)}
@@ -1875,9 +1886,13 @@ function LinkPicker({ txnId, amount, anchor, align = 'right', onPick, onClose, l
         background: 'var(--bg-elev)', border: '1px solid var(--border)', borderRadius: 10,
         boxShadow: '0 12px 28px rgba(15,23,42,0.14)', zIndex: 90, overflow: 'hidden',
         cursor: 'default', textAlign: 'left',
+        // A column, so the list below takes what the viewport leaves under
+        // the search field rather than its own 360px, which the cap above
+        // would cut off out of reach on a short screen.
+        display: 'flex', flexDirection: 'column',
       }}
     >
-      <div className="seg" style={{ margin: '8px 8px 0', display: 'flex' }}>
+      <div className="seg" style={{ margin: '8px 8px 0', display: 'flex', flexShrink: 0 }}>
         {(['po', 'commission', 'so'] as const).map(k => (
           <button
             key={k} type="button"
@@ -1889,7 +1904,7 @@ function LinkPicker({ txnId, amount, anchor, align = 'right', onPick, onClose, l
           </button>
         ))}
       </div>
-      <div style={{ padding: 8, borderBottom: '1px solid var(--border)', position: 'relative' }}>
+      <div style={{ padding: 8, flexShrink: 0, borderBottom: '1px solid var(--border)', position: 'relative' }}>
         <Icon name="search" size={13} style={{
           position: 'absolute', left: 18, top: '50%', transform: 'translateY(-50%)',
           color: 'var(--fg-subtle)',
@@ -1903,7 +1918,7 @@ function LinkPicker({ txnId, amount, anchor, align = 'right', onPick, onClose, l
           style={{ paddingLeft: 30, height: 32, fontSize: 13 }}
         />
       </div>
-      <div style={{ maxHeight: 360, overflowY: 'auto' }}>
+      <div style={{ maxHeight: 360, minHeight: 0, flex: '1 1 auto', overflowY: 'auto' }}>
         {/* The heading scrolls with the list, so the 260px cap holds for the
             whole panel below the search field. */}
         {rows !== null && rows.length > 0 && (

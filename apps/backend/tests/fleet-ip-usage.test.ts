@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ClaimAnswer, FleetIpUsageAnswer, FleetProxy } from '@recycle-erp/shared';
-import { ipWaitingSlots, lockIpUse, recordIpUse, takeIpOnExit } from '../src/fleet/ipUsage';
+import { ipWaitingSlots, lockIpUse, recordIpUse, releaseIpTake, takeIpOnExit, type IpTake } from '../src/fleet/ipUsage';
 import { recordExitChanges, slotWaits } from '../src/fleet/proxyExit';
 import { sha256hex } from '../src/fleet/sql';
 import { poolKey, seal } from '../src/lib/sealed';
@@ -200,6 +200,25 @@ describe('a used-up IP takes no new account', () => {
     expect(await gate(9001)).toBeNull();
   });
 
+  it('gives back what a failed Assign\'s gate recorded: a new row goes, a bumped one gets its old time', async () => {
+    await db()`
+      INSERT INTO fleet_proxy_checks (exit, source, checked_at, ok, latency_ms, exit_ip)
+      VALUES ('http://lab.example.net:7000', 'coordinator', NOW(), TRUE, 100, ${OLD_IP})`;
+    const take = (no: number) => db().begin((tx) => takeIpOnExit(tx, 'http://lab.example.net:7000', no, `615${no}`, true));
+    const fresh = await take(5);
+    expect(fresh).toMatchObject({ ip: OLD_IP, inserted: true, prevSeenAt: null });
+    await releaseIpTake(db(), fresh as IpTake, 5);
+    expect(await db()`SELECT 1 FROM fb_ip_accounts WHERE account_no = 5`).toHaveLength(0);
+
+    await seen(6, OLD_IP, 48);
+    const [before] = await db()<{ last_seen_at: Date }[]>`SELECT last_seen_at FROM fb_ip_accounts WHERE account_no = 6`;
+    const bumped = await take(6);
+    expect(bumped).toMatchObject({ ip: OLD_IP, inserted: false });
+    await releaseIpTake(db(), bumped as IpTake, 6);
+    const [after] = await db()<{ last_seen_at: Date }[]>`SELECT last_seen_at FROM fb_ip_accounts WHERE account_no = 6`;
+    expect(after.last_seen_at.getTime()).toBe(before.last_seen_at.getTime());
+  });
+
   it('is off at 0', async () => {
     await settings({ max_accounts_per_ip: 0 });
     const proxy = await addProxy();
@@ -335,6 +354,51 @@ describe('a slot whose listed proxy was removed', () => {
     await settings({ max_accounts_per_ip: 3 });
     expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([]);
     expect((await claim()).status).toBe(200);
+  });
+
+  /** Failed accounts past FB_PROXY_EXHAUSTED_AFTER on `ip` through the orphan's own port. */
+  async function burn(ip: string) {
+    for (let i = 0; i < 5; i++) {
+      const n = await account(20 + i);
+      await db()`
+        INSERT INTO fb_worker_accounts (worker_id, account_no, uid, proxy_url, proxy_known, exit_ip, started_at, ended_at, outcome)
+        VALUES (${`old-${i}`}, ${n}, ${`615${n}`}, ${EXIT}, TRUE, ${ip}, ${hours(3)}, ${hours(2)}, 'problem')`;
+    }
+  }
+
+  it('waits while its own port\'s IP is exhausted, with the per-IP limit off too', async () => {
+    const no = await orphan(false);
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([]);
+    await burn(OLD_IP);
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([no]);
+    expect((await claim()).body.error).toBe('no_slot');
+    await settings({ max_accounts_per_ip: 0 });
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([no]);
+    // Burned on an IP the port has since left, it goes again.
+    await db()`UPDATE fleet_proxy_checks SET exit_ip = ${NEW_IP}`;
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([]);
+  });
+
+  it('waits on an exhausted port even when its URL was never measured', async () => {
+    const no = await orphan(false);
+    await db()`DELETE FROM fleet_proxy_checks`;
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([]);
+    await burn(OLD_IP);
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([no]);
+    expect((await claim()).body.error).toBe('no_slot');
+  });
+
+  it('waits on a URL that will not unseal, and every other slot still claims', async () => {
+    const no = await orphan(false);
+    await db()`UPDATE fleet_slots SET proxy_url = 'not-a-sealed-value' WHERE account_no = ${no}`;
+    const proxy = await addProxy(10002);
+    await measure(proxy.id, NEW_IP, 0.1, 10002);
+    const other = await account(2);
+    expect((await addSlot(other, proxy.id)).status).toBe(201);
+    expect(await ipWaitingSlots(db(), poolKey(testEnv))).toEqual([no]);
+    const r = await claim();
+    expect(r.status).toBe(200);
+    expect(r.body.account.no).toBe(other);
   });
 
   it('is not held up by an exhausted proxy elsewhere, nor is a slot with no proxy at all', async () => {

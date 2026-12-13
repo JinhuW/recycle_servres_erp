@@ -225,20 +225,44 @@ describe('GET /api/public/catalog/:token/photos/:tag', () => {
     }
   });
 
-  it('answers 503, not the original, when the photo will not decode', async () => {
+  it('answers a lasting 404, not the original, when the photo will not decode', async () => {
     const mgr = (await loginAs(ALEX)).token;
     const { token } = await link();
     const f = await lineWithPhotos(mgr);
     const junk = Buffer.from('not really a jpeg, but stored as one');
     stored.set('orders/PO-X/lines/a-secret.jpg', junk);
     const r = await photo(`/api/public/catalog/${token}/photos/p${f.a}`);
-    expect(r.status).toBe(503);
-    expect(r.headers.get('retry-after')).toBe('5');
-    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(r.status).toBe(404);
+    expect(r.headers.get('retry-after')).toBeNull();
+    expect(r.headers.get('cache-control')).toBe('public, max-age=3600');
     expect(Buffer.from(await r.arrayBuffer()).includes(junk)).toBe(false);
   });
 
-  it('reads at most two originals at once and turns a flood away with 503', async () => {
+  it('answers a lasting 404 for an original past the pixel cap', async () => {
+    const mgr = (await loginAs(ALEX)).token;
+    const { token } = await link();
+    const f = await lineWithPhotos(mgr);
+    // 8000 × 5001 is just past 40 MP; a flat PNG keeps it small to store.
+    const huge = await sharp({ create: { width: 8000, height: 5001, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer();
+    stored.set('orders/PO-X/lines/a-secret.jpg', huge);
+    const r = await photo(`/api/public/catalog/${token}/photos/p${f.a}?w=320`);
+    expect(r.status).toBe(404);
+    expect(r.headers.get('cache-control')).toBe('public, max-age=3600');
+  });
+
+  it('serves a photo taller than WebP allows, scaled to fit', async () => {
+    const mgr = (await loginAs(ALEX)).token;
+    const { token } = await link();
+    const f = await lineWithPhotos(mgr);
+    const tall = await sharp({ create: { width: 400, height: 20000, channels: 3, background: { r: 5, g: 5, b: 5 } } }).png().toBuffer();
+    stored.set('orders/PO-X/lines/a-secret.jpg', tall);
+    const r = await photo(`/api/public/catalog/${token}/photos/p${f.a}?w=1600`);
+    expect(r.status).toBe(200);
+    const meta = await sharp(Buffer.from(await r.arrayBuffer())).metadata();
+    expect(meta.height).toBeLessThanOrEqual(16383);
+  });
+
+  it('reads at most two originals at once, queues a page of thumbnails, and turns a flood away with 503', async () => {
     const mgr = (await loginAs(ALEX)).token;
     const { token } = await link();
     const f = await lineWithPhotos(mgr);
@@ -248,16 +272,17 @@ describe('GET /api/public/catalog/:token/photos/:tag', () => {
     r2.peak = 0;
     try {
       let settled = 0;
-      const all = Array.from({ length: 20 }, () =>
+      // Two reading and 96 waiting; the five past the queue are refused while
+      // the first two are still reading.
+      const all = Array.from({ length: 103 }, () =>
         photo(`/api/public/catalog/${token}/photos/p${f.a}?w=320`).finally(() => { settled++; }));
-      // The ones past the queue are refused while the first two are still reading.
-      await vi.waitFor(() => expect(settled).toBe(10), { timeout: 5_000 });
+      await vi.waitFor(() => expect(settled).toBe(5), { timeout: 5_000 });
       expect(r2.live).toBe(2);
       release();
       const statuses = (await Promise.all(all)).map((r) => r.status);
       expect(r2.peak).toBe(2);
-      expect(statuses.filter((s) => s === 200)).toHaveLength(10);
-      expect(statuses.filter((s) => s === 503)).toHaveLength(10);
+      expect(statuses.filter((s) => s === 200)).toHaveLength(98);
+      expect(statuses.filter((s) => s === 503)).toHaveLength(5);
     } finally {
       r2.hold = null;
       release();
