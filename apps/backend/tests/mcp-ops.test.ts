@@ -132,6 +132,27 @@ describe('MCP ops:read and sell-order extras', () => {
     expect(refused.text).toMatch(/403/);
   });
 
+  it('activity counts only the ledgers the connector may read', async () => {
+    // ops:read and sellorder:read: of the six ledgers only so is readable, and
+    // an `areas` naming none of them must not widen the counts to all six.
+    const r = await ok(manager, 'list_activity', { area: 'so', areas: '', q: 'SO-' });
+    expect(Object.keys(r.counts).sort()).toEqual(['all', 'so']);
+    expect(r.withheldAreas).toEqual(expect.arrayContaining(['po', 'inv', 'price', 'acct', 'ebay']));
+  });
+
+  it('activity reads a bare since date as the start of that Denver day', async () => {
+    const sql = getTestDb();
+    const so = (await sql<{ id: string }[]>`SELECT id FROM sell_orders LIMIT 1`)[0].id;
+    // 07:30Z on Dec 1 is still Nov 30 in Denver (UTC-7); 07:30 is past its midnight.
+    await sql`
+      INSERT INTO sell_order_events (sell_order_id, actor_id, kind, detail, created_at)
+      VALUES (${so}, ${alexId}, 'line_edited', '{"probe":"before"}'::jsonb, '2036-12-01T06:30:00Z'),
+             (${so}, ${alexId}, 'line_edited', '{"probe":"after"}'::jsonb, '2036-12-01T07:30:00Z')`;
+    const r = await ok(manager, 'list_activity', { area: 'so', since: '2036-12-01' });
+    const probes = r.events.map((e: any) => e.detail?.probe).filter(Boolean);
+    expect(probes).toEqual(['after']);
+  });
+
   it('home summary is the Home page\'s answer', async () => {
     const r = await ok(manager, 'get_home_summary');
     const viaUi = await api('GET', '/api/home', { cookies: { at: alexCookie } });

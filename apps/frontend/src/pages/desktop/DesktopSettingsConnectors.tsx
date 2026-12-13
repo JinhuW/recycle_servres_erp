@@ -51,9 +51,13 @@ const SCOPE_OPTIONS = [
   { scope: 'fbchat:write', labelKey: 'connectorsScopeFbChatWrite' },
 ] as const;
 
-// A service client's token has no user behind it, so no role check: the
-// backend refuses erp:sql on one (USER_ONLY_SCOPES in oauth/server.ts).
-const SERVICE_SCOPE_OPTIONS = SCOPE_OPTIONS.filter(o => o.scope !== 'erp:sql');
+// A service client's token has no user behind it: the backend refuses erp:sql
+// on one (no role to check), and the scopes whose tools all read as a user
+// (USER_ONLY_SCOPES and BRIDGED_SCOPES in oauth/server.ts).
+const USER_ONLY = new Set<string>([
+  'erp:sql', 'finance:read', 'po:read', 'inventory:read', 'crm:read', 'leads:read', 'ops:read',
+]);
+const SERVICE_SCOPE_OPTIONS = SCOPE_OPTIONS.filter(o => !USER_ONLY.has(o.scope));
 
 // Callback URLs each host uses for MCP connector OAuth. Presets, not
 // validation — they're a vendor's implementation detail and can change, so the

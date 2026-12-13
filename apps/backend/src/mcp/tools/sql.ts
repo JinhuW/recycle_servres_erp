@@ -66,9 +66,11 @@ export const SQL_TOOL_DEFS = [
       '1 MB is refused: select fewer columns or cut long ones with left(col, n). ' +
       'Functions that change settings or run SQL from a string (set_config, query_to_xml, ts_stat, dblink, ' +
       'pg_read_file, advisory locks and similar) are refused, and so are those that build one value of ' +
-      'unbounded size: repeat, lpad, rpad, array_fill, ARRAY(subquery), array_agg, json_agg, jsonb_agg, ' +
-      'json_object_agg, jsonb_object_agg, json_arrayagg, json_objectagg, string_agg and xmlagg. Return rows ' +
-      'instead, or count / sum / min / max them. ' +
+      'unbounded size: repeat, lpad, rpad, format, array_fill, ARRAY(subquery), JSON_ARRAY(subquery), ' +
+      'array_agg, json_agg, jsonb_agg, json_object_agg, jsonb_object_agg, json_arrayagg, json_objectagg, ' +
+      'string_agg, xmlagg, range_agg, and concatenation in any form (||, concat, concat_ws, replace, ' +
+      'regexp_replace, overlay). Return rows, or the parts as separate columns, instead, or count / sum / ' +
+      'min / max them. ' +
       'Returns { columns: [{ name, type }], rows: [[value, …], …] in column order, rowCount, truncated }. ' +
       'Money: order_lines.unit_cost, orders.total_cost and sell_order_lines.unit_price are USD; ' +
       'accounting_entries.amount and bank_transactions.amount are in their row\'s currency column, and ' +
@@ -124,17 +126,24 @@ const DENIED_FUNCTIONS = new RegExp(
 );
 
 // Functions that build one value of unbounded size, in the server's memory
-// and then in this process: a padding or repeat, or an aggregate that folds
-// rows into one array, string, JSON or XML value (the _strict and _unique
-// variants too). work_mem does not bound an aggregate's state. ARRAY(SELECT
-// ...) is the constructor form of array_agg; ARRAY[...] is a literal and
-// stays allowed.
+// and then in this process: a padding, repeat or format width, an aggregate
+// that folds rows into one array, string, JSON, XML or range value (the
+// _strict and _unique variants too), and concatenation in any spelling (||,
+// concat, replace and the functions behind the operator), which doubles a
+// value once per CTE it passes through. Postgres has no per-query memory cap:
+// work_mem bounds neither an aggregate's state nor one value. ARRAY(SELECT
+// ...) and JSON_ARRAY(SELECT ...) are the constructor forms of array_agg and
+// json_agg; ARRAY[...] is a literal and stays allowed. Matched against the
+// query with its string literals blanked, so a pattern such as '%repeat%'
+// passes; a quoted identifier stays, since "repeat"(...) is still a call.
 const UNBOUNDED_BUILDERS = new RegExp(
   '\\b(' + [
     'repeat', 'lpad', 'rpad', 'array_fill', 'array_agg\\w*', 'json_agg\\w*', 'jsonb_agg\\w*',
     'json_object_agg\\w*', 'jsonb_object_agg\\w*', 'json_arrayagg', 'json_objectagg', 'string_agg',
-    'xmlagg',
-  ].join('|') + ')\\b|\\b(array)\\s*\\(',
+    'xmlagg', 'range_agg', 'range_intersect_agg', 'format', 'concat', 'concat_ws', 'replace',
+    'regexp_replace', 'overlay', 'textcat', 'anytextcat', 'textanycat', 'byteacat', 'array_cat',
+    'jsonb_concat',
+  ].join('|') + ')\\b"?\\s*\\(|\\b(array)"?\\s*\\(|\\b(json_array)"?\\s*\\([\\s(]*(?:select|values|with|table)\\b|(\\|\\|)',
   'i',
 );
 
@@ -150,15 +159,10 @@ export function checkQuery(raw: unknown): string {
   if (/\bu&/i.test(raw)) throw new Error('U& escaped identifiers and strings are not accepted');
   const denied = raw.match(DENIED_FUNCTIONS);
   if (denied) throw new Error(`${denied[1]} is not allowed in erp_sql_query`);
-  const builder = raw.match(UNBOUNDED_BUILDERS);
-  if (builder) {
-    const name = builder[1] ?? `${builder[2]}(subquery)`;
-    throw new Error(
-      `${name} is not allowed in erp_sql_query: it builds one value of unbounded size. ` +
-      'Return the rows instead (with a LIMIT), or aggregate them with count, sum, min or max');
-  }
 
   const s = raw;
+  // The query with every string literal's body blanked, for UNBOUNDED_BUILDERS.
+  let code = '';
   let depth = 0;
   let firstSemicolon = -1;
   let i = 0;
@@ -170,6 +174,7 @@ export function checkQuery(raw: unknown): string {
     }
     if (c === "'") {
       const escapes = (prev === 'e' || prev === 'E') && !(i > 1 && IDENT_CHAR.test(s[i - 2]));
+      const start = i;
       i++;
       for (;;) {
         if (i >= s.length) throw new Error('unterminated string literal');
@@ -181,9 +186,11 @@ export function checkQuery(raw: unknown): string {
         i++;
       }
       i++;
+      code += `'${' '.repeat(Math.max(0, i - start - 2))}'`;
       continue;
     }
     if (c === '"') {
+      const start = i;
       i++;
       for (;;) {
         if (i >= s.length) throw new Error('unterminated quoted identifier');
@@ -194,6 +201,7 @@ export function checkQuery(raw: unknown): string {
         i++;
       }
       i++;
+      code += s.slice(start, i);
       continue;
     }
     if (c === '$' && !IDENT_CHAR.test(prev)) {
@@ -201,6 +209,7 @@ export function checkQuery(raw: unknown): string {
       if (tag) {
         const end = s.indexOf(tag[0], i + tag[0].length);
         if (end < 0) throw new Error('unterminated dollar-quoted string');
+        code += `'${' '.repeat(end + tag[0].length - i - 2)}'`;
         i = end + tag[0].length;
         continue;
       }
@@ -211,9 +220,18 @@ export function checkQuery(raw: unknown): string {
     if (c === ';' && firstSemicolon < 0) firstSemicolon = i;
     if (c === '(') depth++;
     if (c === ')' && --depth < 0) throw new Error('unbalanced parentheses: a ) closes nothing');
+    code += c;
     i++;
   }
   if (depth !== 0) throw new Error('unbalanced parentheses: a ( is never closed');
+  const builder = code.match(UNBOUNDED_BUILDERS);
+  if (builder) {
+    const name = builder[1] ?? builder[4] ?? `${builder[2] ?? builder[3]}(subquery)`;
+    throw new Error(
+      `${name} is not allowed in erp_sql_query: it builds one value of unbounded size. ` +
+      'Return the rows (or the parts as separate columns) instead, with a LIMIT, or aggregate them with ' +
+      'count, sum, min or max');
+  }
   const query = (firstSemicolon >= 0 ? s.slice(0, firstSemicolon) : s).trim();
   if (!/^[\s(]*(select|with|values|table)\b/i.test(query)) {
     throw new Error('only a query is accepted: start with SELECT, WITH, VALUES or TABLE');
@@ -478,8 +496,17 @@ export async function execReadOnly(
   throw new Error('the query returned nothing');
 }
 
+// Postgres quotes the offending input in some errors (22P02 repeats the whole
+// value it could not cast), and the message is logged and handed to the model.
+const MAX_ERROR_CHARS = 2000;
+
 function explain(e: unknown): unknown {
   const err = e as { code?: string; message?: string };
+  if (typeof err?.message === 'string' && err.message.length > MAX_ERROR_CHARS) {
+    return Object.assign(
+      new Error(`${err.message.slice(0, MAX_ERROR_CHARS)}… (${err.message.length} characters, cut)`),
+      { code: err.code });
+  }
   if (err?.code === '57014') return new Error(`the query ran past the ${TIMEOUT} limit and was cancelled; narrow it or aggregate`);
   if (err?.code === '42501' && err.message && /permission denied for (table|view|column|relation)/.test(err.message)) {
     return new Error(`${err.message}: erp_sql_query reads only what get_erp_schema lists (name the columns where selectStar is false)`);

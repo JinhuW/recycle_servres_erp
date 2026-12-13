@@ -20,6 +20,10 @@ const EVENT_CAP = 200;
 const PRODUCT_CAP = 200;
 const TRANSFER_STATUSES = ['pending', 'received', 'all'];
 
+// eBay listings are leads:read's; a lot row carries its links under `ebay`.
+const withoutEbay = ({ ebay: _e, ...row }: Record<string, unknown>) => row;
+const withoutSale = ({ finalSellPrice: _p, finalSoldQty: _q, ...line }: Record<string, unknown>) => line;
+
 /** An event route's answer, saying whether its cap may have cut it short. */
 function capped(events: unknown[], what: string): Record<string, unknown> {
   const complete = events.length < EVENT_CAP;
@@ -186,9 +190,19 @@ const CORE_TOOLS: BridgedTool[] = [
 
   tool('po:read', 'get_purchase_order', 'Get purchase order',
     'One purchase order in full: header, supplier, payment and commission details, status notes, and every line ' +
-    '(product #, part number, spec, condition, qty, unit cost, sell price, status, warehouse, what sold).',
+    '(product #, part number, spec, condition, qty, unit cost, sell price, status, warehouse). The sell orders ' +
+    'its units went on and each line\'s final sale price and sold qty come only with sellorder:read.',
     { id: S('PO id, e.g. "PO-1234"') },
-    (r, a) => r.get(`/api/orders/${segment(a.id, 'id')}`), ['id']),
+    async (r, a, granted) => {
+      const res = await r.get(`/api/orders/${segment(a.id, 'id')}`);
+      if (granted.has('sellorder:read')) return res;
+      // Customers and sale prices are sellorder:read's, as get_inventory_item keeps them.
+      const { sellOrders: _so, lines, ...order } = res.order;
+      return {
+        ...res,
+        order: { ...order, lines: (lines as Record<string, unknown>[]).map(withoutSale) },
+      };
+    }, ['id']),
 
   tool('po:read', 'get_purchase_order_history', 'Purchase order history',
     'The audit trail of one purchase order: every status change, edit and note, with who and when.',
@@ -197,12 +211,13 @@ const CORE_TOOLS: BridgedTool[] = [
 
   tool('po:read', 'get_purchase_order_checks', 'Purchase order review checks',
     'Review mode for one purchase order: the per-line checks done on receipt (counted, tested, condition), the ' +
-    'extras found, and the price each line has fetched on sell orders.',
+    'extras found, and (only with sellorder:read) the price each line has fetched on sell orders.',
     { id: S('PO id') },
-    async (r, a) => {
+    async (r, a, granted) => {
       const id = segment(a.id, 'id');
-      const [checks, sellOrderPrices] = [await r.get(`/api/orders/${id}/checks`), await r.get(`/api/orders/${id}/sell-order-prices`)];
-      return { checks, sellOrderPrices };
+      const checks = await r.get(`/api/orders/${id}/checks`);
+      if (!granted.has('sellorder:read')) return { checks };
+      return { checks, sellOrderPrices: await r.get(`/api/orders/${id}/sell-order-prices`) };
     }, ['id']),
 
   tool('po:read', 'list_inbound_packages', 'Inbound packages',
@@ -222,7 +237,8 @@ const CORE_TOOLS: BridgedTool[] = [
   tool('inventory:read', 'search_inventory', 'Search inventory',
     `Inventory lots (one row per PO line), as on the Inventory page: part number, spec, condition, qty, ` +
     `committed qty, warehouse, status, unit cost, sell price, profit, margin, age and the PO it came on. Sold and ` +
-    `archived lots are left out unless includeSold or an explicit status asks for them. ${PAGING_NOTE}`,
+    `archived lots are left out unless includeSold or an explicit status asks for them. Each lot's eBay listings ` +
+    `(ebay) come only with leads:read. ${PAGING_NOTE}`,
     {
       q: S('search part number, brand, description'),
       category: S('category', { enum: ['RAM', 'SSD', 'HDD', 'Other'] }),
@@ -231,10 +247,14 @@ const CORE_TOOLS: BridgedTool[] = [
       includeSold: B('include sold lots'),
       cursor: S('resume a partial result'),
     },
-    (r, a) => r.list('/api/inventory', 'items', {
-      q: str(a, 'q'), category: str(a, 'category'), status: str(a, 'status'), warehouse: str(a, 'warehouse'),
-      includeSold: flag(a, 'includeSold', '1'), cursor: str(a, 'cursor'),
-    })),
+    async (r, a, granted) => {
+      const res = await r.list('/api/inventory', 'items', {
+        q: str(a, 'q'), category: str(a, 'category'), status: str(a, 'status'), warehouse: str(a, 'warehouse'),
+        includeSold: flag(a, 'includeSold', '1'), cursor: str(a, 'cursor'),
+      });
+      if (granted.has('leads:read')) return res;
+      return { ...res, items: (res.items as Record<string, unknown>[]).map(withoutEbay) };
+    }),
 
   tool('inventory:read', 'get_inventory_item', 'Get inventory lot',
     'One inventory lot in full, with the sell orders that hold or sold its units (only with sellorder:read) and ' +
@@ -252,7 +272,7 @@ const CORE_TOOLS: BridgedTool[] = [
 
   tool('inventory:read', 'list_inventory_products', 'Inventory by product',
     'Inventory grouped by product (part number + spec), with total qty, lots, warehouses, cost and sell price: the ' +
-    `Products view. Good for "how many of X do we have". At most ${PRODUCT_CAP} products: \`complete\` is false ` +
+    `Products view; each lot's eBay listings (lines[].ebay) only with leads:read. Good for "how many of X do we have". At most ${PRODUCT_CAP} products: \`complete\` is false ` +
     'when there may be more, then narrow with q, category or warehouse.',
     {
       q: S('search part number, brand, description'),
@@ -263,7 +283,7 @@ const CORE_TOOLS: BridgedTool[] = [
       sort: S('sort column, as the page offers'),
       dir: S('sort direction', { enum: ['asc', 'desc'] }),
     },
-    async (r, a) => {
+    async (r, a, granted) => {
       // sellable_ids is the page's select-all: every lot id the filters match, past the cap.
       const { products, sellable_ids: _ids, ...rest } = await r.get('/api/inventory/products', {
         q: str(a, 'q'), category: str(a, 'category'), status: str(a, 'status'), warehouse: str(a, 'warehouse'),
@@ -271,7 +291,9 @@ const CORE_TOOLS: BridgedTool[] = [
       }, { cap: false });
       const kept: unknown[] = [];
       let size = JSON.stringify(rest).length;
-      for (const p of products as unknown[]) {
+      for (const raw of products as Record<string, unknown>[]) {
+        const p = granted.has('leads:read') ? raw
+          : { ...raw, lines: (raw.lines as Record<string, unknown>[]).map(withoutEbay) };
         size += JSON.stringify(p).length;
         if (size > MAX_RESULT_CHARS) break;
         kept.push(p);

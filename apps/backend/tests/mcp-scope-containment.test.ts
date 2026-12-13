@@ -109,6 +109,10 @@ describe('MCP scope containment', () => {
     expect(isIsoInstant('2026-02-30')).toBe(false);
     expect(isIsoInstant('2026-12-01T25:00')).toBe(false);
     expect(isIsoInstant(new Date().toISOString())).toBe(true);
+    // Postgres reads offsets up to 15:59 either way; past that it errors.
+    expect(isIsoInstant('2026-12-01T08:00:00+15:59')).toBe(true);
+    expect(isIsoInstant('2026-12-01T08:00:00-15:00')).toBe(true);
+    for (const off of ['+16:00', '+23:00', '-20']) expect(isIsoInstant(`2026-12-01T08:00:00${off}`)).toBe(false);
   });
 
   it('get_home_summary leaves out bank, ledger and commission money without finance:read', async () => {

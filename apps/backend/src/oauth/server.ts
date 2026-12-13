@@ -34,6 +34,12 @@ const OPT_IN_SCOPES = new Set<string>(['erp:sql']);
 // through the consent's role check, and a client_credentials token has no
 // user, so no role to check.
 const USER_ONLY_SCOPES = new Set<string>(['erp:sql']);
+// Scopes every tool of which reads through the SPA's routes as the token's
+// user (mcp/bridge.ts). A client_credentials token has none, so it would hold
+// them and see no tool: a service client is not minted with them.
+export const BRIDGED_SCOPES = new Set<string>([
+  'finance:read', 'po:read', 'inventory:read', 'crm:read', 'leads:read', 'ops:read',
+]);
 // The interactive code flow is role-ceilinged: a manager's consent can grant
 // any scope; a non-manager's yields market:read only (price lookup — their MCP
 // use case; sell-order data stays manager-only). Service clients still get any
@@ -839,7 +845,7 @@ export const oauthAdmin = new Hono<{ Bindings: Env; Variables: { user: User } }>
       if (!OAUTH_SCOPES.includes(s as OAuthScope)) {
         return c.json({ error: `invalid scope: ${s}` }, 400);
       }
-      if (grantTypes.includes('client_credentials') && USER_ONLY_SCOPES.has(s)) {
+      if (grantTypes.includes('client_credentials') && (USER_ONLY_SCOPES.has(s) || BRIDGED_SCOPES.has(s))) {
         return c.json({ error: `${s} needs a person behind the token: a client_credentials client cannot hold it` }, 400);
       }
     }
