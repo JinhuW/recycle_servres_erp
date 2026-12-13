@@ -573,12 +573,15 @@ describe('eBay publish and the listing hooks', () => {
     expect(await listing(b.id)).toMatchObject({ status: 'Listed', ebay_offer_id: null, ebay_item_id: '110555000333' });
     expect((await events(b.id, 'edited'))[0].detail).toMatchObject({ droppedOfferId: 'off-1' });
 
-    // eBay can't be asked: the offer can't be shown to be the item, so it goes too.
+    // eBay can't be asked: the earlier publish may be live, so the link waits
+    // and the offer stays for End to withdraw.
     const c = await halfPublished(token);
     calls = [];
-    expect((await link(c.id, '110555000444', null)).status).toBe(200);
+    const unasked = await link(c.id, '110555000444', null);
+    expect(unasked.status).toBeGreaterThanOrEqual(400);
+    expect(unasked.body.error).toContain('earlier publish');
     expect(calls).toHaveLength(0);
-    expect(await listing(c.id)).toMatchObject({ status: 'Listed', ebay_offer_id: null });
+    expect(await listing(c.id)).toMatchObject({ status: 'Queued', ebay_offer_id: 'off-1' });
   });
 
   it('linking a live listing to another item waits until eBay no longer sells the old one', async () => {
@@ -784,6 +787,22 @@ describe('eBay publish and the listing hooks', () => {
       if (c.method === 'POST' && c.path === '/sell/inventory/v1/offer/off-9/withdraw') return ebayError(409, 25002, 'The listing cannot be ended.');
       if (c.method === 'GET' && c.path === '/sell/inventory/v1/offer') {
         return json({ offers: [{ offerId: 'off-9', status: 'PUBLISHED', listing: { listingId: '110555000999', listingStatus: 'OUT_OF_STOCK' } }] });
+      }
+      return undefined;
+    });
+    const r = await api<{ alreadyEnded: boolean }>('POST', `/api/ebay/listings/${a.id}/end`, { token, env: EBAY_ENV, body: { reason: 'no_buyer' } });
+    expect(r.status).toBe(200);
+    expect(r.body.alreadyEnded).toBe(true);
+    expect((await listing(a.id)).status).toBe('Ended');
+  });
+
+  it('ending a listing eBay won’t withdraw because it isn’t listed succeeds', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await listedListing(token);
+    onEbay((c) => {
+      if (c.method === 'POST' && c.path === '/sell/inventory/v1/offer/off-9/withdraw') return ebayError(400, 25002, 'The listing cannot be ended.');
+      if (c.method === 'GET' && c.path === '/sell/inventory/v1/offer') {
+        return json({ offers: [{ offerId: 'off-9', status: 'PUBLISHED', listing: { listingId: '110555000999', listingStatus: 'NOT_LISTED' } }] });
       }
       return undefined;
     });
@@ -1290,6 +1309,28 @@ describe('eBay order sync', () => {
     orders = [order(a.id, { cancelStatus: { cancelState: 'CANCELED' } })];
     expect(await syncEbayOrders(env)).toMatchObject({ dismissed: 0, flags: [] });
     const restored = await api<{ error: string }>('POST', `/api/ebay/sales/${sale.id}/restore`, { token });
+    expect(restored.status).toBe(409);
+    expect(restored.body.error).toContain('eBay cancelled this order');
+  });
+
+  it('an order # eBay cancelled can’t be marked sold or restored on a second copy', async () => {
+    const { token } = await loginAs(ALEX);
+    const a = await listedListing(token, 5);
+    orders = [order(a.id)];
+    await syncEbayOrders(env);
+    const [sale] = await sales(a.id);
+    expect((await api('POST', `/api/ebay/sales/${sale.id}/dismiss`, { token, body: {} })).status).toBe(200);
+    // Dismissed by hand, so a hand record of the same order # is let through.
+    const hand = await markSold(token, a.id, 1, '12-34567-89012');
+    expect(hand.status).toBe(201);
+    expect((await closeSellOrder(token, hand.body.sellOrderId)).status).toBe(200);
+
+    orders = [order(a.id, { cancelStatus: { cancelState: 'CANCELED' } })];
+    await syncEbayOrders(env);
+    const again = await markSold(token, a.id, 1, '12-34567-89012');
+    expect(again.status).toBe(409);
+    expect(again.body.error).toContain('eBay cancelled order');
+    const restored = await api<{ error: string }>('POST', `/api/ebay/sales/${hand.body.saleId}/restore`, { token });
     expect(restored.status).toBe(409);
     expect(restored.body.error).toContain('eBay cancelled this order');
   });

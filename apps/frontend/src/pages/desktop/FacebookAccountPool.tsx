@@ -29,7 +29,7 @@ import { AccountEditor } from './accountPool/AccountEditor';
 import { AccountImport } from './accountPool/AccountImport';
 import { CookieLabel, PoolCode, STATUS_KEYS, StatusChip } from './accountPool/shared';
 import { isQuarantined, leaseLive } from './fleet/fleetBoard';
-import { fleetRowCounts, fleetRows, healthyAccountNos } from './fleet/fleetRows';
+import { fleetRows, healthyAccountNos } from './fleet/fleetRows';
 import { fleetRowAction } from './fleet/proxyRules';
 import { AddToFleetDialog, RemoveFromFleetDialog, useFleetProxies } from './fleet/FleetProxies';
 import { ReleaseQuarantineButton, UnparkDialog, useFleetMirror, workerStateLabel } from './fleet/shared';
@@ -155,12 +155,15 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
   const workers = useMemo(() => new Map((fleet?.workers ?? []).map((w) => [w.worker_id, w])), [fleet]);
   const slotsByNo = useMemo(() => new Map((slots ?? []).map((s) => [s.account_no, s])), [slots]);
   const parked = useMemo(() => parkedWorkers(challenges), [challenges]);
-  // The Fleet tab's own rows, so the two Healthy counts agree. Null until the
-  // fleet answers: Healthy then shows everything rather than nothing.
+  // Judged by the Fleet tab's own rows, and counted as the accounts the filter
+  // lists: a healthy worker on a login the pool doesn't hold is a Fleet tab row
+  // and no account here. Null until the fleet answers: Healthy then shows
+  // everything rather than nothing.
   const healthy = useMemo(() => {
     if (slots === null || fleetWorkers === null) return null;
     const rows = fleetRows({ slots, workers: fleetWorkers, release: null, coordinator: fleet, challenges, pool: accounts });
-    return { nos: healthyAccountNos(rows), count: fleetRowCounts(rows).healthy };
+    const nos = healthyAccountNos(rows);
+    return { nos, count: accounts.filter((a) => nos.has(a.no)).length };
   }, [slots, fleetWorkers, fleet, challenges, accounts]);
   const shown = filter === 'healthy' && !healthy ? 'all' : filter;
   const workerOf = (a: PoolAccount) =>

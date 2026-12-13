@@ -90,9 +90,11 @@ interface ProviderBlock {
 
 /**
  * Keyed by `provider:<p>` when the live model was refused, and by
- * `model:<ref>` when a candidate was: a candidate's 402 can be its own (a
+ * `candidate:<ref>` when a candidate was: a candidate's 402 can be its own (a
  * dearer model, a request too large for the credit left), and blocking its
- * whole provider would stop the live verdicts buyers wait on.
+ * whole provider would stop the live verdicts buyers wait on. Only the trial
+ * reads a candidate block, so one on the live model's own ref doesn't stop
+ * live judging either.
  */
 const providerBlocks = new Map<string, ProviderBlock>();
 /** When each refusal was last reported, by provider and class. */
@@ -108,11 +110,11 @@ function keyId(key: string | undefined): string {
   return createHash('sha256').update(key ?? '').digest('hex').slice(0, 12);
 }
 
-type BlockScope = 'provider' | 'model';
+type BlockScope = 'provider' | 'candidate';
 
 function blockKey(scope: BlockScope, model: string): string {
   const {provider, model: id} = parseModelRef(model);
-  return scope === 'provider' ? `provider:${provider}` : `model:${provider}:${id}`;
+  return scope === 'provider' ? `provider:${provider}` : `candidate:${provider}:${id}`;
 }
 
 function blockHolds(key: string, provider: Provider, keys: LlmKeys, now: number): boolean {
@@ -125,17 +127,17 @@ function blockHolds(key: string, provider: Provider, keys: LlmKeys, now: number)
   return true;
 }
 
-/** True while `model` or its provider is blocked for the key now stored. */
-function isBlocked(keys: LlmKeys, model: string, now = Date.now()): boolean {
+/** True while `model`'s provider, or for a trial the model itself, is blocked for the key now stored. */
+function isBlocked(keys: LlmKeys, model: string, scope: BlockScope, now = Date.now()): boolean {
   const {provider} = parseModelRef(model);
   // Both are checked so a lapsed or voided entry is cleared either way.
   const byProvider = blockHolds(blockKey('provider', model), provider, keys, now);
-  const byModel = blockHolds(blockKey('model', model), provider, keys, now);
+  const byModel = scope === 'candidate' && blockHolds(blockKey('candidate', model), provider, keys, now);
   return byProvider || byModel;
 }
 
 /**
- * Blocks the provider (or only the model, for `scope` 'model') and reports the
+ * Blocks the provider (or only the trial's model, for `scope` 'candidate') and reports the
  * refusal, at most once per interval: an error line reaches the ops group, and
  * the loop comes back every few seconds.
  */
@@ -180,7 +182,7 @@ export async function evaluateOnce(deps: EvaluateDeps): Promise<boolean> {
   }
   // A refused key or an empty balance fails every post the same way. Claiming
   // nothing until the block lapses is what keeps their attempts at zero.
-  if (isBlocked(keys, settings.llmModel)) return false;
+  if (isBlocked(keys, settings.llmModel, 'provider')) return false;
 
   const posts = await claimPosts(sql, workerId, 'new', EVALUATE_BATCH_SIZE);
   if (posts.length === 0) return false;
@@ -197,7 +199,7 @@ export async function evaluateOnce(deps: EvaluateDeps): Promise<boolean> {
     warnNoKey(logger, 'candidate_llm_model', candidate.model);
     candidate = null;
   }
-  if (candidate && isBlocked(keys, candidate.model)) candidate = null;
+  if (candidate && isBlocked(keys, candidate.model, 'candidate')) candidate = null;
   const candidateVersionId = candidate ? await ensurePromptVersion(sql, candidate) : null;
 
   for (const [i, post] of posts.entries()) {
@@ -273,7 +275,7 @@ export async function evaluateOnce(deps: EvaluateDeps): Promise<boolean> {
         // The trial stands down for the block; the live verdict goes on, even
         // on the same provider, so only the candidate's model is blocked.
         noteFatal(
-          logger, keys, 'candidate_llm_model', candidate.model, trial.fatal, trial.message, 'model');
+          logger, keys, 'candidate_llm_model', candidate.model, trial.fatal, trial.message, 'candidate');
         candidate = null;
       } else {
         // Not retried: a missing candidate verdict costs one comparison, and

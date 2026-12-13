@@ -427,6 +427,7 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
       expect(health.status).toBe(200);
       expect(health.body.providers.fbChatTelegram).toBe('dead');
       expect(typeof health.body.providers.fbChatTelegramDeadForSec).toBe('number');
+      expect(typeof health.body.providers.fbChatTelegramDeadSince).toBe('number');
     } finally {
       await loop.stop();
     }
@@ -535,16 +536,18 @@ describe('Facebook chat hub (/api/fb-chat)', () => {
 
     // Held by Telegram past the placement, yet written before the switch: not a reply either.
     topicReply(1, 'Typed in account mode', {}, { date: now - 60 });
-    const fresh = topicReply(1, 'Still there?', {}, { date: now + 5 });
+    // Just after it, another instance may still be posting as the account.
+    topicReply(1, '👤 John Smith: Are you there?', { id: 5, first_name: 'Hub account' }, { date: now + 5 });
+    const fresh = topicReply(1, 'Still there?', {}, { date: now + 90 });
     calls.length = 0;
     expect((await tick()).queued).toBe(1);
-    expect(sent('getUpdates').map((c) => c.params.offset)).toEqual([updateId - 1]);
+    expect(sent('getUpdates').map((c) => c.params.offset)).toEqual([updateId - 2]);
     const queued = await getTestDb()`SELECT body, tg_message_id::int AS id FROM fb_chat_messages WHERE source = 'telegram'`;
     expect(queued).toEqual([{ body: 'Still there?', id: fresh }]);
 
     // The bot staying the bot in the same group never places again.
     resetFbChatTelegramStateForTests();
-    topicReply(1, 'And again', {}, { date: now + 10 });
+    topicReply(1, 'And again', {}, { date: now + 100 });
     expect((await tick()).queued).toBe(1);
   });
 

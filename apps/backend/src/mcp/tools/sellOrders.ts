@@ -8,7 +8,7 @@ import { KNOWN_STATUSES } from '../../services/sellOrderStatus';
 import { allLimited } from '../../lib/concurrency';
 import { escapeLike } from '../../lib/pagination';
 import { dayStart } from '../../lib/reporting-window';
-import { addDays, isIsoDate, type IsoDate } from '@recycle-erp/shared';
+import { REPORTING_TZ, isIsoDate, type IsoDate } from '@recycle-erp/shared';
 import { poLineNo, sellLineOrder } from '../../lib/poLineNo';
 
 export const SELL_ORDER_TOOL_DEFS = [
@@ -196,7 +196,9 @@ export async function callListSellOrders(
            OR LOWER(c.name) LIKE ${customer ?? ''}
            OR LOWER(COALESCE(c.short_name, '')) LIKE ${customer ?? ''})
       AND ${from === null ? sql`TRUE` : sql`so.created_at >= ${dayStart(sql, from)}`}
-      AND ${to === null ? sql`TRUE` : sql`so.created_at < ${dayStart(sql, addDays(to, 1))}`}
+      AND ${to === null ? sql`TRUE`
+        // The day after in SQL: addDays on 9999-12-31 spells a year Postgres can't parse.
+        : sql`so.created_at < ((${to}::date + 1)::timestamp AT TIME ZONE ${REPORTING_TZ})`}
     GROUP BY so.id, c.id
     ORDER BY so.created_at DESC, so.id DESC
   `;

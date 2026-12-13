@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-06
 reporter: jinhu
 branch: feat/commission-ask-done
-pr:
+pr: "#1371"
 version: 1.513.0
 related: []
 ---

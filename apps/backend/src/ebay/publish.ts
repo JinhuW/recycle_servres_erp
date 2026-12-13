@@ -298,7 +298,10 @@ export async function withdrawTx(
   } catch (e) {
     if (!(e instanceof EbayApiError)) throw e;
     const offer = (await ctx.client.getOffers(l.ebay_sku)).find((o) => o.offerId === l.ebay_offer_id);
-    if (ebayStillSells(offer)) throw e;
+    // A NOT_LISTED offer counts as selling because it may yet go live, but
+    // one eBay won't withdraw has nothing up to take down; refusing here
+    // would leave the listing impossible to end.
+    if (ebayStillSells(offer) && offer?.listing?.listingStatus !== 'NOT_LISTED') throw e;
     // Not on this account at all: ended and deleted by hand, or published
     // from another eBay account. The caller can't assume the first.
     return offer ? { alreadyEnded: true } : { alreadyEnded: true, offerMissing: true };

@@ -24,8 +24,9 @@ import { latestRerun, queueRerun } from '../../lib/wechatMarketRerun';
 // only: the posts carry traders' names and phone numbers, and
 // restrictScopesToRole keeps wechat:read from anyone else's grant. Read only
 // but for the refresh, which is the page's Run now / Re-run button and rides
-// on wechat:read for that reason: it changes no data, it asks memtrade to
-// read the groups again sooner than its schedule.
+// on wechat:read for that reason: it asks memtrade to read the groups again
+// sooner than its schedule, and the day memtrade pushes back replaces the
+// stored one. The consent page's wechat:read text says so.
 
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
 const REFRESH = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
@@ -421,9 +422,11 @@ function refreshOut(rerun: WechatRerun | null, now = Date.now()) {
   const note =
     rerun.status === 'queued' && pollerLate
       ? 'memtrade has not polled for requests in over 5 minutes (the office Mac may be asleep or memtrade stopped); ' +
-        'the request stays queued until it does.'
+        `the request stays queued until it does (wechat_get_refresh_status, date ${rerun.date}).`
       : rerun.status === 'queued' || rerun.status === 'running'
-        ? 'In progress: check again in a minute or two with wechat_get_refresh_status.'
+        // The date, not "today": a refresh asked just before midnight ET is
+        // still running when today has moved on.
+        ? `In progress: check again in a minute or two with wechat_get_refresh_status, date ${rerun.date}.`
         : rerun.status === 'done'
           ? `Done: read ${rerun.date} with wechat_get_market_day.`
           : 'Failed: memtrade reported the error above; the stored day is unchanged.';

@@ -296,9 +296,7 @@ export function fleetRowCounts(rows: readonly FleetRow[]): Record<FleetRowKind |
   return out;
 }
 
-/** The accounts a healthy worker runs: the Account pool tab's Healthy filter.
- *  Its chip counts with fleetRowCounts, as the Fleet tab does, so the two
- *  numbers agree even when a healthy worker's login is not a pool account. */
+/** The accounts a healthy worker runs: the Account pool tab's Healthy filter. */
 export function healthyAccountNos(rows: readonly FleetRow[]): Set<number> {
   return new Set(rows.flatMap(r => r.kind === 'healthy' && r.no !== null ? [r.no] : []));
 }

@@ -76,7 +76,10 @@ function looksLikePart(s: string): boolean {
 // What canonicalPartNumber drops between characters.
 const SEP_CLASS = '[ \\t\\n\\v\\f\\r_-]';
 const SEP = `${SEP_CLASS}*`;
-const LAST_TOKEN_DIGITS = /(?:^|[\s_-])\d+$/;
+// A model number: a short family word (i7, E5, W, Gold, RTX, EPYC) and then a
+// run of digits. An HP spare (850880-001) or a vendor part number that ends in
+// digits (MZ7LM960HCHP-00003, L62758-601) has a number or a long code there.
+const MODEL_NUMBER = /(?:^|[\s_-])[a-z]{1,6}\d?[\s_-]+\d+$/i;
 // A word after a model number that makes it another model: E5-2680 v4,
 // RTX 3090 Ti, RTX 4070 Super, RX 6800 XT.
 const REVISION_AFTER = new RegExp(`^${SEP_CLASS}+(?:v\\d+|ti|super|xtx?)(?![a-z0-9])`, 'i');
@@ -106,7 +109,7 @@ const MACHINE_TITLE = new RegExp([
 export function ebayTitleMatches(title: string, query: string): boolean {
   const q = canonicalPartNumber(query);
   if (q.length === 0 || !canonicalPartNumber(title).includes(q)) return false;
-  if (!LAST_TOKEN_DIGITS.test(stripPartPrefix(query).trim())) return true;
+  if (!MODEL_NUMBER.test(stripPartPrefix(query).trim())) return true;
   if (MACHINE_TITLE.test(title)) return false;
   const body = [...q].map((ch) => ch.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join(SEP);
   const re = new RegExp(`(?<![a-z0-9])${body}(?![a-z0-9])`, 'gi');
@@ -117,17 +120,17 @@ export function ebayTitleMatches(title: string, query: string): boolean {
 }
 
 // Several units priced together: "Lot of 4", "4x Samsung 16GB", "16GB x4",
-// "(4x16GB)", "(4)", "2x Xeon Gold 6130". A count is one or two digits, and an
+// "(4x16GB)", "(4)", "(x4)", "DDR4 x 2 RDIMM", "2x Xeon Gold 6130". A count is one or two digits, and an
 // "x N" count follows a size or ends the title; the x in a part or model
 // (X710, 5950X, Exos X18), a PCIe width (PCIe 3.0 x16) and a port count
 // (2x 25GbE, 2x SFP+) are not counts.
 const MULTI_UNIT = new RegExp([
   '\\b(?:lot|lots|pcs|pieces|bulk|kit)\\b',
   '|\\b(?:[2-9]|\\d{2,})\\s*x\\s*\\d+(?:\\.\\d+)?\\s*(?:gb|tb)\\b',
-  '|\\(\\s*(?:[2-9]|\\d{2,})\\s*\\)',
+  '|\\(\\s*x?\\s*(?:[2-9]|\\d{2,})\\s*\\)',
   '|(?:^|\\s)(?:[2-9]|\\d{2})\\s*x\\s+(?!\\d*(?:\\.\\d+)?\\s*(?:gbe|gb\\/s|gbps|g\\b|sfp|qsfp|port|rj45))',
   '|\\b\\d+(?:\\.\\d+)?\\s*(?:gb|tb)\\s+x\\s*(?:[2-9]|\\d{2})(?![a-z0-9.])',
-  '|(?<!\\b(?:pci|pcie|pci[\\s-]?e|express|gen\\s*\\d|\\d\\.\\d|nvme|lanes?))\\s+x\\s*[2-9]\\s*$',
+  '|(?<!\\b(?:pci|pcie|pci[\\s-]?e|express|gen\\s*\\d|\\d\\.\\d|nvme|lanes?|slot|hba))\\s+x\\s*[2-9](?![a-z0-9.])',
 ].join(''), 'i');
 
 /** Whether an eBay listing title prices several units together. */

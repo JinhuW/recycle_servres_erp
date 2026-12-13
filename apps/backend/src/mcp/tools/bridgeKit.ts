@@ -43,19 +43,22 @@ function audit(tool: string, clientId: string, path: string, query: Query | unde
   auditLog.info('bridged read', { tool, clientId, path, ...(Object.keys(q).length ? { query: q } : {}) });
 }
 
+/** `body`, or a thrown message when it is past what a tool returns. */
+export function withinCap<T>(body: T): T {
+  const size = JSON.stringify(body)?.length ?? 0;
+  if (size > MAX_RESULT_CHARS) {
+    throw new Error(`the answer is ${size} characters, past the ${MAX_RESULT_CHARS} a tool returns; ` +
+      'narrow it with the tool\'s filters');
+  }
+  return body;
+}
+
 export function readerFor(env: Env, user: User, call: { tool: string; clientId: string }): Reader {
   return {
     get: async (path, query, opts) => {
       audit(call.tool, call.clientId, path, query);
       const body = await bridgeGet(env, user, path, query);
-      if (opts?.cap !== false) {
-        const size = JSON.stringify(body)?.length ?? 0;
-        if (size > MAX_RESULT_CHARS) {
-          throw new Error(`the answer is ${size} characters, past the ${MAX_RESULT_CHARS} a tool returns; ` +
-            'narrow it with the tool\'s filters');
-        }
-      }
-      return body;
+      return opts?.cap === false ? body : withinCap(body);
     },
     list: (path, listKey, query) => {
       audit(call.tool, call.clientId, path, query);
@@ -75,6 +78,45 @@ export function withheld<T extends Record<string, unknown>>(
   return out as T;
 }
 
+/** A resume point from a tool argument: a whole number, 0 when absent. */
+export function offsetArg(a: Args): number {
+  const v = a.offset;
+  if (v === undefined || v === null || v === '') return 0;
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isInteger(n) || n < 0) throw new Error('offset must be the nextOffset a previous call returned');
+  return n;
+}
+
+/**
+ * For a route that answers its whole list at once: the rows from `offset` on,
+ * as many as fit under MAX_RESULT_CHARS beside `rest`. Like bridgeList's
+ * cursor, the result says whether it is whole and where to resume.
+ */
+export function sliceBySize(
+  rest: Record<string, unknown>, listKey: string, rows: unknown[], offset: number,
+): Record<string, unknown> {
+  let size = JSON.stringify(rest).length;
+  let end = offset;
+  while (end < rows.length) {
+    size += JSON.stringify(rows[end]).length + 1;
+    // One row always goes out, so a call always makes progress.
+    if (size > MAX_RESULT_CHARS && end > offset) break;
+    end += 1;
+  }
+  const complete = end >= rows.length;
+  return {
+    ...rest,
+    total: rows.length,
+    count: Math.max(0, end - offset),
+    complete,
+    ...(complete ? {} : {
+      nextOffset: end,
+      note: 'Partial: the result hit its size cap. Call again with offset = nextOffset for the rest.',
+    }),
+    [listKey]: rows.slice(offset, end),
+  };
+}
+
 export const str = (a: Args, k: string): string | undefined => {
   const v = a[k];
   if (v === undefined || v === null) return undefined;
@@ -87,6 +129,7 @@ export const flag = (a: Args, k: string, on: string): string | undefined => (a[k
 export const S = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra });
 export const B = (description: string) => ({ type: 'boolean', description });
 export const DATE = (what: string) => S(`${what}, YYYY-MM-DD`);
+export const OFFSET_ARG = S('resume a partial result: the nextOffset a previous call returned');
 
 export const PAGING_NOTE =
   'Returns the COMPLETE list: the tool follows every page itself, and `count` is the number of rows returned. ' +

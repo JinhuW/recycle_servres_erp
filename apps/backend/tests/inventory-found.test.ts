@@ -20,17 +20,18 @@ type Detail = {
 };
 type ListRow = { id: string; qty: number; profit: number; totalCost?: number };
 
-async function createReviewing(pur: string, mgr: string): Promise<{ id: string; lineId: string }> {
+async function createReviewing(pur: string, mgr: string, lineCount = 1): Promise<{ id: string; lineId: string }> {
+  const line = {
+    category: 'RAM', brand: 'Samsung', capacity: '32GB', type: 'DDR4',
+    classification: 'RDIMM', speed: '3200', partNumber: PN, condition: 'Pulled — Tested',
+    qty: 3, unitCost: 50, sellPrice: 80,
+  };
   const created = await api<{ id: string }>('POST', '/api/orders', {
     token: pur,
     body: {
       paypalTxnId: 'TESTPAYTXN0000004',
       category: 'RAM', warehouseId: 'WH-LA1', payment: 'company',
-      lines: [{
-        category: 'RAM', brand: 'Samsung', capacity: '32GB', type: 'DDR4',
-        classification: 'RDIMM', speed: '3200', partNumber: PN, condition: 'Pulled — Tested',
-        qty: 3, unitCost: 50, sellPrice: 80,
-      }],
+      lines: Array.from({ length: lineCount }, (_, i) => (i === 0 ? line : { ...line, partNumber: `${PN}-${i}` })),
     },
   });
   expect(created.status).toBe(201);
@@ -57,7 +58,7 @@ async function listed(id: string, token: string): Promise<ListRow> {
 }
 
 const found = (token: string, lineId: string, body: Record<string, unknown>) =>
-  api<{ foundLineId: string; sourceLineId: string; error?: string }>(
+  api<{ foundLineId: string; sourceLineId: string; foundFree: number; error?: string }>(
     'POST', `/api/inventory/${lineId}/found`, { token, body });
 
 describe('found stock', () => {
@@ -129,6 +130,8 @@ describe('found stock', () => {
     const soId = await createSellOrderOn(mgr, lineId, PN, 3, 90);
     const r = await found(mgr, lineId, { qty: 2, note: 'extra while packing', sellOrderId: soId });
     expect(r.status).toBe(200);
+    // Nothing else holds the found lot yet: the order may take all of it.
+    expect(r.body.foundFree).toBe(2);
     const [ev] = await getTestDb()<{ detail: { qty: number; note: string; lineId: string } }[]>`
       SELECT detail FROM sell_order_events WHERE sell_order_id = ${soId} AND kind = 'stock_found'`;
     expect(ev.detail).toMatchObject({ qty: 2, note: 'extra while packing', lineId: r.body.foundLineId });
@@ -147,6 +150,8 @@ describe('found stock', () => {
     expect(reread.body.order.lines.find(l => l.inventoryId === r.body.foundLineId)?.found)
       .toEqual({ note: 'extra while packing' });
 
+    type Me = { stats: { count: number; commission: number } };
+    const meBefore = (await api<Me>('GET', '/api/me', { token: pur })).body.stats;
     await signOffAll(soId);
     expect((await api('POST', `/api/sell-orders/${soId}/status`, { token: mgr, body: { to: 'Done', note: 'x' } })).status).toBe(200);
     // A sold-out lot keeps the size of its last sale in qty.
@@ -156,5 +161,137 @@ describe('found stock', () => {
     // The PO's realized figure counts what was bought, not the found units.
     const realized = (await detail(id, mgr)).realized!;
     expect(realized.boughtQty).toBe(3);
+
+    // So does the purchaser's Profile: the sale of the found lot earns nothing.
+    const meAfter = (await api<Me>('GET', '/api/me', { token: pur })).body.stats;
+    expect(meAfter.count - meBefore.count).toBe(1);
+    expect(meAfter.commission - meBefore.commission).toBeCloseTo((90 - 50) * 3 * 0.1, 2);
+
+    // Review mode counts no units on a sold-out line: its qty is its last sale.
+    const poLines = (await api<{ order: { lines: { id: string; stockQty: number }[] } }>(
+      'GET', `/api/orders/${id}`, { token: mgr })).body.order.lines;
+    expect(poLines.find(l => l.id === lineId)!.stockQty).toBe(0);
+    expect((await api('PUT', `/api/orders/${id}/checks/${lineId}`, {
+      token: mgr, body: { counted: 1, checked: true },
+    })).status).toBe(400);
+
+    // Another find doesn't revive the sold-out found lot's last sale as stock:
+    // it opens a lot of its own.
+    const again = await found(mgr, lineId, { qty: 1, note: 'one more turned up' });
+    expect(again.status).toBe(200);
+    expect(again.body.foundLineId).not.toBe(r.body.foundLineId);
+    const rows = await getTestDb()<{ id: string; qty: number; status: string }[]>`
+      SELECT id, qty, status FROM order_lines WHERE found_of = ${lineId} ORDER BY created_at`;
+    expect(rows).toEqual([
+      { id: r.body.foundLineId, qty: 2, status: 'Sold' },
+      { id: again.body.foundLineId, qty: 1, status: 'Reviewing' },
+    ]);
+  });
+
+  it('adds to a partly sold found lot without breaking its bought count', async () => {
+    const { token: pur } = await loginAs(MARCUS);
+    const { token: mgr } = await loginAs(ALEX);
+    const { lineId } = await createReviewing(pur, mgr);
+    const first = await found(mgr, lineId, { qty: 3, note: 'three extra' });
+    expect(first.status).toBe(200);
+    const so = await createSellOrderOn(mgr, first.body.foundLineId, PN, 1, 90);
+    await signOffAll(so);
+    expect((await api('POST', `/api/sell-orders/${so}/status`, { token: mgr, body: { to: 'Done', note: 'x' } })).status).toBe(200);
+
+    const more = await found(mgr, lineId, { qty: 2, note: 'two more' });
+    expect(more.status).toBe(200);
+    expect(more.body.foundLineId).toBe(first.body.foundLineId);
+    const [lot] = await getTestDb()<{ qty: number; qty_purchased: number | null }[]>`
+      SELECT qty, qty_purchased FROM order_lines WHERE id = ${first.body.foundLineId}`;
+    expect(lot).toEqual({ qty: 4, qty_purchased: 5 });
+  });
+
+  it('tells the sell order only what is free on a found lot another order holds', async () => {
+    const { token: pur } = await loginAs(MARCUS);
+    const { token: mgr } = await loginAs(ALEX);
+    const { lineId } = await createReviewing(pur, mgr);
+    const first = await found(mgr, lineId, { qty: 2, note: 'two extra' });
+    const other = await createSellOrderOn(mgr, first.body.foundLineId, PN, 2, 90);
+    expect((await api('POST', `/api/sell-orders/${other}/status`, { token: mgr, body: { to: 'Shipped', note: 's' } })).status)
+      .toBe(200);
+    const mine = await createSellOrderOn(mgr, lineId, PN, 3, 90);
+    const r = await found(mgr, lineId, { qty: 1, note: 'one more', sellOrderId: mine });
+    expect(r.status).toBe(200);
+    expect(r.body.foundLineId).toBe(first.body.foundLineId);
+    expect(r.body.foundFree).toBe(1);
+  });
+
+  it("removing a PO line checks, then takes and logs, its found lots", async () => {
+    const { token: pur } = await loginAs(MARCUS);
+    const { token: mgr } = await loginAs(ALEX);
+    // A PO keeps at least one product, so this one has a second.
+    const { id, lineId } = await createReviewing(pur, mgr, 2);
+    const f = await found(mgr, lineId, { qty: 2, note: 'two extra' });
+    const so = await createSellOrderOn(mgr, f.body.foundLineId, PN, 1, 90);
+
+    const refused = await api<{ offendingLineIds?: string[] }>('PATCH', `/api/orders/${id}`, {
+      token: mgr, body: { removeLineIds: [lineId] },
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.body.offendingLineIds).toEqual([lineId]);
+    expect((await getTestDb()`SELECT 1 FROM order_lines WHERE id = ${f.body.foundLineId}`).length).toBe(1);
+
+    // Closed releases the stock (closing through the route wants a reason).
+    await getTestDb()`UPDATE sell_orders SET status = 'Closed' WHERE id = ${so}`;
+    const ok = await api<{ error?: string }>('PATCH', `/api/orders/${id}`, { token: mgr, body: { removeLineIds: [lineId] } });
+    expect(ok.body.error).toBeUndefined();
+    expect(ok.status).toBe(200);
+    const removed = await getTestDb()<{ detail: { lineId: string } }[]>`
+      SELECT detail FROM order_events WHERE order_id = ${id} AND kind = 'line_removed'`;
+    expect(removed.map(e => e.detail.lineId).sort()).toEqual([lineId, f.body.foundLineId].sort());
+  });
+
+  it('a discarded transfer hands units found on its clone back to the source lot', async () => {
+    const { token: pur } = await loginAs(MARCUS);
+    const { token: mgr } = await loginAs(ALEX);
+    const { lineId } = await createReviewing(pur, mgr);
+    const t = await api<{ transferOrderId: string; lines: { sourceId: string; destId: string }[] }>(
+      'POST', '/api/inventory/transfer', {
+        token: mgr, body: { toWarehouseId: 'WH-NJ2', lines: [{ id: lineId, qty: 1 }] },
+      });
+    expect(t.status).toBe(200);
+    const clone = t.body.lines[0].destId;
+    expect(clone).not.toBe(lineId);
+    const f = await found(mgr, clone, { qty: 1, note: 'one extra in transit' });
+    expect(f.status).toBe(200);
+
+    expect((await api('DELETE', `/api/inventory/transfer-orders/${t.body.transferOrderId}`, { token: mgr })).status)
+      .toBe(200);
+    const [lot] = await getTestDb()<{ found_of: string }[]>`
+      SELECT found_of FROM order_lines WHERE id = ${f.body.foundLineId}`;
+    expect(lot.found_of).toBe(lineId);
+  });
+
+  it("keeps a find's sell order off the purchaser's PO history", async () => {
+    const { token: pur } = await loginAs(MARCUS);
+    const { token: mgr } = await loginAs(ALEX);
+    const { id, lineId } = await createReviewing(pur, mgr);
+    const so = await createSellOrderOn(mgr, lineId, PN, 1, 90);
+    expect((await found(mgr, lineId, { qty: 1, note: 'x', sellOrderId: so })).status).toBe(200);
+    type Ev = { events: { kind: string; detail: Record<string, unknown> }[] };
+    const forPur = (await api<Ev>('GET', `/api/orders/${id}/events`, { token: pur })).body.events
+      .find(e => e.kind === 'line_found')!;
+    expect(forPur.detail.sellOrder).toBeUndefined();
+    const forMgr = (await api<Ev>('GET', `/api/orders/${id}/events`, { token: mgr })).body.events
+      .find(e => e.kind === 'line_found')!;
+    expect(forMgr.detail.sellOrder).toBe(so);
+  });
+
+  it('refuses a qty change on a sold-out lot through the lot editor', async () => {
+    const { token: pur } = await loginAs(MARCUS);
+    const { token: mgr } = await loginAs(ALEX);
+    const { lineId } = await createReviewing(pur, mgr);
+    const so = await createSellOrderOn(mgr, lineId, PN, 3, 90);
+    await signOffAll(so);
+    expect((await api('POST', `/api/sell-orders/${so}/status`, { token: mgr, body: { to: 'Done', note: 'x' } })).status).toBe(200);
+    const r = await api<{ error: string }>('PATCH', `/api/inventory/${lineId}`, { token: mgr, body: { qty: 5 } });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatch(/sold out/);
+    expect((await api('PATCH', `/api/inventory/${lineId}`, { token: mgr, body: { qty: 3, sellPrice: 95 } })).status).toBe(200);
   });
 });

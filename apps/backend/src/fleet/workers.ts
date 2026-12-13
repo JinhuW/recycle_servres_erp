@@ -540,8 +540,8 @@ slots.post('/:no/unpark', async (c) => {
   const out = await sql.begin(async (tx): Promise<Refusal | null> => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${ENGINE_LOCK}))`;
     await tx`SELECT no FROM fb_pool_accounts WHERE no = ${no} FOR NO KEY UPDATE`;
-    // The engine lock holds every proxy change off, so this proxy is the
-    // slot's until the end of the transaction.
+    // A proxy edit or removal doesn't take the engine lock, so the proxy row
+    // locked below is what holds it to this slot; one removed in between is gone.
     const [slot] = await tx<{ proxy_id: number | null; has_proxy: boolean; parked: boolean }[]>`
       SELECT proxy_id, proxy_url IS NOT NULL AS has_proxy, lease_expires_at IS NOT DISTINCT FROM 'infinity'::timestamptz AS parked
       FROM fleet_slots WHERE account_no = ${no}`;
@@ -556,9 +556,10 @@ slots.post('/:no/unpark', async (c) => {
     if (slot.proxy_id !== null) {
       const [proxy] = await tx<{ host: string; port: number }[]>`
         SELECT host, port FROM fleet_proxies WHERE id = ${slot.proxy_id} FOR UPDATE`;
-      const full = proxy ? await proxyFullRefusal(tx, slot.proxy_id, `${proxy.host}:${proxy.port}`, no) : null;
+      if (!proxy) return conflict('proxy_unlisted', `#${no}'s proxy was just removed from the proxy list; change its proxy first`);
+      const full = await proxyFullRefusal(tx, slot.proxy_id, `${proxy.host}:${proxy.port}`, no);
       if (full) return full;
-      const usedUp = proxy ? await ipUsedUpRefusal(tx, slot.proxy_id, `${proxy.host}:${proxy.port}`, no) : null;
+      const usedUp = await ipUsedUpRefusal(tx, slot.proxy_id, `${proxy.host}:${proxy.port}`, no);
       if (usedUp) return usedUp;
     }
     await tx`
