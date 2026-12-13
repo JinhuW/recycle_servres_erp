@@ -223,6 +223,30 @@ describe('the PO qty of a line that has sold', () => {
     expect(await lineRow(id)).toMatchObject({ qty: 8, qty_purchased: 10, sell_price: 51 });
   });
 
+  it('refuses a count applied against stock a sale has moved since', async () => {
+    const { token } = await loginAs(ALEX);
+    const { id, orderId } = await partlySold(token);
+    const d = await detailLine(token, orderId, id);
+    // Another sale after the page loaded: the shelf now holds 7, not 8.
+    await sell(token, id, 'PN-PART-2', 1);
+    const r = await patchLine(token, orderId, {
+      id, qty: 5 + (d.qty - d.stockQty), expectQty: d.qty, expectStockQty: d.stockQty,
+    });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('qtyStale');
+    expect(await lineQty(id)).toEqual({ qty: 7, qty_purchased: 10 });
+  });
+
+  it('zeroes a partly sold line with serials down to what sold', async () => {
+    const { token } = await loginAs(ALEX);
+    const { id, orderId } = await partlySold(token);
+    const serials = Array.from({ length: 10 }, (_, i) => `SN-ZERO-${i}`).join('\n');
+    await getTestDb()`UPDATE order_lines SET serial_number = ${serials} WHERE id = ${id}`;
+    const r = await patchLine(token, orderId, { id, qty: 2, expectQty: 10, expectStockQty: 8 });
+    expect(r.status).toBe(200);
+    expect(await lineQty(id)).toEqual({ qty: 0, qty_purchased: 2 });
+  });
+
   it('still takes a bare qty on a line nothing has sold from', async () => {
     const { token } = await loginAs(ALEX);
     const line = await freeSellableLine(token, 2);

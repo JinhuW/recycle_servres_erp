@@ -1228,6 +1228,15 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   outline: none;
 }
 
+/* Found stock: the dialog that adds units a lot didn't count, and the chip
+   that marks a found lot beside its product. */
+.found-form { display: grid; gap: var(--space-3); padding: var(--space-5); }
+.found-form-lead { margin: 0; font-size: var(--text-sm); }
+.found-field { display: grid; gap: var(--space-1); font-size: var(--text-xs); }
+.found-qty { width: 100px; }
+.found-chip { margin-left: var(--space-2); }
+.found-chip.stacked { margin-left: 0; margin-top: var(--space-1); }
+
 .so-summary {
   background: var(--bg-elev);
   border: 1px solid var(--border);

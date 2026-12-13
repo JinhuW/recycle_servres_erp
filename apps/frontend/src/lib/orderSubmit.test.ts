@@ -34,6 +34,17 @@ describe('buildOrderSubmit', () => {
     expect(edits[0].status).toBeUndefined();
   });
 
+  it('retries a dirty line with the bought qty it was loaded at', () => {
+    const req = buildOrderSubmit({
+      draftId: 'PO-1',
+      lines: [line({ id: 'a', _confirmed: true, _dirty: true, qty: 2, _savedQty: 5 })],
+      originalLineIds: ['a'],
+    });
+    if (req.kind !== 'patch') throw new Error(req.kind);
+    const [edit] = req.body.lines as Array<{ qty: number; expectQty?: number }>;
+    expect(edit).toMatchObject({ qty: 2, expectQty: 5 });
+  });
+
   it('is a noop once every line is saved and clean', () => {
     expect(buildOrderSubmit({ draftId: 'PO-1', lines: [line({ id: 'a', _confirmed: true })], originalLineIds: ['a'] }))
       .toEqual({ kind: 'noop' });

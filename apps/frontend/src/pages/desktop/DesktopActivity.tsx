@@ -166,6 +166,13 @@ function summarise(e: Event, ctx: Ctx): Summary {
     return { plain: t('acBoxCheckFlagged', { n: String(count) }), note: lines.join(' · ') || undefined };
   }
   if (e.kind === 'ai_review_done') return { plain: aiReviewEventText(d, t) };
+  // Found stock, as the PO, the sell order and the lot each log it.
+  if (e.kind === 'line_found' || e.kind === 'stock_found' || (e.area === 'inv' && e.kind === 'found')) {
+    return {
+      plain: [d.partNumber, t('acFoundUnits', { n: Number(d.qty ?? 0) })].filter(Boolean).join(' · '),
+      note: typeof d.note === 'string' ? d.note : undefined,
+    };
+  }
   if (e.kind === 'line_photo_added' || e.kind === 'line_photo_removed') {
     return {
       plain: t(e.kind === 'line_photo_added' ? 'acPhotoAdded' : 'acPhotoRemoved'),
