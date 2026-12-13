@@ -8,24 +8,31 @@ const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
  * failure, or a spent key limit, workspace budget or guardrail budget. The
  * budget refusals name their limit in `error.metadata.limit_source`
  * (`openrouter_key_limit`, `workspace_budget`, `guardrail_budget`) and fail
- * every post alike, so they are billing.
+ * every post alike, so they are billing. Not every one carries the field, so
+ * a 403 whose message speaks of a limit or budget is billing too, unless it
+ * carries moderation's `reasons` or `flagged_input`.
  */
 function fatalFor(status: number, body: string): FatalKind | undefined {
   if (status === 401) return 'auth';
   if (status === 402) return 'billing';
-  if (status === 403 && limitSource(body)) return 'billing';
+  if (status === 403 && isBudgetRefusal(body)) return 'billing';
   return undefined;
 }
 
-/** The `error.metadata.limit_source` of an OpenRouter error body, if any. */
-function limitSource(body: string): string | undefined {
+const BUDGET_WORDS = /\b(?:limit|budget|credits?)\b/i;
+
+function isBudgetRefusal(body: string): boolean {
+  let error: {message?: unknown; metadata?: Record<string, unknown>} | undefined;
   try {
-    const parsed = JSON.parse(body) as {error?: {metadata?: {limit_source?: unknown}}};
-    const source = parsed.error?.metadata?.limit_source;
-    return typeof source === 'string' && source !== '' ? source : undefined;
+    error = (JSON.parse(body) as {error?: typeof error}).error;
   } catch {
-    return undefined;
+    return false;
   }
+  const meta = error?.metadata ?? {};
+  const source = meta['limit_source'];
+  if (typeof source === 'string' && source !== '') return true;
+  if ('reasons' in meta || 'flagged_input' in meta) return false;
+  return typeof error?.message === 'string' && BUDGET_WORDS.test(error.message);
 }
 
 export async function completeOpenRouter(req: CompletionRequest): Promise<CompletionResult> {

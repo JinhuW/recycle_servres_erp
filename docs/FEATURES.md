@@ -5738,7 +5738,7 @@ removed in v1.191.0.
   others are still smaller, so on iOS alone the viewport still caps the
   scale; Safari still lets a pinch go past it. Elsewhere the viewport stays
   uncapped, so the phone can still be pinch-zoomed (v1.258.7).
-- **Keyboard focus is visible on every control** (v1.510.0, RS-692): a white
+- **Keyboard focus is visible on every control** (v1.511.2, RS-692): a white
   gap and a solid teal ring on buttons, tabs, nav items and chips; form fields
   show a teal border with a soft halo.
 - Mobile PO lists colour-code warehouse, status and owner with stable hashed

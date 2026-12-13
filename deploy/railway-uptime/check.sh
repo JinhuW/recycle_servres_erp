@@ -73,13 +73,20 @@ while :; do
   public_status="$(status_of "$PUBLIC_URL" "$body_file")"
   if [ "$public_status" = "200" ]; then
     echo "[uptime] ok: $PUBLIC_URL -> 200"
-    # This job keeps no state, so the age the backend reports is what spaces
-    # the alerts: the run whose cron slot is the first one at or after the
-    # death, and each day after. Measured from the slot, not the probe time,
-    # one run of every day's window always fires however late it started.
+    # This job keeps no state, so the death time the backend reports is what
+    # spaces the alerts: the run whose cron slot is the first one at or after
+    # the death, and each day after. Measured from the slot, not the probe
+    # time, one run of every day's window always fires however late it
+    # started. The death time is fixed; an age read against this clock moves
+    # a second either way, enough to skip a day's window or fire twice.
     dead_for="$(sed -n 's/.*"fbChatTelegramDeadForSec":\([0-9][0-9]*\).*/\1/p' "$body_file")"
+    dead_since="$(sed -n 's/.*"fbChatTelegramDeadSince":\([0-9][0-9]*\).*/\1/p' "$body_file")"
     since_slot=0
-    [ -n "$dead_for" ] && since_slot=$((slot - ($(date +%s) - dead_for)))
+    if [ -n "$dead_since" ]; then
+      since_slot=$((slot - dead_since))
+    elif [ -n "$dead_for" ]; then
+      since_slot=$((slot - ($(date +%s) - dead_for)))
+    fi
     if [ -n "$dead_for" ] && [ "$since_slot" -ge 0 ] && [ $((since_slot % 86400)) -lt 300 ]; then
       alert "Facebook chat: Telegram is signed out" \
         "Dead for $((dead_for / 3600)) h: no buyer messages or website lead alerts reach Telegram." \

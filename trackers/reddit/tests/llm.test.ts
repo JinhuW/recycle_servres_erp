@@ -190,6 +190,10 @@ describe('evaluatePost via OpenRouter', () => {
         {error: {message: 'Key limit exceeded', code: 403, metadata: {limit_source: source}}}, 403)));
       expect(await evaluatePost(POST, OPTIONS)).toMatchObject({kind: 'error', fatal: 'billing'});
     }
+    // Without the field, the message still names the limit.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(
+      {error: {message: 'Key limit exceeded', code: 403}}, 403)));
+    expect(await evaluatePost(POST, OPTIONS)).toMatchObject({kind: 'error', fatal: 'billing'});
   });
 
   it('sends max_tokens to OpenRouter', async () => {

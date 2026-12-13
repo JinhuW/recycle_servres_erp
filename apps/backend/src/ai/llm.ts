@@ -186,15 +186,15 @@ export async function aiJson(
 
 /**
  * aiJson, plus the pages the provider says the model's web search returned
- * or cited. Empty when the provider reports none (OpenAI, OpenRouter), which
- * is not the same as a search that found nothing.
+ * or cited. Undefined when the provider can't report them (OpenAI,
+ * OpenRouter); empty when it can and the search found nothing.
  */
 export async function aiJsonWithSources(
   env: Env,
   prompt: string,
   images: readonly ArrayBuffer[],
   opts: AiCallOptions = {},
-): Promise<{ json: Record<string, unknown>; sources: string[] }> {
+): Promise<{ json: Record<string, unknown>; sources?: string[] }> {
   const ref = await resolveModel(env, opts);
   const { provider: id, model } = parseModelRef(ref);
   const provider = PROVIDERS[id];
@@ -211,7 +211,7 @@ export async function aiJsonWithSources(
   const deadline = Date.now() + Math.max(OCR_DEADLINE_MS, attemptMs * 2);
   const remaining = () => Math.min(attemptMs, deadline - Date.now());
 
-  type Reply = { text: string; sources: string[] };
+  type Reply = { text: string; sources?: string[] };
 
   async function askOnce(turns: Turn[], webSearch = opts.webSearch): Promise<Reply> {
     const budget = remaining();
@@ -235,7 +235,7 @@ export async function aiJsonWithSources(
       throw e;
     }
     if (opts.onUsage && reply.usage) opts.onUsage(reply.usage);
-    return { text: reply.text, sources: reply.sources ?? [] };
+    return { text: reply.text, sources: reply.sources };
   }
 
   // A single slow turn was reaching the field as an error dialog on a phone
@@ -255,14 +255,14 @@ export async function aiJsonWithSources(
 
   const base: Turn = { role: 'user', text: prompt, images: fitted };
   const first = await ask([base]);
-  const sources = new Set(first.sources);
+  const sources = first.sources ? new Set(first.sources) : undefined;
   let json = parseModelJson(first.text);
   if (!json) {
     // Re-send the image so the model retains visual context on the retry turn.
     // Without the search tool: the first reply already holds what it found,
     // and only its shape was wrong. The pages it read ride along, since a
     // reply's text drops its citations and the prompt may ask for its sources.
-    const cited = first.sources.length > 0
+    const cited = first.sources?.length
       ? `\n\nThe pages your previous reply read and cited:\n${first.sources.slice(0, MAX_CITED).join('\n')}`
       : '';
     const second = await ask([
@@ -273,11 +273,11 @@ export async function aiJsonWithSources(
         text: `Your previous reply was not valid JSON. Reply with ONLY the JSON object — no prose, no code fences.${cited}`,
       },
     ], false);
-    for (const url of second.sources) sources.add(url);
+    for (const url of second.sources ?? []) sources?.add(url);
     json = parseModelJson(second.text);
   }
   if (!json) throw new Error(`${provider.id}: could not parse JSON from response`);
-  return { json, sources: [...sources] };
+  return { json, sources: sources && [...sources] };
 }
 
 export async function aiScan(

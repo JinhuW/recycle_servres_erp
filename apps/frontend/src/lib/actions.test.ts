@@ -225,6 +225,8 @@ describe('pollIsFresh', () => {
     expect(pollIsFresh(200, 100, false)).toBe(true);
     expect(pollIsFresh(100, 200, false)).toBe(false);
     expect(pollIsFresh(200, 100, true)).toBe(false);
+    // The reread a change asks for starts in the same millisecond.
+    expect(pollIsFresh(200, 200, false)).toBe(true);
   });
 });
 

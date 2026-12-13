@@ -69,6 +69,9 @@ export type FbChatTelegramConfig = {
 
 const USER_LOCK = 'fb-chat-telegram-session';
 const USER_RETRY_MS = 15_000;
+// How long an instance may go on as the account after the settings moved the
+// hub to the bot: its settings cache (15 s), a pass in flight, and a margin.
+const BOT_TAKEOVER_GRACE_MS = 60_000;
 // Each failed sign-in is a new connection as the owner's account; a wrong
 // setting must not turn into one every few seconds.
 const USER_FAIL_BACKOFF_MS = [60_000, 5 * 60_000, 30 * 60_000];
@@ -136,10 +139,21 @@ export function fbChatTelegramState(): HubState {
   return hub;
 }
 
-/** For /api/health: the state, and for a dead session how long it has been dead. */
-export function fbChatTelegramHealth(): { fbChatTelegram: FbChatTelegramState; fbChatTelegramDeadForSec?: number } {
+/**
+ * For /api/health: the state, and for a dead session how long it has been
+ * dead and since when (Unix seconds). The uptime check places its daily alert
+ * by the latter: an age read off two clocks a second apart can land either
+ * side of a five-minute slot's edge.
+ */
+export function fbChatTelegramHealth(): {
+  fbChatTelegram: FbChatTelegramState; fbChatTelegramDeadForSec?: number; fbChatTelegramDeadSince?: number;
+} {
   return hub.state === 'dead'
-    ? { fbChatTelegram: 'dead', fbChatTelegramDeadForSec: Math.max(0, Math.floor((Date.now() - hub.since.getTime()) / 1000)) }
+    ? {
+      fbChatTelegram: 'dead',
+      fbChatTelegramDeadForSec: Math.max(0, Math.floor((Date.now() - hub.since.getTime()) / 1000)),
+      fbChatTelegramDeadSince: Math.floor(hub.since.getTime() / 1000),
+    }
     : { fbChatTelegram: hub.state };
 }
 
@@ -250,7 +264,8 @@ async function pollUpdates(sql: postgres.Sql, cfg: FbChatTelegramConfig): Promis
       return 0;
     }
     // Belt and braces for whatever the placement did not cover: nothing
-    // written before the bot took over is a reply to it.
+    // written before the bot took over is a reply to it (adoptGroup dates a
+    // takeover from the account a grace period on).
     if (bot!.since) notBefore = Math.floor(bot!.since.getTime() / 1000);
   }
   const column = cfg.mode === 'user' ? 'user_last_message_id' : 'offset';
@@ -901,6 +916,9 @@ async function adoptGroup(sql: postgres.Sql, chatId: string, mode: FbChatTelegra
     : sql`FALSE`;
   // One statement, so it is atomic without holding a transaction open (an
   // account's pass runs without one). NULL is the first run: adopt, reset nothing.
+  // A takeover from the account counts from a grace period on: another
+  // instance that has not yet re-read the settings goes on posting buyers'
+  // messages as the account, and the bot can't tell those from a reply.
   const [r] = await sql<{ was: string | null }[]>`
     WITH s AS (SELECT cursor_chat_id AS was FROM fb_chat_telegram_state),
     t AS (
@@ -922,7 +940,9 @@ async function adoptGroup(sql: postgres.Sql, chatId: string, mode: FbChatTelegra
                WHEN cursor_mode IS NOT NULL AND cursor_mode <> ${mode} THEN 0
                ELSE user_last_message_id END,
              bot_cursor_placed = CASE WHEN ${entering} THEN FALSE ELSE bot_cursor_placed END,
-             bot_mode_since = CASE WHEN ${entering} THEN NOW() ELSE bot_mode_since END
+             bot_mode_since = CASE WHEN NOT ${entering} THEN bot_mode_since
+               WHEN cursor_mode = 'user' THEN NOW() + make_interval(secs => ${BOT_TAKEOVER_GRACE_MS / 1000})
+               ELSE NOW() END
        WHERE cursor_chat_id IS DISTINCT FROM ${chatId} OR cursor_mode IS DISTINCT FROM ${mode}
     )
     SELECT was FROM s`;

@@ -487,6 +487,31 @@ describe('a provider that refuses the account', () => {
     expect(error.mock.calls[0]![1]).toMatchObject({setting: 'candidate_llm_model', provider: 'openrouter'});
   });
 
+  it('keeps judging live when a trial on the live model is refused', async () => {
+    await setSetting('candidate_eval_prompt', CANDIDATE);
+    await fourPosts();
+    let trialRefused = false;
+    const spy = vi.fn().mockImplementation(async (_url: string | URL, init: RequestInit) => {
+      const body = init.body as string;
+      if (body.includes(CANDIDATE) && !trialRefused) {
+        trialRefused = true;
+        return new Response(JSON.stringify({error: {message: 'Insufficient credits', code: 402}}), {status: 402});
+      }
+      return new Response(JSON.stringify({choices: [{message: {content: JSON.stringify(VERDICT)}}]}), {status: 200});
+    });
+    vi.stubGlobal('fetch', spy);
+    const logger = createLogger('worker-1', 'error');
+    vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const deps = {...evaluateDeps(), logger};
+
+    expect(await evaluateOnce(deps)).toBe(true);
+    expect(await evaluateOnce(deps)).toBe(true);
+
+    expect((await rows()).map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected', 'rejected']);
+    // The trial sat the rest out; live verdicts went on on the same model.
+    expect(spy.mock.calls.filter(([, init]) => ((init as RequestInit).body as string).includes(CANDIDATE))).toHaveLength(1);
+  });
+
   it('defers posts when OpenRouter refuses a spent key limit with a 403', async () => {
     await fourPosts();
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({

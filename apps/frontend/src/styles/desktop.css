@@ -26,23 +26,26 @@ html.desktop, body.desktop, .desktop #root {
 }
 
 /* ===== Dev-environment bar =====
-   Fixed above everything, both shells. --env-bar-h is 0 elsewhere, so the
-   shells' viewport heights below subtract it unconditionally. */
+   Fixed above the shells, both of them. --env-bar-h is 0 elsewhere, so the
+   shells' viewport heights below subtract it unconditionally. Drawers,
+   toasts and dialogs pinned to the viewport's top stack over it: they don't
+   pad for it, and hiding their headers would cost more than hiding the bar. */
 body.env-dev { --env-bar-h: 28px; }
 .env-dev-bar {
   position: fixed;
   top: 0; left: 0; right: 0;
-  z-index: 10000;
+  z-index: 30;
   height: var(--env-bar-h);
   padding: 0 var(--space-4);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  background: var(--warn-loud);
-  color: var(--warn-loud-fg);
+  background: var(--warn-soft);
+  color: var(--warn-strong);
+  box-shadow: inset 0 -1px 0 var(--warn);
   font-size: var(--text-xs);
-  line-height: 1.2;
+  line-height: var(--leading-tight);
   white-space: nowrap;
   overflow: hidden;
 }
