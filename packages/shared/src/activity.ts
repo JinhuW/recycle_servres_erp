@@ -49,6 +49,8 @@ export const ACTIVITY_KIND_MAP: Record<
     unarchived:          'archived',
     box_check_flagged:   'note',
     ai_review_done:      'note',
+    // Units found beyond a lot, added at $0 as a lot of their own.
+    line_found:          'added',
   },
   so: {
     created:             'created',
@@ -66,6 +68,7 @@ export const ACTIVITY_KIND_MAP: Record<
     attachment_removed:  'removed',
     archived:            'archived',
     unarchived:          'archived',
+    stock_found:         'added',
   },
   inv: {
     created:     'created',
@@ -78,6 +81,7 @@ export const ACTIVITY_KIND_MAP: Record<
     // Units put on, or handed back from, an eBay listing.
     ebay_listed: 'moved',
     ebay_ended:  'moved',
+    found:       'added',
   },
   // Voiding takes an entry out of the book and restoring puts it back: its
   // standing changes, so both read as a status move.

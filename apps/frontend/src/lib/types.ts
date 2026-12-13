@@ -410,6 +410,8 @@ export type DraftLine = {
   _confirmed?: boolean;
   /** Saved before and edited since, and that save failed: Submit retries it by id instead of dropping it as already confirmed. */
   _dirty?: boolean;
+  /** The bought qty as last read from or saved to the server, sent as `expectQty` with a changed qty: a line part of which has sold can't be read safely without it. */
+  _savedQty?: number;
 };
 
 export type ScanResponse = {

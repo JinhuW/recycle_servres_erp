@@ -92,4 +92,28 @@ describe('PO writers share one lock order', () => {
     }
     expect(await totalMatchesLines(orderId)).toBe(true);
   });
+
+  it("a find for a sell order beside that order's save and a PO PATCH", async () => {
+    const { token } = await loginAs(ALEX);
+    const line = await freeSellableLine(token, 2);
+    const orderId = await lineOrder(line.id);
+    const so = await createSellOrderOn(token, line.id, 'PN-LOCK-FOUND', 1);
+    const got = await api<{ order: { lines: { id: string; inventoryId: string; qty: number; unitPrice: number }[] } }>(
+      'GET', `/api/sell-orders/${so}`, { token });
+    const lines = got.body.order.lines.map(l => ({
+      id: l.id, inventoryId: l.inventoryId, qty: l.qty, unitPrice: l.unitPrice,
+      category: 'RAM', label: 'x', partNumber: 'PN-LOCK-FOUND',
+    }));
+    for (let i = 0; i < ROUNDS; i++) {
+      const [a, b, c] = await Promise.all([
+        api('POST', `/api/inventory/${line.id}/found`, {
+          token, body: { qty: 1, note: `found ${i}`, sellOrderId: so },
+        }),
+        api('PATCH', `/api/sell-orders/${so}`, { token, body: { lines } }),
+        poPatchCost(token, orderId, line.id, line.unit_cost + i + 1),
+      ]);
+      expect([a.status, b.status, c.status]).toEqual([200, 200, 200]);
+    }
+    expect(await totalMatchesLines(orderId)).toBe(true);
+  });
 });

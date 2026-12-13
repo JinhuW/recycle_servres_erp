@@ -15,6 +15,7 @@ import { forEachKeysetPage } from '../../lib/keysetPages';
 import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
 import { api, afterSalesForOrder, type AfterSalesOrderCase, ApiError, archiveSellOrder, unarchiveSellOrder } from '../../lib/api';
 import { handleFetchError, showErrorDialog } from '../../lib/errorToast';
+import { foundQty } from '../../lib/foundStock';
 import {
   useRoute, navigate, match, matchSellOrderPack, sellOrderPackPath, poLinePath,
   afterSalesCasePath, afterSalesNewPath, hrefFor, onLinkClick, takeHashParam,
@@ -147,6 +148,30 @@ type SellOrderLine = LineSpec & {
 };
 
 type FoundMark = { note: string | null };
+
+// Found lots of `l`'s product in the same warehouse on the order being edited:
+// the units they can still take are found already, and are used before asking
+// to find more.
+function foundSiblings(lines: readonly EditLine[], l: EditLine): EditLine[] {
+  return lines.filter(x => x._cid !== l._cid && x.found && x.inventoryId !== null
+    && x.sourceOrderId === l.sourceOrderId && x.sourceLineNo === l.sourceLineNo
+    && lotWarehouse(x) === lotWarehouse(l));
+}
+
+function foundSpare(lines: readonly EditLine[], l: EditLine): number {
+  return foundSiblings(lines, l).reduce((a, x) => a + Math.max(0, x.maxQty - x.qty), 0);
+}
+
+function fillFoundSpare(lines: EditLine[], l: EditLine, n: number): EditLine[] {
+  const ids = new Set(foundSiblings(lines, l).map(x => x._cid));
+  let left = n;
+  return lines.map(x => {
+    if (!ids.has(x._cid) || left <= 0) return x;
+    const take = Math.min(left, Math.max(0, x.maxQty - x.qty));
+    left -= take;
+    return take ? { ...x, qty: x.qty + take } : x;
+  });
+}
 
 // Editable line shape used by the edit modal (mirrors the new-order builder).
 type EditLine = LineSpec & {
@@ -984,8 +1009,7 @@ function LineItemCell({ line, lineNo, sub, showPo, showLineNo }: {
         )}
         {line.found && (
           <span
-            className="chip warn"
-            style={{ fontSize: 10, padding: '1px 6px', marginLeft: 6 }}
+            className="chip warn found-chip"
             title={line.found.note ? t('sodFoundTitle', { note: line.found.note }) : undefined}
           >
             {t('sodFoundBadge')}
@@ -1253,7 +1277,11 @@ function SellOrderDetail({ id, onToast }: {
   const [confirmRemove, setConfirmRemove] = useState<EditLine | null>(null);
   // A manager asked a lot line for more than the lot has free: the shelf had
   // more than the ERP counted. Confirming adds the rest as found units, $0.
-  const [foundAsk, setFoundAsk] = useState<{ line: EditLine; free: number; qty: number; note: string; busy: boolean } | null>(null);
+  // `spare` is what found lots of the product on this order can still take;
+  // `qtyText` is text so the field can sit empty while a number is retyped.
+  const [foundAsk, setFoundAsk] = useState<{
+    line: EditLine; free: number; spare: number; qtyText: string; note: string; busy: boolean;
+  } | null>(null);
   const [adding, setAdding] = useState(false);
   const [unarchiving, setUnarchiving] = useState(false);
   // Close (Draft/Shipped/Awaiting → Closed) and Reopen (Closed → Draft).
@@ -1546,22 +1574,33 @@ function SellOrderDetail({ id, onToast }: {
     setDraft(d => d && { ...d, lines: d.lines.filter(l => l._cid !== cid) });
   const confirmFound = async () => {
     if (!foundAsk || !order || !foundAsk.line.inventoryId) return;
-    const { line, qty, note } = foundAsk;
+    const { line, spare, note } = foundAsk;
+    const qty = foundQty(foundAsk.qtyText);
+    if (qty === null) return;
     setFoundAsk(a => a && { ...a, busy: true });
     try {
-      const r = await api.post<{ foundLineId: string }>(`/api/inventory/${line.inventoryId}/found`, {
+      const r = await api.post<{ foundLineId: string; foundFree?: number }>(`/api/inventory/${line.inventoryId}/found`, {
         qty, note: note.trim(), sellOrderId: order.id,
       });
       // The found lot is its own line of the same product, at the same price;
-      // the editor's Save puts it on the order.
-      setDraft(d => d && {
-        ...d,
-        lines: d.lines.some(l => l.inventoryId === r.foundLineId)
-          ? d.lines.map(l => (l.inventoryId === r.foundLineId ? { ...l, qty: l.qty + qty, maxQty: l.maxQty + qty } : l))
-          : [...d.lines, {
-            ...line, _cid: crypto.randomUUID(), saved: false, id: null, no: null,
-            inventoryId: r.foundLineId, qty, maxQty: qty, found: { note: note.trim() },
-          }],
+      // the editor's Save puts it on the order. A lot found into before may
+      // hold more free units than this find (or fewer, if others claim it):
+      // the server's count is the line's cap. An older backend sends none.
+      setDraft(d => {
+        if (!d) return d;
+        const lines = fillFoundSpare(d.lines, line, spare);
+        const cap = (have: number) => r.foundFree ?? have + qty;
+        return {
+          ...d,
+          lines: lines.some(l => l.inventoryId === r.foundLineId)
+            ? lines.map(l => (l.inventoryId === r.foundLineId
+              ? { ...l, qty: Math.min(l.qty + qty, cap(l.maxQty)), maxQty: cap(l.maxQty) }
+              : l))
+            : [...lines, {
+              ...line, _cid: crypto.randomUUID(), saved: false, id: null, no: null,
+              inventoryId: r.foundLineId, qty: Math.min(qty, cap(0)), maxQty: cap(0), found: { note: note.trim() },
+            }],
+        };
       });
       setJustAdded(new Set([r.foundLineId]));
       setFoundAsk(null);
@@ -2207,7 +2246,15 @@ function SellOrderDetail({ id, onToast }: {
                                       const want = Number(e.target.value) || 0;
                                       setLine(idx, { qty: Math.max(minQty, Math.min(cap, want)) });
                                       if (isManager && l.inventoryId !== null && want > cap && want <= MAX_LINE_QTY) {
-                                        setFoundAsk({ line: l, free: cap, qty: want - cap, note: '', busy: false });
+                                        // Units already found for this product, free on
+                                        // its found lot here, are used before asking.
+                                        const over = want - cap;
+                                        const spare = foundSpare(draft.lines, l);
+                                        if (over <= spare) {
+                                          setDraft(d => d && { ...d, lines: fillFoundSpare(d.lines, l, over) });
+                                        } else {
+                                          setFoundAsk({ line: l, free: cap + spare, spare, qtyText: String(over - spare), note: '', busy: false });
+                                        }
                                       }
                                     }}
                                     style={{ width: 64 }}
@@ -2638,27 +2685,27 @@ function SellOrderDetail({ id, onToast }: {
           <div className="modal-head">
             <div className="modal-title">{t('sodFoundAskTitle')}</div>
           </div>
-          <div className="modal-body" style={{ padding: 20, display: 'grid', gap: 12 }}>
-            <p style={{ margin: 0, fontSize: 13.5 }}>
+          <div className="modal-body found-form">
+            <p className="found-form-lead">
               {t('sodFoundAskBody', {
                 lot: foundAsk.line.sourceOrderId
                   ? `${foundAsk.line.sourceOrderId}${foundAsk.line.sourceLineNo != null ? ` #${foundAsk.line.sourceLineNo}` : ''}`
                   : (foundAsk.line.partNumber || foundAsk.line.label),
-                free: foundAsk.free, n: foundAsk.qty,
+                free: foundAsk.free, n: foundQty(foundAsk.qtyText) ?? 0,
               })}
             </p>
-            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+            <label className="found-field">
               {t('sodFoundQty')}
               <input
-                className="input"
+                className="input found-qty"
                 type="number"
                 min={1}
-                value={foundAsk.qty}
-                onChange={e => setFoundAsk(a => a && { ...a, qty: Math.max(1, Math.floor(Number(e.target.value) || 1)) })}
-                style={{ width: 100 }}
+                step={1}
+                value={foundAsk.qtyText}
+                onChange={e => setFoundAsk(a => a && { ...a, qtyText: e.target.value })}
               />
             </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+            <label className="found-field">
               {t('sodFoundNote')}
               <textarea
                 className="input"
@@ -2675,10 +2722,10 @@ function SellOrderDetail({ id, onToast }: {
             <button className="btn" disabled={foundAsk.busy} onClick={() => setFoundAsk(null)}>{t('cancel')}</button>
             <button
               className="btn primary"
-              disabled={foundAsk.busy || !foundAsk.note.trim()}
+              disabled={foundAsk.busy || foundQty(foundAsk.qtyText) === null || !foundAsk.note.trim()}
               onClick={() => { void confirmFound(); }}
             >
-              {t('sodFoundConfirm', { n: foundAsk.qty })}
+              {t('sodFoundConfirm', { n: foundQty(foundAsk.qtyText) ?? 0 })}
             </button>
           </div>
         </Modal>

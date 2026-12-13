@@ -100,6 +100,7 @@ const toDraftLine = (l: OrderLine, i: number): DraftLine => ({
   // draft's lines look brand new to buildOrderSubmit and it appends a second
   // copy of every one of them on submit.
   _confirmed: true,
+  _savedQty: l.qty,
   category: l.category,
   brand: l.brand,
   capacity: l.capacity,
@@ -193,12 +194,18 @@ function Shell() {
   }, [capture.phase]);
   // A saved line whose later save failed stays on the list marked unsaved,
   // so Submit retries it rather than dropping it as already confirmed.
-  const markDirty = (line: DraftLine, dirty: boolean) => {
+  // `savedQty`: the qty the server now holds, after a save that landed.
+  const markDirty = (line: DraftLine, dirty: boolean, savedQty?: number) => {
     const same = (l: DraftLine) => (line._cid && l._cid === line._cid) || (line.id && l.id === line.id);
     setCapture(c =>
       c.phase === 'idle' || c.phase === 'draftPicker'
         ? c
-        : { ...c, lines: c.lines.map(l => same(l) ? { ...l, _dirty: dirty } : l) },
+        : {
+          ...c,
+          lines: c.lines.map(l => same(l)
+            ? { ...l, _dirty: dirty, ...(savedQty !== undefined && l._savedQty !== undefined ? { _savedQty: savedQty } : {}) }
+            : l),
+        },
     );
   };
   // ── Line photos ──────────────────────────────────────────────────────────
@@ -541,8 +548,11 @@ function Shell() {
     const gen = captureGen.current;
 
     // Build the updated lines array.
+    // The form hands back the fields it edits; the qty the server last had
+    // rides along from the line it replaced.
+    const prior = editingLineIdx != null ? capture.lines[editingLineIdx] : undefined;
     const newLines = (editingLineIdx != null)
-      ? capture.lines.map((l, i) => i === editingLineIdx ? line : l)
+      ? capture.lines.map((l, i) => i === editingLineIdx ? { ...line, _savedQty: l._savedQty } : l)
       : [...capture.lines, line];
 
     // An existing order has no review step and no Submit — the PATCH below is
@@ -599,7 +609,9 @@ function Shell() {
           // An existing order's qty goes only when it changed, with the
           // bought qty it was changed from: a line part of which has sold
           // can't be read safely without it.
-          const loaded = editingId && editingLineIdx != null ? capture.lines[editingLineIdx]?.qty : undefined;
+          // A resumed draft's line counts too: a PO reverted to Draft can
+          // hold a partly sold one.
+          const loaded = prior?._savedQty ?? (editingId ? prior?.qty : undefined);
           const { qty: _sent, ...rest } = fields;
           void _sent;
           const qtyPart = loaded === undefined ? { qty }
@@ -607,7 +619,7 @@ function Shell() {
           await api.patch('/api/orders/' + orderId, { lines: [{ id: line.id, ...rest, ...qtyPart }] });
           await flushLinePhotos(line, orderId, line.id);
           if (backToDetail) doneToDetail();
-          else markDirty(line, false);
+          else markDirty(line, false, qty);
         } catch (e) {
           // A purchaser may edit until Done; past Draft it costs the order its
           // stage, and the detail screen warns before it sends anyone here. What

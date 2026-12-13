@@ -1584,8 +1584,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                               )}
                               {l._id && foundBySource.has(l._id) && (
                                 <span
-                                  className="chip warn"
-                                  style={{ fontSize: 10, padding: '1px 6px', marginTop: 4, display: 'inline-block' }}
+                                  className="chip warn found-chip stacked"
                                   title={foundBySource.get(l._id)!.notes.join(' · ') || undefined}
                                 >
                                   {t('poFoundChip', { n: foundBySource.get(l._id)!.qty })}

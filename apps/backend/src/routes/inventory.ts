@@ -1421,6 +1421,7 @@ inventory.patch('/:id', async (c) => {
     | { kind: 'committed'; committed: number }
     | { kind: 'doneLocked' }
     | { kind: 'heldLocked' }
+    | { kind: 'soldQty' }
     | { kind: 'archived' }
     | { kind: 'specConflict'; error: string }
     | { kind: 'revertCommitted'; lineIds: string[] }
@@ -1476,6 +1477,12 @@ inventory.patch('/:id', async (c) => {
       if (committed > 0 && (statusMoves || (body.qty !== undefined && body.qty < committed))) {
         return { kind: 'committed', committed };
       }
+    }
+
+    // A Sold lot's qty is the size of its last sale, not stock: a new one
+    // would rewrite what the PO bought, its goods total and the commission.
+    if (body.qty !== undefined && before.status === 'Sold' && Number(body.qty) !== Number(before.qty)) {
+      return { kind: 'soldQty' };
     }
 
     // Found units were never bought: a cost on them would enter the PO's
@@ -1646,6 +1653,9 @@ inventory.patch('/:id', async (c) => {
   if (outcome.kind === 'heldLocked') {
     return c.json({ error: 'this lot is on a shipped sell order; its qty and unit cost stay as reviewed until that order is Done or Closed' }, 409);
   }
+  if (outcome.kind === 'soldQty') {
+    return c.json({ error: 'this lot is sold out; its qty is the size of its last sale and cannot change' }, 409);
+  }
   if (outcome.kind === 'archived') {
     return c.json({ error: 'the purchase order is archived; unarchive it before editing its products' }, 409);
   }
@@ -1715,7 +1725,10 @@ inventory.post('/:id/found', async (c) => {
     | { kind: 'notStock'; status: string }
     | { kind: 'soNotFound' }
     | { kind: 'soClosed'; status: string }
-    | { kind: 'ok'; foundId: string; sourceId: string; ref: string };
+    | { kind: 'ok'; foundId: string; sourceId: string; ref: string; foundFree: number };
+  // Lock order is orderLocks.ts's: the PO, then the sell order, then the
+  // source lot and its found lots sorted by id. Taking the sell order after a
+  // line deadlocked against its save, which locks the header first.
   const outcome: Outcome = await sql.begin(async (tx): Promise<Outcome> => {
     await lockOrdersForLinesTx(tx, [id]);
     const picked = (await tx<{ id: string; found_of: string | null }[]>`
@@ -1724,8 +1737,22 @@ inventory.post('/:id/found', async (c) => {
     if (!picked) return { kind: 'notFound' };
     // Found again on a found lot: it is still the original lot's product.
     const sourceId = picked.found_of ?? picked.id;
+
+    let so: { status: string } | undefined;
+    if (sellOrderId) {
+      [so] = await tx<{ status: string; archived_at: Date | null }[]>`
+        SELECT status, archived_at FROM sell_orders WHERE id = ${sellOrderId} FOR NO KEY UPDATE
+      `;
+      if (!so) return { kind: 'soNotFound' };
+      if (!openSellStatuses().includes(so.status)) return { kind: 'soClosed', status: so.status };
+    }
+
+    await tx`
+      SELECT id FROM order_lines WHERE id = ${sourceId} OR found_of = ${sourceId}
+      ORDER BY id FOR UPDATE
+    `;
     const src = (await tx<Record<string, unknown>[]>`
-      SELECT * FROM order_lines WHERE id = ${sourceId} FOR UPDATE
+      SELECT * FROM order_lines WHERE id = ${sourceId}
     `)[0];
     if (!src) return { kind: 'notFound' };
     const [po] = await tx<{ lifecycle: string; archived_at: Date | null }[]>`
@@ -1737,28 +1764,28 @@ inventory.post('/:id/found', async (c) => {
     const status = LINE_STATUS_FOR_LIFECYCLE[po.lifecycle] ?? (src.status as string);
     if (!isSellableLineStatus(status)) return { kind: 'notStock', status };
 
-    let so: { status: string } | undefined;
-    if (sellOrderId) {
-      [so] = await tx<{ status: string; archived_at: Date | null }[]>`
-        SELECT status, archived_at FROM sell_orders WHERE id = ${sellOrderId} FOR NO KEY UPDATE
-      `;
-      if (!so) return { kind: 'soNotFound' };
-      if (!openSellStatuses().includes(so.status)) return { kind: 'soClosed', status: so.status };
-    }
-
     // One found lot per source lot where it stands; a lot already moved off
-    // on a transfer is somewhere else and gets its own.
+    // on a transfer is somewhere else and gets its own. Only one already at
+    // the stage's status takes more: a Sold lot's qty is its last sale, so
+    // adding to it would revive those units, and a Done lot on a Reviewing PO
+    // is held by a sell order and must not drop back to Reviewing.
     const existing = (await tx<{ id: string }[]>`
       SELECT id FROM order_lines
       WHERE found_of = ${sourceId} AND transfer_order_id IS NULL
         AND warehouse_id IS NOT DISTINCT FROM ${(src.warehouse_id as string | null) ?? null}
-      ORDER BY created_at LIMIT 1 FOR UPDATE
+        AND status = ${status}
+      ORDER BY created_at LIMIT 1
     `)[0];
     let foundId: string;
     if (existing) {
       foundId = existing.id;
+      // A sale has parted qty from qty_purchased; the find adds to both, or a
+      // later partial transfer would take qty_purchased to 0 or below.
       await tx`
-        UPDATE order_lines SET qty = qty + ${qty}, status = ${status}, found_note = ${note}
+        UPDATE order_lines
+           SET qty = qty + ${qty},
+               qty_purchased = CASE WHEN qty_purchased IS NULL THEN NULL ELSE qty_purchased + ${qty} END,
+               found_note = ${note}
         WHERE id = ${foundId}
       `;
     } else {
@@ -1812,7 +1839,13 @@ inventory.post('/:id/found', async (c) => {
         partNumber: src.part_number ?? null, qty, note,
       });
     }
-    return { kind: 'ok', foundId, sourceId, ref };
+    // What the sell order may grow its found line to: the lot less what other
+    // orders and listings hold. A reused lot can already be partly claimed.
+    const [{ free }] = await tx<{ free: number }[]>`
+      SELECT (ol.qty - ${committedQtySql(tx, tx`ol.id`, { excludeOrderId: sellOrderId })})::int AS free
+      FROM order_lines ol WHERE ol.id = ${foundId}
+    `;
+    return { kind: 'ok', foundId, sourceId, ref, foundFree: Math.max(0, free) };
   });
 
   if (outcome.kind === 'notFound') return c.json({ error: 'Not found' }, 404);
@@ -1826,7 +1859,10 @@ inventory.post('/:id/found', async (c) => {
   if (outcome.kind === 'soClosed') {
     return c.json({ error: `the sell order is ${outcome.status}; found units can only go on an open order` }, 409);
   }
-  return c.json({ ok: true, foundLineId: outcome.foundId, sourceLineId: outcome.sourceId, ref: outcome.ref });
+  return c.json({
+    ok: true, foundLineId: outcome.foundId, sourceLineId: outcome.sourceId, ref: outcome.ref,
+    foundFree: outcome.foundFree,
+  });
 });
 
 // Bulk warehouse-to-warehouse transfer. Manager-only.
@@ -2405,6 +2441,9 @@ inventory.delete('/transfer-orders/:id', async (c) => {
             VALUES (${peer.id}, ${u.id}, 'transfer_discarded',
                     ${tx.json({ transfer_order_id: id, returned_to: origin, qty: l.qty })})
           `;
+          // Units found against the clone were found against the lot it
+          // rejoins; found_of cascades, so the delete would take them too.
+          await tx`UPDATE order_lines SET found_of = ${peer.id} WHERE found_of = ${l.id}`;
           await tx`DELETE FROM order_lines WHERE id = ${l.id}`;
           merged = true;
         }
