@@ -1645,7 +1645,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     connectorsScopeMarketWriteDetail: "Set or change a part's market price. Each change is recorded with this connector named as the source.",
     connectorsScopeSellOrderReadDetail: 'Read every sell order in full: status, customer, dates, currency, totals, status notes and every line with its prices. Also search the inventory that can still be sold, with quantities, warehouses and assigned prices.',
     connectorsScopeSellOrderWriteDetail: 'Create new Draft sell orders from sellable inventory, for any customer. It cannot edit, ship or delete an existing order.',
-    connectorsScopeWechatReadDetail: "Read memtrade's WeChat market report: report days, board prices, movers, a line's price history and the posts behind it, and trader activity. Posts carry traders' names and numbers.",
+    connectorsScopeWechatReadDetail: "Read memtrade's WeChat market report: report days, board prices, movers, a line's price history and the posts behind it, and trader activity. Posts carry traders' names and numbers. Also asks memtrade to read a day again (Run now / Re-run), which replaces that stored day with the fresh read.",
     connectorsScopeWechatWriteDetail: "Push memtrade's daily WeChat market report into the ERP and claim re-runs a manager asked for.",
     connectorsScopeFleetReadDetail: "Read the Facebook fleet's hosts, workers, accounts and proxies for the dev ERP's live view. No changes.",
     connectorsScopePoolWriteDetail: "Add Facebook accounts, with their logins, to the account pool. It cannot read existing accounts' secrets.",

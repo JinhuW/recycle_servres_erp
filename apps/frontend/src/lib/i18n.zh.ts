@@ -817,7 +817,7 @@ const zh: Record<string, string> = {
   connectorsScopeMarketWriteDetail: '设置或修改配件的市场价。每次修改都会记录，并注明来源为此连接器。',
   connectorsScopeSellOrderReadDetail: '完整读取所有销售订单：状态、客户、日期、币种、合计、各状态备注，以及每一行及其价格。还可搜索仍可销售的库存，含数量、仓库和已定售价。',
   connectorsScopeSellOrderWriteDetail: '从可售库存为任意客户创建新的草稿销售订单。不能修改、发货或删除已有订单。',
-  connectorsScopeWechatReadDetail: '读取 memtrade 的微信行情报告：报告日期、行情价格、涨跌、单个品项的价格历史及其帖子，以及交易者活跃度。帖子包含交易者的姓名和电话。',
+  connectorsScopeWechatReadDetail: '读取 memtrade 的微信行情报告：报告日期、行情价格、涨跌、单个品项的价格历史及其帖子，以及交易者活跃度。帖子包含交易者的姓名和电话。还可以让 memtrade 重新读取某一天（立即运行 / 重新运行），新读取的结果会替换已存储的当天报告。',
   connectorsScopeWechatWriteDetail: '将 memtrade 每日微信行情报告推送到 ERP，并领取经理要求的重跑。',
   connectorsScopeFleetReadDetail: '读取 Facebook 机队的主机、工作进程、账号和代理，供开发环境 ERP 实时查看。不做任何修改。',
   connectorsScopePoolWriteDetail: '向账号池添加 Facebook 账号及其登录信息。不能读取已有账号的密钥。',
