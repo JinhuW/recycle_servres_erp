@@ -2,12 +2,12 @@
 id: RS-716
 title: 2026-12-13 review: fix every verified finding from v1.511.0..v1.517.0
 type: bug
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-13
 reporter: jinhu
 branch: fix/review-2026-12-13
-pr:
+pr: "#1382"
 version: 1.517.1
 related: [RS-705, RS-706, RS-711, RS-713, RS-714, RS-715]
 ---
