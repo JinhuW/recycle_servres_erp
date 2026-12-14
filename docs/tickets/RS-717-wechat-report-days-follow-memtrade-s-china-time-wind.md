@@ -2,13 +2,13 @@
 id: RS-717
 title: WeChat: report days follow memtrade's China-time window, so Run now reads the day in progress
 type: bug
-status: in-review
+status: done
 priority: P1
 created: 2026-12-13
 reporter: Jinhu Wang
 branch: JinhuW/wechat-china-day
-pr:
-version:
+pr: 1384
+version: 1.518.0
 related: [RS-714, RS-625, RS-623]
 ---
 
