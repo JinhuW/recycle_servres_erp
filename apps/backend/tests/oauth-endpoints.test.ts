@@ -3,6 +3,8 @@ import { resetDb, getTestDb } from './helpers/db';
 import { api } from './helpers/app';
 import { loginAs, ALEX, MARCUS, SOFIA } from './helpers/auth';
 import { generateVerifier, challengeS256 } from '../src/oauth/pkce';
+import { BRIDGED_SCOPES } from '../src/oauth/server';
+import { BRIDGED_TOOLS } from '../src/mcp/tools/bridged';
 
 describe('OAuth discovery', () => {
   beforeAll(async () => { await resetDb(); });
@@ -1340,6 +1342,30 @@ describe('/api/oauth/clients (admin)', () => {
       body: {
         name: 'conn-sql', grantTypes: ['authorization_code', 'refresh_token'],
         redirectUris: ['https://example.com/cb'], scopes: ['market:read', 'erp:sql'],
+      },
+    });
+    expect(ok.status).toBe(201);
+  });
+
+  it('400s on a bridged-only scope for a client_credentials client: its tools read as a user', async () => {
+    const { token } = await loginAs(ALEX);
+    for (const scope of BRIDGED_SCOPES) {
+      const r = await api('POST', '/api/oauth/clients', {
+        token, body: { name: 'svc-bridged', grantTypes: ['client_credentials'], scopes: ['market:read', scope] },
+      });
+      expect(r.status, scope).toBe(400);
+      expect((r.body as Record<string, unknown>).error).toMatch(/needs a person behind the token/);
+    }
+    // Every scope a bridged tool needs is in the set but sellorder:read, whose
+    // own sell-order tools read the database without a user.
+    const bridged = new Set<string>(BRIDGED_TOOLS.map(t => t.scope));
+    bridged.delete('sellorder:read');
+    expect([...BRIDGED_SCOPES].sort()).toEqual([...bridged].sort());
+    const ok = await api('POST', '/api/oauth/clients', {
+      token,
+      body: {
+        name: 'conn-bridged', grantTypes: ['authorization_code', 'refresh_token'],
+        redirectUris: ['https://example.com/cb'], scopes: ['po:read'],
       },
     });
     expect(ok.status).toBe(201);

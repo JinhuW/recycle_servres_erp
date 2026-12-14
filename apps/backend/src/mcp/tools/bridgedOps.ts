@@ -96,7 +96,7 @@ export const OPS_TOOLS: BridgedTool[] = [
       areas: S(`comma-separated ledgers to include (${ACTIVITY_AREAS.join(',')}); default all this connector may read`),
       actor: S('only changes by this user id'),
       action: S('only this normalised action', { enum: ACTIVITY_ACTIONS }),
-      since: S('only changes at or after this ISO timestamp, e.g. 2026-12-01 or 2026-12-01T08:00:00Z'),
+      since: S('only changes at or after this ISO timestamp, e.g. 2026-12-01T08:00:00Z; a bare date such as 2026-12-01 is midnight in Denver'),
       q: S('free-text search on record id, part number, names'),
       cursor: S('resume a partial result'),
     },
@@ -122,7 +122,9 @@ export const OPS_TOOLS: BridgedTool[] = [
       // values, and the route reads a missing list as every ledger.
       if (!areas && !area) return { ...note, counts: { all: 0 }, count: 0, complete: true, events: [] };
       const cursor = str(a, 'cursor');
-      const query = { area, areas, actor, action: str(a, 'action'), since, q: str(a, 'q') };
+      // `areas` bounds the counts as well as the rows; sent empty, the bridge
+      // drops it and the route would count every ledger, withheld ones too.
+      const query = { area, areas: areas || area, actor, action: str(a, 'action'), since, q: str(a, 'q') };
       const res = await r.list('/api/activity', 'events', { ...query, cursor });
       // The route counts only on its first page; past one page the merged
       // result carries the last page's fields, so fetch the counts once more.

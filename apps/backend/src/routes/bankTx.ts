@@ -21,8 +21,8 @@ import {
 } from '../banktx/match';
 import { applyIgnoreRules, ignoreRuleMatchFrag, revertIgnoreRule } from '../banktx/ignoreRules';
 import {
-  displayLegFrag, mergePaymentsTx, paymentHasTxnNoFrag, paymentIsNoFrag, paymentTotalFrag,
-  resolvePaymentNo, splitIntoNewPaymentTx, spreadPaymentStateTx,
+  countsFrag, displayLegFrag, mergePaymentsTx, paymentHasTxnNoFrag, paymentIsNoFrag, paymentTotalFrag,
+  pinJoinedTransfersTx, resolvePaymentNo, splitIntoNewPaymentTx, spreadPaymentStateTx,
 } from '../banktx/payments';
 import { syncBankTransactions } from '../banktx/sync';
 import { SETTLE_DEAD, isDead } from '../banktx/types';
@@ -571,7 +571,7 @@ async function ledgerOf(sql: SqlClient, targetFrag: ReturnType<SqlClient>) {
            -- linked — PayPal reuses the transaction id — so the row stays on
            -- the PO, listed and badged, but no longer counts.
            (SELECT COALESCE(SUM(l.amount), 0) FROM bank_transactions l
-            WHERE l.payment_id = bt.payment_id AND NOT l.passthrough
+            WHERE l.payment_id = bt.payment_id AND ${countsFrag(sql, 'l')}
               AND l.settle_status <> 'failed' AND l.settle_status <> 'reversed')::float AS counted
     FROM bank_transactions bt
     JOIN bank_payments bp ON bp.id = bt.payment_id
@@ -918,7 +918,7 @@ bankTx.post('/:id/unpair', async (c) => {
           SET order_id = NULL, sell_order_id = NULL, link_kind = NULL, link_auto = FALSE,
               linked_by = NULL, linked_at = NULL,
               assignee_id = NULL, assigned_by = NULL, assigned_at = NULL,
-              internal_txn_id = NULL,
+              internal_txn_id = NULL, passthrough_manual = NULL,
               no_auto_link = no_auto_link
                 OR COALESCE(UPPER(paypal_txn_id) = UPPER(${keep.paypal_txn_id}::text), FALSE)
           WHERE id IN ${tx(others)}`;
@@ -962,9 +962,11 @@ function joinRefusal(a: LegRow, b: LegRow): string | null {
 bankTx.post('/:id/join', async (c) => {
   const sql = getDb(c.env);
   const body = await c.req.json<{ paymentNo?: unknown }>().catch(() => ({} as { paymentNo?: unknown }));
+  // A number goes through the same parser as a string, so it meets the same
+  // 15-digit cap: 1e21 is an integer to JavaScript and an overflow to bigint.
   const no = typeof body.paymentNo === 'string' ? parsePaymentNo(body.paymentNo)
-    : typeof body.paymentNo === 'number' && Number.isInteger(body.paymentNo) && body.paymentNo > 0
-      ? body.paymentNo : null;
+    : typeof body.paymentNo === 'number' && Number.isSafeInteger(body.paymentNo)
+      ? parsePaymentNo(String(body.paymentNo)) : null;
   if (no === null) return c.json({ error: `paymentNo must look like ${PAYMENT_NO_PREFIX}123` }, 400);
   const id = c.req.param('id');
 
@@ -972,15 +974,23 @@ bankTx.post('/:id/join', async (c) => {
   try {
     paymentNo = await sql.begin(async (tx) => {
       await actAsTx(tx, c.var.user.id);
-      const targetId = await resolvePaymentNo(tx, no);
-      if (!targetId) throw new BankRefusal(404, 'Payment not found');
-      const targetLeg = await tx<{ id: string }[]>`
-        SELECT id FROM bank_transactions WHERE payment_id = ${targetId} LIMIT 1`;
-      if (targetLeg.length === 0) throw new BankRefusal(404, 'Payment not found');
-      await lockBankGroupTx(tx, [id, targetLeg[0].id]);
+      // The PAY number is read again under the locks: a rival /leave or merge
+      // between the first read and the lock can move the leg picked to stand
+      // for the payment somewhere else, and the join would land there.
+      let into: LegRow[] | null = null;
+      for (let round = 0; round < 3 && !into; round++) {
+        const targetId = await resolvePaymentNo(tx, no);
+        if (!targetId) throw new BankRefusal(404, 'Payment not found');
+        const targetLeg = await tx<{ id: string }[]>`
+          SELECT id FROM bank_transactions WHERE payment_id = ${targetId} LIMIT 1`;
+        if (targetLeg.length === 0) throw new BankRefusal(404, 'Payment not found');
+        await lockBankGroupTx(tx, [id, targetLeg[0].id]);
+        const group = await groupOf(tx, targetLeg[0].id);
+        if (group[0]?.payment_id === await resolvePaymentNo(tx, no)) into = group;
+      }
+      if (!into) throw new BankRefusal(409, 'The payment changed while adding to it — try again');
       const from = await groupOf(tx, id);
       if (from.length === 0) throw new BankRefusal(404, 'Not found');
-      const into = await groupOf(tx, targetLeg[0].id);
       if (from[0].payment_id === into[0].payment_id) {
         throw new BankRefusal(400, 'The transaction is already in this payment');
       }
@@ -993,14 +1003,18 @@ bankTx.post('/:id/join', async (c) => {
         await mergePaymentsTx(tx, into[0].id, from[0].id, c.var.user.id, into[0].id);
       } else {
         // Part of a payment leaves it. What the old payment carried stays
-        // there, and the transactions arrive bare to take the new one's.
+        // there, and the transactions arrive bare to take the new one's. A
+        // link they leave behind is tombstoned, as /leave does, or the next
+        // sync's autoLink hands the payment they joined to the old order.
         await tx`
           UPDATE bank_transactions
           SET payment_id = ${into[0].payment_id},
               order_id = NULL, sell_order_id = NULL, link_kind = NULL, link_auto = FALSE,
               linked_by = NULL, linked_at = NULL,
               assignee_id = NULL, assigned_by = NULL, assigned_at = NULL,
-              internal_txn_id = NULL, note = NULL, note_by = NULL, note_at = NULL
+              internal_txn_id = NULL, note = NULL, note_by = NULL, note_at = NULL,
+              passthrough_manual = NULL,
+              no_auto_link = no_auto_link OR linked_at IS NOT NULL
           WHERE id IN ${tx(moving.map((l) => l.id))}`;
         await spreadPaymentStateTx(tx, into[0].payment_id, c.var.user.id);
       }
@@ -1036,7 +1050,7 @@ bankTx.post('/:id/leave', async (c) => {
         SET order_id = NULL, sell_order_id = NULL, link_kind = NULL, link_auto = FALSE,
             linked_by = NULL, linked_at = NULL,
             assignee_id = NULL, assigned_by = NULL, assigned_at = NULL,
-            internal_txn_id = NULL,
+            internal_txn_id = NULL, passthrough_manual = NULL,
             no_auto_link = no_auto_link OR linked_at IS NOT NULL
         WHERE id IN ${tx(moving.map((l) => l.id))}`;
       const [p] = await tx<{ payment_no: string }[]>`SELECT payment_no FROM bank_payments WHERE id = ${newId}`;
@@ -1064,13 +1078,25 @@ bankTx.post('/:id/passthrough', async (c) => {
     passthrough = await sql.begin(async (tx) => {
       await actAsTx(tx, c.var.user.id);
       await lockBankGroupTx(tx, [id]);
-      const [leg] = await groupOf(tx, id);
-      if (!leg) throw new BankRefusal(404, 'Not found');
-      const [r] = await tx<{ passthrough: boolean }[]>`
-        UPDATE bank_transactions SET passthrough_manual = ${value}
-        WHERE id = ${leg.id}
-        RETURNING passthrough`;
-      return r.passthrough;
+      const group = await groupOf(tx, id);
+      if (group.length === 0) throw new BankRefusal(404, 'Not found');
+      const leg = group[0];
+      await tx`UPDATE bank_transactions SET passthrough_manual = ${value} WHERE id = ${leg.id}`;
+      // Handed back to the automatic rule, a transfer beside a charge is
+      // passthrough again rather than counted on the next link.
+      if (value === null) await pinJoinedTransfersTx(tx, leg.payment_id);
+      // A payment has to pay something. With nothing left counting, it would
+      // read as its display transaction anyway (countsFrag), so the verdict
+      // would say one thing and every figure another. A payment that counted
+      // nothing to begin with (transfers only) has nothing to lose.
+      const [after] = await tx<{ counts: boolean; passthrough: boolean }[]>`
+        SELECT EXISTS (SELECT 1 FROM bank_transactions
+                       WHERE payment_id = ${leg.payment_id} AND NOT passthrough) AS counts,
+               (SELECT passthrough FROM bank_transactions WHERE id = ${leg.id}) AS passthrough`;
+      if (!after.counts && group.some((l) => !l.passthrough)) {
+        throw new BankRefusal(400, 'Something in the payment has to count toward its total');
+      }
+      return after.passthrough;
     });
   } catch (e) {
     if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
@@ -1591,7 +1617,7 @@ async function commissionCandidates(sql: SqlClient, leg: LegRow, q: string) {
            (GREATEST(rz.projected_profit, 0) * o.commission_rate)::float AS commission,
            COALESCE((SELECT -SUM(bt.amount) FROM bank_transactions bt
                      WHERE bt.order_id = o.id AND bt.link_kind = 'commission' AND NOT bt.ignored
-                       AND NOT bt.passthrough
+                       AND ${countsFrag(sql, 'bt')}
                        AND bt.settle_status <> 'failed' AND bt.settle_status <> 'reversed'), 0)::float
              AS linked_total,
            ROUND((GREATEST(rz.projected_profit, 0) * o.commission_rate)::numeric, 2) = ${abs} AS exact

@@ -18,7 +18,11 @@ import {
 } from './accountingForm';
 import type { PaidBy } from './useCommissionPaidBy';
 
-export type SavedEntry = { id: string; created: boolean; commissionPaidBy?: PaidBy };
+// `kind` and `direction` as saved: what the entry was, for a caller that only
+// acts on some of them (Done is offered after a paid-out commission).
+export type SavedEntry = {
+  id: string; created: boolean; kind: AccountingKind; direction: AccountingDirection; commissionPaidBy?: PaidBy;
+};
 
 // Everything the record form does, for the desktop dialog and the phone sheet
 // alike; each shell only lays it out.
@@ -113,7 +117,7 @@ export function useAccountingEntryForm(opts: {
     try {
       if (entry) {
         const res = await acctPatch(entry.id, r.body);
-        onSaved({ id: entry.id, created: false, commissionPaidBy: res.commissionPaidBy });
+        onSaved({ id: entry.id, created: false, kind: form.kind, direction: form.direction, commissionPaidBy: res.commissionPaidBy });
       } else {
         const res = await acctCreate(r.body);
         // One at a time, in the order picked. The entry stands either way: a
@@ -121,7 +125,7 @@ export function useAccountingEntryForm(opts: {
         let failed = 0;
         for (const file of files) await acctUploadAttachment(res.id, file).catch(() => { failed++; });
         if (failed) showWarnToast(t('acctScreenshotsFailed', { id: res.id, n: failed }));
-        onSaved({ id: res.id, created: true, commissionPaidBy: res.commissionPaidBy });
+        onSaved({ id: res.id, created: true, kind: form.kind, direction: form.direction, commissionPaidBy: res.commissionPaidBy });
       }
     } catch (e) {
       handleFetchError(e);

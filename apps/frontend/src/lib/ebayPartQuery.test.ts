@@ -91,6 +91,19 @@ describe('ebayTitleMatches', () => {
   ])('refuses the whole machine %j for %j', (title, query) => {
     expect(ebayTitleMatches(title, query)).toBe(false);
   });
+
+  // A spare or vendor part number ending in digits is not a model number: the
+  // machine it fits and a suffix the listing adds don't make it another part.
+  it.each([
+    ['HPE ProLiant DL380 Gen10 850880-001 800W PSU', '850880-001'],
+    ['HPE 850880-001B Power Supply', '850880-001'],
+    ['Samsung PM863a 960GB MZ7LM960HCHP-00003 for Dell PowerEdge', 'MZ7LM960HCHP-00003'],
+    ['Lenovo ThinkSystem 05-25699-00 HBA', '05-25699-00'],
+    ['HP EliteBook 840 G7 L62758-601 Motherboard', 'L62758-601'],
+    ['HPE ProLiant 937236-855 1.2TB SAS', '937236-855'],
+  ])('accepts the part %j for %j', (title, query) => {
+    expect(ebayTitleMatches(title, query)).toBe(true);
+  });
 });
 
 describe('ebayTitleIsMultiUnit', () => {
@@ -111,6 +124,8 @@ describe('ebayTitleIsMultiUnit', () => {
     'Mellanox ConnectX-4 2x 25GbE SFP28',
     'Intel i350-T4 4x 1GbE',
     'Samsung 16GB (1x16GB) DDR4',
+    'Samsung 16GB 2Rx4 PC4-2666V',
+    'LSI 9300-8i HBA x8 IT mode',
   ])('a single unit: %j', (title) => {
     expect(ebayTitleIsMultiUnit(title)).toBe(false);
   });
@@ -125,6 +140,10 @@ describe('ebayTitleIsMultiUnit', () => {
     'Samsung 16GB (4)',
     'Kingston 2x8GB DDR4',
     'Dell PowerEdge R740 2x Xeon Gold 6130 128GB',
+    'Samsung 16GB DDR4 x 2 RDIMM',
+    'Samsung 16GB DDR4 x2 RDIMM',
+    'Samsung 16GB DDR4 RDIMM (x4)',
+    'Intel Xeon Gold 6130 x 2',
   ])('several units: %j', (title) => {
     expect(ebayTitleIsMultiUnit(title)).toBe(true);
   });

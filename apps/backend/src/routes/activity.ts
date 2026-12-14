@@ -5,6 +5,7 @@ import {
 } from '@recycle-erp/shared';
 import { getDb } from '../db';
 import { isIsoInstant } from '../lib/isoInstant';
+import { dayStart } from '../lib/reporting-window';
 import { restageSoldEvent, soldSettleEventSql } from '../services/orderSold';
 import { clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor } from '../lib/pagination';
 import type { Env, User } from '../types';
@@ -73,7 +74,10 @@ activity.get('/', async (c) => {
   const cursorFrag = afterTs && cursor
     ? sql`(e.created_at, e.id) < (${cursorTsParam(sql, afterTs)}, ${cursor.id}::uuid)`
     : sql`TRUE`;
-  const sinceFrag = since ? sql`e.created_at >= ${since}::timestamptz` : sql`TRUE`;
+  // A bare date is the business day, not UTC midnight: the session zone is UTC.
+  const sinceFrag = !since ? sql`TRUE`
+    : since.length === 10 ? sql`e.created_at >= ${dayStart(sql, since)}`
+    : sql`e.created_at >= ${since}::timestamptz`;
 
   // An action that can't occur in a ledger must match nothing there. Returning
   // TRUE would silently widen the filter to that entire ledger.

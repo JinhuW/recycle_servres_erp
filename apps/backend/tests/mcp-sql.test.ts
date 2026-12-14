@@ -115,8 +115,10 @@ describe('erp:sql MCP tools', () => {
       expect(none.json).toEqual({ columns: [{ name: 'a', type: 'integer' }, { name: 'b', type: 'text' }], rows: [], rowCount: 0, truncated: false });
     });
 
-    // 100 KB, then 5 MB, built without the refused builders: a CTE that
-    // concatenates ten copies at each step.
+    // 100 KB, then 5 MB: a CTE that concatenates ten copies at each step. The
+    // lexical filter refuses ||, so these run beneath it, sized as the tool runs
+    // them, to show the byte budget holds on its own.
+    const sized = async (stmt: string) => execReadOnly(await sqlReader(testEnv), stmt, SQL_ROLE, { sized: true });
     const tenfold = (from: string, times: number) => {
       const steps = [`a0 AS (SELECT ${from}::text AS v)`];
       for (let i = 1; i <= times; i++) steps.push(`a${i} AS (SELECT ${Array(10).fill('v').join(' || ')} AS v FROM a${i - 1})`);
@@ -125,20 +127,28 @@ describe('erp:sql MCP tools', () => {
 
     it('stops the rows at about 1 MB, counted in the server, and says so', async () => {
       const { cte, last } = tenfold("'0123456789'", 4);   // 100 000 bytes
-      const r = await q(`${cte} SELECT g, v FROM generate_series(1, 50) g, ${last}`);
-      expect(r.isError).toBe(false);
-      expect(r.json.truncated).toBe(true);
-      expect(r.json.rows.length).toBeGreaterThan(5);
-      expect(r.json.rows.length).toBeLessThan(10);
-      expect(Buffer.byteLength(JSON.stringify(r.json))).toBeLessThanOrEqual(MAX_RESULT_BYTES);
+      const r = await sized(`${cte} SELECT g, v FROM generate_series(1, 50) g, ${last}`);
+      expect(r.truncated).toBe(true);
+      expect(r.rows.length).toBeGreaterThan(5);
+      expect(r.rows.length).toBeLessThan(10);
+      expect(Buffer.byteLength(JSON.stringify(r))).toBeLessThanOrEqual(MAX_RESULT_BYTES);
     });
 
     it('refuses a single row over the budget instead of returning it', async () => {
       const { cte, last } = tenfold("'01234'", 6);   // 5 000 000 bytes
-      const r = await q(`${cte} SELECT length(v) AS n, v FROM ${last}`);
+      const err = await sized(`${cte} SELECT length(v) AS n, v FROM ${last}`).catch((e: Error) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toMatch(/first row alone is about \d+ bytes, over the 1000000-byte limit/);
+      expect((err as Error).message.length).toBeLessThan(1000);
+    });
+
+    it('cuts an error message that quotes a long input', async () => {
+      const long = '9'.repeat(15_000);
+      const r = await q(`SELECT 'x${long}'::int`);
       expect(r.isError).toBe(true);
-      expect(r.text).toMatch(/first row alone is about \d+ bytes, over the 1000000-byte limit/);
-      expect(r.text.length).toBeLessThan(1000);
+      expect(r.text).toMatch(/invalid input syntax for type integer/);
+      expect(r.text).toMatch(/characters, cut\)$/);
+      expect(r.text.length).toBeLessThan(2100);
     });
 
     it('reads granted columns of a column-granted table', async () => {
@@ -204,6 +214,18 @@ describe('erp:sql MCP tools', () => {
       await refused("SELECT rpad('x', 250000000)", /rpad is not allowed/);
       await refused('SELECT array_fill(1, ARRAY[100000000])', /array_fill is not allowed/);
       await refused('SELECT ARRAY (SELECT id FROM orders)', /array\(subquery\) is not allowed/i);
+      await refused('SELECT JSON_ARRAY(SELECT id FROM orders)', /JSON_ARRAY\(subquery\) is not allowed/);
+      await refused("SELECT length(format('%1000000000s', ''))", /format is not allowed/);
+      await refused("SELECT id || 'x' FROM orders", /\|\| is not allowed/);
+      await refused("SELECT concat(id, id) FROM orders", /concat is not allowed/);
+      await refused("SELECT concat_ws(',', id, id) FROM orders", /concat_ws is not allowed/);
+      await refused("SELECT replace(id, 'P', 'PP') FROM orders", /replace is not allowed/);
+      await refused("SELECT textcat(id, id) FROM orders", /textcat is not allowed/);
+      await refused("SELECT range_agg(int4range(1, 2)) FROM orders", /range_agg is not allowed/);
+      // Only calls count: the names inside a string literal are data.
+      expect((await q("SELECT count(*)::int FROM orders WHERE notes ILIKE '%repeat%' OR notes LIKE '%||%'")).isError)
+        .toBe(false);
+      expect((await q("SELECT $$format(x)$$ AS a, E'concat(\\'' AS b")).isError).toBe(false);
       expect((await q('SELECT ARRAY[1, 2] AS a')).json.rows).toEqual([[[1, 2]]]);
       expect((await q('SELECT json_build_array(1, 2) AS a')).isError).toBe(false);
     });

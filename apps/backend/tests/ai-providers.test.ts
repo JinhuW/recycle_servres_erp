@@ -304,6 +304,11 @@ describe('the Anthropic provider', () => {
       capture([searched('{"specs":{"capacity":"32GB"},"sourceUrls":["https://made-up.example/pn"]}')]);
       expect(await lookUpPartNumber(env, 'RAM', PN, opts)).toBeNull();
     });
+
+    it('is no witness when its search returned no pages at all', async () => {
+      capture([message([{ type: 'text', text: '{"specs":{"capacity":"32GB"},"sourceUrls":["https://made-up.example/pn"]}' }])]);
+      expect(await lookUpPartNumber(env, 'RAM', PN, opts)).toBeNull();
+    });
   });
 
   it('re-asks for JSON without the search tool', async () => {

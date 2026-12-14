@@ -75,12 +75,13 @@ export async function lookUpPartNumber(
   // A lookup that cites nothing is the model's memory, not the web.
   // Nor is a URL the search never returned: the model can write a plausible
   // one from memory. Only a provider that reports its search's pages can
-  // check this; for the others the model's list stands.
-  const fetched = new Set(sources.map(sameUrl));
+  // check this; for the others the model's list stands. One that reports
+  // none read none, so every URL it lists is made up.
+  const fetched = sources && new Set(sources.map(sameUrl));
   const sourceUrls = Array.isArray(json.sourceUrls)
     ? json.sourceUrls
       .filter((u): u is string => typeof u === 'string' && /^https?:\/\//.test(u))
-      .filter((u) => fetched.size === 0 || fetched.has(sameUrl(u)))
+      .filter((u) => !fetched || fetched.has(sameUrl(u)))
       .slice(0, 5)
     : [];
   // A listing's brand is often the server maker's (HPE, Dell) for a module

@@ -98,7 +98,9 @@ export function buildOrderSubmit(state: SubmitState): OrderSubmitRequest {
         lines: dirty.map(l => {
           // Omit status, as the autosave does: the backend keeps the row's.
           const { status: _status, ...fields } = toAddLine(l);
-          return { id: l.id, ...fields };
+          // The bought qty it was edited from: a reverted draft can hold a
+          // partly sold line, whose new qty the server can't read without it.
+          return { id: l.id, ...fields, ...(l._savedQty !== undefined ? { expectQty: l._savedQty } : {}) };
         }),
       } : {}),
       ...(removed.length ? { removeLineIds: removed } : {}),

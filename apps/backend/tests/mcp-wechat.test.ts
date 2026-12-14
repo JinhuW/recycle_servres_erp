@@ -180,6 +180,7 @@ describe('MCP WeChat tools', () => {
       expect(c.body).toMatchObject({ id: first.refresh.id, date: shiftDate(today, 1), untilNow: true });
       const running = await call('wechat_get_refresh_status');
       expect(running).toMatchObject({ refresh: { status: 'running' }, note: expect.stringMatching(/In progress/) });
+      expect(running.note).toContain(`date ${today}`);
       expect(Date.now() - Date.parse(running.memtradeLastPolledAt)).toBeLessThan(60_000);
 
       expect((await finish(first.refresh.id, { ok: true })).status).toBe(200);

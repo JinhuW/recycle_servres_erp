@@ -22,7 +22,7 @@ import { isEmail } from '../lib/email';
 import { clipText } from '../lib/clipText';
 import { nextHumanId } from '../lib/id-seq';
 import { createRateLimiter } from '../lib/rate-limit';
-import { clientIp } from '../lib/clientIp';
+import { clientIp, subscriberKey } from '../lib/clientIp';
 import { notifyManagers } from '../lib/notify';
 import { queueWebLeadAlert } from '../lib/webLeadAlert';
 import { kickFbChatTelegram } from '../services/fbChatTelegram';
@@ -384,13 +384,14 @@ export async function storeTrapped(
   const address = namedSender(c);
   return getDb(c.env).begin(async (tx): Promise<string | null> => {
     await tx`SELECT pg_advisory_xact_lock(hashtext('public-form-budget'))`;
-    const [{ n, mine }] = await tx<{ n: number; mine: number }[]>`
-      SELECT COUNT(*)::int AS n,
-             COUNT(*) FILTER (WHERE ${address}::text IS NOT NULL
-                                AND COALESCE(ip_key, ip) = ${address}::text)::int AS mine
-        FROM web_submissions
+    // At most the day's cap of rows. An IPv6 sender's share is its /56, or
+    // one rotating through its /64s would fill the cap alone.
+    const today = await tx<{ k: string | null }[]>`
+      SELECT COALESCE(ip_key, ip) AS k FROM web_submissions
        WHERE honeypot IS NOT NULL AND created_at >= date_trunc('day', NOW(), 'UTC')`;
-    if (n >= TRAPPED_DAILY_MAX || mine >= TRAPPED_PER_ADDRESS) return null;
+    const bucket = address === null ? null : subscriberKey(address);
+    const mine = bucket === null ? 0 : today.filter((r) => r.k !== null && subscriberKey(r.k) === bucket).length;
+    if (today.length >= TRAPPED_DAILY_MAX || mine >= TRAPPED_PER_ADDRESS) return null;
     const id = await nextHumanId(tx, 'WS', 'WS');
     await tx`
       INSERT INTO web_submissions

@@ -6,7 +6,7 @@
 // fb-chat media, Telegram, config, devices and /push/*.
 
 import { segment } from '../bridge';
-import { type Args, type BridgedTool, PAGING_NOTE, S, str, tool } from './bridgeKit';
+import { type Args, type BridgedTool, OFFSET_ARG, PAGING_NOTE, S, offsetArg, sliceBySize, str, tool, withinCap } from './bridgeKit';
 
 const SCOPE = 'leads:read' as const;
 
@@ -60,12 +60,15 @@ export const LEADS_TOOLS: BridgedTool[] = [
     'closed (\'\' open, nostock, lost, optout), followUp (YYYY-MM-DD), lastReply (the seller\'s last reply as the ' +
     'holder logged it) and optedOut (asked not to be contacted). Also `today` (Denver), and firstDmsToday / ' +
     'firstDmCap: the CALLER\'s own first DMs today against the daily cap. Plus `attention`: how many leads the ' +
-    'caller holds that wait on them (a first DM or a follow-up due). Not paged: the route returns every lead.',
-    {},
-    async (r) => {
-      const list = await r.get('/api/leads/reddit');
+    'caller holds that wait on them (a first DM or a follow-up due). `total` is every lead; if `complete` is ' +
+    'false the answer stopped at its size cap, so call again with offset = nextOffset for the rest.',
+    { offset: OFFSET_ARG },
+    async (r, a) => {
+      const offset = offsetArg(a);
+      // The route answers every lead, far past the cap; the slice is cut here.
+      const { leads, ...rest } = await r.get('/api/leads/reddit', {}, { cap: false });
       const { n } = await r.get('/api/leads/reddit/attention');
-      return { ...list, count: Array.isArray(list?.leads) ? list.leads.length : 0, attention: n };
+      return sliceBySize({ ...rest, attention: n }, 'leads', leads ?? [], offset);
     }),
 
   tool(SCOPE, 'get_reddit_lead', 'Get Reddit lead',
@@ -78,11 +81,13 @@ export const LEADS_TOOLS: BridgedTool[] = [
 
   tool(SCOPE, 'list_reddit_buyers', 'List Reddit buyers',
     'Reddit buyers from the last trade-bot harvest, most confirmed buys first: username, name, buys, sales and ' +
-    'sellers (how many distinct sellers they bought from). Not paged: the route returns every buyer.',
-    {},
-    async (r) => {
-      const res = await r.get('/api/leads/reddit/buyers');
-      return { count: Array.isArray(res?.buyers) ? res.buyers.length : 0, ...res };
+    'sellers (how many distinct sellers they bought from). `total` is every buyer; if `complete` is false the ' +
+    'answer stopped at its size cap, so call again with offset = nextOffset for the rest.',
+    { offset: OFFSET_ARG },
+    async (r, a) => {
+      const offset = offsetArg(a);
+      const { buyers, ...rest } = await r.get('/api/leads/reddit/buyers', {}, { cap: false });
+      return sliceBySize(rest, 'buyers', buyers ?? [], offset);
     }),
 
   tool(SCOPE, 'get_reddit_buyer', 'Get Reddit buyer',
@@ -148,15 +153,19 @@ export const LEADS_TOOLS: BridgedTool[] = [
     'rating_count, joined_year), listing_id and listing_title, telegram_topic_url, last_message (direction in = ' +
     'buyer / out = us, source facebook / telegram / erp, author_name, body, images = photo count, send_state, ' +
     'created_at), unread, failed (a reply failed and nothing was sent after) and last_activity_at. Not paged: ' +
-    'the route returns the 500 most recent matching threads; narrow with account, filter or q for older ones.',
+    'the route returns the 500 most recent matching threads; narrow with account, filter or q for older ones. ' +
+    'If `complete` is false the answer stopped at its size cap: call again with offset = nextOffset for the rest.',
     {
       account: S('only this account\'s chats: an account id from list_fb_chat_accounts'),
       filter: S('which chats; default all', { enum: ['all', 'unread', 'failed'] }),
       q: S('search buyer name, listing title and message text'),
+      offset: OFFSET_ARG,
     },
     async (r, a) => {
-      const res = await r.get('/api/fb-chat/threads', { account: str(a, 'account'), filter: str(a, 'filter'), q: str(a, 'q') });
-      return { count: Array.isArray(res?.threads) ? res.threads.length : 0, ...res };
+      const offset = offsetArg(a);
+      const { threads, ...rest } = await r.get('/api/fb-chat/threads',
+        { account: str(a, 'account'), filter: str(a, 'filter'), q: str(a, 'q') }, { cap: false });
+      return sliceBySize(rest, 'threads', threads ?? [], offset);
     }),
 
   tool(SCOPE, 'get_fb_chat_thread', 'Get Facebook chat',
@@ -168,8 +177,9 @@ export const LEADS_TOOLS: BridgedTool[] = [
     '`also_messaged` (the same buyer\'s chats on our other accounts). Reading does not mark it read.',
     { id: S('the thread id from list_fb_chat_threads') },
     async (r, a) => {
-      const res = await r.get(`/api/fb-chat/threads/${segment(a.id, 'id')}/messages`);
-      return { ...res, messages: (res?.messages ?? []).map(withoutPhotos) };
+      // Measured after the photo URLs go: they are most of a long chat's size.
+      const res = await r.get(`/api/fb-chat/threads/${segment(a.id, 'id')}/messages`, {}, { cap: false });
+      return withinCap({ ...res, messages: (res?.messages ?? []).map(withoutPhotos) });
     }, ['id']),
 
   // ── eBay desk ─────────────────────────────────────────────────────────────

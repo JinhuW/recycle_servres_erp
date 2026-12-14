@@ -1753,7 +1753,10 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     the PO's activity log and, from a sell order, in the order's History.
   - **The found lot.** The units go into a sibling lot of the same product on
     the same PO, at the same #, with a unit cost of $0. A second find on the
-    lot adds to it. The lot is never raised itself: one lot has one unit cost,
+    lot adds to its found lot while that is still at the PO's stage; once it
+    has sold out or is held, the find starts a fresh found lot (v1.517.1).
+    On a sell order the line's cap counts the found lot's own free units, so
+    units already found aren't asked for again. The lot is never raised itself: one lot has one unit cost,
     and raising its qty would book units nobody paid for.
   - **The PO is untouched.** Its goods total, projected profit, commission,
     realized profit and the purchaser's dashboard and contribution figures
@@ -1764,7 +1767,11 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     PO's stage and archive, transfer and sell like any lot, at $0 cost, so
     their sale shows its full margin. A found lot's unit cost can't be
     changed. `POST /api/inventory/:id/found` (managers; `qty`, `note`,
-    optional `sellOrderId`).
+    optional `sellOrderId`; returns the found lot's free qty as `foundFree`).
+  - **Removing the source.** Removing a PO line also checks its found lots
+    for open sell orders and live listings, and logs their removal;
+    discarding a transfer moves its found lots back with the units
+    (v1.517.1).
 
 - **Inventory ▸ Data states what the stock on hand cost** (v1.496.0, RS-665).
   On desktop the sidebar's Inventory entry folds out, for managers, into
@@ -2877,7 +2884,10 @@ it.
     transaction of a payment then carries its link, and it counts toward the
     PO's paid figure unless it is passthrough.
   - The drawer lists every transaction of the payment. Each one shows *Counts* or
-    *Passthrough*, which a manager can flip or hand back to *Automatic*, and
+    *Passthrough*, which a manager can flip or hand back to *Automatic*
+    (never on a payment's only transaction, and never so that nothing in the
+    payment counts; a transfer joined beside a counted transaction stays
+    passthrough, v1.517.1), and
     *Remove*, which takes it, bare, into a payment of its own. A pair's two
     legs move together, so a payment that is one pair has no *Remove*;
     *Ungroup* still splits it, the Mercury leg leaving for its own payment.
@@ -5339,7 +5349,10 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   it. Each query is read-only, stops at 10 seconds and returns at most 2,000
   rows, or about 1 MB; a single row over 1 MB is refused, and functions that
   build unbounded values (repeat, json_agg, string_agg and similar) are
-  refused (v1.512.1, RS-690). The consent page leaves the scope unticked, the
+  refused (v1.512.1, RS-690). Since v1.517.1 `format`, `concat`, `||` and
+  the other value-doubling functions are refused too, so a query returns
+  name parts as separate columns rather than joining them; a function name
+  inside a string literal no longer trips the filter. The consent page leaves the scope unticked, the
   server grants it only when it was ticked there, service clients can't hold
   it, and no existing connector was given it.
 - **Settings ▸ Connectors lists the MCP tools you can use** (v1.508.0). Every
@@ -5738,7 +5751,7 @@ removed in v1.191.0.
   others are still smaller, so on iOS alone the viewport still caps the
   scale; Safari still lets a pinch go past it. Elsewhere the viewport stays
   uncapped, so the phone can still be pinch-zoomed (v1.258.7).
-- **Keyboard focus is visible on every control** (v1.510.0, RS-692): a white
+- **Keyboard focus is visible on every control** (v1.511.2, RS-692): a white
   gap and a solid teal ring on buttons, tabs, nav items and chips; form fields
   show a teal border with a soft halo.
 - Mobile PO lists colour-code warehouse, status and owner with stable hashed

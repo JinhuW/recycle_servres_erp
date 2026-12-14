@@ -58,9 +58,11 @@ export async function requestVendorSync(sql: Sql): Promise<void> {
 export async function vendorSyncOnce(deps: VendorSyncDeps): Promise<boolean> {
   const {sql, logger} = deps;
   // In reddit mode the workers poll for themselves and the monitor is not the source.
-  if ((await deps.settings.get()).pollSource !== 'webhook') return false;
+  // An idle sync ends a run of failures: one after it starts its own clock,
+  // or the watch would page at once when webhook mode resumes.
+  if ((await deps.settings.get()).pollSource !== 'webhook') return idle(sql);
   const key = await readSecret(sql, 'redditapis_key');
-  if (!key) return false;
+  if (!key) return idle(sql);
 
   const [state] = await sql<Array<{due: boolean; started_at: Date}>>`
     SELECT NOW() AS started_at,
@@ -95,6 +97,11 @@ export async function vendorSyncOnce(deps: VendorSyncDeps): Promise<boolean> {
   } finally {
     await releaseLease(sql, LEASE, deps.workerId);
   }
+  return false;
+}
+
+async function idle(sql: Sql): Promise<false> {
+  await sql`UPDATE vendor_sync_state SET failing_since = NULL WHERE failing_since IS NOT NULL`;
   return false;
 }
 
@@ -160,7 +167,7 @@ async function reconcile(deps: VendorSyncDeps, api: VendorApi): Promise<string> 
         if (isNewSubredditCapacityError(e)) {
           refused.set(sub.toLowerCase(),
             newSubredditCapacityMessage(e.status, e.body)?.message || 'vendor new-subreddit capacity');
-        } else if (isPerNameRejection(e)) {
+        } else if (isPerNameRejection(e) || (isNotFound(e) && await monitorStillThere(api, monitorId))) {
           // A name the vendor will never take (banned, private, misspelled)
           // would otherwise stop every pass here, holding back the rest.
           refused.set(sub.toLowerCase(), `HTTP ${e.status}: ${vendorMessage(e.body)}`.slice(0, 500));
@@ -187,9 +194,23 @@ async function reconcile(deps: VendorSyncDeps, api: VendorApi): Promise<string> 
 
 /**
  * A 4xx answer to one addition is about that name. The key (401, 403), the
- * monitor or route (404), and pacing (408, 429) are about the whole run.
+ * monitor or route (404), and pacing (408, 429) are about the whole run,
+ * except a 404 while the monitor is still listed: that one is the name's.
  */
 const RUN_WIDE_4XX: ReadonlySet<number> = new Set([401, 403, 404, 408, 429]);
+
+function isNotFound(e: unknown): e is VendorError {
+  return e instanceof VendorError && e.status === 404;
+}
+
+/** Whether a 404 to an addition was about the name: the monitor it updated is still listed. */
+async function monitorStillThere(api: VendorApi, monitorId: string): Promise<boolean> {
+  try {
+    return recordList(await api.get('list'), 'monitors').some((m) => String(m['id']) === monitorId);
+  } catch {
+    return false;
+  }
+}
 
 function isPerNameRejection(e: unknown): e is VendorError {
   return e instanceof VendorError && e.status >= 400 && e.status < 500

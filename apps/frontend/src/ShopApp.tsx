@@ -423,15 +423,26 @@ function Sheet({ side, label, onClose, busy = false, children }: {
 }
 
 // A product's first photo, resized, opening the viewer; "+n" says more wait there.
+// The server turns a burst of thumbnails it can't queue away with a 503, and a
+// browser never asks for an <img> again; one more try, a few seconds on, is
+// what fills those in. The remount is the new request: a 503 is not cached.
+const THUMB_RETRY_MS = 5_000;
+
 function Thumb({ p, onOpen }: { p: CatalogProduct; onOpen: () => void }) {
   const { t } = useT();
+  const [attempt, setAttempt] = useState(0);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (retry.current) clearTimeout(retry.current); }, []);
   const photos = productPhotos(p);
   if (photos.length === 0) return <div className="shop-thumb shop-thumb-none" aria-hidden="true">{p.category}</div>;
+  const onError = () => {
+    if (attempt === 0 && !retry.current) retry.current = setTimeout(() => setAttempt(1), THUMB_RETRY_MS);
+  };
   return (
     <button type="button" className="shop-thumb" onClick={onOpen}
             aria-label={t('shopViewPhotos', { name: p.part_number ?? productTitle(p) })}>
-      <img src={photoUrl(photos[0], 160)} srcSet={`${photoUrl(photos[0], 160)} 1x, ${photoUrl(photos[0], 320)} 2x`}
-           alt="" loading="lazy" decoding="async" />
+      <img key={attempt} src={photoUrl(photos[0], 160)} srcSet={`${photoUrl(photos[0], 160)} 1x, ${photoUrl(photos[0], 320)} 2x`}
+           alt="" loading="lazy" decoding="async" onError={onError} />
       {photos.length > 1 && <span className="shop-thumb-more" aria-hidden="true">+{photos.length - 1}</span>}
     </button>
   );

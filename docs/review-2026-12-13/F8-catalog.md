@@ -1,0 +1,6 @@
+# F8 Catalog + public forms (4 candidates)
+1. Photo route semaphore createSemaphore(2, 10_000, ..., 8) -> 8-deep queue; >10 concurrent thumbnail requests get immediate 503 Retry-After; browsers don't retry <img>; shop renders ~17 lazy thumbnails -> ~7 blank. publicCatalog.ts:167, semaphore.ts:13, publicCatalog.ts:197-199, ShopApp.tsx:433-434. Before: unbounded queue + timeout served original. Test asserts 20 concurrent -> 10x503. 01c94c23. Fix: deep queue (100-200), cache variants, client retry.
+2. Photos that can never be re-encoded (>40MP limitInputPixels; tall >16383px WebP limit) -> 503 forever (old code served original). publicCatalog.ts:169-174; image-shrink.ts:65,67. 01c94c23. Fix: default pixel ceiling, resize fit inside height 16383.
+3. scrub.sql:88 deletes ai_env_imported -> dev boot importEnvAiSettings pushes dev env AI keys to TRACKER_API_URL every night (keys.ts:252-253,296-303, server.ts:47). If dev TRACKER_API_URL -> prod tracker, overwrites prod tracker key. Unconfirmed (env). 01c94c23.
+4. Trapped cap per-sender share keyed by IPv6 /64 -> /56 rotation fills global 50 cap -> real customers' autofilled submissions dropped. publicForms.ts:393, 208-209; clientIp.ts:40. cd460e40 partial fix.
+Sound: EXIF, semaphore release, redaction, scrub tables, catalog link, email match, language, overlays.

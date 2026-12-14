@@ -122,7 +122,8 @@ dashboard.get('/', async (c) => {
                        FILTER (WHERE ${costed}), 0)::float                                   AS profit,
               COALESCE(SUM((sol.unit_price - ${eff}) * sol.qty
                            * COALESCE(po.commission_rate, 0))
-                       FILTER (WHERE ${costed}), 0)::float                                   AS commission,
+                       -- Found units earn no commission: the purchaser never paid for them.
+                       FILTER (WHERE ${costed} AND ol.found_of IS NULL), 0)::float           AS commission,
               COUNT(*) FILTER (WHERE NOT ${costed})::int                                     AS unknown_lines,
               COALESCE(SUM(sol.unit_price * sol.qty) FILTER (WHERE NOT ${costed}), 0)::float AS unknown_revenue
             FROM sell_order_lines sol

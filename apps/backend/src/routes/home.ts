@@ -54,7 +54,7 @@ async function purchaserHome(sql: Sql, u: User) {
       pkg_status: string | null; pkg_tracking_status: string | null; pkg_eta: string | null; pkg_carrier: string | null;
     }[]>`
       SELECT o.id, o.lifecycle, ${since} AS since,
-             (SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.id)::int AS lines,
+             (SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.id AND l.found_of IS NULL)::int AS lines,
              (COALESCE(o.total_cost, 0) + o.other_fees)::float AS cost,
              sup.name AS supplier,
              o.payment, o.payment_method, o.paypal_txn_id, o.created_at, o.total_cost,
@@ -169,14 +169,15 @@ async function managerHome(sql: Sql, u: User) {
     () => packageRows(sql, sql`TRUE`),
     // Oldest first, the way a queue is cleared. A line counts as checked only
     // on the manager's tick, never on its count (Review mode's own rule).
+    // Found lots are not on the PO page, so Review never ticks them.
     () => sql<{
       id: string; purchaser: string; since: string; lines: number; checked: number;
       findings: number; manager_id: string | null; manager: string | null;
     }[]>`
       SELECT o.id, pu.name AS purchaser, ${since} AS since,
-             (SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.id)::int AS lines,
+             (SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.id AND l.found_of IS NULL)::int AS lines,
              (SELECT COUNT(*) FROM order_lines l JOIN order_line_checks k ON k.line_id = l.id
-              WHERE l.order_id = o.id AND k.checked_at IS NOT NULL)::int AS checked,
+              WHERE l.order_id = o.id AND l.found_of IS NULL AND k.checked_at IS NOT NULL)::int AS checked,
              (SELECT COUNT(*) FROM po_ai_findings f JOIN po_ai_reviews r ON r.id = f.review_id
               WHERE f.order_id = o.id AND r.status = 'done' AND f.resolution IS NULL
                 AND f.severity IN ('error', 'warn'))::int AS findings,

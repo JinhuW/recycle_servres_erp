@@ -326,6 +326,40 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     expect(await db()`SELECT 1 FROM ai_provider_key_removals`).toHaveLength(0);
   });
 
+  it('a key push recorded while the removal push is out keeps the removal to push again', async () => {
+    stubUpstreams();
+    const inner = globalThis.fetch;
+    const gates = new Map<string, { reached: Promise<void>; release: () => void; arrive: () => void; open: Promise<void> }>();
+    for (const m of ['PUT', 'DELETE']) {
+      let arrive!: () => void; let release!: () => void;
+      const reached = new Promise<void>((r) => { arrive = r; });
+      const open = new Promise<void>((r) => { release = r; });
+      gates.set(m, { reached, release, arrive, open });
+    }
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith('http://tracker.test/api/llm-keys/')) {
+        const gate = gates.get(init?.method ?? 'GET');
+        if (gate) { gate.arrive(); await gate.open; }
+        return new Response('{}', { status: 200 });
+      }
+      return inner(input, init);
+    }));
+
+    const save = put();
+    await gates.get('PUT')!.reached;
+    const removal = del();
+    await gates.get('DELETE')!.reached;
+    // The save's PUT lands after the removal's DELETE was sent, and is
+    // recorded before the DELETE's answer comes back.
+    gates.get('PUT')!.release();
+    await save;
+    gates.get('DELETE')!.release();
+    expect((await removal).body).toMatchObject({ ok: true, trackerSynced: true });
+
+    expect(await db()`SELECT provider FROM ai_provider_key_removals`).toEqual([{ provider: 'anthropic' }]);
+  });
+
   it('re-pushes a saved key the tracker missed', async () => {
     let tracker = 503;
     const { calls } = stubWithRowCheck(() => tracker);
