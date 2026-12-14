@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import {
+  WECHAT_REPORT_TZ,
   currentReportDate,
   headlinePrice,
   priceChange,
@@ -62,7 +63,7 @@ import '../../styles/facebookPool.css';
 
 // ─── Monitors ▸ WeChat ────────────────────────────────────────────────────────
 // The daily memory-module market memtrade reads out of the team's WeChat
-// trading groups and pushes here after its run just past midnight ET. One report day at a
+// trading groups and pushes here after its run just past midnight China time. One report day at a
 // time, in the Facebook fleet page's chrome: a signal legend and the
 // inventory page's refine chips that filter the price board — what buyers bid and sellers ask for each module, how many
 // traders stand behind each price, against the day before, and the posts
@@ -75,8 +76,9 @@ const TOP_N = 6;
 const HISTORY_DAYS = 30;
 // How often the page asks after an open re-run; memtrade polls every minute.
 const RERUN_POLL_MS = 15_000;
-// Report days are cut at midnight New York time, so their windows read in ET.
-const REPORT_TZ = 'America/New_York';
+// Report days are cut at midnight China time, so a window reads 00:00 → 00:00
+// there; when memtrade asked and answered is the team's clock, New York's.
+const TEAM_TZ = 'America/New_York';
 
 type Loaded = { day: WechatDay; rows: WechatRow[] };
 type Tab = 'board' | 'groups' | 'activity' | 'settings';
@@ -420,7 +422,7 @@ function lineKey(key: string, t: (k: string) => string): string {
 
 function fmtWindow(iso: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, {
-    timeZone: REPORT_TZ, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: WECHAT_REPORT_TZ, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(new Date(iso));
 }
 
@@ -522,7 +524,7 @@ function WarningsBanner({ warnings, acks, busy, onAck }: {
 type Step = { key: string; label: string; at: string | null; state: 'done' | 'now' | 'todo' | 'failed' };
 
 const clock = (iso: string, locale: string) =>
-  new Date(iso).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', timeZone: REPORT_TZ });
+  new Date(iso).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', timeZone: TEAM_TZ });
 
 // Where the day's latest re-run stands: asked, picked up by memtrade, redone.
 // A queued request only moves when memtrade next asks for work, so the banner

@@ -386,20 +386,23 @@ export function priceSpread(row: Pick<WechatLine, 'buy' | 'sell'>): { value: num
 
 // ── Report days ───────────────────────────────────────────────────────────────
 
-// A report day is one calendar day in America/New_York, midnight to midnight:
-// 2026-11-29 is Nov 29 00:00 → Nov 30 00:00 ET. Days stored before v1.489.0
-// ran 08:00 → 08:00 and keep that window. (memtrade names a day by the
-// midnight its window ends; the ERP converts at its push routes.)
-export const WECHAT_REPORT_TZ = 'America/New_York';
+// A report day is one calendar day in China time (Asia/Shanghai, no DST),
+// midnight to midnight: 2026-12-13 is Dec 12 16:00Z → Dec 13 16:00Z, the
+// window memtrade has read since 2026-12-07. It has to match memtrade's
+// `timezone`, or Run now asks for the day that just ended. Days stored before
+// then keep the window they were pushed with: midnight to midnight ET, and
+// 08:00 → 08:00 ET before v1.489.0. (memtrade names a day by the midnight
+// its window ends; the ERP converts at its push routes.)
+export const WECHAT_REPORT_TZ = 'Asia/Shanghai';
 export const WECHAT_REPORT_HOUR = 0;
 
-const etParts = new Intl.DateTimeFormat('en-US', {
+const reportParts = new Intl.DateTimeFormat('en-US', {
   timeZone: WECHAT_REPORT_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
 });
 
-/** The report day whose window holds `now`: the ET date of the last cut-off at or before it. */
+/** The report day whose window holds `now`: the China date of the last cut-off at or before it. */
 export function currentReportDate(now: Date = new Date()): string {
-  const p = Object.fromEntries(etParts.formatToParts(now).map(x => [x.type, x.value]));
+  const p = Object.fromEntries(reportParts.formatToParts(now).map(x => [x.type, x.value]));
   const date = `${p.year}-${p.month}-${p.day}`;
   if (Number(p.hour) >= WECHAT_REPORT_HOUR) return date;
   return shiftDate(date, -1);
