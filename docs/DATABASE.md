@@ -2143,7 +2143,7 @@ Only internal-sales (the team's last-30-day PO sell prices) has a value; every o
 
 #### `wechat_market_days`
 
-One row per report day of memtrade's WeChat market report (one ET calendar day, midnight to midnight; 08:00 → 08:00 ET before 2026-11-29), pushed from the office Mac with a wechat:write service token. A push deletes the day with its children and writes it again; the evidence points follow in batches.
+One row per report day of memtrade's WeChat market report (one China-time calendar day, midnight to midnight, since 2026-12-07; one ET calendar day before that, and 08:00 → 08:00 ET before 2026-11-29), pushed from the office Mac with a wechat:write service token. A push deletes the day with its children and writes it again; the evidence points follow in batches.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |

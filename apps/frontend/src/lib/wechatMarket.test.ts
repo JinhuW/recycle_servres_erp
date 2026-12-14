@@ -192,17 +192,17 @@ describe('WeChat market mood and flow (RS-599)', () => {
 });
 
 describe('currentReportDate', () => {
-  it('names the day in progress by its ET calendar date', () => {
-    // EST (UTC−5): midnight ET is 05:00Z.
-    expect(currentReportDate(new Date('2026-11-29T11:47:00Z'))).toBe('2026-11-29');
-    expect(currentReportDate(new Date('2026-11-29T22:14:59Z'))).toBe('2026-11-29');
-    expect(currentReportDate(new Date('2026-11-30T04:59:59Z'))).toBe('2026-11-29');
-    expect(currentReportDate(new Date('2026-11-30T05:00:00Z'))).toBe('2026-11-30');
-    // EDT (UTC−4): midnight ET is 04:00Z.
-    expect(currentReportDate(new Date('2026-10-21T03:59:00Z'))).toBe('2026-10-20');
-    expect(currentReportDate(new Date('2026-10-21T04:00:00Z'))).toBe('2026-10-21');
+  it('names the day in progress by its China calendar date', () => {
+    // Asia/Shanghai is UTC+8 all year: midnight there is 16:00Z the day before.
+    expect(currentReportDate(new Date('2026-12-13T15:59:59Z'))).toBe('2026-12-13');
+    expect(currentReportDate(new Date('2026-12-13T16:00:00Z'))).toBe('2026-12-14');
+    // 19:48 in New York on Dec 13 is already Dec 14 in China.
+    expect(currentReportDate(new Date('2026-12-14T00:48:00Z'))).toBe('2026-12-14');
+    // No DST: the cut-off stays at 16:00Z in summer.
+    expect(currentReportDate(new Date('2026-07-01T15:59:00Z'))).toBe('2026-07-01');
+    expect(currentReportDate(new Date('2026-07-01T16:00:00Z'))).toBe('2026-07-02');
     // Year end.
-    expect(currentReportDate(new Date('2027-01-01T04:59:00Z'))).toBe('2026-12-31');
-    expect(currentReportDate(new Date('2027-01-01T05:00:00Z'))).toBe('2027-01-01');
+    expect(currentReportDate(new Date('2026-12-31T15:59:00Z'))).toBe('2026-12-31');
+    expect(currentReportDate(new Date('2026-12-31T16:00:00Z'))).toBe('2027-01-01');
   });
 });
