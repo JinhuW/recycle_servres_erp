@@ -246,7 +246,8 @@ describe('MCP list_sell_orders / get_sell_order', () => {
 
   it('gets one order with every line and its totals', async () => {
     const { token } = await loginAs(ALEX);
-    const line = await freeSellableLine(token);
+    // The order below takes 2; the seed's lines hold 1-12 at random.
+    const line = await freeSellableLine(token, 2);
     const customerId = (await api<{ items: { id: string }[] }>('GET', '/api/customers', { token })).body.items[0].id;
     const created = await api<{ id: string }>('POST', '/api/sell-orders', {
       token,
