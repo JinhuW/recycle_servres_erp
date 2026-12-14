@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { resetDb, getTestDb } from './helpers/db';
 import { api } from './helpers/app';
 import { loginAs, ALEX, MARCUS } from './helpers/auth';
-import { freeSellableLine } from './helpers/inventory';
+import { freeSellableLine, freeSellableLine as freeSellableLineAny } from './helpers/inventory';
 import { createSellOrderOn, signOffAll } from './helpers/fixtures';
 
 // One rule for "how much of this line is free": its qty less the units
@@ -155,6 +155,19 @@ describe('a partly committed line', () => {
 
 describe('the PO qty of a line that has sold', () => {
   beforeEach(async () => { await resetDb(); });
+
+  // The seed's DDR5 RAM has no serials, and serialIssue refuses any qty edit
+  // on such a line, so a random pick of one turned these tests into 400s.
+  async function freeSellableLine(token: string, minQty: number) {
+    const skip = new Set<string>();
+    for (;;) {
+      const line = await freeSellableLineAny(token, minQty, skip);
+      const [r] = await getTestDb()<{ category: string; generation: string | null }[]>`
+        SELECT category, generation FROM order_lines WHERE id = ${line.id}`;
+      if (!(r.category === 'RAM' && (r.generation ?? '').trim().toUpperCase() === 'DDR5')) return line;
+      skip.add(line.id);
+    }
+  }
 
   type DetailLine = { id: string; qty: number; stockQty: number; sellPrice: number | null };
   const detailLine = async (token: string, orderId: string, lineId: string) =>
