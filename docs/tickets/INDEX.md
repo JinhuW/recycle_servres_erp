@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-717](./RS-717-wechat-report-days-follow-memtrade-s-china-time-wind.md) | in-review | bug | P1 | WeChat: report days follow memtrade's China-time window, so Run now reads the day in progress | — |
 | [RS-716](./RS-716-2026-12-13-review-fix-every-verified-finding-from-v1.md) | done | bug | P2 | 2026-12-13 review: fix every verified finding from v1.511.0..v1.517.0 | 1.517.1 |
 | [RS-715](./RS-715-found-stock-add-units-found-while-packing-at-0.md) | done | story | P2 | Found stock: add units found while packing at $0 | 1.517.0 |
 | [RS-714](./RS-714-wechat-over-mcp-trigger-a-refresh-of-the-chat-histor.md) | done | story | P2 | WeChat over MCP: trigger a refresh of the chat history | 1.516.0 |

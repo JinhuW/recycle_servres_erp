@@ -33,10 +33,11 @@ const REFRESH = { readOnlyHint: false, destructiveHint: false, idempotentHint: t
 
 const BACKGROUND =
   'Source: memtrade reads the team\'s Chinese WeChat memory-module (RAM) trading groups and builds one report per ' +
-  'day. A report day is one calendar day in America/New_York, midnight to midnight (2026-11-29 = Nov 29 00:00 → ' +
-  'Nov 30 00:00 ET; days before 2026-11-29 ran 08:00 → 08:00 ET), so today\'s date is the day in progress. A day ' +
+  'day. A report day is one calendar day in China time (Asia/Shanghai), midnight to midnight (2026-12-13 = Dec 12 ' +
+  '16:00Z → Dec 13 16:00Z; each day\'s windowStart/windowEnd is authoritative, as days before 2026-12-07 ran ' +
+  'midnight to midnight ET, and before 2026-11-29 08:00 → 08:00 ET), so today\'s date is the day in progress. A day ' +
   'marked partial was read only up to readThrough (a manager\'s Run now) and is replaced by the full day after ' +
-  'memtrade\'s run just past midnight ET. Never compare a partial day\'s counts with another day\'s. Buy posts (收货) are bids, sell posts (出货) are asks. ' +
+  'memtrade\'s run just past midnight China time. Never compare a partial day\'s counts with another day\'s. Buy posts (收货) are bids, sell posts (出货) are asks. ' +
   'Prices are in buckets: RMB含税 (RMB incl. VAT), RMB未税 (RMB excl. VAT), RMB (basis not given), USD. Never compare ' +
   'or subtract prices across buckets. A median is over each trader\'s latest price, outliers dropped. signal is ' +
   'memtrade\'s supply read from buy vs sell posts: 紧缺 short, 偏紧 tight, 均衡 balanced, 偏松 loose, 过剩 glut. ' +
@@ -273,7 +274,7 @@ export const WECHAT_TOOL_DEFS = [
     name: 'wechat_refresh_day',
     description:
       'Ask memtrade to read the WeChat groups again now instead of waiting for its scheduled run just past midnight ' +
-      'ET: the same as the Run now / Re-run button on Monitors ▸ WeChat. With no date (or today\'s) it re-reads the ' +
+      'China time: the same as the Run now / Re-run button on Monitors ▸ WeChat. With no date (or today\'s) it re-reads the ' +
       'day in progress up to the minute memtrade picks the request up, and the day is stored as partial. With a past ' +
       'date it rebuilds that stored day in full. It changes nothing else, and asking again while one is queued or ' +
       'running joins it. memtrade runs on the office Mac and polls for requests about once a minute, then needs a ' +
@@ -424,7 +425,7 @@ function refreshOut(rerun: WechatRerun | null, now = Date.now()) {
       ? 'memtrade has not polled for requests in over 5 minutes (the office Mac may be asleep or memtrade stopped); ' +
         `the request stays queued until it does (wechat_get_refresh_status, date ${rerun.date}).`
       : rerun.status === 'queued' || rerun.status === 'running'
-        // The date, not "today": a refresh asked just before midnight ET is
+        // The date, not "today": a refresh asked just before midnight is
         // still running when today has moved on.
         ? `In progress: check again in a minute or two with wechat_get_refresh_status, date ${rerun.date}.`
         : rerun.status === 'done'

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { sentimentLean, type WechatActivity, type WechatActivityDay, type WechatActivityGroup } from '@recycle-erp/shared';
+import { WECHAT_REPORT_TZ, sentimentLean, type WechatActivity, type WechatActivityDay, type WechatActivityGroup } from '@recycle-erp/shared';
 import { Skeleton } from '../../components/Skeleton';
 import { handleFetchError } from '../../lib/errorToast';
 import { useT } from '../../lib/i18n';
@@ -23,7 +23,6 @@ const HOUR_PAD = { t: 18, b: 22 };
 // An hour-long hole is ordinary at night; three in a row is worth a band.
 const QUIET_RUN_H = 3;
 const HEAT_ROWS = 24;
-const REPORT_TZ = 'America/New_York';
 const FLOW_H = 150;
 const FLOW_PAD = { t: 12, b: 8 };
 const MOOD_H = 64;
@@ -382,7 +381,7 @@ function HourChart({ hours, start, fmt, locale }: {
   const width = useElementWidth(wrap);
   const [hover, setHover] = useState<number | null>(null);
   const t0 = Date.parse(start);
-  const hourFmt = useMemo(() => new Intl.DateTimeFormat(locale, { hour: 'numeric', timeZone: REPORT_TZ }), [locale]);
+  const hourFmt = useMemo(() => new Intl.DateTimeFormat(locale, { hour: 'numeric', timeZone: WECHAT_REPORT_TZ }), [locale]);
   const at = (i: number) => hourFmt.format(new Date(t0 + i * 3_600_000));
 
   const n = hours.length;
