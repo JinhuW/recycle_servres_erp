@@ -94,7 +94,7 @@ up to `until` and pushes it with `partial: true` (its half is
 `docs/handoffs/memtrade-run-until-now.md`). A partial push for a day already
 stored in full is refused with `409 day_complete`, and a claim for a Run now
 whose day has ended comes back as a plain re-run. memtrade names a day by the midnight
-ET its window ends; the ERP stores and shows it by the day it starts, and
+(China time, `Asia/Shanghai`; `WECHAT_REPORT_TZ` has to match memtrade's `timezone`) its window ends; the ERP stores and shows it by the day it starts, and
 converts at the push routes (the `:date` memtrade pushes to and the `date` a
 claim returns are memtrade's). The payload is
 `packages/shared/src/wechatMarket.ts` on this side and memtrade's `src/erp.ts`

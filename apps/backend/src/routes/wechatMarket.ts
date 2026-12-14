@@ -53,7 +53,7 @@ function badDate(date: string) {
 
 // ── Push ──────────────────────────────────────────────────────────────────────
 
-// memtrade names a day by the midnight ET its window ends; the ERP stores and
+// memtrade names a day by the midnight its window ends; the ERP stores and
 // shows it by the day the window starts. The push routes are the only place
 // that speaks memtrade's date.
 const dayOfPushDate = (pushed: string) => shiftDate(pushed, -1);
@@ -306,7 +306,7 @@ wechat.post('/push/reruns/:id/finish', async (c) => {
 });
 
 // Run now: the day in progress, read up to the minute memtrade takes the
-// request. The server names the day; a page open across midnight ET, or a
+// request. The server names the day; a page open across the report midnight, or a
 // browser with a wrong clock, would name another.
 wechat.post('/run-now', async (c) => {
   const today = currentReportDate();

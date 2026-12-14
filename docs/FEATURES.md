@@ -3851,11 +3851,14 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
 - **WeChat market** — **Monitors ▸ WeChat** (`/wechat`, v1.312.0), managers
   only. memtrade, a tool on the office Mac, reads the team's WeChat trading
   groups and builds a daily memory-module report for each calendar day in
-  ET, midnight to midnight (v1.489.0; days before Nov 29, 2026 ran 08:00 →
-  08:00 ET). A day carries its own date (v1.488.0), so today's date is the
-  day in progress at any hour. memtrade names a day by the midnight that ends
-  it, and the push routes convert.
-  It pushes each day here after its run at 00:05 ET and again whenever it
+  China time (`Asia/Shanghai`), midnight to midnight, 16:00 → 16:00 UTC
+  (since Dec 7, 2026; the ERP followed in v1.518.0, RS-717). Older days keep
+  their own windows: midnight to midnight ET (v1.489.0) and 08:00 → 08:00 ET
+  before Nov 29, 2026. A day carries its own date (v1.488.0), so today's date
+  is the day in progress at any hour. memtrade names a day by the midnight
+  that ends it, and the push routes convert. The page shows a day's window in
+  China time and the hour chart from its midnight.
+  It pushes each day here after its run just past midnight China time and again whenever it
   redoes a day; a push replaces the whole day. The ERP only stores and shows
   it: nothing feeds Market values or any order.
   - One report day at a time, picked from a dropdown or with the arrows.
