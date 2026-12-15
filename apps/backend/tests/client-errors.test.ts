@@ -108,6 +108,26 @@ describe('POST /api/client-errors', () => {
     expect(r.status).toBe(204);
   });
 
+  // ERROR_LOG_DIR is unset on Railway, so the stdout line is the only place a
+  // render crash's throw site can be read back from.
+  it('logs the reported stack on the stdout line, capped', async () => {
+    const { token } = await loginAs(ALEX);
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await post(token, {
+      message: "Cannot read properties of undefined (reading 'some')",
+      kind: 'render',
+      stack: "TypeError: Cannot read properties of undefined (reading 'some')\n    at fleetRows (FleetPage.js:3:15000)",
+    });
+    const line = spy.mock.calls.map(c => String(c[0])).find(s => s.includes('client-error'))!;
+    expect(JSON.parse(line).stack).toContain('at fleetRows (FleetPage.js:3:15000)');
+
+    spy.mockClear();
+    await post(token, { message: 'big', stack: 'y'.repeat(99_000) });
+    const big = spy.mock.calls.map(c => String(c[0])).find(s => s.includes('client-error'))!;
+    expect(JSON.parse(big).stack).toHaveLength(4096);
+  });
+
   it('rate-limits a client stuck reporting the same crash', async () => {
     const { token } = await loginAs(ALEX);
     vi.spyOn(console, 'error').mockImplementation(() => {});
