@@ -12,6 +12,7 @@ import { getDb, type SqlLike } from '../db';
 import { seal, unseal } from '../lib/sealed';
 import { getWorkspaceSetting } from '../lib/settings';
 import { log } from '../lib/log';
+import { isProdCopy } from '../services/fbChatTelegramGuard';
 import { fallbackModel, invalidateAiModelsSetting } from './llm';
 
 export type AiKeys = Partial<Record<AiProviderId, string>>;
@@ -24,6 +25,8 @@ export const KEY_ENV: Record<AiProviderId, 'OPENROUTER_API_KEY' | 'ANTHROPIC_API
 
 const TTL_MS = 30_000;
 const TRACKER_TIMEOUT_MS = 10_000;
+// Shorter: the settings page and every model picker wait on this read.
+const TRACKER_READ_TIMEOUT_MS = 3_000;
 const klog = log.child({ module: 'ai-keys' });
 
 /**
@@ -148,6 +151,8 @@ export function sealKey(env: Env, plain: string): string {
   return seal(plain, key);
 }
 
+const PROD_COPY_REFUSAL = 'This ERP’s database is a copy of production, so it never changes the tracker’s keys';
+
 export type TrackerSync = { trackerSynced: boolean; trackerError?: string };
 
 /**
@@ -159,6 +164,9 @@ export async function pushKeyToTracker(env: Env, provider: AiProviderId, plain: 
   const token = env.TRACKER_API_TOKEN;
   if (!base || !token) return { trackerSynced: false, trackerError: 'Tracker is not configured' };
   try {
+    // A dev ERP's TRACKER_API_URL may name prod's tracker: a push from here
+    // would replace the key prod's posts are judged with.
+    if (await isProdCopy(getDb(env))) return { trackerSynced: false, trackerError: PROD_COPY_REFUSAL };
     const res = await fetch(`${base}/api/llm-keys/${provider}`, {
       method: plain === null ? 'DELETE' : 'PUT',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -171,6 +179,30 @@ export async function pushKeyToTracker(env: Env, provider: AiProviderId, plain: 
   } catch {
     klog.warn('tracker unreachable for an AI key push', { provider });
     return { trackerSynced: false, trackerError: 'Tracker API is unreachable' };
+  }
+}
+
+/**
+ * The last four characters of each key the Reddit tracker holds, null where it
+ * holds none. Null when it can't say: not configured, unreachable, or an
+ * answer this doesn't know. A copy of prod has no say over the tracker, so it
+ * doesn't ask.
+ */
+export async function trackerKeyTails(env: Env): Promise<Map<string, string | null> | null> {
+  const base = env.TRACKER_API_URL?.replace(/\/+$/, '');
+  const token = env.TRACKER_API_TOKEN;
+  if (!base || !token) return null;
+  try {
+    if (await isProdCopy(getDb(env))) return null;
+    const res = await fetch(`${base}/api/llm-keys`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(TRACKER_READ_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const keys = ((await res.json()) as { keys?: { provider: string; last4: string | null }[] } | null)?.keys;
+    return Array.isArray(keys) ? new Map(keys.map((k) => [k.provider, k.last4])) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -295,11 +327,6 @@ async function runEnvImport(env: Env, awaitPush: boolean): Promise<AiEnvImported
 
   invalidateAiKeys();
   if (done.model) invalidateAiModelsSetting();
-  // A dev database (the nightly prod copy marks it) re-imports every night,
-  // and its TRACKER_API_URL may name prod's tracker, whose keys a push would
-  // overwrite. The keys stay unsynced there, for a manager to push by hand.
-  const [dev] = await sql<{ present: boolean }[]>`SELECT to_regclass('public.env_marker') IS NOT NULL AS present`;
-  if (dev.present) imported.length = 0;
   const push = async () => {
     for (const { provider, plain, sealed } of imported) {
       const sync = await pushKeyToTracker(env, provider, plain);

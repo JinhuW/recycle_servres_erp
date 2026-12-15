@@ -373,6 +373,40 @@ describe('AI keys and the tracker: order of writes, retries, removals', () => {
     expect((await status()).trackerSynced).toBe(true);
   });
 
+  it('offers a re-push when the tracker holds another key than the one saved', async () => {
+    stubUpstreams();
+    expect((await put()).body).toMatchObject({ trackerSynced: true });
+    const syncedWhen = async (res: () => Response | Promise<Response>) => {
+      vi.stubGlobal('fetch', vi.fn(async () => res()));
+      const r = await api<{ providers: Array<{ id: string; trackerSynced: boolean | null }> }>(
+        'GET', '/api/ai/providers', { token, env: TRACKER });
+      expect(r.status).toBe(200);
+      return r.body.providers.find(x => x.id === 'anthropic')!.trackerSynced;
+    };
+    const holds = (last4: string | null) => () => Response.json({ keys: [{ provider: 'anthropic', last4 }] });
+    expect(await syncedWhen(holds('1234'))).toBe(true);
+    expect(await syncedWhen(holds('8fc5'))).toBe(false);
+    expect(await syncedWhen(holds(null))).toBe(false);
+    // A tracker that can't say leaves the recorded push standing.
+    expect(await syncedWhen(() => new Response('{}', { status: 503 }))).toBe(true);
+    expect(await syncedWhen(() => Response.json({}))).toBe(true);
+    expect(await syncedWhen(() => { throw new Error('down'); })).toBe(true);
+  });
+
+  it('never changes the tracker from a copy of prod: not on save, retry or removal', async () => {
+    const calls = stubUpstreams();
+    await db()`CREATE TABLE env_marker (name TEXT PRIMARY KEY)`;
+    try {
+      const refused = { ok: true, trackerSynced: false, trackerError: expect.stringMatching(/copy of production/) };
+      expect((await put()).body).toMatchObject(refused);
+      expect((await sync()).body).toMatchObject(refused);
+      expect((await del()).body).toMatchObject(refused);
+      expect(calls.filter(c => c.url.includes('/api/llm-keys'))).toEqual([]);
+    } finally {
+      await db()`DROP TABLE env_marker`;
+    }
+  });
+
   it('refuses to remove a key a saved model still needs, env key or not', async () => {
     stubUpstreams();
     await put();

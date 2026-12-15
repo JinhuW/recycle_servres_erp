@@ -14,6 +14,7 @@ import { catalogue, dropCatalogue } from '../ai/catalogue';
 import { fallbackModel, invalidateAiModelsSetting } from '../ai/llm';
 import {
   aiKeys, aiKeysKey, invalidateAiKeys, lockAiConfig, pinDefaultModel, pushKeyToTracker, recordSync, sealKey,
+  trackerKeyTails,
 } from '../ai/keys';
 import { PROVIDERS } from '../ai/providers';
 import { trackerSettingsUsing } from '../ai/trackerUsage';
@@ -43,10 +44,11 @@ aiModels.get('/models', async (c) => {
 // it doesn't count as configured; the row is still shown so it can be removed.
 aiModels.get('/providers', async (c) => {
   const sql = getDb(c.env);
-  const [rows, removals] = await Promise.all([
+  const [rows, removals, tails] = await Promise.all([
     sql<{ provider: AiProviderId; sealed: string; last4: string; tracker_synced: boolean }[]>`
       SELECT provider, sealed, last4, tracker_synced FROM ai_provider_keys`,
     sql<{ provider: AiProviderId }[]>`SELECT provider FROM ai_provider_key_removals`,
+    trackerKeyTails(c.env),
   ]);
   const saved = new Map(rows.map((r) => [r.provider, r]));
   const removing = new Set(removals.map((r) => r.provider));
@@ -54,6 +56,9 @@ aiModels.get('/providers', async (c) => {
   const providers = AI_PROVIDERS.map((id) => {
     const row = saved.get(id);
     const readable = !!row && sealKeyBuf !== null && opens(row.sealed, sealKeyBuf);
+    // tracker_synced says the push landed, not that the key is still there:
+    // another writer can replace it since. A tracker that can't say leaves it.
+    const replaced = !!row && !!tails && (tails.get(id) ?? null) !== row.last4;
     return {
       id,
       label: AI_PROVIDER_LABELS[id],
@@ -61,7 +66,7 @@ aiModels.get('/providers', async (c) => {
       source: row ? 'ui' : null,
       last4: row?.last4 ?? null,
       // A removal the tracker hasn't confirmed leaves it holding the old key.
-      trackerSynced: row ? row.tracker_synced : removing.has(id) ? false : null,
+      trackerSynced: row ? row.tracker_synced && !replaced : removing.has(id) ? false : null,
       unreadable: !!row && !readable,
     };
   });

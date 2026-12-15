@@ -31,6 +31,15 @@ const RETENTION_DAYS = 7;
 const DELIVERY_RETENTION_DAYS = 30;
 const RELAY_TIMEOUT_MS = 15_000;
 const WORKERS_LISTED = 5;
+/**
+ * The evaluate loop's account-level refusals (noteFatal). It logs one every
+ * 15 minutes for as long as the account is refused, which /api/stats needs to
+ * stay current, but the stall and refused-key alerts already stand for the
+ * outage: the digest carries the first line and drops the rest.
+ */
+const STANDING_MESSAGES = ['provider key refused', 'provider account out of credit'];
+/** Three of those intervals without a line means the outage ended. */
+export const STANDING_GAP_MIN = 45;
 
 export interface WatchDeps {
   sql: Sql;
@@ -62,6 +71,8 @@ interface ErrorRow {
   scope: string;
   message: string;
   fields: Record<string, unknown>;
+  /** The digest already carried this standing problem, and it has not let up since. */
+  repeat: boolean;
 }
 
 /** What to say when a fleet-wide alert clears, by the part of its key before the colon. */
@@ -423,19 +434,29 @@ async function llmAlerts(
   return out;
 }
 
-/** Every warn/error line since the last digest, grouped by what it says. */
+/** Every warn/error line since the last digest but a standing problem's repeats, grouped by what it says. */
 async function sendErrorDigest(deps: WatchDeps): Promise<boolean> {
   const {sql} = deps;
   const rows = await sql<ErrorRow[]>`
-    SELECT id::text, worker_id, scope, message, fields
-      FROM worker_errors
-     WHERE sent_at IS NULL
-     ORDER BY id
+    SELECT e.id::text, e.worker_id, e.scope, e.message, e.fields,
+           e.message = ANY(${STANDING_MESSAGES}) AND EXISTS (
+             SELECT 1 FROM worker_errors p
+              WHERE p.sent_at IS NOT NULL
+                AND p.worker_id = e.worker_id
+                AND p.message = e.message
+                AND p.fields->>'setting' IS NOT DISTINCT FROM e.fields->>'setting'
+                AND p.fields->>'provider' IS NOT DISTINCT FROM e.fields->>'provider'
+                AND p.at <= e.at
+                AND p.at > e.at - make_interval(mins => ${STANDING_GAP_MIN})) AS repeat
+      FROM worker_errors e
+     WHERE e.sent_at IS NULL
+     ORDER BY e.id
      LIMIT ${DIGEST_BATCH}`;
   if (rows.length === 0) return false;
+  const fresh = rows.filter((r) => !r.repeat);
 
   const groups = new Map<string, {scope: string; text: string; count: number; workers: Set<string>}>();
-  for (const row of rows) {
+  for (const row of fresh) {
     const text = problemText(row.message, row.fields);
     const key = `${row.scope}\u0000${text}`;
     const group = groups.get(key) ?? {scope: row.scope, text, count: 0, workers: new Set<string>()};
@@ -447,10 +468,11 @@ async function sendErrorDigest(deps: WatchDeps): Promise<boolean> {
     .sort((a, b) => b.count - a.count)
     .map((g) => `${g.count}× ${g.scope || 'main'} · ${g.text} — ${listWorkers(g.workers)}`);
 
-  const delivered = await post(deps, {
+  // A repeat is marked sent like the rest, so each one carries the run on.
+  const delivered = fresh.length === 0 || await post(deps, {
     topic: 'reddit_errors',
     status: 'info',
-    title: `Reddit: ${rows.length} warn/error line${rows.length === 1 ? '' : 's'}`,
+    title: `Reddit: ${fresh.length} warn/error line${fresh.length === 1 ? '' : 's'}`,
     lines,
   });
   if (!delivered) return false;

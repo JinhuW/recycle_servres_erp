@@ -5441,7 +5441,10 @@ orders and inventory. `docs/mcp.md` is the setup guide.
     Since v1.475.1 the key is stored before the push; since v1.493.2 Remove
     deletes the key and records the removal before pushing it; when the tracker can't be reached the row says
     so, the removal is remembered, and **Retry sync** pushes it again
-    (`POST /api/ai/keys/:provider/sync`). Remove is refused while a model
+    (`POST /api/ai/keys/:provider/sync`). Since v1.518.2 (RS-718) the row also
+    says so when the tracker holds a different key than the one saved, and an
+    ERP whose database is a copy of production (dev) never changes the
+    tracker's keys. Remove is refused while a model
     picked on this page or for the PO AI review still needs that provider,
     and the message names those settings. Since v1.493.0 (RS-630) it is also
     refused while the Reddit tracker's live model, or the candidate model of
