@@ -1849,7 +1849,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
   (`HMA82GR7CJR8N-VK-TF`) groups with its dash-free spelling (v1.247.1). Lots
   picked in the grouped view carry their own part number into a sell order
   or Quick View, never the family's `…*` (v1.247.1), and their own spec too,
-  never the group head's: "Mixed" groups unrelated modules (v1.374.1). Module form, dies,
+  never the group head's (v1.374.1). Module form, dies,
   organisation and speed still separate products, so RDIMM `M393…` and ECC
   UDIMM `M391…` are two. Samsung, SK Hynix DDR3/4 and Micron are read; other
   part numbers group by exact canonical part number as before. The export
@@ -1866,11 +1866,16 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 - **A product's lots table names each lot by PO and line** — `PO-1343 #2`, the
   number the PO page shows for that line, with the PO id still the link
   (v1.232.0).
-- **The warehouse pill scopes the grouped view's lots, not just its products**
-  (v1.252.1). With one warehouse picked, a product opens to that warehouse's
-  lots alone, and its row — qty and the in-stock split, lot and PO counts,
-  cost range, Warehouses — sums those alone. The attribute chips still show
-  a matching product whole, so a mis-typed lot stays findable.
+- **The warehouse pill and the attribute chips scope the grouped view's
+  lots, not just its products** (v1.252.1, chips v1.518.3). With a warehouse
+  or chips picked, a product lists only when one of its lots matches them
+  all, opens to those lots alone, and its row — spec, qty and the in-stock
+  split, lot and PO counts, cost range, Warehouses — covers those alone, so
+  Server never lists a row labelled Laptop. Chip and warehouse counts are held
+  per lot the same way. A lot typed differently stays findable by search.
+- **A placeholder part number doesn't group** (v1.518.3). Lots whose part
+  number is `mixed`, `N/A`, `unknown` and the like are each their own
+  product, as if they had none, so unrelated modules never share a row.
 - **The grouped view shows each product's last collected date** (v1.467.0,
   RS-598): the newest hand-off (pickup or shipment) among its lots' POs, or the
   PO's date for one from before the hand-off step, with the days since. Each

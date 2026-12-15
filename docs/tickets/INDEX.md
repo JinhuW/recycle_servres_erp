@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-719](./RS-719-inventory-refine-chips-narrow-a-product-s-lots-place.md) | in-review | bug | P2 | Inventory Refine chips narrow a product's lots; placeholder part numbers don't group | 1.518.3 |
 | [RS-718](./RS-718-reddit-tracker-a-replaced-ai-key-shows-as-out-of-syn.md) | done | bug | P1 | Reddit tracker: a replaced AI key shows as out of sync, dev never pushes keys, and a refused key alerts once | 1.518.2 |
 | [RS-717](./RS-717-wechat-report-days-follow-memtrade-s-china-time-wind.md) | done | bug | P1 | WeChat: report days follow memtrade's China-time window, so Run now reads the day in progress | 1.518.0 |
 | [RS-716](./RS-716-2026-12-13-review-fix-every-verified-finding-from-v1.md) | done | bug | P2 | 2026-12-13 review: fix every verified finding from v1.511.0..v1.517.0 | 1.517.1 |
