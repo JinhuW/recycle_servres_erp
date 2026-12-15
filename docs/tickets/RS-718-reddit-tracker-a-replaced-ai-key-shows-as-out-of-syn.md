@@ -2,12 +2,12 @@
 id: RS-718
 title: Reddit tracker: a replaced AI key shows as out of sync, dev never pushes keys, and a refused key alerts once
 type: bug
-status: backlog
+status: done
 priority: P1
 created: 2026-12-15
 reporter: jinhu
 branch: fix/reddit-key-drift
-pr:
+pr: "#1387"
 version: 1.518.2
 related: [RS-716, RS-630, RS-701]
 ---
