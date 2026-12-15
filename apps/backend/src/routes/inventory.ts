@@ -1055,43 +1055,42 @@ inventory.get('/products', async (c) => {
     else { groups.set(key, [r]); order.push(key); }
   }
 
-  // Facet model: across-facet AND, within-facet OR. Each facet's chip counts
-  // are computed with that facet's OWN filter dropped (drop-self) so picking
-  // DDR4 doesn't make DDR5 vanish from the bar — same applies to warehouses.
+  // Facet model: across-facet AND, within-facet OR, held per lot: a product
+  // lists when one of its lots matches the warehouse pill and every chip, and
+  // shows only such lots. Each facet's chip counts are computed with that
+  // facet's OWN filter dropped (drop-self) so picking DDR4 doesn't make DDR5
+  // vanish from the bar — same applies to warehouses.
   type FacetKey = keyof AttrFilters;
   const FACET_KEYS: FacetKey[] = ['brand','capacity','generation','type','classification','rank','speed','interface','form_factor','rpm','item_type'];
-  const groupMatchesWarehouse = (lots: Row[]): boolean => {
-    if (!warehouse) return true;
-    return lots.some((l) => l.warehouse_id === warehouse);
-  };
-  const groupMatchesAttr = (lots: Row[], skip: FacetKey | null): boolean => {
+  const lotMatchesWarehouse = (l: Row): boolean => !warehouse || l.warehouse_id === warehouse;
+  const lotMatchesAttr = (l: Row, skip: FacetKey | null): boolean => {
     for (const fk of FACET_KEYS) {
       if (fk === skip) continue;
       const sel = attrs[fk] as Array<string | number>;
       if (!sel.length) continue;
-      const ok = lots.some((l) => {
-        const v = (l as unknown as Record<string, unknown>)[fk];
-        // A missing value matches only the Untyped chip, never a named one.
-        if (v == null || v === '') {
-          return fk === 'item_type' && sel.includes(UNTYPED_ITEM);
-        }
-        return (sel as Array<string | number>).some((s) => String(s) === String(v));
-      });
-      if (!ok) return false;
+      const v = (l as unknown as Record<string, unknown>)[fk];
+      // A missing value matches only the Untyped chip, never a named one.
+      if (v == null || v === '') {
+        if (fk === 'item_type' && sel.includes(UNTYPED_ITEM)) continue;
+        return false;
+      }
+      if (!sel.some((s) => String(s) === String(v))) return false;
     }
     return true;
   };
+  const lotMatches = (l: Row): boolean => lotMatchesWarehouse(l) && lotMatchesAttr(l, null);
   const facets: Record<FacetKey, Record<string, number>> = {
     brand: {}, capacity: {}, generation: {}, type: {}, classification: {},
     rank: {}, speed: {}, interface: {}, form_factor: {}, rpm: {}, item_type: {},
   };
   for (const key of order) {
-    const lots = groups.get(key)!;
-    if (!groupMatchesWarehouse(lots)) continue;
+    const lots = groups.get(key)!.filter(lotMatchesWarehouse);
     for (const fk of FACET_KEYS) {
-      if (!groupMatchesAttr(lots, fk)) continue;
+      // A chip counts the products that would list with it added: those with
+      // a lot carrying its value and matching every other chip.
       const seen = new Set<string>();
       for (const l of lots) {
+        if (!lotMatchesAttr(l, fk)) continue;
         const v = (l as unknown as Record<string, unknown>)[fk];
         // Absent values are noise on a spec facet, but on item type they are
         // the backlog worth surfacing — count them under the Untyped chip.
@@ -1106,23 +1105,22 @@ inventory.get('/products', async (c) => {
     }
   }
 
-  // Final product list: keep groups where at least one lot matches every facet
-  // (warehouse + attributes).
-  const applyAll = (lots: Row[]) =>
-    groupMatchesWarehouse(lots) && groupMatchesAttr(lots, null);
-  const filteredOrder = order.filter((k) => applyAll(groups.get(k)!));
+  // Each product narrowed to the lots the warehouse pill and the attribute
+  // chips match; a product none of whose lots match drops out.
+  const matched = new Map<string, Row[]>();
+  for (const key of order) {
+    const lots = groups.get(key)!.filter(lotMatches);
+    if (lots.length) matched.set(key, lots);
+  }
+  const filteredOrder = order.filter((k) => matched.has(k));
 
   // What the desktop's select-all picks: every sellable lot the filters match,
-  // including groups past GROUP_CAP that the page never lists. Warehouse and
-  // the attribute chips match a group when any lot does, so each lot is held to
-  // them on its own: a mis-typed lot in a matching group stays out.
+  // including groups past GROUP_CAP that the page never lists.
   const sellableIds: string[] = [];
   if (isManager) {
     for (const key of filteredOrder) {
-      for (const l of groups.get(key)!) {
-        if (!isSellableLineStatus(l.status)) continue;
-        if (!applyAll([l])) continue;
-        sellableIds.push(l.id);
+      for (const l of matched.get(key)!) {
+        if (isSellableLineStatus(l.status)) sellableIds.push(l.id);
       }
     }
   }
@@ -1132,14 +1130,11 @@ inventory.get('/products', async (c) => {
   // A column sort ranks every matching product before the cap, so its top is
   // the top of the stock rather than of the newest GROUP_CAP.
   const built = (sortCol ? filteredOrder : filteredOrder.slice(0, GROUP_CAP)).map((key) => {
-    // The warehouse pill scopes what the page shows, not just which products
-    // it lists: a product kept for its DEN lot opens to its DEN lots alone,
-    // and its row sums them alone, so the two can't disagree. The attribute
-    // chips stay group-wide — a mis-typed lot is easier to find when its
-    // product still lists it.
-    const lots = warehouse
-      ? groups.get(key)!.filter((l) => l.warehouse_id === warehouse)
-      : groups.get(key)!;
+    // The warehouse pill and the attribute chips scope what the page shows,
+    // not just which products it lists: a product kept for its DEN server lot
+    // opens to that lot alone, and its row sums, labels and counts it alone,
+    // so the row can't read Laptop under a Server chip.
+    const lots = matched.get(key)!;
     const head = lots[0];
     const isSingleton = key.startsWith('line:');
 
@@ -1236,8 +1231,8 @@ inventory.get('/products', async (c) => {
   const warehouseProducts: Record<string, number> = {};
   let totalProducts = 0;
   for (const key of order) {
-    const lots = groups.get(key)!;
-    if (!groupMatchesAttr(lots, null)) continue;
+    const lots = groups.get(key)!.filter((l) => lotMatchesAttr(l, null));
+    if (!lots.length) continue;
     totalProducts += 1;
     const whs = new Set<string>();
     for (const l of lots) if (l.warehouse_id) whs.add(l.warehouse_id);

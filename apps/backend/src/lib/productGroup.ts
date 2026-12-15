@@ -1,4 +1,4 @@
-import { ddr5SpecKey, ramFamily, ramFamilyLabel } from '@recycle-erp/shared';
+import { ddr5SpecKey, isPlaceholderPartNumber, ramFamily, ramFamilyLabel } from '@recycle-erp/shared';
 import type { Ddr5SpecRow } from '@recycle-erp/shared';
 
 // How inventory lines fold into products: shared by the grouped Inventory view
@@ -11,10 +11,13 @@ export type GroupKeyRow = Ddr5SpecRow & { id: unknown; category: unknown; part_n
 // and a lot without one still joins. Other RAM groups by module family, so
 // packaging suffixes (-CTD, -CTD7Q, -CTDQ) stop splitting one stick into
 // several products; everything else, and RAM no scheme reads, by canonical
-// part number.
+// part number. A placeholder part number (`mixed`, `N/A`) names no product:
+// such a lot is its own, as if it had none, or every "mixed" lot — laptop
+// SODIMMs and server RDIMMs alike — would be one product.
 export function productGroupKey(r: GroupKeyRow): string {
   const spec = ddr5SpecKey(r);
   if (spec) return spec;
+  if (typeof r.part_number === 'string' && isPlaceholderPartNumber(r.part_number)) return `line:${r.id}`;
   if (r.category === 'RAM' && typeof r.part_number === 'string') {
     const fam = ramFamily(r.part_number);
     if (fam) return fam.key;
