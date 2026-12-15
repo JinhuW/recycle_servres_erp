@@ -69,3 +69,21 @@ Fixed in three places:
   requeue.
 - The watch asks OpenRouter about the stored key once an hour and pages
   "OpenRouter refuses the stored key" on a 401, before the next post arrives.
+
+## It came back on 2026-12-07: the dev ERP pushed its own key
+
+Same `…8fc5`, same 401, and nothing judged until 2026-12-15. This time both
+alerts fired, but the ERP's Settings ▸ AI models said the key was synced, with
+no Retry button: `tracker_synced` records that a push landed, not that the key
+is still there. The ERP held a different key than the tracker did.
+
+The writer was the **dev** ERP. Its `TRACKER_API_URL` and token are the
+production tracker's, and `…8fc5` was its `OPENROUTER_API_KEY`. The nightly
+prod→dev sync (04:00 UTC) clears `ai_env_imported` and redeploys dev, whose
+boot then imported that variable and pushed it here. The giveaway was
+`llm_keys.updated_at`: 04:03 UTC, right after the sync.
+
+v1.517.1 stopped the import's push and v1.518.2 every other push from a copy
+of production. The ERP page now compares the last four characters with
+`GET /api/llm-keys`. If the two differ again, look for another ERP that names
+this tracker before pasting a key, or the key will be overwritten again.
