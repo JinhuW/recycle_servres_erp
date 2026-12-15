@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-15
 reporter: jinhu
 branch: fix/inventory-attr-filter-scope
-pr:
+pr: 1390
 version: 1.518.3
 related: []
 ---
