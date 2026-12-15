@@ -3,6 +3,7 @@ import {createLogger} from '../src/logger.ts';
 import {
   FAILING_AFTER,
   resetLlmHealth,
+  STANDING_GAP_MIN,
   WEBHOOK_QUIET_AFTER_MIN,
   watchOnce,
   type RelayAlert,
@@ -638,5 +639,51 @@ describe('vendor monitor', () => {
     await db.sql`UPDATE settings SET value = to_jsonb('reddit'::text) WHERE key = 'poll_source'`;
     await watch();
     expect(vendorAlerts()).toEqual([]);
+  });
+});
+
+describe('a refused provider key in the digest', () => {
+  const refused = (minutesAgo: number, setting = 'llm_model', message = 'provider key refused') => db.sql`
+    INSERT INTO worker_errors (worker_id, scope, level, message, fields, at)
+    VALUES ('w-1', 'evaluate', 'error', ${message},
+            ${db.sql.json({setting, provider: 'openrouter', error: 'HTTP 401'})},
+            NOW() - make_interval(mins => ${minutesAgo}))`;
+  const digests = () => posted.filter((a) => a.topic === 'reddit_errors');
+
+  it('is sent once per outage, however long it lasts', async () => {
+    for (const ago of [120, 105, 90, 75, 60]) {
+      await refused(ago);
+      await watch();
+    }
+    expect(digests()).toHaveLength(1);
+    const [left] = await db.sql<Array<{n: number}>>`
+      SELECT COUNT(*)::int AS n FROM worker_errors WHERE sent_at IS NULL`;
+    expect(left!.n).toBe(0);
+
+    // Nothing for longer than the gap: the next refusal is a new outage.
+    await refused(60 - STANDING_GAP_MIN - 1);
+    await watch();
+    expect(digests()).toHaveLength(2);
+  });
+
+  it('holds back only the repeat, not another setting, class or line', async () => {
+    await refused(30);
+    await watch();
+    await refused(15);
+    await refused(15, 'candidate_llm_model');
+    await refused(15, 'llm_model', 'provider account out of credit');
+    await refused(15, 'llm_model', 'evaluation failed');
+    await watch();
+    expect(digests()[1]!.title).toBe('Reddit: 3 warn/error lines');
+  });
+
+  it('is sent again after a relay outage, not counted as carried', async () => {
+    relayStatus = 502;
+    await refused(30);
+    await watch();
+    relayStatus = 204;
+    await refused(15);
+    await watch();
+    expect(digests().at(-1)!.lines).toEqual(['2× evaluate · provider key refused: HTTP 401 — w-1']);
   });
 });

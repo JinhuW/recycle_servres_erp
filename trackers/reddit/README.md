@@ -451,7 +451,9 @@ fleet to the "Homelab Alerts" Telegram group through the ops alert relay
     openrouter.ai for the low-credit alert to work.
 - **Reddit · Errors**: every warn/error line from every process, as one
   digest per minute grouped by message, with a count and the workers it came
-  from.
+  from. `provider key refused` and `provider account out of credit` are logged
+  every 15 minutes while they last, and only the first of a run is sent; a
+  45-minute gap starts a new run.
 
 For a check from outside (a cron or scheduled task on another machine), use
 `scripts/health-probe.sh` with `TRACKER_URL` and `TRACKER_API_TOKEN`. It asks
