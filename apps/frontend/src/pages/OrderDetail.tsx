@@ -1951,10 +1951,10 @@ export function OrderDetail({
             setAcctPreset(null);
             setAcctVersion(v => v + 1);
             onSaved(t('acctRecordedToast', { id: r.id }));
+            if (r.kind === 'commission') commissionPayments.reload();
             // A commission entry names its manager as the payer when nobody was on file.
             if (r.commissionPaidBy !== undefined) {
               commissionPaidBy.sync(r.commissionPaidBy);
-              commissionPayments.reload();
               setActivityRefreshKey(k => k + 1);
             }
             if (commissionCreated) void askDoneAfterCommission();
