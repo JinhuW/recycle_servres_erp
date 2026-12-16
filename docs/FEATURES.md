@@ -295,8 +295,12 @@ A purchaser can drag only their own Draft.
   A live bank commission must be unlinked in Payments before a paid-out RMB
   commission can be created. Linking the Business Account voids existing
   paid-out RMB commission entries under the book's existing rules.
-  The panel shows linked bank payments and their net, with links to Payments
-  on desktop. Existing commission screenshots remain readable; the old payer
+  **Once a commission payment stands, its card replaces the switch and search**
+  (v1.519.0, RS-720): where it was paid from, the party, amount, date, status
+  and PAY number, with **Open payment** (a bank payment's on desktop only).
+  **Add another payment** reopens the search for a commission paid in parts. A
+  pending payment counts; a failed or reversed one stays listed and the search
+  returns. Two or more show their net. Existing commission screenshots remain readable; the old payer
   select and upload box have been replaced by these two source options on
   both shells. Purchasers see the payer and legacy screenshots read-only.
   **Ready to Pay → Done recognizes linked payments** (v1.345.0): a live

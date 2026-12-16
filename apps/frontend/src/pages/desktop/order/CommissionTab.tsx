@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { CommissionPaymentFields, type CommissionShots } from '../../../components/CommissionPaymentFields';
 import { Icon } from '../../../components/Icon';
-import type { CommissionPayments } from '../../../lib/useCommissionPayments';
+import { liveCommissionPayments, type CommissionPayments } from '../../../lib/useCommissionPayments';
 import type { CommissionPaidBy } from '../../../lib/useCommissionPaidBy';
 import { fmtUSD } from '../../../lib/format';
 import { useT } from '../../../lib/i18n';
@@ -50,6 +50,7 @@ type Props = {
 
 export function CommissionTab(p: Props) {
   const { t } = useT();
+  const paid = !!p.commissionPayments.data && liveCommissionPayments(p.commissionPayments.data) > 0;
   return (
     <div className="oe-tabpad">
       <div className="oe-fields oe-fields-3">
@@ -203,9 +204,11 @@ export function CommissionTab(p: Props) {
         }}>
           <Icon name="paperclip" size={12} /> {t('cpTitle')}
         </div>
-        <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginBottom: 10 }}>
-          {t('cpHint', { name: p.firstName })}
-        </div>
+        {!paid && (
+          <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginBottom: 10 }}>
+            {t('cpHint', { name: p.firstName })}
+          </div>
+        )}
         <CommissionPaymentFields
           orderId={p.orderId}
           payments={p.commissionPayments}
