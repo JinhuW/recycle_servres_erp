@@ -33,7 +33,8 @@ import {
 import { lineRequirements, missingFieldNames } from './lib/lineRequirements';
 
 import { heldAccess, isEbayOnly } from './lib/access';
-import { phoneMayOpen } from './lib/phoneNav';
+import { effectiveUser } from './lib/rolePreview';
+import { isSharePath, phoneRoute } from './lib/shownRoute';
 import { useAuth } from './lib/auth';
 import { useT, translateIn } from './lib/i18n';
 import { api, ApiError, createDraftOrder, deleteOrder } from './lib/api';
@@ -41,7 +42,7 @@ import { takeSharedFile } from './lib/sharedFile';
 import { handleFetchError, showErrorDialog } from './lib/errorToast';
 import {
   navigate, navigateBack, useRoute, match, matchPurchaseOrder, poProductsPath, parseShippingRoute,
-  MOBILE_VIEW_TO_PATH, pathToMobileView, readSafeNext, isAuthorizePath,
+  MOBILE_VIEW_TO_PATH, readSafeNext, isAuthorizePath,
   readHashQuery,
   replaceRoute,
   matchAccountingEntry,
@@ -140,12 +141,12 @@ function Shell() {
   const { path } = useRoute();
   // The screen shown: the one asked for, or Home for someone without its
   // access. Everything below that mounts or fetches goes by this one.
-  const held = heldAccess(user);
-  const asked = pathToMobileView(path);
-  const view: View = phoneMayOpen(held, asked) ? asked : 'home';
-  // Purchase orders, and capture with them. Not before the user is known.
-  const ordersOpen = !!user && held.includes('orders.view');
-  const sharing = path === '/share-target' || path.startsWith('/share-target?');
+  // `ordersOpen` is capture too.
+  const route = phoneRoute({ user: effectiveUser(user), pendingRoleChoice, path });
+  const view: View = route.view;
+  const { ordersOpen, landing } = route;
+  const ordersOpenRef = useRef(ordersOpen);
+  ordersOpenRef.current = ordersOpen;
   // The 'submit' tab triggers the capture flow (onCenterPress) and has no
   // URL of its own, so we ignore it here.
   // Asks first, like a tab-bar link: navigate() alone passes the unsaved-edit
@@ -265,7 +266,7 @@ function Shell() {
   const walkthroughOpen = useWalkthroughOpen();
   useWalkthroughAutoStart(
     !loading && !!user && !pendingRoleChoice && capture.phase === 'idle'
-    && !orderDetailOpen && !shippingTaskOpen && !accountingEntryOpen && !isAuthorizePath(path) && !path.startsWith('/share-target'),
+    && !orderDetailOpen && !shippingTaskOpen && !accountingEntryOpen && !isAuthorizePath(path) && !isSharePath(path),
   );
 
   // The PWA's Submit shortcut and the share-target landing both arrive at
@@ -274,7 +275,7 @@ function Shell() {
   // camera, which the next product's Scan opens. A capture already open is
   // left as it is — the photo joins it — rather than reset under the user.
   useEffect(() => {
-    if (path !== '/submit' || !user) return;
+    if (path !== '/submit' || !user || pendingRoleChoice) return;
     const lost = readHashQuery().has('sharedLost');
     replaceRoute('/');
     const shared = takeSharedFile();
@@ -285,13 +286,12 @@ function Shell() {
     else if (lost) showToast(t('sharedPhotoLost'), 'warn');
     // startNewDraft and showToast are stable for the component's lifetime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, user?.id]);
+  }, [path, user?.id, pendingRoleChoice]);
 
   // The address of a screen they don't hold is rewritten to Home's.
-  const elsewhere = !!user && (view !== asked || (sharing && !ordersOpen));
   useEffect(() => {
-    if (elsewhere) replaceRoute('/');
-  }, [elsewhere, path]);
+    if (landing) replaceRoute(landing);
+  }, [landing, path]);
 
   // A capture under way when their access is taken away has nowhere to save.
   useEffect(() => {
@@ -339,8 +339,8 @@ function Shell() {
     api.get<{ order: Order }>(`/api/orders/${orderDetailMatch.id}`)
       .then(r => { if (alive) setDetailOrder(r.order); })
       .catch((err) => {
-        // Their access was taken away meanwhile: they are already off the page.
-        if (!alive || (err instanceof ApiError && err.accessChanged)) return;
+        // Purchase orders were closed to them meanwhile: they are already off the page.
+        if (!alive || (err instanceof ApiError && err.pageLost)) return;
         // Clear the unreachable URL so the failing fetch doesn't re-fire on
         // every re-render, and tell the user why nothing opened. Common case:
         // a manager in role-preview mode follows a link to a PO they don't own.
@@ -445,9 +445,9 @@ function Shell() {
         setCapture({ phase: 'draftPicker', drafts: r.orders });
         return;
       }
-    } catch (e) {
-      // Orders were taken away meanwhile: there is nothing to start.
-      if (e instanceof ApiError && e.accessChanged) return;
+    } catch {
+      // Purchase orders may have been taken away meanwhile, with nothing left to start.
+      if (!ordersOpenRef.current) return;
       // Better to let them work than to block on a probe failure.
     }
     startNewDraft();
@@ -880,7 +880,7 @@ function Shell() {
   // the page can claim the stashed file and forward it into the AI flow.
   // Placed after the auth gate so the downstream /api/scan/label call has a
   // session; unauth users bounce through Login first.
-  if (sharing && ordersOpen) return <ShareTarget />;
+  if (isSharePath(path) && ordersOpen) return <ShareTarget />;
 
   // Full-screen camera/form/review intercept the normal tab UI
   // The capture-flow screens (camera/form/review) are early returns, so the
@@ -1031,7 +1031,7 @@ function Shell() {
           onOpenNotifications={() => setNotifSheet(true)}
           onOpenAbout={() => setAboutSheet(true)}
           onOpenSecurity={() => setPwSheet(true)}
-          onOpenGuide={hasTour(held) ? openWalkthrough : undefined}
+          onOpenGuide={hasTour(heldAccess(user)) ? openWalkthrough : undefined}
         />
       )}
 

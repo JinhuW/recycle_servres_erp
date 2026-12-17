@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { PhHeader } from '../components/PhHeader';
+import { useCan } from '../lib/access';
 import { useT } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
 import { RolePreviewSelect } from '../components/RolePreviewSelect';
@@ -26,6 +27,7 @@ type Props = {
 export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOpenSecurity, onOpenGuide }: Props) {
   const { t, lang, locale } = useT();
   const { user, logout, setDefaultWarehouse } = useAuth();
+  const can = useCan();
   const [stats, setStats] = useState<Stats | null>(null);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -96,23 +98,25 @@ export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOp
           <div style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{user.email}</div>
         </div>
 
-        <div className="ph-section-h"><span>{t('lifetimeStats')}</span></div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-          {!stats ? (
-            Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="ph-kpi" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <Skeleton width={60} height={10} />
-                <Skeleton width={70} height={18} radius={5} />
-              </div>
-            ))
-          ) : (
-            <>
-              <div className="ph-kpi"><div className="ph-kpi-label">{t('orders')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{stats.count}</div></div>
-              <div className="ph-kpi"><div className="ph-kpi-label">{t('profit')}</div><div className="ph-kpi-value" style={{ fontSize: 18, color: 'var(--pos)' }}>{fmtUSD0(stats.profit, locale)}</div></div>
-              <div className="ph-kpi"><div className="ph-kpi-label">{t('earned')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{fmtUSD0(stats.commission, locale)}</div></div>
-            </>
-          )}
-        </div>
+        {can('orders.view') && <>
+          <div className="ph-section-h"><span>{t('lifetimeStats')}</span></div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+            {!stats ? (
+              Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="ph-kpi" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <Skeleton width={60} height={10} />
+                  <Skeleton width={70} height={18} radius={5} />
+                </div>
+              ))
+            ) : (
+              <>
+                <div className="ph-kpi"><div className="ph-kpi-label">{t('orders')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{stats.count}</div></div>
+                <div className="ph-kpi"><div className="ph-kpi-label">{t('profit')}</div><div className="ph-kpi-value" style={{ fontSize: 18, color: 'var(--pos)' }}>{fmtUSD0(stats.profit, locale)}</div></div>
+                <div className="ph-kpi"><div className="ph-kpi-label">{t('earned')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{fmtUSD0(stats.commission, locale)}</div></div>
+              </>
+            )}
+          </div>
+        </>}
 
         <div className="ph-section-h"><span>{t('settings')}</span></div>
         <div className="ph-card" style={{ padding: '4px 0' }}>

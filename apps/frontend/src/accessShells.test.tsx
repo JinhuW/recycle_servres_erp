@@ -132,6 +132,13 @@ describe('the phone shell', () => {
     expect(phone('/accounting')).not.toContain('mounted:');
   });
 
+  it('shows purchase-order figures on Profile only with purchase orders', () => {
+    auth.user = custom('orders.view');
+    expect(phone('/profile')).toContain('Lifetime stats');
+    auth.user = custom('payments.view');
+    expect(phone('/profile')).not.toContain('Lifetime stats');
+  });
+
   it('offers the guide to someone who submits orders', () => {
     auth.user = custom('orders.view');
     expect(phone('/profile')).toContain('Getting started');

@@ -18,6 +18,8 @@ let current: User | null;
 let api: typeof import('./api');
 let auth: typeof import('./auth');
 let errors: typeof import('./errorToast');
+let route: typeof import('./shownRoute');
+let path: string;
 let stop: () => void;
 const meCalls = () => fetchMock.mock.calls.filter(([p]) => p === '/api/me').length;
 const refused = async (path = '/api/bank-transactions') =>
@@ -35,7 +37,9 @@ beforeEach(async () => {
   api = await import('./api');
   auth = await import('./auth');
   errors = await import('./errorToast');
-  stop = api.onForbidden(() => auth.rereadAccess(() => current, (u) => { current = u; }));
+  route = await import('./shownRoute');
+  path = '/payments';
+  stop = api.onAccessCheck(() => auth.rereadAccess(() => current, (u) => { current = u; }, (u) => route.leavesPage('desktop', u, path)));
 });
 afterEach(() => { stop(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -77,6 +81,24 @@ describe('a refused call', () => {
     expect(showDialog).not.toHaveBeenCalled();
   });
 
+  it('still says so when access changed but the page asked from is still held', async () => {
+    current = { ...me, access: ['orders.view', 'payments.view'], viewAccess: ['orders.view', 'payments.view'] };
+    path = '/purchase-orders/PO-1';
+    answer = async () => json(200, { user: { ...me, access: ['orders.view'], viewAccess: ['orders.view'] } });
+    const e = await refused('/api/orders/PO-1');
+    expect(current).toMatchObject({ viewAccess: ['orders.view'] });
+    expect(e.pageLost).toBe(false);
+    errors.handleFetchError(e);
+    expect(showDialog).toHaveBeenCalledTimes(1);
+  });
+
+  it('still says a write was refused, though the page is gone', async () => {
+    answer = async () => json(200, { user: { ...me, access: [], viewAccess: [] } });
+    const e = await api.api.post('/api/bank-transactions', {}).catch((x: unknown) => x);
+    errors.handleFetchError(e);
+    expect(showDialog).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a refusal that gives its own reason, whatever else changed', async () => {
     answer = async () => json(200, { user: { ...me, access: [], viewAccess: [] } });
     fetchMock.mockImplementation(async (path) => (path === '/api/me' ? answer() : json(403, { error: 'This PO is closed' })));
@@ -98,5 +120,65 @@ describe('a refused call', () => {
     fetchMock.mockImplementation(async () => json(403, { error: 'Forbidden' }));
     expect((await refused('/api/me')).status).toBe(403);
     expect(meCalls()).toBe(1);
+  });
+});
+
+describe('coming back to the window', () => {
+  const given = { ...me, access: ['payments.view', 'market.view'], viewAccess: ['payments.view', 'market.view'] };
+  const taken = { ...me, access: [], viewAccess: [] };
+
+  it('takes an access added meanwhile, and nothing but access', async () => {
+    answer = async () => json(200, { user: { ...given, name: 'Someone', language: 'zh' } });
+    await api.checkAccess();
+    expect(current).toMatchObject({ viewAccess: ['payments.view', 'market.view'], name: 'Alex', language: 'en' });
+  });
+
+  it('shares the ten seconds with refused calls', async () => {
+    await api.checkAccess();
+    await api.checkAccess();
+    await refused();
+    expect(meCalls()).toBe(1);
+    vi.advanceTimersByTime(10_001);
+    await api.checkAccess();
+    expect(meCalls()).toBe(2);
+  });
+
+  it('leaves the page alone when an access was taken away, until a call is refused', async () => {
+    answer = async () => json(200, { user: taken });
+    await api.checkAccess();
+    expect(current).toBe(me);
+    const e = await refused();
+    expect(meCalls()).toBe(1);
+    expect(current).toMatchObject({ viewAccess: [] });
+    expect(e.pageLost).toBe(true);
+  });
+
+  it('changes nothing and signs nobody out when it fails', async () => {
+    const events: string[] = [];
+    vi.spyOn(window, 'dispatchEvent').mockImplementation((e) => { events.push(e.type); return true; });
+    for (const fail of [async () => json(401, {}), async () => json(500, {}), async () => { throw new TypeError('offline'); }]) {
+      fetchMock.mockImplementation(fail);
+      await api.checkAccess();
+      vi.advanceTimersByTime(10_001);
+    }
+    expect(events).toEqual([]);
+    expect(current).toBe(me);
+    expect(showDialog).not.toHaveBeenCalled();
+  });
+
+  it('runs on focus and on becoming visible, not on being hidden', () => {
+    const on: Record<string, () => void> = {};
+    const target = { addEventListener: (k: string, f: () => void) => { on[k] = f; }, removeEventListener: (k: string) => { delete on[k]; } };
+    const doc = { ...target, visibilityState: 'hidden' };
+    const run = vi.fn();
+    const off = auth.onReturn(run, target as unknown as Window, doc as unknown as Document);
+    on.visibilitychange();
+    expect(run).not.toHaveBeenCalled();
+    doc.visibilityState = 'visible';
+    on.visibilitychange();
+    on.focus();
+    expect(run).toHaveBeenCalledTimes(2);
+    off();
+    expect(Object.keys(on)).toEqual([]);
   });
 });
