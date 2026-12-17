@@ -1,219 +1,172 @@
-# Member access control: tabs now, features later
+# Access control: accesses, roles and extras
 
-Status: draft, awaiting owner approval.
+Status: draft, awaiting owner approval. Replaces the per-member tab switches of
+the first draft (678ac774).
 
 ## Intent
 
-The owner asked for "access control for each users", at tab level or better.
-Offered (A) tabs on/off per person, (B) a role plus a level per area, (C)
-custom roles, they chose: "Let we start with A. But for long term. for long
-term features access can be editable from member control."
+The owner, in order:
 
-So: ship per-member tab switches, on a model where a finer feature switch is
-one more entry in the same list, edited on the same member screen.
+> help me design an find grand access control for each users. It can be limited
+> to the tab level. or you can choose a better approach
 
-They have not said who the first restricted or extended member is.
+> Let we start with A. But for long term. for long term features access can be
+> editable from member control.
+
+> pls also limit in the api level
+
+> There is a set of access, which is manager only which is purchaser only, or
+> which is account only. I can manager which role has which type of access.
+> Role is only a set of access group. But we can add more access on it.
+
+Reading: an **access** is one ability. A **role** is a named, editable set of
+them. A **member** has one role, plus extra accesses given to that account.
+"Account only" is read as either an accountant's set or one given to a single
+account; the model does both. The tabs still ship first.
 
 ## Goals
 
-- On Settings ▸ Members, someone allowed to can turn each tab on or off for
-  one member, in either direction from the role's default.
-- The server enforces it on API calls, links, exports and connectors. Hiding
-  the sidebar entry is a courtesy, not the control.
+- A manager edits which accesses a role has, and can create roles.
+- A manager can give one member an extra access on top of their role.
+- The API enforces every access. The pages only reflect it.
 - Nobody's access changes on release day.
-- A feature switch added later needs a registry entry and its checks, with no
-  schema or screen redesign.
 
-## Non-goals (this step)
+## Non-goals
 
-- View versus Work levels, hiding costs inside a tab, own versus everyone's
-  records. Each is a future feature switch.
-- Custom roles. Editing the eBay operator's access: that role stays its one
-  desk. A purchaser plus the eBay tab covers the mixed case.
+- A switch per API call (about 450). Accesses are grouped by feature.
+- Several roles per member, or per-member removals. To give someone less, give
+  them a smaller role. "Role plus extras" keeps the answer to "why can they
+  see this?" one line long.
+- Creating accesses on screen. The list is code, because each needs a check.
 
 ## Anti-goals
 
-- A switch that hides a tab while its data still answers by URL.
-- A second permission system beside roles that each route invents for itself.
-- A restricted manager being able to restore their own access.
+- An access shown on screen that the API does not enforce yet.
+- A tab hidden while its data still answers by URL.
+- Someone granting themselves what they were not given.
 
 ## Approaches
 
-- **A. Tab on/off per member. Chosen by the owner**, as a start. Simplest.
-  Trade-off they were told of: costs still show inside an allowed tab.
-- **B. Role plus Off/View/Work per area.** Covers more, more server work.
-- **C. Custom roles with a permission per action.** Too many switches for a
-  small team.
+- **A. Tab on/off per member.** The owner's starting point. Simple, but every
+  person is configured by hand, and changing a role changes nobody.
+- **B. Role plus a level per area.** Better, but roles stay fixed in code.
+- **C. Editable roles as sets of accesses, plus extras per member. Picked by
+  the owner** for the long term, in their own words above. Most work, so it
+  ships in stages, starting with A's tabs. Grouped by feature, not per action.
 
 ## The model
 
-**Registry.** `packages/shared/src/access.ts` lists every switch: key, label
-key, sidebar group, the roles that have it by default, and an optional parent
-key. Today every entry is a tab. Later, `sellorders.export` or `costs.view` is
-another entry, shown indented under its parent. A child is off when its parent
-is off. Both apps read this list; `desktopNav.ts` stops carrying its own roles.
+**Accesses** live in `packages/shared/src/access.ts`: key, area, label and note
+keys, and which built-in roles start with it. Both apps read it.
 
-**Storage.** `users.access text[]`, nullable.
+| Kind | Examples |
+| --- | --- |
+| View an area | `sellorders.view`, `payments.view`, `market.view` |
+| Work in it | `sellorders.edit`, `inventory.edit`, `market.import` |
+| Decide | `sellorders.close`, `sellorders.signoff`, `orders.approve`, `rmb.review` |
+| Data | `costs.view`, `records.all` (everyone's records, not only their own) |
+| Admin | `access.manage`, `settings.manage`, `keys.manage`, `fleet.control` |
 
-- `NULL`: the member follows their role. Everyone starts here.
-- An array: exactly these switches are on. Anything absent is off, so a tab
-  added later starts off for a customised member.
-- Saving a set equal to the role's default stores `NULL`.
-- Changing a member's role resets it to `NULL`.
-- A release that splits an existing ability into a new switch must add the new
-  key, in its migration, to every customised member holding the parent.
-  Otherwise they lose something they had.
+Holding `x.edit` implies `x.view`. Expect about 25 areas and 60 accesses when
+all stages are done.
 
-`users.ebay_access` becomes the `ebay` switch: the migration writes each such
-purchaser's array, readers move over, and the column is dropped a release
-later.
+**Tables.** `roles` (name, base type, built-in flag), `role_access` (role,
+access), `member_access` (member, extra access, who gave it), `users.role_id`.
+Effective access = the role's set plus the extras.
 
-**One helper**, `can(user, key)`, resolves role default, array and parent. New
-code asks `can(...)`, not `role === 'manager'`, for anything on the list.
+**Built-in roles**: Manager, Purchaser, eBay operator. They can be edited but
+not deleted. Their starting sets match today's behaviour exactly; today's
+"+ eBay" becomes an extra.
 
-## The switches
+**Base type.** Each role keeps one of today's three types, stored in the
+existing `users.role`, for rules not converted yet. A new role picks its base.
+It goes away when the last rule is converted.
 
-| Switch | Covers | Default |
-| --- | --- | --- |
-| Analysis | Analysis | manager, purchaser |
-| Actions | Actions | manager, purchaser |
-| Purchase orders | Purchase orders, Submit, Shipping, scans | manager, purchaser |
-| Clients | Clients | manager, purchaser |
-| Reddit leads | Leads ▸ Reddit | manager, purchaser |
-| Website leads | Leads ▸ Website | manager |
-| Facebook chats | Leads ▸ Facebook | manager |
-| Market | Market | manager, purchaser |
-| Inventory | Stock list | manager |
-| Inventory data | Cost analysis | manager |
-| Sell orders | Sell orders, Pack mode | manager |
-| After-sales | After-sales | manager |
-| eBay | The eBay desk | manager, ebay |
-| Transfers | Transfers | manager |
-| Activity | Activity | manager |
-| Payments | Payments, Internal transactions | manager |
-| RMB Flow | RMB Flow and its review | manager |
-| Facebook fleet | Monitors ▸ Facebook | manager, purchaser |
-| Reddit tracker | Monitors ▸ Reddit | manager |
-| WeChat market | Monitors ▸ WeChat | manager |
-| Company settings | The admin sections of Settings | manager |
-| Members and access | Members, this screen, service clients | manager |
+**Duties become accesses.** Today every active manager is a required sell-order
+sign-off and RMB holder. With `sellorders.signoff` and `rmb.holder`, a role
+without them is not asked.
 
-Home and a person's own Settings (account, their connectors) are always on.
-Submit and Purchase orders share one switch because they write through the
-same calls.
+**A newly added access** goes to the Manager role only. Splitting an existing
+ability gives the new piece, in its migration, to every role and member that
+had the original.
+
+`can(user, key)` is the only question code asks.
 
 ## Enforcement
 
-1. **A central gate** runs right after `authMiddleware` has the user,
-   including for calls the MCP bridge makes. A table maps each API prefix
-   (longest match wins, method where needed) to the switches that may use it.
-   The call passes if the member has any of them, else 403.
-   - Shared lookups name several owners: the Market part lookup also serves
-     Purchase orders and Inventory.
-   - Paths every signed-in page needs (own profile, lookups, warehouses read,
-     member names, notifications) are marked `shared`.
-   - A path in neither list is refused. A test walks the app's registered
-     routes and fails on an unlisted one, so a new route cannot be forgotten.
-2. **Handlers.** Only tabs that are manager-only today change: their
-   "manager only" checks become `can(...)`, up to the limit in *Open
-   questions* 1. In a tab purchasers already have (Purchase orders, Market,
-   Facebook fleet and so on), manager-only actions stay on the manager role,
-   so release day widens nobody. (My call.)
-   Purchasers can already read and lightly edit their own lots, without cost,
-   through the inventory calls. That stays, and belongs to the Purchase orders
-   switch; the Inventory switch is the full stock list. (My call.)
-   **Responses that mix areas are filtered on the server**, not only hidden:
-   Home, PO detail and list, and Activity leave out payment, RMB, sale and
-   eBay data whose switch is off. Analysis is company-wide by nature: its
-   switch covers everything it shows. (From the owner's "also limit in the
-   api level".)
-   Manager notifications carry the switch they belong to and skip managers
-   who have it off. A purchaser given a tab gets no manager alerts. (My call.)
-3. **What a switch never grants.** These stay with the manager role:
-   - sell-order sign-offs, PO review and approval, being a payer or a holder
-     in the RMB books;
-   - anything that can start, restart or re-login a Facebook worker;
-   - API keys and secrets.
-4. **Connectors.** The role limit stays: a non-manager's connector still gets
-   market prices only, whatever tabs they are given. For a manager, a scope
-   also needs its tab. (My call.) `erp:sql` reads across every
-   area, so it needs a manager whose access is not customised. Turning
-   something off revokes the member's connector tokens, as a demotion does.
+1. **Central gate**, right after the API knows the user, connectors included.
+   A table maps each API path and method to the accesses that allow it; any
+   one is enough, else 403. Paths every page needs are marked `shared`. An
+   unlisted path is refused, and a test walks the registered routes so none is
+   forgotten.
+2. **Route checks** become `can(...)` area by area. Rules about a record's
+   state stay.
+3. **Mixed responses are filtered on the server**: Home, PO list and detail,
+   Activity, and notifications leave out areas the member cannot view.
+   Analysis is company-wide; its access covers all it shows.
+4. **Connectors.** A scope needs its access too. Non-managers keep market
+   prices only. `erp:sql` needs the full Manager set. Losing an access ends
+   the member's connector tokens.
+5. Access is read on every request, so a change applies on the next call.
 
-Access is read from the user's row on every request, so a change applies on
-the member's next call with no sign-out. The open page learns of it when it
-next reloads the user, or when a call answers 403.
+Purchasers' view of their own lots, without cost, stays part of Purchase
+orders. `inventory.view` is the full stock list.
 
 ## Who may change access
 
-- Only a member with **Members and access**.
-- Nobody edits their own access.
-- The last active holder cannot lose it. This joins the last-manager check
-  and uses the same lock.
-- A purchaser cannot be given **Members and access** or **Company settings**.
-- Nobody can grant a switch they do not hold.
-- Only a manager with full access can create a manager, make someone a manager,
-  or change another manager's account or password. Otherwise a restricted
-  manager could make or take over an unrestricted account. (My call.)
+- Only holders of `access.manage`.
+- Nobody can give, by role or extra, an access they do not hold. Nor can they
+  edit, reset the password of, or assign a role to someone who holds more than
+  they do.
+- At least one active member always holds `access.manage`.
+- Every change is logged with who, whom or which role, before and after.
 
-Duties do not follow tabs. A manager whose Sell orders tab is off is still a
-required sign-off, so the screen warns when that switch is turned off, and
-suggests the purchaser role plus the tabs they need.
+## Screens
 
-## The screen
+**Settings ▸ Roles** (new)
 
-Settings ▸ Members ▸ a member gains an **Access** tab beside Role:
+    Roles                 Accountant            2 members
+    Manager        3
+    Purchaser      6      Area            View  Work  Decide
+    eBay operator  1      Sell orders     [x]   [ ]   [ ]
+    Accountant     2      Payments        [x]   [x]   [ ]
+    + New role            RMB Flow        [x]   [x]   [ ]
+                          Inventory       [ ]   [ ]   [ ]
+                          Data
+                            See costs and profit    [x]
+                            See everyone's records  [x]
 
-    Alex   Purchaser                       [Reset to role]
+Saving a role names the members it affects. A role in use cannot be deleted.
 
-    Workspace
-      Purchase orders                 [on ]
-      Market                          [on ]
-      Inventory                       [off]
-      Sell orders                     [on ]   changed
-         Shows prices and costs on every sell order
-    Oversight
-      Payments                        [off]
-      RMB Flow                        [off]
+**Settings ▸ Members ▸ a member ▸ Access**: their role, what it gives (read
+only), and "Extra access" to add or remove. Extras are marked. Change history
+sits at the foot. The Security tab gains "Sign out everywhere" (my addition;
+the owner has needed it once already).
 
-- Switches are grouped as the sidebar is. One that differs from the role says
-  "changed".
-- A switch that exposes company-wide money carries a one-line note.
-- The members list marks a customised member "Custom access".
-- The eBay switch moves here from the Role tab.
-- Works in English and Chinese.
+## Stages
 
-Elsewhere, for a tab that is off: no sidebar or phone tab entry, no Home card
-or badge, and no section on another page (the payments block on a PO). Links
-to it go to Home. Sections disappear; they do not show an error.
+Each is a release and useful alone. The screens show only accesses the API
+already enforces.
 
-## History
-
-`member_access_events`: who changed whom, when, and the sets before and after.
-Shown as a short list at the foot of the Access tab.
-
-## Later, on the same screen
-
-In the order I would add them: See costs and profit; View versus Work on Sell
-orders, Inventory and Payments; whose records; exports.
+1. **Roles and tabs.** Roles screen, extras, the gate, and a View access per
+   tab, plus `access.manage`, the log and "Sign out everywhere". Until stage
+   2, a member whose base type is not Manager gets view only in a manager tab;
+   Manager-based roles work as today in the tabs they have.
+2. **Work and Decide**, for Sell orders, Inventory and Payments first.
+3. **Costs and everyone's records.** Riskiest: about 30 server files handle
+   cost or profit, so it ships alone. Before it, a tab that is on shows the
+   costs in it, and the screen says so.
+4. **The remaining areas**, then the base type goes.
 
 ## Known limit
 
-Receipts and attachments are public file addresses outside the API. Losing a
-tab stops someone getting new addresses; one they saved earlier keeps working.
-Closing that means serving files through the API: separate work.
-
-## Open questions for the owner
-
-1. What may a purchaser do in a manager tab they are given? Proposed: see it
-   and do day-to-day work (create and edit). Closing, deleting, voiding,
-   reviewing and approving stay with managers.
-2. Is the staged route to custom roles the plan? Proposed stages: tabs;
-   feature switches; costs and profit; named roles over a base role.
+Receipts and attachments are public file addresses outside the API. One saved
+earlier keeps working after access is lost. Closing that is separate work.
 
 ## Left to the builder
 
-File layout, the exact prefix table, copy, and test organisation, provided the
-tests cover: the unlisted-route check, each switch off for a manager and on
-for a purchaser, connector access, the last-holder race, and that every role's
-access before and after the release is the same.
+File layout, the exact path table, final keys and copy, and test organisation,
+provided tests cover: the unlisted-route check; built-in roles before and
+after being identical; a role edit reaching its members; an extra added and
+removed; granting more than you hold refused; the last `access.manage` holder
+under a race; connector access.
