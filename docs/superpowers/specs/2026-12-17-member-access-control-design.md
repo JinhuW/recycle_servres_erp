@@ -1,7 +1,7 @@
 # Access control: accesses, roles and extras
 
-Status: draft, awaiting owner approval. Replaces the per-member tab switches of
-the first draft (678ac774).
+Status: approved by the owner on 2026-12-17, with the review changes of that day
+(base type, sign-off holder, service clients, cost rule, order by area).
 
 ## Intent
 
@@ -64,11 +64,14 @@ keys, and which built-in roles start with it. Both apps read it.
 | View an area | `sellorders.view`, `payments.view`, `market.view` |
 | Work in it | `sellorders.edit`, `inventory.edit`, `market.import` |
 | Decide | `sellorders.close`, `sellorders.signoff`, `orders.approve`, `rmb.review` |
-| Data | `costs.view`, `records.all` (everyone's records, not only their own) |
+| Data | `costs.view`; `orders.all`, `clients.all` (everyone's records, per area) |
 | Admin | `access.manage`, `settings.manage`, `keys.manage`, `fleet.control` |
 
-Holding `x.edit` implies `x.view`. Expect about 25 areas and 60 accesses when
-all stages are done.
+Holding `x.edit` implies `x.view`. Aim for about 35 accesses when all stages are
+done; split one only when someone needs the halves apart.
+
+**`costs.view` means other people's costs and profit.** What a member entered
+themselves, and their own profit and commission, stay visible without it.
 
 **Tables.** `roles` (name, base type, built-in flag), `role_access` (role,
 access), `member_access` (member, extra access, who gave it), `users.role_id`.
@@ -78,13 +81,20 @@ Effective access = the role's set plus the extras.
 not deleted. Their starting sets match today's behaviour exactly; today's
 "+ eBay" becomes an extra.
 
-**Base type.** Each role keeps one of today's three types, stored in the
-existing `users.role`, for rules not converted yet. A new role picks its base.
-It goes away when the last rule is converted.
+**New roles start with nothing.** During the changeover only the built-in
+Manager role passes the old "is a manager" checks (`users.role = 'manager'`).
+Every other role, custom ones included, has only the accesses the API already
+enforces. So the screen never shows "view only" for someone who can still
+edit, and rolling back a release cannot hand a custom role manager rights.
+A restricted manager is therefore a custom role, and gains each area's work
+as that area is converted. The built-in Manager's set is locked until the last
+area is converted.
 
 **Duties become accesses.** Today every active manager is a required sell-order
 sign-off and RMB holder. With `sellorders.signoff` and `rmb.holder`, a role
-without them is not asked.
+without them is not asked. At least one active member must always hold
+`sellorders.signoff`: with no required signer the check passes and orders would
+close unapproved.
 
 **A newly added access** goes to the Manager role only. Splitting an existing
 ability gives the new piece, in its migration, to every role and member that
@@ -106,7 +116,9 @@ had the original.
    Analysis is company-wide; its access covers all it shows.
 4. **Connectors.** A scope needs its access too. Non-managers keep market
    prices only. `erp:sql` needs the full Manager set. Losing an access ends
-   the member's connector tokens.
+   the member's connector tokens. **Service clients** have no person behind them,
+   so no role limits them: only the built-in Manager role can create or list
+   them.
 5. Access is read on every request, so a change applies on the next call.
 
 Purchasers' view of their own lots, without cost, stays part of Purchase
@@ -118,7 +130,8 @@ orders. `inventory.view` is the full stock list.
 - Nobody can give, by role or extra, an access they do not hold. Nor can they
   edit, reset the password of, or assign a role to someone who holds more than
   they do.
-- At least one active member always holds `access.manage`.
+- At least one active member always holds `access.manage`, and one
+  `sellorders.signoff`.
 - Every change is logged with who, whom or which role, before and after.
 
 ## Screens
@@ -134,7 +147,6 @@ orders. `inventory.view` is the full stock list.
                           Inventory       [ ]   [ ]   [ ]
                           Data
                             See costs and profit    [x]
-                            See everyone's records  [x]
 
 Saving a role names the members it affects. A role in use cannot be deleted.
 
@@ -143,20 +155,29 @@ only), and "Extra access" to add or remove. Extras are marked. Change history
 sits at the foot. The Security tab gains "Sign out everywhere" (my addition;
 the owner has needed it once already).
 
+**Preview** becomes "preview as any role", replacing "preview as purchaser".
+
 ## Stages
 
-Each is a release and useful alone. The screens show only accesses the API
-already enforces.
+Each release is useful alone and finishes whole areas. The screens show only
+accesses the API already enforces.
 
-1. **Roles and tabs.** Roles screen, extras, the gate, and a View access per
-   tab, plus `access.manage`, the log and "Sign out everywhere". Until stage
-   2, a member whose base type is not Manager gets view only in a manager tab;
-   Manager-based roles work as today in the tabs they have.
-2. **Work and Decide**, for Sell orders, Inventory and Payments first.
-3. **Costs and everyone's records.** Riskiest: about 30 server files handle
-   cost or profit, so it ships alone. Before it, a tab that is on shows the
-   costs in it, and the screen says so.
-4. **The remaining areas**, then the base type goes.
+1. **Roles and tabs.** Roles screen, extras, change log, the gate, View access
+   for every tab, preview as any role, "Sign out everywhere". A non-Manager
+   role given a manager tab can view it, not work in it, and sees the costs
+   in it; the screen says so.
+2. **Sell orders and After-sales**, complete: edit, close, sign off.
+3. **Payments and RMB Flow**, complete.
+4. **Inventory and Transfers**, complete, with `costs.view`. About 30 server
+   files handle cost or profit.
+5. **Everything else.** Then the old role checks go.
+
+**Rollout of release 1.** The gate ships logging what it would refuse. After a
+week with no surprise in the logs, a setting turns refusing on. Custom roles
+and extras that widen access cannot be saved until it is on.
+
+**Keeping it.** A test fails when a new "is a manager" check is added outside
+the recorded list, which only shrinks.
 
 ## Known limit
 
