@@ -1,19 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '../../../components/Icon';
 import { Modal } from '../../../components/Modal';
+import type { AccessKey } from '@recycle-erp/shared';
 import { useAuth } from '../../../lib/auth';
-import { api } from '../../../lib/api';
-import { handleFetchError, showErrorDialog } from '../../../lib/errorToast';
+import { api, checkAccess } from '../../../lib/api';
+import { showSuccessToast } from '../../../lib/errorToast';
 import { relTime } from '../../../lib/format';
 import { TableSkeleton } from '../../../components/Skeleton';
 import { SettingsHeader, lastSeenLabel, Toggle, type Member, type ToastFn } from './_shared';
 import { PasswordMeter } from '../../../components/PasswordMeter';
 import { pwStrengthLabels } from '../../../lib/passwordI18n';
-import { ConfirmDialog } from './dialogs';
+import { AccessConfirm, ConfirmDialog } from './dialogs';
 import { useT } from '../../../lib/i18n';
 import { forgetMembers } from '../../../lib/useManagers';
-import { ROLES, roleDescKey, roleLabelKey } from '../../../lib/roles';
-import type { Role } from '../../../lib/types';
+import { roleCardDesc, roleChipTone, roleName, type RolesAnswer } from '../../../lib/roles';
+import { MemberAccessTab, type MemberAccessAnswer } from './MemberAccessTab';
+import { readFailed, refusalText, signOutText } from './accessText';
+
+const memberRole = (m: Member) => ({ id: m.roleId, name: m.roleName });
 
 // ─── Members ──────────────────────────────────────────────────────────────────
 export function MembersPanel({ showToast }: { showToast: ToastFn }) {
@@ -29,16 +33,21 @@ export function MembersPanel({ showToast }: { showToast: ToastFn }) {
     [members],
   );
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | Role>('all');
+  const [roleFilter, setRoleFilter] = useState<string>('all');
+  // Every role, for the picker and the filter, and whether limits are on.
+  const [roles, setRoles] = useState<RolesAnswer | null>(null);
   const [showArchived, setShowArchived] = useState(false);
 
   // Archived members too: the Show archived toggle, the reactivate path and
   // the invite form's duplicate-email check all read them from this list.
   // Every write here reloads; the pickers' cached names go with it.
-  const reload = () => api.get<{ items: Member[] }>('/api/members?includeInactive=true')
-    .then(r => { forgetMembers(); setMembers(r.items); })
-    .catch(handleFetchError)
-    .finally(() => setLoadedOnce(true));
+  const reload = () => {
+    api.get<RolesAnswer>('/api/roles').then(setRoles).catch(readFailed);
+    return api.get<{ items: Member[] }>('/api/members?includeInactive=true')
+      .then(r => { forgetMembers(); setMembers(r.items); })
+      .catch(readFailed)
+      .finally(() => setLoadedOnce(true));
+  };
   useEffect(() => { reload(); }, []);
 
   const removeMember = async (m: Member) => {
@@ -59,7 +68,7 @@ export function MembersPanel({ showToast }: { showToast: ToastFn }) {
   const archivedCount = useMemo(() => members.filter(m => !m.active).length, [members]);
 
   const filtered = useMemo(() => visible.filter(m => {
-    if (roleFilter !== 'all' && m.role !== roleFilter) return false;
+    if (roleFilter !== 'all' && m.roleId !== roleFilter) return false;
     if (search) {
       const q = search.toLowerCase();
       if (!m.name.toLowerCase().includes(q) && !m.email.toLowerCase().includes(q)) return false;
@@ -67,12 +76,10 @@ export function MembersPanel({ showToast }: { showToast: ToastFn }) {
     return true;
   }), [visible, roleFilter, search]);
 
-  const counts = {
-    all: visible.length,
-    manager: visible.filter(m => m.role === 'manager').length,
-    purchaser: visible.filter(m => m.role === 'purchaser').length,
-    ebay: visible.filter(m => m.role === 'ebay').length,
-  };
+  // Built-in roles always, and any other someone shown holds.
+  const filters = useMemo(() => (roles?.roles ?? [])
+    .map(r => ({ v: r.id, label: roleName(t, r), count: visible.filter(m => m.roleId === r.id).length, builtIn: r.builtIn }))
+    .filter(f => f.builtIn || f.count > 0), [roles, visible, t]);
 
   return (
     <>
@@ -92,12 +99,7 @@ export function MembersPanel({ showToast }: { showToast: ToastFn }) {
 
       <div className="settings-row">
         <div className="seg">
-          {([
-            { v: 'all', label: t('all'), count: counts.all },
-            { v: 'manager', label: t('memManagers'), count: counts.manager },
-            { v: 'purchaser', label: t('memPurchasers'), count: counts.purchaser },
-            { v: 'ebay', label: t('memEbayOperators'), count: counts.ebay },
-          ] as const).map(o => (
+          {[{ v: 'all', label: t('all'), count: visible.length }, ...filters].map(o => (
             <button key={o.v} className={roleFilter === o.v ? 'active' : ''} onClick={() => setRoleFilter(o.v)}>
               {o.label} <span style={{ opacity: 0.55, marginLeft: 4 }}>{o.count}</span>
             </button>
@@ -148,7 +150,7 @@ export function MembersPanel({ showToast }: { showToast: ToastFn }) {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 500, fontSize: 13.5 }}>{inv.email}</div>
                   <div style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
-                    {t(roleLabelKey(inv.role))} · {t('memAddedNotSignedIn', { rel: relTime(inv.created_at, locale) })}
+                    {roleName(t, memberRole(inv))} · {t('memAddedNotSignedIn', { rel: relTime(inv.created_at, locale) })}
                   </div>
                 </div>
                 <button
@@ -202,10 +204,10 @@ export function MembersPanel({ showToast }: { showToast: ToastFn }) {
                     </div>
                   </td>
                   <td>
-                    <span className={'chip ' + (m.role === 'manager' ? 'accent' : m.role === 'ebay' ? 'warn' : 'muted')}>
-                      {t(roleLabelKey(m.role))}
-                    </span>
-                    {m.ebayAccess && <span className="chip warn" style={{ marginLeft: 4 }}>{t('memEbayAccessChip')}</span>}
+                    <span className={'chip ' + roleChipTone(m.roleId)}>{roleName(t, memberRole(m))}</span>
+                    {m.extraCount > 0 && (
+                      <span className="chip info member-extra-chip">{t('memExtraChip', { n: m.extraCount })}</span>
+                    )}
                   </td>
                   <td style={{ fontSize: 13, color: 'var(--fg-muted)' }}>{lastSeenLabel(m, locale)}</td>
                   <td style={{ textAlign: 'right' }}>
@@ -241,17 +243,20 @@ export function MembersPanel({ showToast }: { showToast: ToastFn }) {
           </div>
         )}
 
-        {editing && (
+        {editing && roles && (
           <MemberEditModal
             member={editing}
+            roles={roles}
             onClose={() => setEditing(null)}
             onSaved={() => { setEditing(null); reload(); showToast?.(t('memUpdatedToast')); }}
+            onRefused={() => { reload(); }}
           />
         )}
 
-        {inviting && (
+        {inviting && roles && (
           <InviteMemberModal
             existing={members}
+            roles={roles}
             onClose={() => setInviting(false)}
             onInvited={(name) => { setInviting(false); reload(); showToast?.(t('memAddedToast', { name })); }}
             onError={(msg) => showToast?.(msg, 'error')}
@@ -277,16 +282,17 @@ export function MembersPanel({ showToast }: { showToast: ToastFn }) {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function InviteMemberModal({
-  existing, onClose, onInvited, onError,
+  existing, roles, onClose, onInvited, onError,
 }: {
   existing: Member[];
+  roles: RolesAnswer;
   onClose: () => void;
   onInvited: (name: string) => void;
   onError: (msg: string) => void;
 }) {
   const { t } = useT();
   const [draft, setDraft] = useState({
-    name: '', email: '', role: 'purchaser' as Role,
+    name: '', email: '', roleId: 'purchaser',
     phone: '',
   });
   const [saving, setSaving] = useState(false);
@@ -318,13 +324,13 @@ function InviteMemberModal({
       const res = await api.post<{ id: string; password: string }>('/api/members', {
         name: draft.name.trim(),
         email: emailTrimmed,
-        role: draft.role,
+        roleId: draft.roleId,
         phone: draft.phone.trim() || undefined,
       });
       setTempPassword(res.password);
       setCreatedName(draft.name.trim());
     } catch (e) {
-      onError(e instanceof Error ? e.message : t('memInviteFailed'));
+      onError(e instanceof Error ? refusalText(t, e) : t('memInviteFailed'));
     } finally {
       setSaving(false);
     }
@@ -445,23 +451,25 @@ function InviteMemberModal({
               </div>
             </div>
             <div className="role-picker" style={{ marginTop: 12 }}>
-              {ROLES.map(r => (
-                <label key={r} className={'role-card ' + (draft.role === r ? 'active' : '')}>
-                  <input
-                    type="radio"
-                    name="invite-role"
-                    value={r}
-                    checked={draft.role === r}
-                    onChange={() => set('role', r)}
-                  />
-                  <div className="role-card-body">
-                    <div className="role-card-title">{t(roleLabelKey(r))}</div>
-                    <div className="role-card-desc">
-                      {t(roleDescKey(r))}
+              {roles.roles.map(r => {
+                const closed = roles.mode === 'log' && !r.builtIn;
+                return (
+                  <label key={r.id} className={'role-card ' + (draft.roleId === r.id ? 'active' : '') + (closed ? ' is-closed' : '')}>
+                    <input
+                      type="radio"
+                      name="invite-role"
+                      value={r.id}
+                      checked={draft.roleId === r.id}
+                      disabled={closed}
+                      onChange={() => set('roleId', r.id)}
+                    />
+                    <div className="role-card-body">
+                      <div className="role-card-title">{roleName(t, r)}</div>
+                      <div className="role-card-desc">{closed ? t('memRoleNeedsLimits') : roleCardDesc(t, r)}</div>
                     </div>
-                  </div>
-                </label>
-              ))}
+                  </label>
+                );
+              })}
             </div>
           </div>
           <div className="modal-foot">
@@ -476,43 +484,94 @@ function InviteMemberModal({
   );
 }
 
-function MemberEditModal({ member, onClose, onSaved }: { member: Member; onClose: () => void; onSaved: () => void }) {
+function MemberEditModal({ member, roles, onClose, onSaved, onRefused }: {
+  member: Member;
+  roles: RolesAnswer;
+  onClose: () => void;
+  onSaved: () => void;
+  /** The API refused the save: the list is read again, the dialog stays. */
+  onRefused: () => void;
+}) {
   const { t, locale } = useT();
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, logout } = useAuth();
   // Your own password changes from your profile, which asks for the current one.
   const isMe = member.email === currentUser?.email;
   const [draft, setDraft] = useState<Partial<Member>>({});
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [tab, setTab] = useState<'profile' | 'role' | 'security'>('profile');
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [tab, setTab] = useState<'profile' | 'access' | 'security'>('profile');
+  const [access, setAccess] = useState<MemberAccessAnswer | null>(null);
+  const [roleId, setRoleId] = useState(member.roleId);
+  // null until the saved extras are read: nothing to compare or send before.
+  const [extras, setExtras] = useState<AccessKey[] | null>(null);
+  const [signingOut, setSigningOut] = useState<{ busy: boolean; error: string | null } | null>(null);
+
+  const loadAccess = () => api.get<MemberAccessAnswer>(`/api/members/${member.id}/access`)
+    .then(a => {
+      setAccess(a);
+      setRoleId(a.roleId);
+      setExtras(a.extras.map(e => e.access));
+    })
+    .catch(readFailed);
+  useEffect(() => { void loadAccess(); }, [member.id]);
 
   const v = <K extends keyof Member>(k: K): Member[K] =>
     (k in draft ? (draft as Member)[k] : member[k]);
   const set = <K extends keyof Member>(k: K, value: Member[K]) =>
     setDraft(prev => ({ ...prev, [k]: value }));
 
+  // A new role clears the extras; going back to the saved one restores them.
+  const pickRole = (id: string) => {
+    setRoleId(id);
+    if (access) setExtras(id === access.roleId ? access.extras.map(e => e.access) : []);
+  };
+
   const save = async () => {
     setSaving(true);
+    setRefusal(null);
+    const moving = access !== null && roleId !== access.roleId;
+    const savedExtras = access?.extras.map(e => e.access) ?? [];
+    // What the server holds once the PATCH lands: a move clears them.
+    const base = moving ? [] : savedExtras;
+    const extrasChanged = extras !== null && !(extras.length === base.length && extras.every(k => base.includes(k)));
+    const patch = {
+      name: draft.name, team: draft.team, phone: draft.phone, title: draft.title,
+      roleId: moving ? roleId : undefined,
+      active: draft.active,
+      password: password || undefined,
+    };
     try {
-      await api.patch(`/api/members/${member.id}`, {
-        name: draft.name, team: draft.team, phone: draft.phone, title: draft.title,
-        role: draft.role, active: draft.active,
-        // Sent only for a purchaser: the server refuses the desk for the other roles.
-        ebayAccess: role === 'purchaser' ? draft.ebayAccess : undefined,
-        password: password || undefined,
-      });
+      if (Object.values(patch).some(x => x !== undefined)) await api.patch(`/api/members/${member.id}`, patch);
+      if (extrasChanged) await api.put(`/api/members/${member.id}/access`, { extras });
+      // A second manager may have been editing us; the app reads what we hold.
+      if (isMe) void checkAccess();
       onSaved();
     } catch (e) {
-      // Keep the modal open and surface the failure instead of silently
-      // resetting the button as if the save succeeded.
-      showErrorDialog(e instanceof Error ? e.message : t('memSaveFailed'));
+      setRefusal(refusalText(t, e));
+      onRefused();
+      void loadAccess();
     } finally { setSaving(false); }
   };
 
-  const role = String(v('role'));
+  const signOut = async () => {
+    setSigningOut({ busy: true, error: null });
+    try {
+      const r = await api.post<{ sessionsEnded: number }>(`/api/members/${member.id}/sign-out`, {});
+      setSigningOut(null);
+      // This browser's session went with the rest; the sign-in page says so.
+      if (isMe) { logout(); return; }
+      showSuccessToast(t('memSignOutDone', { n: r.sessionsEnded }));
+      void loadAccess();
+    } catch (e) {
+      setSigningOut({ busy: false, error: refusalText(t, e) });
+      onRefused();
+    }
+  };
 
   return (
+    <>
     <Modal onClose={() => { if (!saving) onClose(); }} shellClassName="member-edit-modal">
       <div className="modal-head member-edit-head">
         <div>
@@ -526,8 +585,8 @@ function MemberEditModal({ member, onClose, onSaved }: { member: Member; onClose
         <button className={'member-edit-tab ' + (tab === 'profile' ? 'active' : '')} onClick={() => setTab('profile')}>
           <Icon name="user" size={12} /> {t('memTabProfile')}
         </button>
-        <button className={'member-edit-tab ' + (tab === 'role' ? 'active' : '')} onClick={() => setTab('role')}>
-          <Icon name="shield" size={12} /> {t('role')}
+        <button className={'member-edit-tab ' + (tab === 'access' ? 'active' : '')} onClick={() => setTab('access')}>
+          <Icon name="shield" size={12} /> {t('memTabAccess')}
         </button>
         <button className={'member-edit-tab ' + (tab === 'security' ? 'active' : '')} onClick={() => setTab('security')}>
           <Icon name="lock" size={12} /> {t('memTabSecurity')}
@@ -535,6 +594,7 @@ function MemberEditModal({ member, onClose, onSaved }: { member: Member; onClose
       </div>
 
       <div className="modal-body member-edit-body">
+        {refusal && <div className="access-refusal" role="alert">{refusal}</div>}
         {tab === 'profile' && (
           <>
             <div className="field-row">
@@ -562,40 +622,17 @@ function MemberEditModal({ member, onClose, onSaved }: { member: Member; onClose
           </>
         )}
 
-        {tab === 'role' && (
-          <>
-            <div className="role-picker">
-              {ROLES.map(r => (
-                <label key={r} className={'role-card ' + (role === r ? 'active' : '')}>
-                  <input
-                    type="radio"
-                    name="role"
-                    value={r}
-                    checked={role === r}
-                    onChange={() => set('role', r)}
-                  />
-                  <div className="role-card-body">
-                    <div className="role-card-title">
-                      {t(roleLabelKey(r))}
-                      {role === r && <span className="chip accent" style={{ fontSize: 10 }}>{t('memCurrentRole')}</span>}
-                    </div>
-                    <div className="role-card-desc">
-                      {t(roleDescKey(r))}
-                    </div>
-                  </div>
-                </label>
-              ))}
-            </div>
-            {role === 'purchaser' && (
-              <div className="toggle-row" style={{ marginTop: 12 }}>
-                <div>
-                  <div>{t('memEbayAccess')}</div>
-                  <div style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{t('memEbayAccessDesc')}</div>
-                </div>
-                <Toggle checked={Boolean(v('ebayAccess'))} onChange={val => set('ebayAccess', val)} />
-              </div>
-            )}
-          </>
+        {tab === 'access' && (
+          <MemberAccessTab
+            memberName={member.name}
+            roles={roles.roles}
+            mode={roles.mode}
+            answer={access}
+            roleId={roleId}
+            onRole={pickRole}
+            extras={extras ?? []}
+            onExtras={setExtras}
+          />
         )}
 
         {tab === 'security' && (
@@ -639,6 +676,18 @@ function MemberEditModal({ member, onClose, onSaved }: { member: Member; onClose
             <div className="security-card">
               <div className="security-card-head">
                 <div>
+                  <div className="security-card-title">{t('memSignOutTitle')}</div>
+                  <div className="security-card-sub">{t('memSignOutSub')}</div>
+                </div>
+                <button type="button" className="btn danger-ink" onClick={() => setSigningOut({ busy: false, error: null })}>
+                  <Icon name="logout" size={13} /> {t('memSignOutBtn')}
+                </button>
+              </div>
+            </div>
+
+            <div className="security-card">
+              <div className="security-card-head">
+                <div>
                   <div className="security-card-title">{t('memLastActivityTitle')}</div>
                   <div className="security-card-sub">{t('memLastActivitySub')}</div>
                 </div>
@@ -661,5 +710,20 @@ function MemberEditModal({ member, onClose, onSaved }: { member: Member; onClose
         <button className="btn primary" onClick={save} disabled={saving}>{saving ? '…' : t('save')}</button>
       </div>
     </Modal>
+    {signingOut && (
+      <AccessConfirm
+        title={isMe ? t('memSignOutConfirmTitleSelf') : t('memSignOutConfirmTitle', { name: member.name })}
+        confirmLabel={t('memSignOutBtn')}
+        danger
+        busy={signingOut.busy}
+        error={signingOut.error}
+        zIndex={110}
+        onCancel={() => { if (!signingOut.busy) setSigningOut(null); }}
+        onConfirm={signOut}
+      >
+        <p className="access-confirm-line">{signOutText(t, member.name, isMe)}</p>
+      </AccessConfirm>
+    )}
+    </>
   );
 }

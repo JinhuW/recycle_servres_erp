@@ -12,6 +12,7 @@ import { readHashQuery } from '../../lib/route';
 // the rest load when their tab is picked.
 import { AccountPanel } from './settings/AccountPanel';
 
+const RolesPanel = lazy(() => import('./settings/RolesPanel').then(m => ({ default: m.RolesPanel })));
 const MembersPanel = lazy(() => import('./settings/MembersPanel').then(m => ({ default: m.MembersPanel })));
 const WarehousesPanel = lazy(() => import('./settings/WarehousesPanel').then(m => ({ default: m.WarehousesPanel })));
 const CustomersPanel = lazy(() => import('./settings/CustomersPanel').then(m => ({ default: m.CustomersPanel })));
@@ -23,7 +24,7 @@ const EbayPanel = lazy(() => import('./settings/EbayPanel').then(m => ({ default
 const DesktopSettingsConnectors = lazy(() => import('./DesktopSettingsConnectors').then(m => ({ default: m.DesktopSettingsConnectors })));
 
 // ─── Shell ────────────────────────────────────────────────────────────────────
-type SectionId = 'account' | 'members' | 'warehouses' | 'customers' | 'categories' | 'general' | 'ai' | 'fx' | 'ebay' | 'connectors';
+type SectionId = 'account' | 'members' | 'roles' | 'warehouses' | 'customers' | 'categories' | 'general' | 'ai' | 'fx' | 'ebay' | 'connectors';
 
 // Section labels are looked up via t() at render time — id ↔ tKey is the
 // only declarative mapping we need; pluralization / casing belongs to the
@@ -34,6 +35,7 @@ type SectionId = 'account' | 'members' | 'warehouses' | 'customers' | 'categorie
 const SECTIONS: { id: SectionId; labelKey: string; subKey: string; icon: IconName; access?: AccessKey }[] = [
   { id: 'account',    labelKey: 'settingsNavAccount',    subKey: 'settingsNavAccountSub',    icon: 'lock' },
   { id: 'members',    labelKey: 'settingsNavMembers',    subKey: 'settingsNavMembersSub',    icon: 'user', access: 'access.manage' },
+  { id: 'roles',      labelKey: 'settingsNavRoles',      subKey: 'settingsNavRolesSub',      icon: 'shield', access: 'access.manage' },
   { id: 'warehouses', labelKey: 'settingsNavWarehouses', subKey: 'settingsNavWarehousesSub', icon: 'warehouse', access: 'settings.manage' },
   { id: 'customers',  labelKey: 'settingsNavCustomers',  subKey: 'settingsNavCustomersSub',  icon: 'shield', access: 'settings.manage' },
   { id: 'categories', labelKey: 'settingsNavCategories', subKey: 'settingsNavCategoriesSub', icon: 'box', access: 'settings.manage' },
@@ -96,6 +98,7 @@ export function DesktopSettings({ showToast }: { showToast?: (msg: string, kind?
           <Suspense fallback={<div className="settings-panel-loading" />}>
             {section === 'account'    && <AccountPanel    showToast={showToast} />}
             {section === 'members'    && <MembersPanel    showToast={showToast} />}
+            {section === 'roles'      && <RolesPanel />}
             {section === 'warehouses' && <WarehousesPanel showToast={showToast} />}
             {section === 'customers'  && <CustomersPanel  showToast={showToast} />}
             {section === 'categories' && <CategoriesPanel />}

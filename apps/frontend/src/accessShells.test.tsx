@@ -222,15 +222,15 @@ describe('the top bar', () => {
 
 describe('Settings', () => {
   const sections = () => [...show(<DesktopSettings />).matchAll(/settings-nav-label">([^<]*)</g)].map(m => m[1]);
-  it('keeps Members behind access.manage and the rest behind settings.manage', () => {
+  it('keeps Members and Roles behind access.manage and the rest behind settings.manage', () => {
     auth.user = custom();
     expect(sections()).toHaveLength(2);
     auth.user = custom('access.manage');
-    expect(sections()).toHaveLength(3);
+    expect(sections()).toEqual(['Account', 'Members', 'Roles', 'Connectors']);
     auth.user = custom('settings.manage');
     expect(sections()).toHaveLength(9);
     auth.user = builtIn('manager');
-    expect(sections()).toHaveLength(10);
+    expect(sections()).toHaveLength(11);
   });
 });
 

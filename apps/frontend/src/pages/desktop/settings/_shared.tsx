@@ -7,6 +7,10 @@ import type { Role } from '../../../lib/types';
 export type Member = {
   id: string; email: string; name: string; initials: string;
   role: Role;
+  roleId: string;
+  roleName: string;
+  /** Accesses given on top of the role. */
+  extraCount: number;
   ebayAccess: boolean;
   team: string | null; phone: string | null; title: string | null;
   active: boolean;
@@ -39,13 +43,16 @@ export function SettingsHeader({ title, sub, actions }: { title: string; sub?: s
   );
 }
 
-export function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+export function Toggle({ checked, onChange, disabled, ariaLabel }: {
+  checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; ariaLabel?: string;
+}) {
   return (
     <label className="toggle">
       <input
         type="checkbox"
         checked={!!checked}
         disabled={disabled}
+        aria-label={ariaLabel}
         onChange={(e) => onChange(e.target.checked)}
       />
       <span className="toggle-track"><span className="toggle-thumb" /></span>
