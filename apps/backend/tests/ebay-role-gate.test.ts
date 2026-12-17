@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { builtInAccess } from '@recycle-erp/shared';
 import { resetDb } from './helpers/db';
 import { api } from './helpers/app';
 import { loginAs, ALEX, EBAY, MARCUS } from './helpers/auth';
 import { freeSellableLine } from './helpers/inventory';
-import { restrictScopesToRole } from '../src/oauth/tokens';
+import { restrictScopes } from '../src/oauth/tokens';
 
 // The eBay operator is denied by default in authMiddleware, so this samples
 // the routes that check no role at all as well as the manager-only ones.
@@ -111,7 +112,7 @@ describe('eBay role gate', () => {
     const after = await api<{ items: { email: string; ebayAccess: boolean }[] }>('GET', '/api/members', { token: mgr });
     expect(after.body.items.find(m => m.email === MARCUS)!.ebayAccess).toBe(true);
 
-    const { token, user } = await loginAs(MARCUS);
+    const { token, user, cookies } = await loginAs(MARCUS);
     expect(user.role).toBe('purchaser');
     expect((user as { ebayAccess?: boolean }).ebayAccess).toBe(true);
     const me = await api<{ user: { ebayAccess: boolean } }>('GET', '/api/me', { token });
@@ -127,9 +128,13 @@ describe('eBay role gate', () => {
     })).status).toBe(403);
     expect((await api('GET', '/api/ebay/connection', { token })).status).toBe(403);
 
-    // Taking it away closes the desk on the next request.
+    // Taking it away closes the desk on the next request: the session's token
+    // is refused once, and the one it refreshes into no longer opens it.
     expect((await api('PATCH', `/api/members/${marcus.id}`, { token: mgr, body: { ebayAccess: false } })).status).toBe(200);
-    expect((await api('GET', '/api/ebay/listings', { token })).status).toBe(403);
+    expect((await api('GET', '/api/ebay/listings', { token })).status).toBe(401);
+    const refresh = await api('POST', '/api/auth/refresh', { cookies: { rt: cookies.rt! } });
+    expect(refresh.status).toBe(200);
+    expect((await api('GET', '/api/ebay/listings', { token: refresh.setCookies.at })).status).toBe(403);
   });
 
   it('only a purchaser can be given the eBay desk, and leaving purchaser clears it', async () => {
@@ -153,7 +158,7 @@ describe('eBay role gate', () => {
   });
 
   it('OAuth grants the eBay role no scopes', () => {
-    expect(restrictScopesToRole(['market:read', 'orders:read'], 'ebay')).toEqual([]);
-    expect(restrictScopesToRole(['market:read', 'orders:read'], 'purchaser')).toEqual(['market:read']);
+    expect(restrictScopes(['market:read', 'orders:read'], { role: 'ebay', access: builtInAccess('ebay') })).toEqual([]);
+    expect(restrictScopes(['market:read', 'orders:read'], { role: 'purchaser', access: builtInAccess('purchaser') })).toEqual(['market:read']);
   });
 });

@@ -2,7 +2,9 @@ import { createPrivateKey, createPublicKey, randomBytes, type KeyObject } from '
 import { exportPKCS8, generateKeyPair, jwtVerify, SignJWT } from 'jose';
 import type postgres from 'postgres';
 import { sha256hex } from '../auth';
+import type { AccessKey } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
+import { liveAccess } from '../lib/access';
 import type { Env, OAuthScope } from '../types';
 import { oauthRefreshRevocationsTotal } from '../metrics';
 
@@ -118,20 +120,18 @@ export async function verifyAccessToken(env: Env, token: string): Promise<Access
 
 const opaqueToken = () => randomBytes(32).toString('hex');
 
-// Interactive grants are role-ceilinged: managers can hold any scope; every
-// other role keeps only read access to market prices (their MCP use case is
-// price lookup — sell-order data stays manager-only, reads included). Applied
-// at consent time and re-derived from the live role on every refresh rotation
-// so a demotion takes effect within one access-token lifetime. Service
-// clients (no user) are untouched — their scopes are minted by a manager.
-// The eBay operator gets nothing: the role exists to keep cost out of reach,
-// and market prices are a cost signal.
-const NON_MANAGER_SCOPES = new Set(['market:read']);
-export const restrictScopesToRole = (scopes: string[], role: string | undefined): string[] => {
-  if (role === 'manager') return scopes;
-  if (role === 'ebay') return [];
-  return scopes.filter(s => NON_MANAGER_SCOPES.has(s));
-};
+// Interactive grants are ceilinged by what the person holds: a Manager can
+// grant any scope; anyone else only market prices, and only with the Market
+// access (their MCP use case is price lookup — sell-order data stays
+// manager-only, reads included). Applied at consent time and re-derived from
+// the live set on every refresh rotation. Service clients (no user) are
+// untouched — their scopes are minted by a manager.
+export function restrictScopes(
+  scopes: string[], who: { role?: string; access: readonly AccessKey[] },
+): string[] {
+  if (who.role === 'manager') return scopes;
+  return who.access.includes('market.view') ? scopes.filter(s => s === 'market:read') : [];
+}
 
 export type IssueRefreshInput = {
   clientId: string;
@@ -179,14 +179,21 @@ export async function rotateRefreshToken(
   expectedClientId: string,
 ): Promise<RotateRefreshResult> {
   return sql.begin<RotateRefreshResult>(async (tx) => {
+    // The user's row first, as everything that ends their grants takes it: a
+    // rotation under way would otherwise insert a successor the revoke can't
+    // see, and the grant would outlive it.
+    await tx`
+      SELECT 1 FROM users
+      WHERE id = (SELECT user_id FROM oauth_refresh_tokens WHERE token_hash = ${sha256hex(raw)})
+      FOR SHARE`;
     const row = (await tx<{
       id: number; client_id: string; user_id: string | null; scopes: OAuthScope[];
       family_id: string; revoked_at: Date | null; expired: boolean;
-      user_active: boolean | null; user_role: string | null; user_cv: number | null;
+      user_cv: number | null;
     }[]>`
       SELECT rt.id, rt.client_id, rt.user_id, rt.scopes, rt.family_id, rt.revoked_at,
              (rt.expires_at <= NOW()) AS expired,
-             u.active AS user_active, u.role AS user_role, u.credential_version AS user_cv
+             u.credential_version AS user_cv
       FROM oauth_refresh_tokens rt
       LEFT JOIN users u ON u.id = rt.user_id
       WHERE rt.token_hash = ${sha256hex(raw)}
@@ -200,17 +207,16 @@ export async function rotateRefreshToken(
       return { ok: false, reason: 'reused' };
     }
     if (row.expired) return { ok: false, reason: 'expired' };
+    const holder = row.user_id ? await liveAccess(tx, row.user_id) : null;
     // Liveness: a deactivated (or deleted) user must not keep minting access
     // tokens via rotation — kill the family so the grant dies with the account.
-    if (row.user_id && !row.user_active) {
+    if (row.user_id && !holder) {
       await revokeRefreshFamily(tx, row.family_id, 'manual');
       return { ok: false, reason: 'revoked' };
     }
-    // Re-derive the scope ceiling from the live role so a demoted manager's
-    // grant narrows on the next rotation instead of living on as consented.
-    const scopes = row.user_id
-      ? (restrictScopesToRole(row.scopes, row.user_role ?? undefined) as OAuthScope[])
-      : row.scopes;
+    // Re-derive the scope ceiling from what the user holds now, so a grant
+    // narrows on the next rotation instead of living on as consented.
+    const scopes = holder ? (restrictScopes(row.scopes, holder) as OAuthScope[]) : row.scopes;
     await tx`UPDATE oauth_refresh_tokens SET revoked_at = NOW() WHERE id = ${row.id}`;
     const next = await issueRefreshToken(tx, env, {
       clientId: row.client_id,

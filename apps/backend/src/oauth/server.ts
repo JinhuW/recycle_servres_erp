@@ -10,8 +10,9 @@ import { clientIp } from '../lib/clientIp';
 import { createRateLimiter } from '../lib/rate-limit';
 import { authMiddleware, sha256hex, verifyToken } from '../auth';
 import { createOAuthClient, findOAuthClient, verifyClientSecret, listOAuthClients, revokeOAuthClient } from './clients';
+import { liveAccess, requireAccess } from '../lib/access';
 import { verifyChallenge } from './pkce';
-import { signAccessToken, issueRefreshToken, rotateRefreshToken, revokeRefreshFamily, restrictScopesToRole } from './tokens';
+import { signAccessToken, issueRefreshToken, rotateRefreshToken, revokeRefreshFamily, restrictScopes } from './tokens';
 import { oauthGrantsTotal } from '../metrics';
 
 const CODE_TTL_SEC = 600;
@@ -40,9 +41,9 @@ const USER_ONLY_SCOPES = new Set<string>(['erp:sql']);
 export const BRIDGED_SCOPES = new Set<string>([
   'finance:read', 'po:read', 'inventory:read', 'crm:read', 'leads:read', 'ops:read',
 ]);
-// The interactive code flow is role-ceilinged: a manager's consent can grant
-// any scope; a non-manager's yields market:read only (price lookup — their MCP
-// use case; sell-order data stays manager-only). Service clients still get any
+// The interactive code flow is ceilinged by access: a manager's consent can
+// grant any scope; anyone else's yields market:read only, and only with the
+// Market access (restrictScopes, oauth/tokens.ts). Service clients still get any
 // scope via the admin-minted client_credentials path. The same rule is
 // re-applied on refresh rotation (see oauth/tokens.ts).
 
@@ -327,14 +328,16 @@ oauth.get('/authorize', async (c) => {
     ? [...client.scopes]
     : requestedRaw.filter(s => client.scopes.includes(s));
   if (requested.length === 0) return redirectWithError('invalid_scope');
-  if (!payload) {
+  // The live set, not the cookie's role: the token may be an hour older than
+  // a change. Nobody active behind it is the same as nobody signed in.
+  const holder = payload ? await liveAccess(sql, payload.sub) : null;
+  if (!payload || !holder) {
     const next = encodeURIComponent('/oauth/authorize?' + new URLSearchParams(q).toString());
     return c.redirect(`/login?next=${next}`, 302);
   }
-  // Apply the role ceiling here so the consent screen shows only the scopes
-  // that will actually be granted. The role comes from the `at` JWT;
-  // /authorize/consent re-checks it against the live DB record.
-  const granted = restrictScopesToRole(requested, payload.role);
+  // Apply the ceiling here so the consent screen shows only the scopes that
+  // will actually be granted. /authorize/consent applies it again.
+  const granted = restrictScopes(requested, holder);
   if (granted.length === 0) return redirectWithError('invalid_scope');
   // Park the request server-side; hand the SPA an opaque handle so the long
   // PKCE challenge stays out of the URL on the consent screen.
@@ -404,13 +407,13 @@ oauth.post('/authorize/consent', authMiddleware, async (c) => {
     if (row.user_id_from_cookie !== user.id) {
       return { ok: false, status: 400, error: 'user_mismatch' };
     }
-    // Authoritative scope gate: the pending row was frozen at /authorize using
-    // the JWT's role; re-derive against the live DB role so a demotion (or a
-    // tampered row) can't leak above-ceiling scopes to a non-manager.
-    const allowed = restrictScopesToRole(row.scopes, user.role);
+    // Authoritative scope gate: the pending row was frozen at /authorize;
+    // re-derive against what the user holds now so an access lost since (or a
+    // tampered row) can't leak above-ceiling scopes.
+    const allowed = restrictScopes(row.scopes, user);
     // Intersect, never union: the user can only narrow what /authorize already
     // parked, so a tampered request body can't widen the grant past what the
-    // client asked for or past what the role permits.
+    // client asked for or past what their access permits.
     const scopes = (chosen ? allowed.filter(s => chosen.includes(s)) : allowed)
       .filter(s => !OPT_IN_SCOPES.has(s) || optIn.includes(s));
     if (scopes.length === 0) return { ok: false, status: 400, error: 'invalid_scope' };
@@ -598,14 +601,17 @@ oauth.post('/token', async (c) => {
       // code redeemed against an in-flight reset either waits and finds the
       // code gone, or commits its whole grant (refresh token included) before
       // the reset's revocation runs over it. The user's live state, not the
-      // code's, decides: a deactivated account or a demoted role since consent
-      // is refused or narrowed here, not left to the next rotation.
-      const u = (await tx<{ active: boolean; role: string; credential_version: number }[]>`
-        SELECT active, role, credential_version FROM users
+      // code's, decides: a deactivated account or an access lost since consent
+      // is refused or narrowed here, not left to the next rotation. The set is
+      // read after the lock: one statement would join the locked row to the
+      // role as it was before the wait.
+      const u = (await tx<{ id: string; credential_version: number }[]>`
+        SELECT id, credential_version FROM users
         WHERE id = (SELECT user_id FROM oauth_authorization_codes WHERE code_hash = ${sha256hex(code)})
         FOR SHARE
       `)[0];
-      if (!u || !u.active) return null;
+      const holder = u ? await liveAccess(tx, u.id) : null;
+      if (!u || !holder) return null;
       const r = (await tx<{
         client_id: string; user_id: string; redirect_uri: string;
         scopes: OAuthScope[]; code_challenge: string; expired: boolean;
@@ -627,7 +633,7 @@ oauth.post('/token', async (c) => {
       // redeemed against another.
       if (r.redirect_uri !== redirect_uri) return null;
       if (!verifyChallenge(r.code_challenge, code_verifier)) return null;
-      const scopes = restrictScopesToRole(r.scopes, u.role) as OAuthScope[];
+      const scopes = restrictScopes(r.scopes, holder) as OAuthScope[];
       if (scopes.length === 0) return null;
       await tx`
         UPDATE oauth_authorization_codes
@@ -786,10 +792,9 @@ const VALID_GRANT_TYPES = ['authorization_code', 'refresh_token', 'client_creden
 
 export const oauthAdmin = new Hono<{ Bindings: Env; Variables: { user: User } }>()
   .use('*', authMiddleware)
-  .use('*', async (c, next) => {
-    if (c.var.user.role !== 'manager') return c.json({ error: 'forbidden' }, 403);
-    return next();
-  })
+  // A service client has no person behind it to limit, so only whoever manages
+  // access may list or mint one.
+  .use('*', requireAccess('access.manage'))
   .get('/', async (c) => {
     const sql = getDb(c.env);
     const rows = await listOAuthClients(sql);

@@ -57,7 +57,8 @@ INSERT INTO member_access (user_id, access)
 SELECT id, 'ebay.view' FROM users WHERE role = 'purchaser' AND ebay_access;
 
 -- role_id is not a foreign key: the history outlives a deleted role, which is
--- also why the name is kept beside it.
+-- also why the name is kept beside it. role_name_before is a renamed role's
+-- old name, or the role a member was moved from.
 CREATE TABLE access_events (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -66,6 +67,7 @@ CREATE TABLE access_events (
     'role_created', 'role_edited', 'role_deleted', 'member_role', 'member_extras', 'signed_out', 'mode')),
   role_id    TEXT,
   role_name  TEXT,
+  role_name_before TEXT,
   user_id    UUID REFERENCES users(id) ON DELETE CASCADE,
   before     TEXT[],
   after      TEXT[]

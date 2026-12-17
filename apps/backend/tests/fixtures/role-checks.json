@@ -7,7 +7,6 @@
   "fleet/workers.ts": 3,
   "lib/access.ts": 3,
   "lib/role.ts": 3,
-  "oauth/server.ts": 1,
   "oauth/tokens.ts": 1,
   "routes/accounting.ts": 2,
   "routes/actions.ts": 3,
@@ -28,7 +27,7 @@
   "routes/inventory.ts": 10,
   "routes/itemTypes.ts": 2,
   "routes/market.ts": 4,
-  "routes/members.ts": 5,
+  "routes/members.ts": 1,
   "routes/orders/aiReview.ts": 3,
   "routes/orders/checks.ts": 7,
   "routes/orders/detail.ts": 4,
@@ -45,7 +44,7 @@
   "routes/warehouses.ts": 3,
   "routes/workspace.ts": 2,
   "services/contributions.ts": 1,
-  "services/members.ts": 3,
+  "services/members.ts": 1,
   "services/orderAdvance.ts": 5,
   "services/orderHandoff.ts": 3
 }

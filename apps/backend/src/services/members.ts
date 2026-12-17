@@ -3,33 +3,30 @@
 // functions are usable from routes, scripts, or tests.
 
 import type { Sql } from 'postgres';
+import { GRANTABLE_ACCESS, type AccessKey } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
 import { UUID_RE } from '../lib/pagination';
+import { AccessRefusal } from '../lib/accessRefusal';
 import { epochSeconds, hashPassword, generateTempPassword, revokeUserRefreshTokens } from '../auth';
 import { revokeUserOAuthTokens } from '../oauth/tokens';
 import { effUnitCost, poFeeBasis } from '../lib/po-cost';
+import {
+  assignableRoleTx, findMemberTx, lockAccessTx, loses, memberTx, recordEventTx, writeExtrasTx, type MemberHeld,
+} from './roles';
 
 export type MemberRole = 'manager' | 'purchaser' | 'ebay';
-
-export class LastManagerError extends Error {
-  constructor() {
-    super("Can't remove the last active manager");
-    this.name = 'LastManagerError';
-  }
-}
 
 // Every change to active-manager membership runs under one advisory lock and
 // counts under it: the count is only true for as long as the lock is held.
 // Locking each target's own row did not protect the invariant — two managers
 // demoting themselves at once each saw the other still standing, and both
 // succeeded, leaving nobody who could put either back.
-async function assertNotLastManagerTx(tx: SqlLike, id: string): Promise<void> {
-  await tx`SELECT pg_advisory_xact_lock(hashtext('members:active-managers'))`;
-  const [target] = await tx<{ role: MemberRole; active: boolean }[]>`
-    SELECT role, active FROM users WHERE id = ${id}
-  `;
-  if (!target || target.role !== 'manager' || !target.active) return;
-  if ((await countOtherActiveManagers(tx, id)) === 0) throw new LastManagerError();
+async function assertNotLastManagerTx(tx: SqlLike, member: MemberHeld): Promise<void> {
+  if (member.role !== 'manager' || !member.active) return;
+  const [others] = await tx<{ n: number }[]>`
+    SELECT COUNT(*)::int AS n FROM users
+    WHERE role = 'manager' AND active = TRUE AND id <> ${member.id}`;
+  if (others!.n === 0) throw new AccessRefusal(400, "Can't remove the last active manager");
 }
 
 export interface MemberSummary {
@@ -37,7 +34,12 @@ export interface MemberSummary {
   email: string;
   name: string;
   initials: string;
+  // The type the older checks read: a custom role is 'purchaser' here.
   role: MemberRole;
+  roleId: string;
+  roleName: string;
+  // Accesses given to this member on top of the role.
+  extraCount: number;
   // A purchaser who also works the eBay desk; false for the other roles.
   ebayAccess: boolean;
   team: string | null;
@@ -58,7 +60,7 @@ export interface ListMembersOptions {
 export interface CreateMemberInput {
   email: string;
   name: string;
-  role: MemberRole;
+  roleId: string;
   ebayAccess?: boolean;
   team?: string;
   phone?: string;
@@ -71,7 +73,7 @@ export interface UpdateMemberInput {
   team?: string;
   phone?: string;
   title?: string;
-  role?: MemberRole;
+  roleId?: string;
   ebayAccess?: boolean;
   active?: boolean;
   password?: string;
@@ -100,6 +102,10 @@ export async function listMembers(
            (u.role = 'purchaser' AND EXISTS (
              SELECT 1 FROM member_access ma WHERE ma.user_id = u.id AND ma.access = 'ebay.view'
            )) AS "ebayAccess",
+           u.role_id AS "roleId",
+           (SELECT r.name FROM roles r WHERE r.id = u.role_id) AS "roleName",
+           (SELECT COUNT(*)::int FROM member_access ma
+             WHERE ma.user_id = u.id AND ma.access = ANY(${[...GRANTABLE_ACCESS]}::text[])) AS "extraCount",
            u.team, u.phone, u.title,
            u.active, u.created_at,
            u.last_seen_at,
@@ -136,30 +142,36 @@ export async function createMember(
   const hash = await hashPassword(password);
   const initials = initialsFor(input.name);
   const id = await sql.begin(async (tx) => {
+    await lockAccessTx(tx);
+    const role = await assignableRoleTx(tx, input.roleId);
+    const extras = withEbayDesk([], input.ebayAccess, role);
+    // users.role is left to 0305's trigger, which derives it from role_id.
     const [r] = await tx<{ id: string }[]>`
-      INSERT INTO users (email, name, initials, role, ebay_access, team, phone, title, password_hash)
+      INSERT INTO users (email, name, initials, role_id, role, team, phone, title, password_hash)
       VALUES (
-        ${input.email.trim().toLowerCase()}, ${input.name}, ${initials}, ${input.role},
-        ${input.role === 'purchaser' && input.ebayAccess === true},
+        ${input.email.trim().toLowerCase()}, ${input.name}, ${initials}, ${role.id}, 'purchaser',
         ${input.team ?? null}, ${input.phone ?? null}, ${input.title ?? null}, ${hash}
       )
       RETURNING id
     `;
-    if (input.ebayAccess === true) await grantEbayDeskTx(tx, r.id, actorId);
-    return r.id;
+    await writeExtrasTx(tx, r!.id, [], extras, actorId);
+    await recordEventTx(tx, { kind: 'member_role', actorId, role, userId: r!.id, before: [], after: extras });
+    return r!.id;
   });
   return { id, password };
 }
 
-// `ebay_access` is written with the extra until the column is dropped, so a
-// build from before extras reads the same answer. A trigger (0305) makes the
-// extra from the column, without knowing who gave it; this names them.
-async function grantEbayDeskTx(tx: SqlLike, id: string, actorId: string | null): Promise<void> {
-  await tx`
-    INSERT INTO member_access (user_id, access, granted_by)
-    SELECT id, 'ebay.view', ${actorId} FROM users WHERE id = ${id} AND role = 'purchaser'
-    ON CONFLICT (user_id, access) DO UPDATE SET granted_by = EXCLUDED.granted_by
-  `;
+// The Members screen's eBay switch: one extra, left out when the role gives it.
+function withEbayDesk(
+  extras: AccessKey[], on: boolean | undefined, role: { id: string; access: AccessKey[] },
+): AccessKey[] {
+  if (on === undefined) return extras;
+  const others = extras.filter((k) => k !== 'ebay.view');
+  if (!on) return others;
+  if (role.id === 'manager' || role.id === 'ebay') {
+    throw new AccessRefusal(400, 'Only a purchaser can be given the eBay desk');
+  }
+  return role.access.includes('ebay.view') ? extras : [...others, 'ebay.view'];
 }
 
 export async function updateMember(
@@ -176,67 +188,44 @@ export async function updateMember(
   // with it, atomically: a crash between the two writes would leave old
   // (possibly stolen) tokens working against the new state.
   const endsSessions = hash !== null || input.active === false;
-  const endsManagership = input.active === false || (input.role !== undefined && input.role !== 'manager');
   await sql.begin(async (tx) => {
-    if (endsManagership) await assertNotLastManagerTx(tx, id);
-    // An OAuth token's scopes were ceilinged by the role it was granted under;
-    // a demotion has to end them now rather than at the next refresh. The cv
-    // bump stops the access tokens already issued — cookie sessions read the
-    // role from the row anyway and just re-mint.
-    const [cur] = await tx<{ role: MemberRole; hadEbay: boolean }[]>`
-      SELECT role, EXISTS (
-               SELECT 1 FROM member_access ma WHERE ma.user_id = users.id AND ma.access = 'ebay.view'
-             ) AS "hadEbay"
-      FROM users WHERE id = ${id} FOR UPDATE`;
-    // Becoming the eBay operator drops every scope too (restrictScopesToRole).
-    const demoted = input.role !== undefined && input.role !== cur?.role
-      && (cur?.role === 'manager' || input.role === 'ebay');
-    const bumpsCv = endsSessions || demoted;
+    await lockAccessTx(tx);
+    const member = await memberTx(tx, id);
+    const moving = input.roleId !== undefined && input.roleId !== member.roleRow.id;
+    const role = moving ? await assignableRoleTx(tx, input.roleId!) : member.roleRow;
+    if (moving || input.active === false) await assertNotLastManagerTx(tx, member);
+    const kept = moving ? [] : member.extras;
+    const extras = withEbayDesk(kept, input.ebayAccess, role);
+    // An OAuth token's scopes were ceilinged by what the member held when it
+    // was granted; losing any of it has to end them now rather than at the
+    // next refresh. The cv bump stops the access tokens already issued —
+    // cookie sessions read the access from the row anyway and just re-mint.
+    const losing = loses([...member.roleRow.access, ...member.extras], [...role.access, ...extras]);
+    const bumpsCv = endsSessions || losing;
     await tx`
       UPDATE users SET
         name               = COALESCE(${input.name ?? null},       name),
         team               = COALESCE(${input.team ?? null},       team),
         phone              = COALESCE(${input.phone ?? null},      phone),
         title              = COALESCE(${input.title ?? null},      title),
-        role               = COALESCE(${input.role ?? null},       role),
-        -- Cleared on leaving purchaser, so a later move back starts without it.
-        ebay_access        = COALESCE(${input.role ?? null}, role) = 'purchaser'
-                             AND COALESCE(${input.ebayAccess ?? null}, ebay_access),
+        role_id            = ${role.id},
         active             = COALESCE(${input.active ?? null},     active),
         password_hash      = COALESCE(${hash},                     password_hash),
         tokens_valid_after = COALESCE(to_timestamp(${resetAt}),    tokens_valid_after),
         credential_version = credential_version + (CASE WHEN ${bumpsCv} THEN 1 ELSE 0 END)
       WHERE id = ${id}
     `;
-    // A role change cleared the extras (0305's trigger), so this grant is new.
-    const roleChanged = input.role !== undefined && input.role !== cur?.role;
-    if (input.ebayAccess === true && (roleChanged || !cur?.hadEbay)) await grantEbayDeskTx(tx, id, actorId);
-    if (input.ebayAccess === false) {
-      await tx`DELETE FROM member_access WHERE user_id = ${id} AND access = 'ebay.view'`;
-    }
+    if (input.ebayAccess !== undefined) await writeExtrasTx(tx, id, kept, extras, actorId);
     if (endsSessions) await revokeUserRefreshTokens(tx, id);
     if (bumpsCv) await revokeUserOAuthTokens(tx, id);
+    if (moving || loses(extras, member.extras) || loses(member.extras, extras)) {
+      await recordEventTx(tx, {
+        kind: moving ? 'member_role' : 'member_extras', actorId, role, userId: id,
+        roleNameBefore: moving ? member.roleRow.name : null,
+        before: member.extras, after: extras,
+      });
+    }
   });
-}
-
-export async function getMemberStatus(
-  sql: Sql,
-  id: string,
-): Promise<{ role: MemberRole; active: boolean } | null> {
-  const r = await sql`SELECT role, active FROM users WHERE id = ${id}`;
-  if (r.length === 0) return null;
-  const row = r[0] as { role: MemberRole; active: boolean };
-  return { role: row.role, active: row.active };
-}
-
-// Number of active managers other than the given id. Used by the soft-delete
-// safeguard so we don't deactivate the last manager.
-export async function countOtherActiveManagers(sql: SqlLike, exceptId: string): Promise<number> {
-  const r = await sql`
-    SELECT COUNT(*)::int AS n FROM users
-    WHERE role = 'manager' AND active = TRUE AND id <> ${exceptId}
-  `;
-  return (r[0] as { n: number }).n;
 }
 
 // Who may be named as having handled money: an RMB Flow entry's manager and
@@ -259,28 +248,43 @@ export async function canHoldAction(sql: SqlLike, userId: string): Promise<boole
   return rows.length > 0;
 }
 
-// Soft-delete. Returns true if a row was updated, false if no such user.
+// Soft-delete. Deactivation and the token revokes are one transaction so they
+// are always consistent: a crash between the two would leave a deactivated
+// user whose refresh tokens can still mint new access tokens. Returns true if
+// a row was updated, false if no such user.
 export async function deactivateMember(sql: Sql, id: string): Promise<boolean> {
-  let updated = false;
-  // Wrap deactivation + token revoke in a single transaction so they are
-  // always consistent: a crash between the two would leave a deactivated
-  // user whose refresh tokens can still mint new access tokens.
-  await sql.begin(async (tx) => {
-    await assertNotLastManagerTx(tx, id);
-    // The version bump outlives a later reactivation: tokens minted before
-    // the deactivation stay dead instead of coming back with the account.
-    const r = await tx`
-      UPDATE users SET active = FALSE, credential_version = credential_version + 1
-      WHERE id = ${id} RETURNING id
-    `;
-    if (r.length === 0) return; // no such user — nothing to revoke
-    updated = true;
-    // Close the refresh path immediately so they can't mint new access tokens.
-    // (Their current access token still expires naturally within its TTL — and
-    // authMiddleware re-checks `active = TRUE` on every request, so the block
-    // takes effect on their very next call regardless.)
-    await revokeUserRefreshTokens(tx, id);
-    await revokeUserOAuthTokens(tx, id);
+  return sql.begin(async (tx) => {
+    await lockAccessTx(tx);
+    const member = await findMemberTx(tx, id);
+    if (!member) return false;
+    await assertNotLastManagerTx(tx, member);
+    await tx`UPDATE users SET active = FALSE WHERE id = ${id}`;
+    await endSessionsTx(tx, id);
+    return true;
   });
-  return updated;
+}
+
+// Ends every session and connector and changes nothing else: the password
+// still signs in.
+export async function signOutMember(sql: Sql, id: string, actorId: string): Promise<{ sessionsEnded: number }> {
+  return sql.begin(async (tx) => {
+    await lockAccessTx(tx);
+    const member = await memberTx(tx, id);
+    const sessionsEnded = await endSessionsTx(tx, id);
+    await recordEventTx(tx, { kind: 'signed_out', actorId, role: member.roleRow, userId: id });
+    return { sessionsEnded };
+  });
+}
+
+// Returns how many sign-ins were live. The version bump is what refuses the
+// access tokens already issued, and outlives a later reactivation: tokens
+// minted before stay dead instead of coming back with the account.
+async function endSessionsTx(tx: SqlLike, id: string): Promise<number> {
+  await tx`UPDATE users SET credential_version = credential_version + 1 WHERE id = ${id}`;
+  const [live] = await tx<{ n: number }[]>`
+    SELECT COUNT(DISTINCT family_id)::int AS n FROM refresh_tokens
+    WHERE user_id = ${id} AND revoked_at IS NULL AND expires_at > NOW()`;
+  await revokeUserRefreshTokens(tx, id);
+  await revokeUserOAuthTokens(tx, id);
+  return live!.n;
 }

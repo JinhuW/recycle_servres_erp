@@ -5,7 +5,7 @@
 
 import type { Context } from 'hono';
 import { matchedRoutes } from 'hono/route';
-import type { AccessKey } from '@recycle-erp/shared';
+import type { AccessGateMode, AccessKey } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
 import { accessGateRefusalsTotal } from '../metrics';
 import type { Env, User } from '../types';
@@ -35,7 +35,7 @@ export const GATE_RULES: readonly GateRule[] = [
   { path: '/api/warehouses', methods: 'read', any: 'shared' },
 
   { path: '/api/home', any: 'home' },
-  // Approving a connector. Its scopes are cut to the member's role there.
+  // Approving a connector. Its scopes are cut to the member's accesses there.
   { path: '/oauth/authorize', any: 'home' },
 
   { path: '/api/dashboard', any: ['analysis.view'] },
@@ -128,7 +128,7 @@ function routedPath(c: Context): string {
   return (routes.find((r) => r.method !== 'ALL') ?? routes.at(-1)!).path;
 }
 
-export type GateMode = 'log' | 'enforce';
+export type GateMode = AccessGateMode;
 
 const MODE_TTL_MS = 30_000;
 let known: { mode: GateMode; expiresAt: number } | null = null;
@@ -142,6 +142,11 @@ export function forgetGateMode(): void {
   reading = null;
 }
 
+/** The stored mode, past the cache: what a write that depends on it must read. */
+export async function storedGateMode(sql: SqlLike): Promise<GateMode> {
+  return (await getWorkspaceSetting<unknown>(sql, 'access_gate', 'log')) === 'enforce' ? 'enforce' : 'log';
+}
+
 /** workspace_settings.access_gate; 'log' until a manager turns refusing on. */
 export function gateMode(sql: SqlLike): Promise<GateMode> {
   if (known && Date.now() < known.expiresAt) return Promise.resolve(known.mode);
@@ -152,8 +157,7 @@ async function readMode(sql: SqlLike, gen: number): Promise<GateMode> {
   let mode: GateMode;
   let keep = true;
   try {
-    const value = await getWorkspaceSetting<unknown>(sql, 'access_gate', 'log');
-    mode = value === 'enforce' ? 'enforce' : 'log';
+    mode = await storedGateMode(sql);
   } catch (e) {
     // With nothing known the guess isn't kept, so the next request asks again.
     keep = known !== null;

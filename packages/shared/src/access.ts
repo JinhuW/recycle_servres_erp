@@ -68,3 +68,27 @@ export function parseAccess(keys: readonly string[]): AccessKey[] {
   const asked = new Set(keys);
   return ALL_ACCESS.filter((k) => asked.has(k));
 }
+
+/** 'log' until a manager turns refusing on; custom access can't be given before. */
+export type AccessGateMode = 'log' | 'enforce';
+
+export type AccessEventKind =
+  | 'role_created' | 'role_edited' | 'role_deleted'
+  | 'member_role' | 'member_extras' | 'signed_out' | 'mode';
+
+// One change in the history. before/after are the role's set on a role_* row,
+// the member's extras on a member_* row, and the mode on a 'mode' row. The keys
+// are as stored, so one may be a key this build doesn't know.
+export type AccessEvent = {
+  id: string;
+  at: string;
+  actor: { id: string; name: string } | null;
+  kind: AccessEventKind;
+  roleId: string | null;
+  roleName: string | null;
+  /** A renamed role's old name, or the role a member was moved from. */
+  roleNameBefore: string | null;
+  userId: string | null;
+  before: string[] | null;
+  after: string[] | null;
+};

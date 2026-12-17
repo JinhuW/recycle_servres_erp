@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeAll } from 'vitest';
+import { builtInAccess } from '@recycle-erp/shared';
 import { resetDb, getTestDb } from './helpers/db';
 import { createOAuthClient } from '../src/oauth/clients';
-import { signAccessToken, generateSigningKey, restrictScopesToRole } from '../src/oauth/tokens';
+import { signAccessToken, generateSigningKey, restrictScopes } from '../src/oauth/tokens';
 import { BRIDGED_TOOLS } from '../src/mcp/tools/bridged';
 import { api } from './helpers/app';
 import { loginAs, ALEX, MARCUS } from './helpers/auth';
@@ -153,9 +154,9 @@ describe('MCP route bridge', () => {
   });
 
   it('keeps the new scopes manager-only', () => {
-    expect(restrictScopesToRole([...NEW_SCOPES], 'purchaser')).toEqual([]);
-    expect(restrictScopesToRole([...NEW_SCOPES], 'ebay')).toEqual([]);
-    expect(restrictScopesToRole([...NEW_SCOPES], 'manager')).toEqual([...NEW_SCOPES]);
+    expect(restrictScopes([...NEW_SCOPES], { role: 'purchaser', access: builtInAccess('purchaser') })).toEqual([]);
+    expect(restrictScopes([...NEW_SCOPES], { role: 'ebay', access: builtInAccess('ebay') })).toEqual([]);
+    expect(restrictScopes([...NEW_SCOPES], { role: 'manager', access: builtInAccess('manager') })).toEqual([...NEW_SCOPES]);
   });
 
   it('every tool without required arguments answers for a manager', async () => {

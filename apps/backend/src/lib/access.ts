@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
 import { ALL_ACCESS, GRANTABLE_ACCESS, parseAccess, type AccessKey } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
-import type { Env, User } from '../types';
+import type { Env, Role, User } from '../types';
 import { requireManager } from './role';
 
 // A `users` row as accessCols leaves it: the stored keys, not yet checked
@@ -20,12 +20,17 @@ export function accessCols(sql: SqlLike) {
     ) AS access`;
 }
 
-// Manager's set is the registry itself, so a key added by a release is theirs
+// The Manager role's id and its users.role are the same word, so `role` may be
+// either. Its set is the registry itself, so a key added by a release is theirs
 // at once and no stored row can take one away. Nor can a stored row give
 // anyone else an access only Managers may hold.
+export function accessFrom(role: string, stored: readonly string[]): AccessKey[] {
+  return role === 'manager' ? [...ALL_ACCESS]
+    : parseAccess(stored).filter((key) => GRANTABLE_ACCESS.includes(key));
+}
+
 export function withAccess<T extends RawUser>(row: T): Omit<T, 'access'> & User {
-  const access = row.role === 'manager' ? [...ALL_ACCESS]
-    : parseAccess(row.access).filter((key) => GRANTABLE_ACCESS.includes(key));
+  const access = accessFrom(row.role, row.access);
   return {
     ...row,
     access,
@@ -33,6 +38,15 @@ export function withAccess<T extends RawUser>(row: T): Omit<T, 'access'> & User 
     // Tabs still open on a bundle that knows only this flag.
     ebayAccess: row.role === 'purchaser' && access.includes('ebay.view'),
   };
+}
+
+/** What an active member holds now, for a caller with only their id to go by. */
+export async function liveAccess(
+  sql: SqlLike, userId: string,
+): Promise<{ role: Role; access: AccessKey[] } | null> {
+  const [row] = await sql<{ role: Role; access: string[] }[]>`
+    SELECT role, ${accessCols(sql)} FROM users WHERE id = ${userId} AND active`;
+  return row ? { role: row.role, access: accessFrom(row.role, row.access) } : null;
 }
 
 export function can(user: User, key: AccessKey): boolean {

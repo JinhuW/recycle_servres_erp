@@ -211,7 +211,7 @@ describe('every grantable key at once', () => {
     const token = await marcus(...GRANTABLE_ACCESS);
     const shut = await refusedOf(token, sessionGetPaths().map((p) => ['GET', fillParams(p)]));
     const at = (prefix: string) => shut.filter((s) => s.startsWith(`GET ${prefix}`));
-    const rest = shut.filter((s) => !/^GET \/api\/(fleet|coordinator|facebook-pool|ai|oauth|members|ebay)\b/.test(s));
+    const rest = shut.filter((s) => !/^GET \/api\/(fleet|coordinator|facebook-pool|ai|oauth|members|roles|ebay)\b/.test(s));
     expect(rest).toEqual([
       'GET /api/accounting/targets',
       `GET /api/bank-transactions/${Z}/suggestions`,

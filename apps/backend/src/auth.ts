@@ -239,6 +239,13 @@ export async function rotateRefresh(sql: postgres.Sql, raw: string): Promise<Rot
   // path instead of minting a second live successor. Passing an existing
   // TransactionSql just opens a savepoint, which is fine.
   return sql.begin<RotateResult>(async (tx) => {
+    // The member's row first, as everything that ends their sessions takes it:
+    // a rotation under way would otherwise insert a successor the revoke
+    // can't see, and the session would outlive it.
+    await tx`
+      SELECT 1 FROM users
+      WHERE id = (SELECT user_id FROM refresh_tokens WHERE token_hash = ${sha256hex(raw)})
+      FOR SHARE`;
     const row = (await tx<{
       id: string;
       user_id: string;

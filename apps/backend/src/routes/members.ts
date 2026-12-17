@@ -6,17 +6,19 @@ import { Hono } from 'hono';
 import { MAX_PASSWORD_LEN, MIN_PASSWORD_LEN } from '@recycle-erp/shared';
 import { getDb } from '../db';
 import { isEmail } from '../lib/email';
-import { requireManager } from '../lib/role';
+import { requireAccess } from '../lib/access';
+import { answerRefusal, jsonBody } from '../lib/accessRefusal';
 import {
   listMembers,
   createMember,
   updateMember,
   deactivateMember,
-  getMemberStatus,
-  countOtherActiveManagers,
+  signOutMember,
   type MemberRole,
   type CreateMemberInput,
-  type UpdateMemberInput, LastManagerError } from '../services/members';
+  type UpdateMemberInput,
+} from '../services/members';
+import { memberAccess, setMemberExtras } from '../services/roles';
 import type { Env, User } from '../types';
 
 const members = new Hono<{ Bindings: Env; Variables: { user: User } }>();
@@ -25,14 +27,15 @@ const VALID_ROLES: MemberRole[] = ['manager', 'purchaser', 'ebay'];
 
 const TEXT_FIELDS = ['name', 'team', 'phone', 'title'] as const;
 
-// A manager has the eBay desk already and the eBay operator has nothing else.
-const EBAY_ACCESS_PURCHASERS_ONLY = 'Only a purchaser can be given the eBay desk';
+// Screens from before roles were editable send the built-in role as `role`.
+// It means that role and no other, so it moves a member off a custom one.
+type RoleInput = { role?: MemberRole; roleId?: string };
 
 // Shared field validation for create/update. Returns an error string for the
 // first invalid field, or null when every supplied field is acceptable.
 // Fields are only checked when present so a partial PATCH stays valid.
 function validateMemberFields(f: {
-  email?: unknown; role?: unknown; password?: unknown; active?: unknown;
+  email?: unknown; role?: unknown; roleId?: unknown; password?: unknown; active?: unknown;
   ebayAccess?: unknown;
   name?: unknown; team?: unknown; phone?: unknown; title?: unknown;
 }): string | null {
@@ -44,6 +47,9 @@ function validateMemberFields(f: {
   }
   if (f.role !== undefined && !VALID_ROLES.includes(f.role as MemberRole)) {
     return `role must be one of: ${VALID_ROLES.join(', ')}`;
+  }
+  if (f.roleId !== undefined && typeof f.roleId !== 'string') {
+    return 'roleId must be a role id';
   }
   // null keeps meaning "leave unchanged", as the update's COALESCE reads it.
   for (const k of TEXT_FIELDS) {
@@ -62,18 +68,6 @@ function validateMemberFields(f: {
     return `password must be ${MIN_PASSWORD_LEN}–${MAX_PASSWORD_LEN} characters`;
   }
   return null;
-}
-
-// Deactivating or demoting the only active manager would lock everyone out of
-// the admin pages.
-async function lastManagerError(
-  sql: ReturnType<typeof getDb>,
-  id: string,
-  target: { role: MemberRole; active: boolean },
-): Promise<string | null> {
-  if (target.role !== 'manager' || !target.active) return null;
-  const others = await countOtherActiveManagers(sql, id);
-  return others === 0 ? "Can't remove the last active manager" : null;
 }
 
 // Registered before the manager guard on purpose: the "Picked up by" picker on
@@ -95,7 +89,7 @@ members.get('/names', async (c) => {
   return c.json({ items });
 });
 
-members.use('*', requireManager);
+members.use('*', requireAccess('access.manage'));
 
 members.get('/', async (c) => {
   const includeInactive = c.req.query('includeInactive') === 'true';
@@ -106,56 +100,51 @@ members.get('/', async (c) => {
 
 members.post('/', async (c) => {
   const body = (await c.req.json().catch(() => null)) as
-    | Partial<CreateMemberInput>
+    | (Partial<CreateMemberInput> & RoleInput)
     | null;
-  if (!body?.email || !body?.name || !body?.role) {
+  const roleId = body?.roleId ?? body?.role;
+  if (!body?.email || !body?.name || !roleId) {
     return c.json({ error: 'email, name, role required' }, 400);
   }
+  const { email, name } = body;
   const invalid = validateMemberFields(body);
   if (invalid) return c.json({ error: invalid }, 400);
-  if (body.ebayAccess === true && body.role !== 'purchaser') {
-    return c.json({ error: EBAY_ACCESS_PURCHASERS_ONLY }, 400);
-  }
   const sql = getDb(c.env);
-  try {
-    const r = await createMember(sql, {
-      email: body.email,
-      name: body.name,
-      role: body.role as MemberRole,
-      ebayAccess: body.ebayAccess,
-      team: body.team,
-      phone: body.phone,
-      title: body.title,
-      password: body.password,
-    }, c.var.user.id);
-    return c.json(r, 201);
-  } catch (err) {
-    if ((err as { code?: string }).code !== '23505') throw err;
-    const [dup] = await sql<{ active: boolean | null }[]>`
-      SELECT active FROM users WHERE email = ${body.email.trim().toLowerCase()}
-    `;
-    return c.json({
-      error: dup && dup.active === false
-        ? 'A member with this email is archived — reactivate them instead of inviting again'
-        : 'A member with this email already exists',
-    }, 409);
-  }
+  return answerRefusal(c, async () => {
+    try {
+      const r = await createMember(sql, {
+        email,
+        name,
+        roleId,
+        ebayAccess: body.ebayAccess,
+        team: body.team,
+        phone: body.phone,
+        title: body.title,
+        password: body.password,
+      }, c.var.user.id);
+      return c.json(r, 201);
+    } catch (err) {
+      if ((err as { code?: string }).code !== '23505') throw err;
+      const [dup] = await sql<{ active: boolean | null }[]>`
+        SELECT active FROM users WHERE email = ${email.trim().toLowerCase()}
+      `;
+      return c.json({
+        error: dup && dup.active === false
+          ? 'A member with this email is archived — reactivate them instead of inviting again'
+          : 'A member with this email already exists',
+      }, 409);
+    }
+  });
 });
 
 members.patch('/:id', async (c) => {
   const id = c.req.param('id');
-  const body = (await c.req.json().catch(() => null)) as UpdateMemberInput | null;
+  const body = (await c.req.json().catch(() => null)) as (UpdateMemberInput & RoleInput) | null;
   if (!body) return c.json({ error: 'invalid body' }, 400);
   const invalid = validateMemberFields(body);
   if (invalid) return c.json({ error: invalid }, 400);
-  const sql = getDb(c.env);
 
-  // Same lockout protections as DELETE: PATCH accepts {active} and {role}, so
-  // it can deactivate or demote a manager just as destructively. Deactivating
-  // ends the member's sessions too, inside updateMember's transaction.
-  const deactivating = body.active === false;
-  const demoting = body.role !== undefined && body.role !== 'manager';
-  if (deactivating && id === c.var.user.id) {
+  if (body.active === false && id === c.var.user.id) {
     return c.json({ error: "You can't deactivate yourself" }, 400);
   }
   // Your own password changes through /api/me/password, which asks for the
@@ -163,25 +152,12 @@ members.patch('/:id', async (c) => {
   if (body.password !== undefined && id === c.var.user.id) {
     return c.json({ error: 'Change your own password from your profile' }, 400);
   }
-  if (deactivating || demoting || body.ebayAccess === true) {
-    const target = await getMemberStatus(sql, id);
-    if (!target) return c.json({ error: 'Member not found' }, 404);
-    if (body.ebayAccess === true && (body.role ?? target.role) !== 'purchaser') {
-      return c.json({ error: EBAY_ACCESS_PURCHASERS_ONLY }, 400);
-    }
-    const lastManager = await lastManagerError(sql, id, target);
-    if (lastManager) return c.json({ error: lastManager }, 400);
-  }
-
-  // The pre-check above answers the ordinary case cheaply; the transaction's
-  // own count, under the membership lock, is the one that holds under a race.
-  try {
-    await updateMember(sql, id, body, c.var.user.id);
-  } catch (e) {
-    if (e instanceof LastManagerError) return c.json({ error: e.message }, 400);
-    throw e;
-  }
-  return c.json({ ok: true });
+  // Everything else that can refuse this (the last manager, a role that can't
+  // be given) is decided in the transaction, under the lock that keeps it true.
+  return answerRefusal(c, async () => {
+    await updateMember(getDb(c.env), id, { ...body, roleId: body.roleId ?? body.role }, c.var.user.id);
+    return c.json({ ok: true });
+  });
 });
 
 // Soft delete: deactivate the account so they can't sign in and disappear
@@ -192,20 +168,21 @@ members.delete('/:id', async (c) => {
   if (id === c.var.user.id) {
     return c.json({ error: "You can't remove yourself" }, 400);
   }
-  const sql = getDb(c.env);
-  const target = await getMemberStatus(sql, id);
-  if (!target) return c.json({ error: 'Member not found' }, 404);
-  const lastManager = await lastManagerError(sql, id, target);
-  if (lastManager) return c.json({ error: lastManager }, 400);
-  let updated: boolean;
-  try {
-    updated = await deactivateMember(sql, id);
-  } catch (e) {
-    if (e instanceof LastManagerError) return c.json({ error: e.message }, 400);
-    throw e;
-  }
-  if (!updated) return c.json({ error: 'Member not found' }, 404);
-  return c.json({ ok: true });
+  return answerRefusal(c, async () => {
+    if (!(await deactivateMember(getDb(c.env), id))) return c.json({ error: 'Member not found' }, 404);
+    return c.json({ ok: true });
+  });
 });
+
+members.get('/:id/access', (c) => answerRefusal(c, async () =>
+  c.json(await memberAccess(getDb(c.env), c.req.param('id')))));
+
+members.put('/:id/access', (c) => answerRefusal(c, async () => {
+  await setMemberExtras(getDb(c.env), c.req.param('id'), (await jsonBody(c)).extras, c.var.user.id);
+  return c.json({ ok: true });
+}));
+
+members.post('/:id/sign-out', (c) => answerRefusal(c, async () =>
+  c.json(await signOutMember(getDb(c.env), c.req.param('id'), c.var.user.id))));
 
 export default members;

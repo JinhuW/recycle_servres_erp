@@ -226,7 +226,7 @@ One row per staff member who can sign in: a manager, a purchaser or the eBay ope
 | `last_seen_at` | `timestamptz` |  |  | Stamped on each successful password sign-in, not on refresh; NULL marks a pending invite who never signed in. |
 | `default_warehouse_id` | `text` |  |  | → warehouses. The member's home warehouse; new POs filed for them default to it. |
 | `tokens_valid_after` | `timestamptz` |  |  | The second of the last password change or reset; cookie and OAuth tokens issued earlier are refused. NULL = never changed. |
-| `credential_version` | `integer` | ✓ | `1` | Bumped by every password change, reset or deactivation; a token carries the version it was minted under and is refused once this moves. |
+| `credential_version` | `integer` | ✓ | `1` | Bumped by every password change, reset, deactivation, Sign out everywhere and loss of an access; a token carries the version it was minted under and is refused once this moves. |
 | `ebay_access` | `boolean` | ✓ | `false` | A purchaser who also works the eBay desk (0294). Since 0305 a copy of the `ebay.view` extra in `member_access`, which is what the app reads; kept only so a build from before 0305 gives the same answer, and to be dropped a release later. Cleared by any role change. |
 | `role_id` | `text` | ✓ |  | → roles. The member's role (0305). A write that changes `role` alone, as older builds do, moves it along. |
 
@@ -237,7 +237,7 @@ One row per staff member who can sign in: a manager, a purchaser or the eBay ope
 - **Indexes:** `users_default_warehouse_idx` (default_warehouse_id); `users_role_id_idx` (role_id)
 - **Triggers:** `users_role_sync` (before insert or update of role, role_id → `users_role_sync()`); `users_extras_sync` (after insert or update of role, role_id, ebay_access → `users_extras_sync()`)
 
-Soft delete via `active`. A password change or reset stamps tokens_valid_after and bumps credential_version, and a deactivation bumps credential_version, so every cookie and OAuth token issued before stops working on its next request.
+Soft delete via `active`. A password change or reset stamps tokens_valid_after and bumps credential_version, and a deactivation, Sign out everywhere or the loss of an access (a role edited or changed, an extra removed) bumps credential_version, so every cookie and OAuth token issued before stops working on its next request. After a lost access alone the cookie session refreshes past it; connectors have to be approved again.
 
 <a id="erp-roles"></a>
 
@@ -247,8 +247,8 @@ One row per role a member can have (0305): a named set of accesses. Manager, Pur
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `id` | `text` | ✓ |  | manager, purchaser or ebay for the built-in three. |
-| `name` | `text` | ✓ |  | Shown on Members and Roles; unique ignoring case. |
+| `id` | `text` | ✓ |  | manager, purchaser or ebay for the built-in three, a random uuid for the rest. |
+| `name` | `text` | ✓ |  | Shown on Members and Roles; 1–40 characters, unique ignoring case. |
 | `built_in` | `boolean` | ✓ | `false` | TRUE for the three the code knows by id; they cannot be deleted. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
@@ -256,7 +256,7 @@ One row per role a member can have (0305): a named set of accesses. Manager, Pur
 - **Primary key:** `id`
 - **Indexes:** `roles_name_lower_key` (unique, lower(name))
 
-A role still held by a member can't be deleted (`users.role_id` restricts it).
+A role still held by a member, archived ones included, can't be deleted (`users.role_id` restricts it). Every write to `roles`, `role_access`, `member_access`, `users.role_id` and the `access_gate` setting goes through `services/roles.ts` or `services/members.ts` and takes the `members:active-managers` advisory lock first.
 
 <a id="erp-role-access"></a>
 
@@ -276,7 +276,7 @@ The accesses each role gives, one row per access. Read with the user on every re
 
 #### `member_access`
 
-Extra accesses given to one member on top of their role. Extras only add, and a role change clears them.
+Extra accesses given to one member on top of their role. Extras only add, and a role change clears them. One the role already gives is not stored when extras are saved. Only `ebay.view` can be given while `access_gate` is `log`.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -295,7 +295,7 @@ Until `users.ebay_access` is dropped, code that writes the `ebay.view` extra wri
 
 #### `access_events`
 
-History of changes to roles and to members' access. Created empty by 0305; nothing writes it yet.
+History of changes to roles and to members' access, one row per save that changed something, written in the same transaction. Created empty by 0305.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -303,11 +303,12 @@ History of changes to roles and to members' access. Created empty by 0305; nothi
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
 | `actor_id` | `uuid` |  |  | → users. Who made the change. |
 | `kind` | `text` | ✓ |  | role_created, role_edited, role_deleted, member_role, member_extras, signed_out or mode (the gate switched between logging and refusing). |
-| `role_id` | `text` |  |  | The role concerned. Not a foreign key, so the history outlives a deleted role. |
-| `role_name` | `text` |  |  | The role's name at the time. |
+| `role_id` | `text` |  |  | The role concerned; on a member's row, the role they have after it. Not a foreign key, so the history outlives a deleted role. NULL for mode. |
+| `role_name` | `text` |  |  | The role's name after the change. |
+| `role_name_before` | `text` |  |  | A renamed role's old name, or the role a member was moved from; NULL otherwise, and on a new member's first row. |
 | `user_id` | `uuid` |  |  | → users. The member concerned. |
-| `before` | `text[]` |  |  | What was held before the change. |
-| `after` | `text[]` |  |  | What was held after it. |
+| `before` | `text[]` |  |  | Before the change: the role's accesses on a role_* row, the member's extras on member_role and member_extras, the mode on mode. NULL on role_created and signed_out. |
+| `after` | `text[]` |  |  | The same after it. NULL on role_deleted and signed_out. |
 
 - **Primary key:** `id`
 - **References:** `actor_id` → `users.id` (on delete set null); `user_id` → `users.id` (on delete cascade)
@@ -404,7 +405,7 @@ One-time authorization codes minted when a user consents, redeemed at /oauth/tok
 - **References:** `client_id` → `oauth_clients.id` (on delete cascade); `user_id` → `users.id` (on delete cascade)
 - **Indexes:** `oauth_authorization_codes_client_idx` (client_id); `oauth_authorization_codes_expires_idx` (expires_at); `oauth_authorization_codes_user_idx` (user_id)
 
-Single use: redemption stamps consumed_at under a row lock. A password reset or deactivation deletes the user's unredeemed codes; expired ones are never purged.
+Single use: redemption stamps consumed_at under a row lock. A password reset, deactivation, Sign out everywhere or the loss of an access deletes the user's unredeemed codes; expired ones are never purged.
 
 <a id="erp-oauth-refresh-tokens"></a>
 
@@ -418,11 +419,11 @@ Rotating refresh tokens for OAuth grants made through the code flow. Each use re
 | `token_hash` | `text` | ✓ |  | SHA-256 hex of the opaque 32-byte token. |
 | `client_id` | `text` | ✓ |  | → oauth_clients. Only this client may rotate the token. |
 | `user_id` | `uuid` |  |  | → users. The user who consented. Nullable, but only the code flow issues refresh tokens, so rows written today all carry one. |
-| `scopes` | `text[]` | ✓ |  | Granted scopes; narrowed to the user's live role at every rotation, so a demotion takes effect within one access-token lifetime. |
+| `scopes` | `text[]` | ✓ |  | Granted scopes; narrowed at every rotation to what the user holds then (`restrictScopes`: a Manager any scope, anyone else market:read with `market.view`). |
 | `family_id` | `uuid` | ✓ |  | One grant's rotation chain; revocation works by family. |
 | `parent_id` | `bigint` |  |  | → oauth_refresh_tokens. The token this one replaced; written on rotation, read by no code. |
 | `expires_at` | `timestamptz` | ✓ |  |  |
-| `revoked_at` | `timestamptz` |  |  | Set on rotation, on family revocation (reuse, client revoked, user deactivated) and on a password reset. |
+| `revoked_at` | `timestamptz` |  |  | Set on rotation, on family revocation (reuse, client revoked, user deactivated), on a password reset, on Sign out everywhere and when the user loses an access. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
 
 - **Primary key:** `id`
@@ -3452,7 +3453,7 @@ Workspace-wide settings as key → JSON value; managers read and change them on 
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
-| `key` | `text` | ✓ |  | Setting name. Read by the backend: target_margin (fraction; max buy = basis × (1 − it)), low_margin_floor, category_default_margin, low_health_pct, upload_max_bytes, upload_allowed_mime, public_form_daily_submissions, public_form_daily_bytes, po_ai_review, ai_models (which provider and model each AI read uses: `{default, scan, receipt, paypal, serial}`, each a model ref or null; migration-free, v1.474.0), ai_env_imported (written once by the boot import of the old AI env vars, `{providers, model, at}`; refused by PATCH, v1.479.0), public_catalog (the shareable buyer catalog link, `{enabled, token}`; written only by `/api/catalog-link`, refused by PATCH, v1.499.0), access_gate (`log` or `enforce`: whether the access gate in `lib/accessGate.ts` only logs the calls its rules would refuse, or refuses them; absent = log; refused by PATCH), po_company_txn_required_from, po_self_pay_chat_required_from, po_cash_shot_required_from, mcp.sellOrderCustomerId and crm.* (cadenceDays, tierFloorUsd, quietMultiple, lostMultiple). |
+| `key` | `text` | ✓ |  | Setting name. Read by the backend: target_margin (fraction; max buy = basis × (1 − it)), low_margin_floor, category_default_margin, low_health_pct, upload_max_bytes, upload_allowed_mime, public_form_daily_submissions, public_form_daily_bytes, po_ai_review, ai_models (which provider and model each AI read uses: `{default, scan, receipt, paypal, serial}`, each a model ref or null; migration-free, v1.474.0), ai_env_imported (written once by the boot import of the old AI env vars, `{providers, model, at}`; refused by PATCH, v1.479.0), public_catalog (the shareable buyer catalog link, `{enabled, token}`; written only by `/api/catalog-link`, refused by PATCH, v1.499.0), access_gate (`log` or `enforce`: whether the access gate in `lib/accessGate.ts` only logs the calls its rules would refuse, or refuses them; absent = log; written only by `PUT /api/roles/mode`, refused by PATCH), po_company_txn_required_from, po_self_pay_chat_required_from, po_cash_shot_required_from, mcp.sellOrderCustomerId and crm.* (cadenceDays, tierFloorUsd, quietMultiple, lostMultiple). |
 | `value` | `jsonb` | ✓ |  | The value as JSON. The po_*_required_from keys hold the timestamp a PO rule took effect in this environment (older POs exempt; absent = rule off). |
 | `updated_at` | `timestamptz` | ✓ | `now()` |  |
 

@@ -1,9 +1,10 @@
 import postgres from 'postgres';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { builtInAccess } from '@recycle-erp/shared';
 import { resetDb, getTestDb, TEST_DATABASE_URL } from './helpers/db';
 import { closeSharedDb } from '../src/db';
 import { createOAuthClient } from '../src/oauth/clients';
-import { signAccessToken, generateSigningKey, restrictScopesToRole } from '../src/oauth/tokens';
+import { signAccessToken, generateSigningKey, restrictScopes } from '../src/oauth/tokens';
 import {
   MAX_RESULT_BYTES, NOT_SET_UP, SQL_ROLE, checkQuery, closeSqlReaders, execReadOnly, getErpSchema, readerPassword,
   runErpSql, scramVerifier, sqlReader, wrapSized,
@@ -64,8 +65,8 @@ describe('erp:sql MCP tools', () => {
     });
 
     it('is manager-only', () => {
-      expect(restrictScopesToRole(['erp:sql'], 'purchaser')).toEqual([]);
-      expect(restrictScopesToRole(['erp:sql'], 'manager')).toEqual(['erp:sql']);
+      expect(restrictScopes(['erp:sql'], { role: 'purchaser', access: builtInAccess('purchaser') })).toEqual([]);
+      expect(restrictScopes(['erp:sql'], { role: 'manager', access: builtInAccess('manager') })).toEqual(['erp:sql']);
     });
 
     it('marks both tools read-only', async () => {
