@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-16
 reporter: jinhu
 branch: JinhuW/mojarra
-pr:
+pr: 1392
 version: 1.520.0
 related: []
 ---
