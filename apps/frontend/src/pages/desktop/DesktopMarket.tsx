@@ -68,7 +68,7 @@ function DemandPill({ level }: { level: 'high' | 'medium' | 'low' }) {
   return <span className={'chip ' + m.cls} style={{ fontSize: 10.5 }}><Icon name={m.icon} size={10} /> {m.label}</span>;
 }
 
-// The newest matching eBay Buy It Now listing, linked; or why there is none.
+// The cheapest matching eBay Buy It Now listing of the last 30 days, linked; or why there is none.
 function EbayPriceCell({
   row, canRefresh, onRefreshed,
 }: { row: RefPrice; canRefresh: boolean; onRefreshed: (r: RefPrice) => void }) {

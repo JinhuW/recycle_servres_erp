@@ -86,7 +86,7 @@ export type MarketValue = {
   lastPriceAt: string | null;
   lastPriceSource: string | null;
   recentPrices: { ts: string; price: number }[];
-  // The newest matching eBay Buy It Now listing (ebay/marketPrices.ts). An
+  // The cheapest matching eBay Buy It Now listing of the last 30 days (ebay/marketPrices.ts). An
   // asking price, shown for reference; maxBuy never reads it.
   ebay: {
     price: number | null;
