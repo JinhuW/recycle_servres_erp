@@ -1965,7 +1965,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     order shows the stepper with nothing clickable, and both show customer,
     currency and payment receiver (v1.444.0).
   - The line items and editing controls are on the left. The order summary,
-    payment receiver, evidence and internal notes are on the right; under
+    evidence and internal notes are on the right; under
     1100px everything stacks into one column.
   - The page head carries the downloads, Pack mode, After-sales, Discard
     (close the order), Reopen, and Archive / Unarchive.
@@ -2237,19 +2237,20 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     and an after-sales case can't be opened on a Draft. A reopened sale goes
     back to Done: it can't be Closed, and its page offers no Discard
     (v1.312.1). Taking its goods back is an after-sales return.
-- Orders carry a payment receiver, creator-only reopen (v1.15.0) and a receiver
-  column with a managers-only receiver rule (v1.16.0). The receiver can be
-  reassigned from the detail view in any status, Done and Closed included —
-  the change saves at once and is logged in the order history (v1.135.0).
+- Creator-only reopen (v1.15.0).
+- **The payment receiver is read from the RMB Flow** (v1.520.0): the manager on
+  the order's live Sale receipts, every one of them when several took the
+  money, first receipt first. The order page and the list's receiver column
+  show it; nobody picks it. An order with no receipt reads *No receipt yet*.
 - **The detail view lists the bank payments linked to the order**
-  (v1.257.0), under the payment receiver: each row a link back to the
+  (v1.257.0), in the side column: each row a link back to the
   Payments page pinned to this order, with the net received. Nothing shows
   until a manager links a payment there.
 - **The managers' RMB receipts sit under them** (v1.310.0): an *Accounting*
   card with the order's Sale entries and its cases' refunds, the net received
-  against the order total, and *Record receipt*, which starts on the payment
-  receiver. A receiver no longer active falls back to the manager recording
-  it (v1.310.2). Its suggested amount is what the order itself still lacks,
+  against the order total, and *Record receipt*, which starts on the manager
+  of the order's latest receipt (v1.520.0), else on the manager recording it,
+  as when that person is no longer active (v1.310.2). Its suggested amount is what the order itself still lacks,
   so a case's refund no longer reads as owed. See [RMB Flow](#rmb-flow).
 - **The desktop list flags an order with internal notes** (v1.239.0): a note
   icon beside the customer on each row whose note isn't blank.  Hovering or
@@ -3369,7 +3370,7 @@ is who paid, below).
     select;
   - the **sell order**, beside the bank payments (Sale entries plus its cases'
     refunds, net received, the order total in its own currency); a receipt
-    starts on the order's payment receiver, and on a CNY order with the
+    starts on the manager of the order's latest one, and on a CNY order with the
     amount still owed;
   - the **after-sales case** (its refunds, net refunded, the case amount).
 - **On the phone**, Home links managers to the RMB Flow screen: period chips

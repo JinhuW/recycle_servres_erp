@@ -210,8 +210,8 @@ export async function countOtherActiveManagers(sql: SqlLike, exceptId: string): 
   return (r[0] as { n: number }).n;
 }
 
-// Who may be named as having handled money: the sell order's payment receiver
-// and the manager who paid a PO's commission. Purchasers never handle it.
+// Who may be named as having handled money: an RMB Flow entry's manager and
+// who paid a PO's commission. Purchasers never handle it.
 export async function isActiveManager(sql: SqlLike, userId: string): Promise<boolean> {
   if (typeof userId !== 'string' || !UUID_RE.test(userId)) return false;
   const rows = await sql`

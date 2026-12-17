@@ -1194,7 +1194,7 @@ One sale of inventory to a customer, managers only. It moves Draft → Packing �
 | `currency_code` | `char(3)` | ✓ | `'USD'` | Currency the order is priced in: USD or CNY. |
 | `fx_rate_to_usd` | `numeric(18,8)` | ✓ | `1` | Multiplier from currency_code to USD (USD per one unit; 1 for USD). Taken from fx_rates at creation and frozen again whenever the lines are rewritten. |
 | `fx_source` | `text` | ✓ | `'manual'` | Where that rate came from: 'frankfurter', 'manual' (an override in fx_rates) or 'fixed' (USD). Rows from before migration 0065 carry the 'manual' default. |
-| `payment_received_by` | `uuid` |  |  | → users: the manager who physically received the customer's payment. Optional. It pre-fills Paid by on the order's RMB Flow Sale entry. |
+| `payment_received_by` | `uuid` |  |  | → users: the payment receiver picked by hand before v1.520.0. No longer read or written: the receiver is the manager on the order's live Sale rows in `accounting_entries`. |
 | `pre_adjust_native_total` | `numeric(12,2)` |  |  | Order total in its own currency before the first negotiated price adjustment, kept for the 'was X' display. Cleared when the lines are rewritten. |
 | `adjusted_at` | `timestamptz` |  |  | When the latest negotiated price adjustment (which prorates line prices) was made. Cleared with pre_adjust_native_total. |
 | `adjusted_by` | `uuid` |  |  | → users: who made the latest price adjustment. |
