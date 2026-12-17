@@ -78,6 +78,7 @@ export interface BrowseItemSummary {
   itemWebUrl?: string;
   itemCreationDate?: string;
   condition?: string;
+  conditionId?: string;
   buyingOptions?: string[];
 }
 
