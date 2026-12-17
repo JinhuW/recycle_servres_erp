@@ -3,9 +3,9 @@ import app from '../../src/index';
 export const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 
 // Paths whose callers are not a browser session: public pages, connectors,
-// login, machine pushes, worker and host-agent bearers, the eBay OAuth
-// redirect. A session role means nothing on them.
-const SKIPPED_PREFIXES = ['/api/public', '/api/mcp', '/api/auth', '/api/fleet/worker', '/api/ebay/oauth'];
+// login, machine pushes, worker and host-agent bearers, the browser landing
+// back from eBay's consent page. A session role means nothing on them.
+const SKIPPED_PREFIXES = ['/api/public', '/api/mcp', '/api/auth', '/api/fleet/worker', '/api/ebay/oauth/callback'];
 // The fleet host agent's four calls, each under hostAuth (a host token).
 const HOST_AGENT = /^\/api\/fleet\/hosts\/:[^/]+\/(desired|stopped|tickets|report)$/;
 
