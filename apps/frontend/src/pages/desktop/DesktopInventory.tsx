@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
 import { useT } from '../../lib/i18n';
-import { useAuth } from '../../lib/auth';
+import { useCan, useMayWork } from '../../lib/access';
 import { usePreference } from '../../lib/preferences';
 import { usePersisted, useScrollMemory, forgetPersisted } from '../../lib/listMemory';
 import { api } from '../../lib/api';
@@ -31,6 +31,7 @@ import type { ProductGroup, ProductLot } from './InventoryProductTable';
 import { loadWarehouses } from '../../lib/warehouses';
 import { rememberSelectedRows, resolveSelectedRows } from '../../lib/inventorySelection';
 import { ShareCatalogButton } from '../../components/ShareCatalogButton';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 
 type InventoryRow = {
   id: string;
@@ -131,8 +132,14 @@ function sortAttrValues(key: string, values: string[]): string[] {
 
 export function DesktopInventory({ onEditItem, showToast }: Props) {
   const { t, locale } = useT();
-  const { user } = useAuth();
-  const isManager = user?.role === 'manager';
+  const can = useCan();
+  const mayWork = useMayWork('inventory.view');
+  // Without it the list is only the reader's own lots, and has no costs.
+  const seesStock = can('inventory.view');
+  const seesSales = seesStock && can('sellorders.view');
+  const seesEbay = seesStock && can('ebay.view');
+  // Someone who sees only their own lots edits them, as far as the route lets them.
+  const editsLots = mayWork || !seesStock;
 
   const [items, setItems] = useState<InventoryRow[]>([]);
   const [loadedOnce, setLoadedOnce] = useState(false);
@@ -170,16 +177,16 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
     { id: 'submitter',  label: 'Submitted by' },
   ]), []);
   const TOGGLEABLE_COLS = useMemo(
-    () => ALL_COLS.filter(c => !c.managerOnly || isManager),
-    [ALL_COLS, isManager],
+    () => ALL_COLS.filter(c => !c.managerOnly || seesStock),
+    [ALL_COLS, seesStock],
   );
   // Server-backed per-user column visibility. Manager vs purchaser have
   // separate keys because managers can toggle cost/profit/margin columns
   // that don't exist for purchasers.
-  const colsKey = isManager ? 'inventory.cols.manager' : 'inventory.cols.purchaser';
+  const colsKey = seesStock ? 'inventory.cols.manager' : 'inventory.cols.purchaser';
   const defaultCols = useMemo(
-    () => ALL_COLS.filter(c => !c.managerOnly || isManager).map(c => c.id) as string[],
-    [ALL_COLS, isManager],
+    () => ALL_COLS.filter(c => !c.managerOnly || seesStock).map(c => c.id) as string[],
+    [ALL_COLS, seesStock],
   );
   const [products, setProducts] = useState<ProductGroup[]>([]);
   const [productsLoaded, setProductsLoaded] = useState(false);
@@ -255,7 +262,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
   // something nobody can see.
   const sortColShown: Record<InventorySortCol, boolean> = {
     product: true, partNumber: isVis('partNumber'), qty: isVis('qty'), lots: true,
-    warehouses: isVis('warehouse'), cost: isManager && isVis('unitCost'), sell: isVis('sellPrice'),
+    warehouses: isVis('warehouse'), cost: seesStock && isVis('unitCost'), sell: isVis('sellPrice'),
     collected: true,
   };
   const activeSort: SortState = sort.dir && isInventorySortCol(sort.col) && sortColShown[sort.col]
@@ -282,8 +289,8 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
     const params = new URLSearchParams();
     if (filter !== 'all') params.set('category', filter);
     if (showSold) params.set('includeSold', '1');
-    if (isManager && hidePending) params.set('hidePending', '1');
-    if (isManager && ebayFilter !== 'all') params.set('ebay', ebayFilter);
+    if (seesSales && hidePending) params.set('hidePending', '1');
+    if (seesEbay && ebayFilter !== 'all') params.set('ebay', ebayFilter);
     if (warehouseFilter !== 'all') params.set('warehouse', warehouseFilter);
     if (search.trim()) params.set('q', search.trim());
     for (const spec of attrSchema) {
@@ -291,7 +298,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
       if (vals && vals.length) params.set(spec.param, vals.join(','));
     }
     return params.toString();
-  }, [filter, showSold, hidePending, ebayFilter, warehouseFilter, search, attrSchema, attrFilters]);
+  }, [filter, showSold, seesSales, hidePending, seesEbay, ebayFilter, warehouseFilter, search, attrSchema, attrFilters]);
 
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -640,21 +647,24 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
         <div>
           <h1 className="page-title">
             {t('inventoryTitle')}
-            {!isManager && (
+            {!seesStock && (
               <span className="chip" style={{ fontSize: 11, marginLeft: 8, verticalAlign: 4 }}>
                 <Icon name="lock" size={11} /> {t('limitedView')}
               </span>
             )}
           </h1>
-          <div className="page-sub">
-            {isManager
-              ? 'Pick items across warehouses to create a sell order. Select rows in Reviewing or Done status.'
-              : 'Showing only items you submitted. Cost and margin are restricted by role.'}
-          </div>
+          {(mayWork || !seesStock) && (
+            <div className="page-sub">
+              {mayWork
+                ? 'Pick items across warehouses to create a sell order. Select rows in Reviewing or Done status.'
+                : 'Showing only items you submitted. Cost and margin are restricted by role.'}
+            </div>
+          )}
+          {seesStock && <ViewOnlyNote access="inventory.view" />}
         </div>
         <div className="page-actions">
-          {isManager && <ShareCatalogButton showToast={showToast} />}
-          {isManager && (
+          {mayWork && <ShareCatalogButton showToast={showToast} />}
+          {seesStock && (
             <button
               className="btn"
               onClick={runExport}
@@ -674,12 +684,12 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
           <button className="btn" onClick={() => setShowActivity(true)}>
             <Icon name="history" size={14} /> Activity log
           </button>
-          {!isManager && (
+          {!seesStock && (
             <button className="btn" onClick={() => showToast?.('Use the phone app to capture new parts', 'success')}>
               <Icon name="plus" size={14} /> New entry
             </button>
           )}
-          {isManager && (
+          {mayWork && (
             <button
               className="btn"
               disabled={selectedItems.length === 0}
@@ -695,7 +705,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               )}
             </button>
           )}
-          {isManager && (
+          {mayWork && (
             <button
               className="btn"
               disabled={selectedItems.length === 0}
@@ -704,7 +714,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               <Icon name="plus" size={14} /> {t('invAddToSo')}
             </button>
           )}
-          {isManager && (
+          {mayWork && (
             <button
               className="btn accent"
               disabled={selectedItems.length === 0}
@@ -724,7 +734,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
       </div>
 
       {/* Warehouse filter pills (manager only) */}
-      {isManager && (
+      {seesStock && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
             className={'wh-pill' + (warehouseFilter === 'all' ? ' active' : '')}
@@ -749,7 +759,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
       )}
 
       {/* Read-only banner for purchasers */}
-      {!isManager && (
+      {!seesStock && (
         <div style={{
           display: 'flex', alignItems: 'flex-start', gap: 10,
           padding: '10px 14px',
@@ -785,7 +795,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               </span>
               <span>{t('invShowSold')}</span>
             </label>
-            {isManager && (
+            {seesSales && (
               <label className="inv-sold-toggle" title={t('invHidePendingTip')}>
                 <span className="toggle">
                   <input
@@ -798,7 +808,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
                 <span>{t('invHidePending')}</span>
               </label>
             )}
-            {isManager && (
+            {seesEbay && (
               <div className="seg" role="group" aria-label={t('ebInvFilter')}>
                 {([['all', 'ebInvAll'], ['listed', 'ebInvOn'], ['none', 'ebInvOff']] as const).map(([v, k]) => (
                   <button key={v} className={ebayFilter === v ? 'active' : ''} aria-pressed={ebayFilter === v} onClick={() => setEbayFilter(v)}>
@@ -922,11 +932,14 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
 
         <div className="table-scroll" ref={tableScrollRef}>
           {!productsLoaded ? (
-            <TableSkeleton rows={10} cols={8} withCheckbox={isManager} />
+            <TableSkeleton rows={10} cols={8} withCheckbox={seesStock} />
           ) : (
             <InventoryProductTable
               groups={products}
-              isManager={isManager}
+              showCost={seesStock && isVis('unitCost')}
+              seesStock={seesStock}
+              seesEbay={seesEbay}
+              mayWork={editsLots}
               sort={activeSort}
               onSort={cycleSort}
               cols={{
@@ -934,7 +947,6 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
                 partNumber: isVis('partNumber'),
                 qty:        isVis('qty'),
                 warehouse:  isVis('warehouse'),
-                unitCost:   isVis('unitCost'),
                 sellPrice:  isVis('sellPrice'),
                 condition:  isVis('condition'),
               }}
@@ -982,7 +994,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
       </div>
 
       {/* Floating selection bar */}
-      {isManager && selectedItems.length > 0 && (
+      {seesStock && selectedItems.length > 0 && (
         <div className="sel-bar">
           <div className="sel-bar-info">
             <div className="sel-bar-pill">
@@ -1008,18 +1020,22 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               </button>
             )}
             <button className="btn ghost" onClick={clearSelection}>Clear</button>
-            <button className="btn" onClick={openSendToEbay}>
-              <Icon name="package" size={14} /> {t('ebSendTitle')}
-            </button>
-            <button className="btn" onClick={openTransferModal}>
-              <Icon name="truck" size={14} /> {t('transfer')}
-            </button>
-            <button className="btn" onClick={openAddToOrder}>
-              <Icon name="plus" size={14} /> {t('invAddToSo')}
-            </button>
-            <button className="btn accent" onClick={openSellOrderDraft}>
-              <Icon name="tag" size={14} /> Create sell order
-            </button>
+            {mayWork && (
+              <>
+                <button className="btn" onClick={openSendToEbay}>
+                  <Icon name="package" size={14} /> {t('ebSendTitle')}
+                </button>
+                <button className="btn" onClick={openTransferModal}>
+                  <Icon name="truck" size={14} /> {t('transfer')}
+                </button>
+                <button className="btn" onClick={openAddToOrder}>
+                  <Icon name="plus" size={14} /> {t('invAddToSo')}
+                </button>
+                <button className="btn accent" onClick={openSellOrderDraft}>
+                  <Icon name="tag" size={14} /> Create sell order
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1098,7 +1114,8 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
             return key ? items.filter(p => canonicalPartNumber(p.part_number) === key) : [quickView];
           })()}
           onClose={() => setQuickView(null)}
-          onEdit={() => { onEditItem(quickView.id); setQuickView(null); }}
+          mayWork={editsLots}
+          onOpen={() => { onEditItem(quickView.id); setQuickView(null); }}
         />
       )}
     </>
@@ -1109,12 +1126,13 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
 // Read-only popover summarising one inventory item + its peer items sharing
 // the same part_number. Mirrors design/inventory.jsx#QuickViewModal.
 function InventoryQuickView({
-  item, peers, onClose, onEdit,
+  item, peers, mayWork, onClose, onOpen,
 }: {
   item: InventoryRow;
   peers: InventoryRow[];
+  mayWork: boolean;
   onClose: () => void;
-  onEdit: () => void;
+  onOpen: () => void;
 }) {
   const { t, locale } = useT();
   useEscapeKey(onClose);
@@ -1328,8 +1346,8 @@ function InventoryQuickView({
           background: 'var(--bg-soft)', display: 'flex', justifyContent: 'flex-end', gap: 8,
         }}>
           <button className="btn" onClick={onClose}>Close</button>
-          <button className="btn accent" onClick={onEdit}>
-            <Icon name="edit" size={13} /> Edit details
+          <button className="btn accent" onClick={onOpen}>
+            <Icon name={mayWork ? 'edit' : 'arrow'} size={13} /> {mayWork ? 'Edit details' : t('invOpenDetails')}
           </button>
         </div>
       </div>

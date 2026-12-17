@@ -41,6 +41,24 @@ describe('the desktop address', () => {
     expect(desktopRoute(at(custom('payments.view'), check)).landing).toBe('/');
   });
 
+  it('sends someone who can only view from a screen that changes things to its record or list', () => {
+    const moves: [AccessKey, string, string][] = [
+      ['sellorders.view', '/sell-orders/SO-1/edit', '/sell-orders/SO-1'],
+      ['sellorders.view', '/sell-orders/SO-1/pack', '/sell-orders/SO-1'],
+      ['aftersales.view', '/after-sales/new', '/after-sales'],
+      ['rmb.view', '/accounting/review', '/accounting'],
+      ['leads_facebook.view', '/leads/facebook/settings', '/leads/facebook'],
+    ];
+    for (const [key, path, to] of moves) {
+      expect(desktopRoute(at(custom(key), path)).landing, path).toBe(to);
+      expect(desktopRoute(at(previewing('acc', key), path)).landing, path).toBe(to);
+      expect(desktopRoute(at(manager, path)).landing, path).toBeNull();
+    }
+    for (const [key, path] of [['sellorders.view', '/sell-orders/SO-1'], ['aftersales.view', '/after-sales/AS-1'], ['rmb.view', '/accounting/abc'], ['leads_facebook.view', '/leads/facebook/accounts']] as const) {
+      expect(desktopRoute(at(custom(key), path)).landing, path).toBeNull();
+    }
+  });
+
   it('keeps a connector consent for a manager previewing the eBay desk', () => {
     expect(desktopRoute(at(previewing('ebay', 'ebay.view'), '/authorize')).landing).toBeNull();
     expect(desktopRoute(at({ ...base, role: 'ebay' }, '/authorize')).landing).toBe('/ebay');

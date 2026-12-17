@@ -8,7 +8,8 @@ import { categoryFilterOptions } from '../../lib/lookups';
 import { loadWarehouses } from '../../lib/warehouses';
 import { fmt0, fmtUSD, fmtUSD0 } from '../../lib/format';
 import { Icon } from '../../components/Icon';
-import { RouteLink } from '../../components/RouteLink';
+import { RecordLink } from '../../components/RecordLink';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import type { Warehouse } from '../../lib/types';
 import {
   INVENTORY_DATA_AGES, INVENTORY_DATA_GROUPS, INVENTORY_DATA_STATUSES, NO_INVENTORY_DATA_FILTERS as NO_FILTERS,
@@ -92,6 +93,7 @@ export function DesktopInventoryData() {
         <div>
           <h1>{t('invDataTitle')}</h1>
           <p className="an-desc">{t('invDataSubtitle')}</p>
+          <ViewOnlyNote access="inventory_data.view" />
         </div>
       </div>
 
@@ -247,7 +249,7 @@ export function DesktopInventoryData() {
                               <span className="ivd-name">
                                 <i className={'ivd-sw ' + (sw == null ? 'ivd-cx' : 'ivd-c' + sw)} aria-hidden="true" />
                                 {shownGroup === 'po'
-                                  ? <RouteLink to={'/purchase-orders/' + encodeURIComponent(g.key)} className="mono rec-link">{name}</RouteLink>
+                                  ? <RecordLink to={'/purchase-orders/' + encodeURIComponent(g.key)} className="mono rec-link">{name}</RecordLink>
                                   : filterKey
                                     ? <button type="button" className="ivd-rowbtn" title={t('invDataFilterTo', { name })}
                                         onClick={() => set(filterKey, filterKey === 'warehouse' && g.key === '' ? NO_WAREHOUSE : g.key)}>{name}</button>
@@ -378,17 +380,17 @@ export function DesktopInventoryData() {
                       {data.topLots.map(l => (
                         <tr key={l.id} className="row-hover">
                           <td>
-                            <RouteLink to={'/inventory/' + l.id} className="rec-link ivd-lot">
+                            <RecordLink to={'/inventory/' + l.id} className="rec-link ivd-lot">
                               {l.label || l.part_number || l.category}
-                            </RouteLink>
+                            </RecordLink>
                             <div className="ivd-lot-sub">
                               {[l.category, l.label ? l.part_number : null].filter(Boolean).join(' · ')}
                             </div>
                           </td>
                           <td>
-                            <RouteLink to={'/purchase-orders/' + encodeURIComponent(l.order_id)} className="mono rec-link">
+                            <RecordLink to={'/purchase-orders/' + encodeURIComponent(l.order_id)} className="mono rec-link">
                               {l.order_id} #{l.po_line_no}
-                            </RouteLink>
+                            </RecordLink>
                           </td>
                           <td>{l.warehouse || <span className="muted">—</span>}</td>
                           <td>{l.status}</td>

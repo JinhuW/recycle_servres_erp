@@ -207,8 +207,8 @@ export function DesktopApp() {
   // Review mode and Pack mode take over the whole window — no sidebar, no top
   // bar. Pack mode only once the view stands: a bounced purchaser lands on
   // Home, which keeps its chrome.
-  const accountingReview = shownView === 'accounting' && path === ACCOUNTING_REVIEW_PATH;
-  const focus = !!boxCheck || (shownView === 'sellorders' && matchSellOrderPack(path) !== null) || accountingReview;
+  const accountingReview = !landing && shownView === 'accounting' && path === ACCOUNTING_REVIEW_PATH;
+  const focus = !!boxCheck || (!landing && shownView === 'sellorders' && matchSellOrderPack(path) !== null) || accountingReview;
 
   // Edit page is rendered in place of the inventory list when an item is open.
   const inventoryOrEdit = editingItemId
@@ -276,6 +276,8 @@ export function DesktopApp() {
           {/* One boundary for the whole page area: every view below except the
               Home is a lazy chunk, and they are mutually exclusive. */}
           <Suspense fallback={<FormSkeleton fields={8} />}>
+            {/* About to move: what stands here must not mount, or it would ask for what the reader can't have. */}
+            {landing ? <FormSkeleton fields={8} /> : <>
             {shownView === 'home'       && <DesktopHome />}
             {shownView === 'analysis'   && <DesktopDashboard />}
             {shownView === 'actions'    && <DesktopActions showToast={showToast} />}
@@ -312,6 +314,7 @@ export function DesktopApp() {
             {shownView === 'leadsReddit' && <LeadsReddit showToast={showToast} />}
             {shownView === 'leadsFacebook' && <FbChatsPage showToast={showToast} />}
             {shownView === 'settings'   && <DesktopSettings showToast={showToast} />}
+            </>}
           </Suspense>
         </div>
       </main>

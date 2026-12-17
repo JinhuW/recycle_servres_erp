@@ -58,9 +58,11 @@ type Props = {
   onMode: (mode: MailMode) => void;
   onSent: (submission: WebSubmission) => void;
   onToast?: (msg: string, kind?: 'success' | 'error') => void;
+  /** The conversation without a draft, for a reader who can't reply. */
+  readOnly?: boolean;
 };
 
-export function SubmissionThread({ submission, composerRef, onMode, onSent, onToast }: Props) {
+export function SubmissionThread({ submission, composerRef, onMode, onSent, onToast, readOnly = false }: Props) {
   const { t } = useT();
   const [thread, setThread] = useState<ThreadResponse | null>(null);
   const [draft, setDraft] = useState('');
@@ -155,7 +157,7 @@ export function SubmissionThread({ submission, composerRef, onMode, onSent, onTo
       </div>
 
       {messages.length === 0 && on && (
-        <div className="ws-mail-empty">{t('webSubThreadEmpty', { email: submission.email })}</div>
+        <div className="ws-mail-empty">{readOnly ? t('webSubThreadNone') : t('webSubThreadEmpty', { email: submission.email })}</div>
       )}
 
       {messages.map(m => (
@@ -163,7 +165,7 @@ export function SubmissionThread({ submission, composerRef, onMode, onSent, onTo
                     fromName={mail.fromName} submissionEmail={submission.email} />
       ))}
 
-      {on ? (
+      {readOnly ? null : on ? (
         <div className="ws-mail-draft" role="group" aria-label={t('webSubReplyHere')}>
           <dl className="ws-mail-fields">
             <div className="ws-mail-field">

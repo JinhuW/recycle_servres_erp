@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '../../components/Icon';
+import { useMayWork } from '../../lib/access';
 import { Modal } from '../../components/Modal';
 import { useAiModels } from '../../components/ModelPicker';
 import { ProviderModelSelect, useTrackerAiProviders } from '../../components/ProviderModelSelect';
@@ -63,6 +64,7 @@ type Props = {
 
 export function PromptsCard({ locale, onError, onPromoted, showToast }: Props) {
   const { t } = useT();
+  const mayWork = useMayWork('tracker.view');
   const [win, setWin] = useState<Window>('30d');
   const [data, setData] = useState<PromptStats | 'unavailable' | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -125,7 +127,7 @@ export function PromptsCard({ locale, onError, onPromoted, showToast }: Props) {
           <span className="fp-muted rt-help">{t('trkPromptUnmatched', { n: stats.unmatchedReactions })}</span>
         )}
 
-        {stats && (
+        {stats && mayWork && (
           <div className="rt-prompts-actions">
             {candidate
               ? <>

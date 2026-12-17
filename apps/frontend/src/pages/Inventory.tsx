@@ -4,7 +4,6 @@ import { Icon } from '../components/Icon';
 import { PhHeader } from '../components/PhHeader';
 import { useT } from '../lib/i18n';
 import { useCan } from '../lib/access';
-import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { forEachKeysetPage } from '../lib/keysetPages';
 import { handleFetchError } from '../lib/errorToast';
@@ -17,6 +16,7 @@ import { usePhScrolled } from '../lib/usePhScrolled';
 import type { Category } from '../lib/types';
 import { PhoneListSkeleton } from '../components/Skeleton';
 import { SerialNumbers } from '../components/SerialNumbers';
+import { ViewOnlyNote } from '../components/ViewOnlyNote';
 
 type InventoryItem = {
   id: string;
@@ -53,7 +53,6 @@ const sortStock = (rows: InventoryItem[]) => sortSheetRows(rows, (r) => ({
 
 export function Inventory({ onNewEntry }: Props) {
   const { t, locale } = useT();
-  const { user } = useAuth();
   const [filter, setFilter] = useState<string>('all');
   // Sold lots are terminal; the backend hides them unless includeSold is set.
   const [showSold, setShowSold] = useState(false);
@@ -91,7 +90,7 @@ export function Inventory({ onNewEntry }: Props) {
   }, [filter, showSold]);
 
   const can = useCan();
-  const isManager = user?.role === 'manager';
+  const seesStock = can('inventory.view');
   const { activeItems, activeUnits } = useMemo(() => {
     // Line statuses, not PO stages: a Sold lot left with its sale, so it
     // counts no more than a Done one does.
@@ -102,18 +101,16 @@ export function Inventory({ onNewEntry }: Props) {
     };
   }, [items]);
 
-  if (!user) return null;
-
   return (
     <>
       <PhHeader
         title={t('inventoryTitle')}
-        sub={can('inventory.view') ? t('invAcrossTeams') : t('invItemsYou')}
+        sub={seesStock ? t('invAcrossTeams') : t('invItemsYou')}
         scrolled={scrolled}
         trailing={onNewEntry && <button className="ph-icon-btn" onClick={onNewEntry}><Icon name="plus" size={16} /></button>}
       />
       <div className="ph-scroll" ref={scrollRef}>
-        {!isManager && (
+        {seesStock ? <ViewOnlyNote access="inventory.view" phone /> : (
           <div className="ph-info-banner" style={{ marginTop: 4 }}>
             <Icon name="lock" size={14} style={{ marginTop: 1, flexShrink: 0 }} />
             <div>{t('readonlyMgr')}</div>

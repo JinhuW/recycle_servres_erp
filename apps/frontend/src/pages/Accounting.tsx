@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { PhHeader } from '../components/PhHeader';
 import { Icon } from '../components/Icon';
 import { RouteLink } from '../components/RouteLink';
+import { RecordLink } from '../components/RecordLink';
+import { ViewOnlyNote } from '../components/ViewOnlyNote';
 import { HistoryLine, Yuan, recordPath } from '../components/AccountingBits';
 import { AcctAttachments } from '../components/AcctAttachments';
 import { PhAccountingSheet, PhVoidSheet } from '../components/PhAccountingSheet';
+import { useMayWork } from '../lib/access';
 import { useT } from '../lib/i18n';
 import { handleFetchError } from '../lib/errorToast';
 import { fmtMoney } from '../lib/format';
@@ -30,6 +33,7 @@ export function Accounting({ showToast }: Props) {
 
 function BookScreen({ showToast }: Props) {
   const { t, locale } = useT();
+  const mayWork = useMayWork('rmb.view');
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrolled = usePhScrolled(scrollRef);
   const today = useMemo(() => localToday(), []);
@@ -88,13 +92,14 @@ function BookScreen({ showToast }: Props) {
             <Icon name="chevronLeft" size={17} />
           </button>
         )}
-        trailing={(
+        trailing={mayWork && (
           <button className="ph-icon-btn" onClick={() => setRecording(true)} aria-label={t('acctRecord')}>
             <Icon name="plus" size={16} />
           </button>
         )}
       />
       <div className="ph-scroll" ref={scrollRef}>
+        <ViewOnlyNote access="rmb.view" phone />
         <div className="ph-chip-scroller">
           {PHONE_PERIODS.map(p => (
             <button key={p} className={'ph-chip-btn ' + (period === p ? 'active' : '')} aria-pressed={period === p}
@@ -200,6 +205,7 @@ function Tape({ summary }: { summary: AcctSummary }) {
 
 function EntryScreen({ id, showToast }: { id: string } & Props) {
   const { t, locale } = useT();
+  const mayWork = useMayWork('rmb.view');
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrolled = usePhScrolled(scrollRef);
   const [entry, setEntry] = useState<AcctEntryDetail | null>(null);
@@ -247,6 +253,7 @@ function EntryScreen({ id, showToast }: { id: string } & Props) {
         )}
       />
       <div className="ph-scroll" ref={scrollRef}>
+        <ViewOnlyNote access="rmb.view" phone />
         {entry && (
           <>
             {entry.voided && (
@@ -267,7 +274,7 @@ function EntryScreen({ id, showToast }: { id: string } & Props) {
                 {entry.kind !== 'other' && fact(t('acctFieldRecord'), entry.target ? (
                   <>
                     {poPath
-                      ? <RouteLink to={poPath} className="mono rec-link">{entry.target.id}</RouteLink>
+                      ? <RecordLink to={poPath} className="mono rec-link">{entry.target.id}</RecordLink>
                       : <span className="mono">{entry.target.id}</span>}
                     {entry.targetFacts?.party && <span className="acct-sub">{entry.targetFacts.party}</span>}
                   </>
@@ -280,11 +287,11 @@ function EntryScreen({ id, showToast }: { id: string } & Props) {
               </dl>
             </div>
 
-            {(!entry.voided || entry.attachments.length > 0) && (
+            {((mayWork && !entry.voided) || entry.attachments.length > 0) && (
               <>
                 <div className="ph-section-h"><span>{t('acctScreenshots')}</span></div>
                 <div className="ph-card" style={{ padding: 14, marginTop: 0 }}>
-                  <AcctAttachments key={entry.id} entryId={entry.id} initial={entry.attachments} readOnly={!!entry.voided} onChanged={load} />
+                  <AcctAttachments key={entry.id} entryId={entry.id} initial={entry.attachments} readOnly={!mayWork || !!entry.voided} onChanged={load} />
                 </div>
               </>
             )}
@@ -294,19 +301,21 @@ function EntryScreen({ id, showToast }: { id: string } & Props) {
               {entry.events.map(e => <HistoryLine key={e.id} e={e} t={t} locale={locale} />)}
             </div>
 
-            <div className="acct-ph-actions">
-              {entry.voided ? (
-                <button className="ph-btn dark" disabled={busy}
-                        onClick={() => act(() => acctRestore(entry.id), t('acctRestoredToast', { id: entry.id }))}>
-                  {t('acctRestore')}
-                </button>
-              ) : (
-                <>
-                  <button className="ph-btn ghost" style={{ color: 'var(--neg)' }} onClick={() => setVoiding(true)}>{t('acctVoid')}</button>
-                  <button className="ph-btn dark" onClick={() => setEditing(true)}>{t('acctEdit')}</button>
-                </>
-              )}
-            </div>
+            {mayWork && (
+              <div className="acct-ph-actions">
+                {entry.voided ? (
+                  <button className="ph-btn dark" disabled={busy}
+                          onClick={() => act(() => acctRestore(entry.id), t('acctRestoredToast', { id: entry.id }))}>
+                    {t('acctRestore')}
+                  </button>
+                ) : (
+                  <>
+                    <button className="ph-btn ghost" style={{ color: 'var(--neg)' }} onClick={() => setVoiding(true)}>{t('acctVoid')}</button>
+                    <button className="ph-btn dark" onClick={() => setEditing(true)}>{t('acctEdit')}</button>
+                  </>
+                )}
+              </div>
+            )}
             <div style={{ height: 24 }} />
           </>
         )}

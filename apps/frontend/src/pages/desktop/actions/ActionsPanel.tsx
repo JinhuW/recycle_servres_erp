@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { ActionItem, ActionLink, ActionLinkType, ActionStatus } from '@recycle-erp/shared';
+import type { AccessKey, ActionItem, ActionLink, ActionLinkType, ActionStatus } from '@recycle-erp/shared';
 import { Icon } from '../../../components/Icon';
 import { actionsApi, actionsChanged, STATUS_KEY } from '../../../lib/actions';
-import { useCan } from '../../../lib/access';
+import { useCan, useMayWork } from '../../../lib/access';
 import { handleFetchError } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
 import { actionPath, navigate } from '../../../lib/route';
@@ -18,6 +18,12 @@ type Options = {
   openInBoard?: boolean;
 };
 
+// What someone changes a record under. A card is linked only to a record its
+// writer may work on; the cards already there open for anyone.
+const RECORD_ACCESS: Record<ActionLinkType, AccessKey> = {
+  client: 'clients.view', po: 'orders.view', so: 'sellorders.view', as: 'aftersales.view', lot: 'inventory.view', ws: 'leads_website.view',
+};
+
 /**
  * One record's cards: the panel's props and the overlay (create dialog, card
  * drawer) the host renders. The overlay is separate so a host that is itself
@@ -25,7 +31,12 @@ type Options = {
  */
 export function useRecordActions(type: ActionLinkType, id: string, { label, openInBoard = false }: Options) {
   // The hosts are other tabs' records, which someone without Actions opens too.
-  const enabled = useCan()('actions.view');
+  const can = useCan();
+  const enabled = can('actions.view');
+  // Without the tab itself the record is the reader's own (a purchaser's lot),
+  // which the tab's view-only rule does not reach.
+  const mayWork = useMayWork(RECORD_ACCESS[type]);
+  const mayAdd = mayWork || !can(RECORD_ACCESS[type]);
   const [items, setItems] = useState<ActionItem[] | null>(null);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ActionItem | null>(null);
@@ -78,7 +89,7 @@ export function useRecordActions(type: ActionLinkType, id: string, { label, open
     /** False without Actions: the host leaves the panel, and any heading of it, out. */
     enabled,
     open: (items ?? []).filter(i => i.status !== 'done').length,
-    panel: { enabled, items, onNew: () => setCreating(true), onOpen: open },
+    panel: { enabled, items, onNew: mayAdd ? () => setCreating(true) : undefined, onOpen: open },
     overlay,
   };
 }
@@ -86,7 +97,8 @@ export function useRecordActions(type: ActionLinkType, id: string, { label, open
 type PanelProps = {
   enabled: boolean;
   items: ActionItem[] | null;
-  onNew: () => void;
+  /** Absent when the reader can't link a card to this record. */
+  onNew?: () => void;
   onOpen: (item: ActionItem) => void;
   /** Inside a tab or section that has its own frame and heading. */
   bare?: boolean;
@@ -104,7 +116,7 @@ export function ActionsPanel({ enabled, items, onNew, onOpen, bare = false, clas
       <div className="act-panel-head">
         {!bare && <h3><Icon name="check2" size={14} /> {t('actPanelTitle')}</h3>}
         {items && items.length > 0 && <span className="act-count">{t('actPanelOpen', { n: open })}</span>}
-        <button className="btn sm" onClick={onNew}><Icon name="plus" size={13} />{t('actNew')}</button>
+        {onNew && <button className="btn sm" onClick={onNew}><Icon name="plus" size={13} />{t('actNew')}</button>}
       </div>
       {items === null ? <p className="act-muted act-small">{t('actLoading')}</p>
         : items.length === 0 ? <p className="act-muted act-small">{t('actPanelEmpty')}</p>

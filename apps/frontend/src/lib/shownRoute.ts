@@ -1,12 +1,14 @@
 // Which page an address shows, and where the address should be instead: one
 // decision for both shells, made before anything mounts or fetches.
 
-import { heldAccess } from './access';
+import type { AccessKey } from '@recycle-erp/shared';
+import { heldAccess, mayWork } from './access';
 import { desktopViewFor } from './desktopNav';
 import { phoneMayOpen } from './phoneNav';
 import { effectiveUser, type EffectiveUser } from './rolePreview';
 import {
-  DESKTOP_VIEW_TO_PATH, isAuthorizePath, matchPoCheck, pathToDesktopView, pathToMobileView,
+  ACCOUNTING_REVIEW_PATH, DESKTOP_VIEW_TO_PATH, afterSalesNewPath, fbChatTabPath, isAuthorizePath, match, matchPoCheck,
+  matchSellOrderPack, pathToDesktopView, pathToMobileView,
   type DesktopViewId, type MobileViewId,
 } from './route';
 import type { User } from './types';
@@ -30,6 +32,25 @@ export type ShownRoute<View> = {
 // settled, and the address they came for must outlast the wait.
 const settled = ({ user, pendingRoleChoice }: RouteInput) => !!user && !pendingRoleChoice;
 
+// Screens that only change things, and what to read in their place.
+const WORK_SCREENS: [AccessKey, (path: string) => string | null][] = [
+  ['sellorders.view', p => {
+    const id = match('/sell-orders/:id/edit', p)?.id ?? matchSellOrderPack(p)?.id;
+    return id ? '/sell-orders/' + id : null;
+  }],
+  ['aftersales.view', p => (p === afterSalesNewPath() ? DESKTOP_VIEW_TO_PATH.aftersales : null)],
+  ['rmb.view', p => (p === ACCOUNTING_REVIEW_PATH ? DESKTOP_VIEW_TO_PATH.accounting : null)],
+  ['leads_facebook.view', p => (p === fbChatTabPath('settings') ? fbChatTabPath('chats') : null)],
+];
+
+function readInstead(user: User, path: string): string | null {
+  for (const [key, to] of WORK_SCREENS) {
+    const landing = to(path);
+    if (landing) return mayWork(user, key) ? null : landing;
+  }
+  return null;
+}
+
 export function desktopRoute(input: RouteInput): ShownRoute<DesktopViewId> {
   const { user, path } = input;
   const held = heldAccess(user);
@@ -42,7 +63,8 @@ export function desktopRoute(input: RouteInput): ShownRoute<DesktopViewId> {
   if (view !== asked) return { view, ordersOpen, landing: DESKTOP_VIEW_TO_PATH[view] };
   // Box check is a manager's page; anyone else lands on the PO itself.
   const check = matchPoCheck(path);
-  return { view, ordersOpen, landing: check && user.role !== 'manager' ? '/purchase-orders/' + check.id : null };
+  if (check && user.role !== 'manager') return { view, ordersOpen, landing: '/purchase-orders/' + check.id };
+  return { view, ordersOpen, landing: readInstead(user, path) };
 }
 
 export const isSharePath = (path: string) => path === '/share-target' || path.startsWith('/share-target?');

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, discardTransferOrder } from '../../lib/api';
 import { forEachKeysetPage } from '../../lib/keysetPages';
+import { useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { Icon } from '../../components/Icon';
 import { Modal } from '../../components/Modal';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { statusTone } from '../../lib/status';
 import { TransferManifest, printManifest } from './TransferManifest';
 
@@ -82,6 +84,7 @@ function downloadOrderCsv(order: TransferOrder): void {
 
 export function DesktopTransfers({ onToast }: Props = {}) {
   const { t } = useT();
+  const mayWork = useMayWork('transfers.view');
   const [orders, setOrders] = useState<TransferOrder[]>([]);
   const [filter, setFilter] = useState<StatusFilter>('pending');
   const [busy, setBusy] = useState<string | null>(null);
@@ -152,6 +155,7 @@ export function DesktopTransfers({ onToast }: Props = {}) {
         <div>
           <h1 className="page-title">{t('transfersTitle')}</h1>
           <div className="page-sub">{t('transfersSubtitle')}</div>
+          <ViewOnlyNote access="transfers.view" />
         </div>
         <div className="page-actions">
           {(['pending', 'received', 'all'] as StatusFilter[]).map((f) => (
@@ -197,7 +201,7 @@ export function DesktopTransfers({ onToast }: Props = {}) {
                 <button className="btn" onClick={() => downloadOrderCsv(o)}>
                   <Icon name="download" size={13} /> {t('transfersExport')}
                 </button>
-                {o.status === 'Pending' && (
+                {mayWork && o.status === 'Pending' && (
                   <>
                     <button className="btn accent" disabled={busy === o.id}
                             onClick={() => act(o, 'receive')}>
@@ -210,7 +214,7 @@ export function DesktopTransfers({ onToast }: Props = {}) {
                     </button>
                   </>
                 )}
-                {o.status === 'Received' && (
+                {mayWork && o.status === 'Received' && (
                   <button className="btn" disabled={busy === o.id}
                           onClick={() => act(o, 'reopen')}>
                     <Icon name="refresh" size={13} /> {t('transfersReopen')}

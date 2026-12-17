@@ -6,7 +6,10 @@ import {
 } from '@recycle-erp/shared';
 import { Icon } from '../../components/Icon';
 import { RouteLink } from '../../components/RouteLink';
+import { RecordLink } from '../../components/RecordLink';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { Yuan, mismatchText, recordPath } from '../../components/AccountingBits';
+import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { useAuth } from '../../lib/auth';
 import { handleFetchError } from '../../lib/errorToast';
@@ -43,7 +46,9 @@ export function DesktopAccounting({ onToast }: Props) {
   const { path } = useRoute();
   const { user } = useAuth();
   const me = user?.id ?? '';
-  const waiting = useAcctReviewCount(true);
+  const mayWork = useMayWork('rmb.view');
+  const opensLog = useCan()('activity.view');
+  const waiting = useAcctReviewCount(mayWork);
   const openId = matchAccountingEntry(path);
   const today = useMemo(() => localToday(), []);
   const [range, setRange] = usePersisted<RangeValue>('desktop.acct.range', { from: DEFAULT_FROM, to: today, preset: 'custom' });
@@ -121,19 +126,26 @@ export function DesktopAccounting({ onToast }: Props) {
           <div className="page-sub">{t('nav_accounting')} / {t('nav_rmbFlow')}</div>
           <h1 className="page-title">{t('acctTitle')}</h1>
           <div className="page-sub">{t('acctSub')}</div>
+          <ViewOnlyNote access="rmb.view" />
         </div>
         <div className="page-actions">
-          <RouteLink to="/activity?area=acct" className="btn" title={t('acctLogHint')}>
-            <Icon name="note" size={14} /> {t('acctLog')}
-          </RouteLink>
-          <RouteLink to="/accounting/review" className="btn"
-                     title={waiting ? t('acctReviewModeHint', { n: waiting }) : undefined}>
-            <Icon name="shield" size={14} /> {t('acctReviewMode')}
-            {waiting > 0 && <span className="acct-count">{waiting}</span>}
-          </RouteLink>
-          <button className="btn accent" onClick={() => setRecording(true)}>
-            <Icon name="plus" size={14} /> {t('acctRecord')}
-          </button>
+          {opensLog && (
+            <RouteLink to="/activity?area=acct" className="btn" title={t('acctLogHint')}>
+              <Icon name="note" size={14} /> {t('acctLog')}
+            </RouteLink>
+          )}
+          {mayWork && (
+            <>
+              <RouteLink to="/accounting/review" className="btn"
+                         title={waiting ? t('acctReviewModeHint', { n: waiting }) : undefined}>
+                <Icon name="shield" size={14} /> {t('acctReviewMode')}
+                {waiting > 0 && <span className="acct-count">{waiting}</span>}
+              </RouteLink>
+              <button className="btn accent" onClick={() => setRecording(true)}>
+                <Icon name="plus" size={14} /> {t('acctRecord')}
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -190,7 +202,7 @@ export function DesktopAccounting({ onToast }: Props) {
             {filtered ? t('acctEmptyFiltered') : (
               <>
                 <div>{managerName ? t('acctEmptyManager', { name: managerName }) : t('acctEmpty')}</div>
-                <button className="btn" onClick={() => setRecording(true)}><Icon name="plus" size={13} /> {t('acctRecord')}</button>
+                {mayWork && <button className="btn" onClick={() => setRecording(true)}><Icon name="plus" size={13} /> {t('acctRecord')}</button>}
               </>
             )}
           </div>
@@ -234,7 +246,7 @@ export function DesktopAccounting({ onToast }: Props) {
                           {r.target && rec && (
                             // onLinkClick stops the click here, so the row
                             // doesn't open the entry as well.
-                            <RouteLink to={rec} className="mono rec-link">{r.target.id}</RouteLink>
+                            <RecordLink to={rec} className="mono rec-link">{r.target.id}</RecordLink>
                           )}
                           {!r.target && r.kind !== 'other' && <span className="acct-for-party">{t('acctRecordDeleted')}</span>}
                           {r.counterparty && <span className="acct-for-party">{r.counterparty}</span>}
@@ -371,6 +383,7 @@ function IdentityBand({ summary, managerId, onManager }: {
 // reviewed, so there is nothing else to sign.
 function ReviewStrip({ review: r }: { review: NonNullable<AcctSummary['review']> }) {
   const { t, locale } = useT();
+  const mayWork = useMayWork('rmb.view');
   if (r.entries === 0) return null;
   const entries = t(r.entries === 1 ? 'acctStripEntriesOfOne' : 'acctStripEntries', { n: r.reviewed, total: r.entries });
   const done = r.reviewed === r.entries;
@@ -393,14 +406,16 @@ function ReviewStrip({ review: r }: { review: NonNullable<AcctSummary['review']>
           <span>{entries}</span>
           <span className="acct-rstrip-sep" aria-hidden="true">·</span>
           <span>{t('acctStripMoney', { reviewed: fmtCny(r.reviewedCny, locale), moved: fmtCny(r.movedCny, locale) })}</span>
-          {r.forMe > 0 && <><span className="acct-rstrip-sep" aria-hidden="true">·</span><b>{t('acctStripForMe', { n: r.forMe })}</b></>}
+          {mayWork && r.forMe > 0 && <><span className="acct-rstrip-sep" aria-hidden="true">·</span><b>{t('acctStripForMe', { n: r.forMe })}</b></>}
           {r.queried > 0 && <span>{t('acctStripQueried', { n: r.queried })}</span>}
           {r.waitingOnOthers > 0 && <span>{t('acctStripWaiting', { n: r.waitingOnOthers })}</span>}
         </>
       )}
-      <RouteLink to="/accounting/review" className="acct-rstrip-link">
-        {t('acctStripOpen')} <Icon name="arrow" size={12} />
-      </RouteLink>
+      {mayWork && (
+        <RouteLink to="/accounting/review" className="acct-rstrip-link">
+          {t('acctStripOpen')} <Icon name="arrow" size={12} />
+        </RouteLink>
+      )}
     </div>
   );
 }

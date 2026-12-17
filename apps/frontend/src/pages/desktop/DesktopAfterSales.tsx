@@ -5,6 +5,7 @@ import {
   type AfterSalesCase, type AfterSalesCurrency, type AfterSalesResolution, type AfterSalesRow, type AfterSalesStatus,
 } from '../../lib/api';
 import { forEachKeysetPage } from '../../lib/keysetPages';
+import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { handleFetchError } from '../../lib/errorToast';
 import { fmtUSD, fmtMoney, fmtDateShort } from '../../lib/format';
@@ -14,6 +15,8 @@ import {
 } from '../../lib/route';
 import { Icon } from '../../components/Icon';
 import { Modal } from '../../components/Modal';
+import { RecordLink } from '../../components/RecordLink';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { AccountingCard } from './accounting/AccountingCard';
 import { sellOrderStatusShort } from '../../lib/lookups';
 import { useManagerOptions } from '../../lib/useManagers';
@@ -54,6 +57,8 @@ function ResolutionLabel({ r }: { r: AfterSalesResolution | null }) {
 
 function CaseList() {
   const { t, locale } = useT();
+  const mayWork = useMayWork('aftersales.view');
+  const opensOrders = useCan()('sellorders.view');
   const [rows, setRows] = useState<AfterSalesRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | AfterSalesStatus>('all');
@@ -103,12 +108,15 @@ function CaseList() {
         <div>
           <h1 className="page-title">{t('asTitle')}</h1>
           <div className="page-sub">{t('asSub')}</div>
+          <ViewOnlyNote access="aftersales.view" />
         </div>
-        <div className="page-actions">
-          <button className="btn accent" onClick={() => navigate(afterSalesNewPath())}>
-            <Icon name="plus" size={14} /> {t('asNewCase')}
-          </button>
-        </div>
+        {mayWork && (
+          <div className="page-actions">
+            <button className="btn accent" onClick={() => navigate(afterSalesNewPath())}>
+              <Icon name="plus" size={14} /> {t('asNewCase')}
+            </button>
+          </div>
+        )}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${STATUSES.length}, 1fr)`, gap: 12, marginBottom: 16 }}>
@@ -180,11 +188,13 @@ function CaseList() {
                 <tr key={r.id} onClick={() => navigate(afterSalesCasePath(r.id))} style={{ cursor: 'pointer' }}>
                   <td className="mono" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{r.id}</td>
                   <td>
-                    <a
-                      className="mono"
-                      href={hrefFor('/sell-orders/' + r.sellOrder.id)}
-                      onClick={e => { e.stopPropagation(); onLinkClick('/sell-orders/' + r.sellOrder.id)(e); }}
-                    >{r.sellOrder.id}</a>
+                    {opensOrders ? (
+                      <a
+                        className="mono"
+                        href={hrefFor('/sell-orders/' + r.sellOrder.id)}
+                        onClick={e => { e.stopPropagation(); onLinkClick('/sell-orders/' + r.sellOrder.id)(e); }}
+                      >{r.sellOrder.id}</a>
+                    ) : <span className="mono">{r.sellOrder.id}</span>}
                   </td>
                   <td>{r.customer.short ?? r.customer.name}</td>
                   <td style={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.issue}>
@@ -219,6 +229,8 @@ const ACTION_LABEL: Record<AfterSalesStatus, string> = {
 function CaseDetail({ id, onToast }: { id: string } & Props) {
   const { t, locale } = useT();
   const recActions = useRecordActions('as', id, { label: id });
+  const mayWork = useMayWork('aftersales.view');
+  const can = useCan();
   const managers = useManagerOptions();
   const [c, setC] = useState<AfterSalesCase | null>(null);
   const [draft, setDraft] = useState<{
@@ -317,7 +329,6 @@ function CaseDetail({ id, onToast }: { id: string } & Props) {
   const actionLabel = (to: AfterSalesStatus) =>
     to === 'In progress' && c.status === 'Awaiting return' ? t('asActProgress') : t(ACTION_LABEL[to]);
 
-  const soPath = '/sell-orders/' + c.sellOrder.id;
   const fieldLabel = (f: string) => ({
     issue: t('asIssue'), resolution: t('asResolution'), amount: t('asAmount'), currency_code: t('asCurrency'), assignee_id: t('asAssignee'),
   } as Record<string, string>)[f] ?? f;
@@ -337,13 +348,14 @@ function CaseDetail({ id, onToast }: { id: string } & Props) {
             <StatusChip status={c.status} />
           </h1>
           <div className="page-sub">
-            <a className="mono" href={hrefFor(soPath)} onClick={onLinkClick(soPath)}>{c.sellOrder.id}</a>
+            <RecordLink to={'/sell-orders/' + c.sellOrder.id} className="mono">{c.sellOrder.id}</RecordLink>
             {' · '}{c.customer.name}
             {' · '}{t('asOpenedBy', { name: c.createdBy?.name ?? '—', when: fmtDateShort(c.createdAt, locale) })}
           </div>
+          <ViewOnlyNote access="aftersales.view" />
         </div>
         <div className="page-actions" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          {c.allowedTo.map(to => (
+          {mayWork && c.allowedTo.map(to => (
             <button
               key={to}
               className={'btn' + (to === 'Resolved' || to === 'Open' ? ' accent' : '')}
@@ -358,7 +370,7 @@ function CaseDetail({ id, onToast }: { id: string } & Props) {
 
       <div className="so-page-body">
         <div className="so-page-main">
-          {closed && (
+          {mayWork && closed && (
             <div className="card so-page-card" style={{ fontSize: 13, color: 'var(--fg-subtle)' }}>
               {t('asReadOnly', { status: t(statusKey(c.status)) })}
             </div>
@@ -392,52 +404,65 @@ function CaseDetail({ id, onToast }: { id: string } & Props) {
         <div className="so-page-side">
           <div className="card so-page-card">
             <div className="so-section-head"><Icon name="edit" size={14} /> {t('asResolution')}</div>
-            <div style={{ display: 'grid', gap: 10 }}>
-              <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                <span>{t('asIssue')}</span>
-                <textarea className="input" rows={4} disabled={closed} value={draft.issue}
-                          onChange={e => setDraft({ ...draft, issue: e.target.value })}
-                          style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 }} />
-              </label>
-              <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                <span>{t('asResolution')}</span>
-                <select className="select" disabled={closed || awaitingReturn} value={draft.resolution}
-                        title={awaitingReturn ? t('asResLockedAwaiting') : undefined}
-                        onChange={e => setDraft({ ...draft, resolution: e.target.value as '' | AfterSalesResolution })}>
-                  <option value="">{t('asResNone')}</option>
-                  {RESOLUTIONS.map(r => <option key={r} value={r}>{t('asRes_' + r)}</option>)}
-                </select>
-              </label>
-              <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                <span>{t('asAmount')}</span>
-                <AmountInput disabled={closed} amount={draft.amount} currency={draft.currency}
-                             onAmount={amount => setDraft({ ...draft, amount })}
-                             onCurrency={currency => setDraft({ ...draft, currency })} />
-                <span style={{ color: 'var(--fg-subtle)', fontSize: 11.5 }}>{t('asAmountHint')}</span>
-              </label>
-              <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-                <span>{t('asAssignee')}</span>
-                <select className="select" disabled={closed} value={draft.assigneeId}
-                        onChange={e => setDraft({ ...draft, assigneeId: e.target.value })}>
-                  <option value="">{t('asUnassigned')}</option>
-                  {managers.map(mm => <option key={mm.id} value={mm.id}>{mm.name}</option>)}
-                  {c.assignee && !managers.some(mm => mm.id === c.assignee!.id) && (
-                    <option value={c.assignee.id}>{c.assignee.name}</option>
-                  )}
-                </select>
-              </label>
-              {!closed && (
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <button className="btn accent" disabled={!dirty || saving} onClick={save}>
-                    {saving ? '…' : t('asSaveDetails')}
-                  </button>
-                </div>
-              )}
-            </div>
+            {mayWork ? (
+              <div style={{ display: 'grid', gap: 10 }}>
+                <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                  <span>{t('asIssue')}</span>
+                  <textarea className="input" rows={4} disabled={closed} value={draft.issue}
+                            onChange={e => setDraft({ ...draft, issue: e.target.value })}
+                            style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 }} />
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                  <span>{t('asResolution')}</span>
+                  <select className="select" disabled={closed || awaitingReturn} value={draft.resolution}
+                          title={awaitingReturn ? t('asResLockedAwaiting') : undefined}
+                          onChange={e => setDraft({ ...draft, resolution: e.target.value as '' | AfterSalesResolution })}>
+                    <option value="">{t('asResNone')}</option>
+                    {RESOLUTIONS.map(r => <option key={r} value={r}>{t('asRes_' + r)}</option>)}
+                  </select>
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                  <span>{t('asAmount')}</span>
+                  <AmountInput disabled={closed} amount={draft.amount} currency={draft.currency}
+                               onAmount={amount => setDraft({ ...draft, amount })}
+                               onCurrency={currency => setDraft({ ...draft, currency })} />
+                  <span style={{ color: 'var(--fg-subtle)', fontSize: 11.5 }}>{t('asAmountHint')}</span>
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                  <span>{t('asAssignee')}</span>
+                  <select className="select" disabled={closed} value={draft.assigneeId}
+                          onChange={e => setDraft({ ...draft, assigneeId: e.target.value })}>
+                    <option value="">{t('asUnassigned')}</option>
+                    {managers.map(mm => <option key={mm.id} value={mm.id}>{mm.name}</option>)}
+                    {c.assignee && !managers.some(mm => mm.id === c.assignee!.id) && (
+                      <option value={c.assignee.id}>{c.assignee.name}</option>
+                    )}
+                  </select>
+                </label>
+                {!closed && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button className="btn accent" disabled={!dirty || saving} onClick={save}>
+                      {saving ? '…' : t('asSaveDetails')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <dl className="facts">
+                <dt>{t('asIssue')}</dt>
+                <dd>{c.issue}</dd>
+                <dt>{t('asResolution')}</dt>
+                <dd><ResolutionLabel r={c.resolution} /></dd>
+                <dt>{t('asAmount')}</dt>
+                <dd className="mono">{c.amount != null ? fmtMoney(c.amount, c.currency, locale) : '—'}</dd>
+                <dt>{t('asAssignee')}</dt>
+                <dd>{c.assignee?.name ?? t('asUnassigned')}</dd>
+              </dl>
+            )}
           </div>
 
           {/* Refunds paid on the case, from the managers' RMB book. */}
-          <AccountingCard scope={{ afterSalesId: c.id }} className="card so-page-card" />
+          {can('rmb.view') && <AccountingCard scope={{ afterSalesId: c.id }} className="card so-page-card" />}
 
           <ActionsPanel {...recActions.panel} className="so-page-card" />
           {recActions.overlay}
@@ -461,16 +486,18 @@ function CaseDetail({ id, onToast }: { id: string } & Props) {
                 </div>
               ))}
             </div>
-            <div style={{ marginTop: 12, display: 'grid', gap: 6 }}>
-              <textarea className="input" rows={2} placeholder={t('asNotePh')} value={note}
-                        onChange={e => setNote(e.target.value)}
-                        style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 }} />
-              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <button className="btn" disabled={!note.trim() || noting} onClick={addNote}>
-                  <Icon name="note" size={13} /> {t('asAddNote')}
-                </button>
+            {mayWork && (
+              <div style={{ marginTop: 12, display: 'grid', gap: 6 }}>
+                <textarea className="input" rows={2} placeholder={t('asNotePh')} value={note}
+                          onChange={e => setNote(e.target.value)}
+                          style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 }} />
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button className="btn" disabled={!note.trim() || noting} onClick={addNote}>
+                    <Icon name="note" size={13} /> {t('asAddNote')}
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>

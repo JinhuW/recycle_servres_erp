@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { handleFetchError } from '../lib/errorToast';
 import { fmtDate, relTime, fmtUSD, fmtMoney } from '../lib/format';
 import { useT } from '../lib/i18n';
-import { linkedSentence } from './RouteLink';
+import { linkedSentence } from './RecordLink';
 import type { SellOrderEvent } from '../lib/types';
 
 type Props = {

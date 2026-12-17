@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ACCOUNTING_QUERY_MAX } from '@recycle-erp/shared';
 import { Icon } from '../../../components/Icon';
 import { useAuth } from '../../../lib/auth';
+import { useMayWork } from '../../../lib/access';
 import { useT } from '../../../lib/i18n';
 import { handleFetchError } from '../../../lib/errorToast';
 import { fmtDate } from '../../../lib/format';
@@ -25,6 +26,7 @@ type Props = {
 export function ReviewCard({ entry, onChanged, onToast }: Props) {
   const { t, locale } = useT();
   const { user } = useAuth();
+  const mayWork = useMayWork('rmb.view');
   const people = useMemberNames();
   const me = user?.id ?? '';
   const [form, setForm] = useState<null | 'query' | 'answer'>(null);
@@ -117,7 +119,7 @@ export function ReviewCard({ entry, onChanged, onToast }: Props) {
               </div>
             )}
           </div>
-          <div className="acct-rv-actions">
+          {mayWork && <div className="acct-rv-actions">
             {can.query && !form && (
               <button type="button" className="btn sm" disabled={busy} onClick={() => setForm('query')}>{t('acctQueryBtn')}</button>
             )}
@@ -142,7 +144,7 @@ export function ReviewCard({ entry, onChanged, onToast }: Props) {
                 {t('acctWithdraw')}
               </button>
             )}
-          </div>
+          </div>}
         </div>
         {form && (
           <div className="acct-rv-form">
@@ -164,7 +166,8 @@ export function ReviewCard({ entry, onChanged, onToast }: Props) {
             </div>
           </div>
         )}
-        <div className={'acct-rv-foot' + (warnFoot ? ' warn' : '')}>{foot}</div>
+        {/* The other footers tell the reviewer what to do next. */}
+        {(mayWork || warnFoot) && <div className={'acct-rv-foot' + (warnFoot ? ' warn' : '')}>{foot}</div>}
       </div>
     </>
   );

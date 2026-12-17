@@ -44,6 +44,8 @@ export type ChatConversationProps = {
   onMarkUnread: () => void;
   canMarkUnread: boolean;
   now: number;
+  /** No reply box, no retry, nothing dropped in. */
+  readOnly?: boolean;
 };
 
 /** A photo going out with a reply: its media id, and the local preview the pending bubble draws. */
@@ -77,7 +79,7 @@ export function ChatConversation(p: ChatConversationProps) {
   };
 
   return (
-    <div className={`fbcc-col fbcc-convo${dragging ? ' dropping' : ''}`} {...dropProps}>
+    <div className={`fbcc-col fbcc-convo${dragging ? ' dropping' : ''}`} {...(p.readOnly ? {} : dropProps)}>
       {dragging && <div className="fbcc-drop" aria-hidden="true"><Icon name="image" size={22} />{t('fbcc_attachDrop')}</div>}
       <div className="fbcc-head">
         <button type="button" className="fbcc-iconbtn fbcc-back" onClick={p.onBack} aria-label={t('fbcc_back')}>
@@ -116,15 +118,17 @@ export function ChatConversation(p: ChatConversationProps) {
           <div className="fbcc-grow"><span>{t('fbcc_marketplace')}</span><b>{thread.listing_title}</b></div>
         </div>
       )}
-      <ChatMessages thread={thread} messages={p.messages} onRetry={p.onRetry} retrying={p.retrying} now={p.now} />
-      <ChatComposer thread={thread} account={p.account} pacing={p.pacing} onSend={p.onSend} attach={attach} />
+      <ChatMessages thread={thread} messages={p.messages} onRetry={p.readOnly ? undefined : p.onRetry} retrying={p.retrying} now={p.now} />
+      {!p.readOnly && <ChatComposer thread={thread} account={p.account} pacing={p.pacing} onSend={p.onSend} attach={attach} />}
     </div>
   );
 }
 
 // ── Bubbles ───────────────────────────────────────────────────────────────────
 
-type MessagesProps = Pick<ChatConversationProps, 'thread' | 'messages' | 'onRetry' | 'retrying' | 'now'>;
+type MessagesProps = Pick<ChatConversationProps, 'thread' | 'messages' | 'retrying' | 'now'> & {
+  onRetry?: ChatConversationProps['onRetry'];
+};
 
 function ChatMessages({ thread, messages, onRetry, retrying, now }: MessagesProps) {
   const { t, locale } = useT();
@@ -258,7 +262,7 @@ function InBubble({ m, buyer, endsRun }: { m: ChatRow; buyer: string | null; end
   );
 }
 
-function OutBubble({ m, onRetry, busy }: { m: ChatRow; onRetry: ChatConversationProps['onRetry']; busy: boolean }) {
+function OutBubble({ m, onRetry, busy }: { m: ChatRow; onRetry?: ChatConversationProps['onRetry']; busy: boolean }) {
   const { t } = useT();
   const sentTime = useSentTime()(m);
   const src = CHAT_SOURCE_CLASS[m.source];
@@ -281,7 +285,7 @@ function OutBubble({ m, onRetry, busy }: { m: ChatRow; onRetry: ChatConversation
           {stopped && (
             <>
               · <span className={state === 'failed' ? 'fbcc-state-failed' : 'fbcc-state-uncertain'}>{t(state === 'failed' ? 'fbcc_failed' : 'fbcc_uncertain')}</span>
-              {chatCanRetry(m) && (
+              {onRetry && chatCanRetry(m) && (
                 // "Uncertain" means the text may be on Facebook already, so
                 // the action says what pressing it risks.
                 <> · <button type="button" disabled={busy} onClick={() => onRetry(m.id, state === 'uncertain')} title={state === 'uncertain' ? t('fbcc_retryUncertainHint') : undefined}>

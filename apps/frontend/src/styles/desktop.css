@@ -662,7 +662,14 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 }
 .page-title { font-size: var(--text-xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-tight); line-height: var(--leading-tight); margin: 0; }
 .page-sub   { font-size: var(--text-sm); color: var(--fg-muted); margin-top: var(--space-1); }
+.page-sub.view-only-note { display: flex; align-items: center; gap: var(--space-1); }
 .page-actions { display: flex; gap: var(--space-2); }
+
+/* A record's fields read as text, where an editor has inputs. */
+.facts { display: grid; gap: var(--space-1); margin: 0; font-size: var(--text-sm); }
+.facts dt { color: var(--fg-subtle); font-size: var(--text-xs); }
+.facts dd { margin: 0 0 var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-text { font-size: var(--text-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ===== Cards ===== */
 .card {
@@ -1385,6 +1392,8 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 }
 .so-step:hover { border-color: var(--border-strong); color: var(--fg); }
 .so-step.reached { color: var(--fg); }
+span.so-step { cursor: default; }
+span.so-step:not(.active):hover { border-color: var(--border); }
 .so-step.active {
   border-color: var(--accent);
   background: var(--accent-soft);

@@ -4,6 +4,9 @@ import { webSubChanged } from '../../lib/webSubmissions';
 import { useT } from '../../lib/i18n';
 import { DESKTOP_VIEW_TO_PATH, matchWebsiteLead, navigate, useRoute, websiteLeadPath } from '../../lib/route';
 import { Icon } from '../../components/Icon';
+import { RecordLink } from '../../components/RecordLink';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
+import { useMayWork } from '../../lib/access';
 import { SubmissionThread, type MailMode } from './DesktopWebSubmissionThread';
 import { ActionsPanel, useRecordActions } from './actions/ActionsPanel';
 
@@ -185,6 +188,7 @@ function SubmissionList({ onToast }: Props) {
         <div>
           <h1 className="page-title">{t('webSubTitle')}</h1>
           <div className="page-sub">{t('webSubSubtitle')}</div>
+          <ViewOnlyNote access="leads_website.view" />
         </div>
         <div className="page-actions">
           {(['all', 'ram4cash', 'recycleservers'] as const).map(s => (
@@ -286,6 +290,7 @@ function Field({ label, value }: { label: string; value: ReactNode }) {
 
 function SubmissionDetail({ id, onToast }: Props & { id: string }) {
   const { t } = useT();
+  const mayWork = useMayWork('leads_website.view');
   const recActions = useRecordActions('ws', id, { label: id });
   const [s, setS] = useState<WebSubmission | null>(null);
   const [missing, setMissing] = useState(false);
@@ -378,34 +383,39 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
           <div className="page-sub">
             {t(`webSubKind_${s.kind}`)} · {SITE_LABEL[s.site]} · {new Date(s.createdAt).toLocaleString()}
           </div>
+          <ViewOnlyNote access="leads_website.view" />
         </div>
         <div className="page-actions">
-          {mailMode && mailMode !== 'off' ? (
-            <button className="btn" onClick={() => {
-              // The whole draft, so its From / To / Subject stay in view too.
-              (composerRef.current?.closest('.ws-mail-draft') ?? composerRef.current)
-                ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-              composerRef.current?.focus({ preventScroll: true });
-            }}>
-              <Icon name="mail" size={13} /> {t('webSubReplyHere')}
-            </button>
-          ) : (
-            <a className="btn" href={`mailto:${s.email}?subject=${replySubject}`}>
-              <Icon name="mail" size={13} /> {t('webSubReply')}
-            </a>
+          {mayWork && (
+            <>
+              {mailMode && mailMode !== 'off' ? (
+                <button className="btn" onClick={() => {
+                  // The whole draft, so its From / To / Subject stay in view too.
+                  (composerRef.current?.closest('.ws-mail-draft') ?? composerRef.current)
+                    ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                  composerRef.current?.focus({ preventScroll: true });
+                }}>
+                  <Icon name="mail" size={13} /> {t('webSubReplyHere')}
+                </button>
+              ) : (
+                <a className="btn" href={`mailto:${s.email}?subject=${replySubject}`}>
+                  <Icon name="mail" size={13} /> {t('webSubReply')}
+                </a>
+              )}
+              {sell && !s.orderId && (
+                <button className="btn accent" disabled={busy} onClick={convert}>
+                  <Icon name="plus" size={13} /> {t('webSubConvert')}
+                </button>
+              )}
+              {offer && !s.customer && (
+                <button className="btn accent" disabled={busy} onClick={saveCustomer}>
+                  <Icon name="plus" size={13} />{' '}
+                  {s.customerMatch ? t('webSubLinkCustomer', { name: s.customerMatch.name }) : t('webSubSaveCustomer')}
+                </button>
+              )}
+            </>
           )}
-          {sell && !s.orderId && (
-            <button className="btn accent" disabled={busy} onClick={convert}>
-              <Icon name="plus" size={13} /> {t('webSubConvert')}
-            </button>
-          )}
-          {offer && !s.customer && (
-            <button className="btn accent" disabled={busy} onClick={saveCustomer}>
-              <Icon name="plus" size={13} />{' '}
-              {s.customerMatch ? t('webSubLinkCustomer', { name: s.customerMatch.name }) : t('webSubSaveCustomer')}
-            </button>
-          )}
-          {s.orderId && (
+          {s.orderId && mayWork && (
             <button className="btn accent" onClick={() => navigate('/purchase-orders/' + encodeURIComponent(s.orderId!))}>
               <Icon name="arrow" size={13} /> {t('webSubOpenPo', { id: s.orderId })}
             </button>
@@ -423,12 +433,13 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
             <Field label={t('webSubPhone')} value={s.phone ? <a href={`tel:${s.phone}`}>{s.phone}</a> : null} />
             {s.customer && (
               <Field label={t('webSubCustomer')}
-                     value={<a href="#/settings?section=customers">{s.customer.name}</a>} />
+                     value={<RecordLink to="/settings?section=customers" className="">{s.customer.name}</RecordLink>} />
             )}
             {!s.customer && s.customerMatch && (
               <Field label={t('webSubEmailMatch')}
                      value={t('webSubEmailMatchValue', { name: s.customerMatch.name })} />
             )}
+            {s.orderId && !mayWork && <Field label={t('webSubOrder')} value={<RecordLink to={'/purchase-orders/' + encodeURIComponent(s.orderId)} className="mono rec-link">{s.orderId}</RecordLink>} />}
             {sell && (
               <>
                 <Field label={t('webSubHandoff')}
@@ -531,7 +542,7 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
 
           {/* Keyed: moving to another submission must not carry a half-written
               draft or open rows across. */}
-          <SubmissionThread key={s.id} submission={s} composerRef={composerRef} onMode={setMailMode} onSent={setS} onToast={onToast} />
+          <SubmissionThread key={s.id} submission={s} readOnly={!mayWork} composerRef={composerRef} onMode={setMailMode} onSent={setS} onToast={onToast} />
         </div>
 
         <div className="card" style={{ padding: 16, flexShrink: 0 }}>
@@ -541,30 +552,40 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
               {t('webSubTrapped', { value: s.honeypot })}
             </p>
           )}
-          <label style={{ display: 'block', fontSize: 13, color: 'var(--fg-subtle)', marginBottom: 4 }}>
-            {t('webSubColStatus')}
-          </label>
-          <select
-            className="input"
-            value={s.status}
-            disabled={busy || s.status === 'converted'}
-            onChange={e => patch({ status: e.target.value as Status })}
-            style={{ width: '100%', marginBottom: 12 }}
-          >
-            {STATUSES.filter(x => x !== 'converted' || s.status === 'converted').map(x => (
-              <option key={x} value={x}>{t(`webSubStatus_${x}`)}</option>
-            ))}
-          </select>
-          <label style={{ display: 'block', fontSize: 13, color: 'var(--fg-subtle)', marginBottom: 4 }}>
-            {t('webSubStaffNote')}
-          </label>
-          <textarea className="textarea" rows={5} value={note} onChange={e => setNote(e.target.value)}
-                    style={{ width: '100%' }} />
-          <button className="btn" style={{ marginTop: 8 }}
-                  disabled={busy || note === (s.staffNote ?? '')}
-                  onClick={() => patch({ staffNote: note })}>
-            {t('save')}
-          </button>
+          {mayWork ? (
+            <>
+              <label style={{ display: 'block', fontSize: 13, color: 'var(--fg-subtle)', marginBottom: 4 }}>
+                {t('webSubColStatus')}
+              </label>
+              <select
+                className="input"
+                value={s.status}
+                disabled={busy || s.status === 'converted'}
+                onChange={e => patch({ status: e.target.value as Status })}
+                style={{ width: '100%', marginBottom: 12 }}
+              >
+                {STATUSES.filter(x => x !== 'converted' || s.status === 'converted').map(x => (
+                  <option key={x} value={x}>{t(`webSubStatus_${x}`)}</option>
+                ))}
+              </select>
+              <label style={{ display: 'block', fontSize: 13, color: 'var(--fg-subtle)', marginBottom: 4 }}>
+                {t('webSubStaffNote')}
+              </label>
+              <textarea className="textarea" rows={5} value={note} onChange={e => setNote(e.target.value)}
+                        style={{ width: '100%' }} />
+              <button className="btn" style={{ marginTop: 8 }}
+                      disabled={busy || note === (s.staffNote ?? '')}
+                      onClick={() => patch({ staffNote: note })}>
+                {t('save')}
+              </button>
+            </>
+          ) : (
+            <dl className="facts">
+              <dt>{t('webSubColStatus')}</dt>
+              <dd>{t(`webSubStatus_${s.status}`)}</dd>
+              {s.staffNote && <><dt>{t('webSubStaffNote')}</dt><dd>{s.staffNote}</dd></>}
+            </dl>
+          )}
           {s.handledBy && (
             <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginTop: 12 }}>
               {t('webSubHandledBy', { name: s.handledBy.name ?? '—', when: new Date(s.updatedAt).toLocaleString() })}

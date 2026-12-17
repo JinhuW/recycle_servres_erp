@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ALL_ACCESS, builtInAccess, type AccessKey } from '@recycle-erp/shared';
-import { DESKTOP_NAV, desktopViewFor, mayOpen, shownNav, type NavLeaf, type ShownLeaf, type ShownParent } from './desktopNav';
+import { DESKTOP_NAV, desktopViewFor, mayFollow, mayOpen, shownNav, type NavLeaf, type ShownLeaf, type ShownParent } from './desktopNav';
 import { I18N } from './i18n';
 import { DESKTOP_VIEW_TO_PATH, type DesktopViewId } from './route';
 import type { Role } from './types';
@@ -245,5 +245,20 @@ describe('a role made of accesses', () => {
     const open = allLeaves.filter(l => l.access === null).map(l => l.id);
     expect(open).toEqual(['home', 'settings']);
     expect(ALL_VIEWS.filter(v => mayOpen([], v))).toEqual(['home', 'settings']);
+  });
+});
+
+describe('mayFollow', () => {
+  it('is whether a link from another record opens for them', () => {
+    expect(mayFollow(['payments.view'], '/sell-orders/SO-1')).toBe(false);
+    expect(mayFollow(['payments.view', 'sellorders.view'], '/sell-orders/SO-1')).toBe(true);
+    expect(mayFollow(['payments.view'], '/payments?month=2026-12')).toBe(true);
+    expect(mayFollow(ALL_ACCESS, '/nowhere')).toBe(false);
+  });
+
+  it("keeps a purchase order for whoever opens everyone's", () => {
+    expect(mayFollow(['inventory.view', 'orders.view'], '/purchase-orders/PO-1?line=2')).toBe(false);
+    expect(mayFollow(ALL_ACCESS, '/purchase-orders/PO-1?line=2')).toBe(true);
+    expect(mayFollow(ALL_ACCESS, '/purchase-orders/PO-1')).toBe(true);
   });
 });

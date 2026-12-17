@@ -37,10 +37,13 @@ export function useCan(): (key: AccessKey) => boolean {
 const WORKS = new Set<AccessKey>(ACCESSES.filter(a => a.gives === 'work').map(a => a.key));
 
 /**
- * Whether the viewer may change things under `key`, not only read them. Some
- * tabs are read only for everyone but a Manager.
+ * Whether `user` may change things under `key`, not only read them. Some tabs
+ * are read only for everyone but a Manager.
  */
-export function useMayWork(key: AccessKey): boolean {
-  const user = useEffectiveUser();
+export function mayWork(user: User | null, key: AccessKey): boolean {
   return user?.role === 'manager' || (WORKS.has(key) && heldAccess(user).includes(key));
+}
+
+export function useMayWork(key: AccessKey): boolean {
+  return mayWork(useEffectiveUser(), key);
 }

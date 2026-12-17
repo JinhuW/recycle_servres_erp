@@ -1,5 +1,5 @@
 import type { IconName } from '../components/Icon';
-import type { DesktopViewId } from './route';
+import { knownDesktopView, type DesktopViewId } from './route';
 import type { AccessKey } from '@recycle-erp/shared';
 import { isEbayOnly } from './access';
 
@@ -165,6 +165,18 @@ const VIEW_ACCESS = new Map<DesktopViewId, AccessKey | null>([
 export function mayOpen(held: readonly AccessKey[], view: DesktopViewId): boolean {
   const access = VIEW_ACCESS.get(view);
   return access !== undefined && opens(access, held);
+}
+
+/**
+ * Whether a link to another record opens for them. A purchase order is open
+ * only to its purchaser and to a Manager, and a link does not know whose it
+ * is, so it is offered to whoever opens every one of them.
+ */
+export function mayFollow(held: readonly AccessKey[], to: string): boolean {
+  const path = to.split('?')[0]!;
+  const view = knownDesktopView(path);
+  if (!view || !mayOpen(held, view)) return false;
+  return !path.startsWith('/purchase-orders/') || held.includes('settings.manage');
 }
 
 /**
