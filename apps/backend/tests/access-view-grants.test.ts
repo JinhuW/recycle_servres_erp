@@ -358,6 +358,51 @@ describe('inventory', () => {
     }
   });
 
+  it('a lot names its transfer, and that a shipped sale holds it, only with their keys', async () => {
+    const sql = getTestDb();
+    const alex = await loginAs(ALEX);
+    const [lot] = await sql<{ id: string; qty: number }[]>`
+      SELECT l.id, l.qty FROM order_lines l JOIN orders o ON o.id = l.order_id JOIN users u ON u.id = o.user_id
+      WHERE u.email = ${MARCUS} AND l.status IN ('Reviewing', 'Done') AND l.qty > 0
+        AND NOT EXISTS (SELECT 1 FROM sell_order_lines sol WHERE sol.inventory_id = l.id) LIMIT 1`;
+    const so = await createSellOrderOn(alex.token, lot!.id, 'PN-1', 1, 90);
+    await sql`UPDATE sell_orders SET status = 'Shipped' WHERE id = ${so}`;
+    await sql`INSERT INTO transfer_orders (id, to_warehouse_id, status)
+              VALUES ('TO-X', (SELECT id FROM warehouses LIMIT 1), 'Received')`;
+    // A lot still held when its PO went back to Reviewing stays Done.
+    await sql`UPDATE order_lines SET transfer_order_id = 'TO-X', status = 'Done' WHERE id = ${lot!.id}`;
+    await sql`UPDATE orders SET lifecycle = 'reviewing' WHERE id = (SELECT order_id FROM order_lines WHERE id = ${lot!.id})`;
+    const item = async (token: string) => (await read(token, `/api/inventory/${lot!.id}`)).item as Any;
+    const both = { transfer_order_id: 'TO-X', line_held: true };
+    expect(await item(alex.token)).toMatchObject(both);
+    // Their own lot, as a purchaser has always read it.
+    const { token } = await loginAs(MARCUS);
+    expect(await item(token)).toMatchObject(both);
+
+    await hold('inventory.view');
+    const bare = await item(token);
+    expect(bare).toHaveProperty('unit_cost');
+    expect(bare).not.toHaveProperty('transfer_order_id');
+    expect(bare).not.toHaveProperty('line_held');
+    await hold('inventory.view', 'transfers.view');
+    const moved = await item(token);
+    expect(moved).toHaveProperty('transfer_order_id', 'TO-X');
+    expect(moved).not.toHaveProperty('line_held');
+    await hold('inventory.view', 'sellorders.view');
+    const sold = await item(token);
+    expect(sold).toHaveProperty('line_held', true);
+    expect(sold).not.toHaveProperty('transfer_order_id');
+
+    // Held by an eBay listing instead: that is eBay's to say.
+    await sql`UPDATE sell_orders SET status = 'Draft' WHERE id = ${so}`;
+    await sql`INSERT INTO ebay_listings (id, qty, list_price, title, spec, status, inventory_id)
+              VALUES ('EB-T1', 1, 10, 't', 's', 'Listed', ${lot!.id})`;
+    expect(await item(alex.token)).toHaveProperty('line_held', true);
+    expect(await item(token)).not.toHaveProperty('line_held');
+    await hold('inventory.view', 'ebay.view');
+    expect(await item(token)).toHaveProperty('line_held', true);
+  });
+
   it('does not answer which lots a pending sell order holds', async () => {
     const alex = await loginAs(ALEX);
     const lot = await freeSellableLine(alex.token, 1);
@@ -428,6 +473,27 @@ describe('sell orders, payments and the RMB Flow', () => {
     expect(await row()).toMatchObject({ sellOrderTotal: 90, sellOrderCurrency: 'USD' });
   });
 
+  it('a payment suggests a PO to a Manager alone, and keeps a linked one’s cost', async () => {
+    const sql = getTestDb();
+    const [po] = await sql<{ id: string; due: number; at: Date }[]>`
+      SELECT id, (total_cost + other_fees)::float AS due, created_at AS at FROM orders
+      WHERE total_cost > 0 AND archived_at IS NULL ORDER BY created_at DESC LIMIT 1`;
+    await syncBankTransactions(testEnv, [
+      fakeProvider('mercury', [{ externalId: 'm-out', amount: -po!.due, postedAt: new Date(po!.at.getTime() + 3_600_000) }]),
+    ]);
+    const [txn] = await sql<{ id: string }[]>`SELECT id FROM bank_transactions WHERE external_id = 'm-out'`;
+    const row = async (token: string) =>
+      ((await read(token, '/api/bank-transactions')).rows as Any[]).find((r) => r.id === txn!.id);
+    const alex = await loginAs(ALEX);
+    expect((await row(alex.token)).match.count).toBeGreaterThan(0);
+    const token = await marcus(...GRANTABLE_ACCESS);
+    expect(await row(token)).toMatchObject({ amount: -po!.due, match: null });
+
+    expect((await api('POST', `/api/bank-transactions/${txn!.id}/link`, { token: alex.token, body: { orderId: po!.id } })).status).toBe(200);
+    await hold('payments.view');
+    expect(await row(token)).toMatchObject({ orderId: po!.id, orderCost: po!.due });
+  });
+
   it('an RMB entry carries the sale and the bank’s side of it only with their keys', async () => {
     const token = await marcus('rmb.view');
     const look = async () => {
@@ -440,7 +506,8 @@ describe('sell orders, payments and the RMB Flow', () => {
     expect(bare.book).toMatchObject({ amount: 600, record: null, mismatch: null });
     expect(bare.one.targetFacts).toBeNull();
     expect(bare.review.targetFacts).toBeNull();
-    const checksBare = JSON.stringify(bare.review.checks);
+    const unseen = (what: string) => ({ kind: 'notShown', tone: 'info', what });
+    expect(bare.review.checks).toEqual([unseen('record'), unseen('payments')]);
     expect((await api('GET', `/api/accounting/by-sell-order/${so}`, { token })).status).toBe(403);
     expect((await api('GET', '/api/accounting/by-after-sales/AS-1', { token })).status).toBe(403);
 
@@ -448,16 +515,38 @@ describe('sell orders, payments and the RMB Flow', () => {
     const sale = await look();
     expect(sale.book.record).toMatchObject({ amount: 90 });
     expect(sale.one.targetFacts).toMatchObject({ amount: 90 });
-    const checksSale = JSON.stringify(sale.review.checks);
+    // The sale is short of its record here, and the bank's side is not known
+    // to be clean.
+    expect(sale.review.checks).toEqual([expect.objectContaining({ kind: 'record' }), unseen('payments')]);
     expect((await read(token, `/api/accounting/by-sell-order/${so}`)).net).toBe(600);
 
     await hold('rmb.view', 'sellorders.view', 'payments.view');
-    const checksAll = JSON.stringify((await look()).review.checks);
-    expect(checksAll).not.toBe(checksSale);
-    expect(checksAll).not.toBe(checksBare);
+    const { checks } = (await look()).review;
+    expect(checks).toEqual([sale.review.checks[0], { kind: 'businessReceived', tone: 'warn' }]);
     const sofia = await loginAs('sofia@recycleservers.io');
     const asManager = ((await read(sofia.token, '/api/accounting/review')).rows as Any[]).find((r) => r.target?.id === so);
-    expect(JSON.stringify(asManager.checks)).toBe(checksAll);
+    expect(asManager.checks).toEqual(checks);
+  });
+
+  it('an RMB check never says whether a record it can’t show is gone', async () => {
+    const sql = getTestDb();
+    const { token: sofia } = await loginAs('sofia@recycleservers.io');
+    const token = await marcus('rmb.view');
+    const [entry] = await sql<{ id: string }[]>`SELECT id FROM accounting_entries WHERE sell_order_id = ${so}`;
+    const checks = async (t: string) =>
+      ((await read(t, '/api/accounting/review')).rows as Any[]).find((r) => r.id === entry!.id).checks as Any[];
+    const live = await checks(token);
+    await sql`UPDATE accounting_entries SET sell_order_id = NULL WHERE id = ${entry!.id}`;
+    expect(await checks(token)).toEqual(live);
+    expect(JSON.stringify(live)).not.toContain('recordGone');
+    await hold('rmb.view', 'sellorders.view');
+    expect(await checks(token)).toContainEqual({ kind: 'recordGone', tone: 'info' });
+    expect(await checks(sofia)).toEqual([{ kind: 'recordGone', tone: 'info' }]);
+
+    // A case is its own area: the sell orders' key does not open it.
+    await sql`UPDATE accounting_entries SET kind = 'after_sales' WHERE id = ${entry!.id}`;
+    expect(await checks(token)).toEqual([{ kind: 'notShown', tone: 'info', what: 'record' }]);
+    expect(await checks(sofia)).toEqual([{ kind: 'recordGone', tone: 'info' }]);
   });
 });
 
@@ -563,5 +652,40 @@ describe('activity', () => {
     expect(JSON.stringify((await feed(token)).events)).not.toContain('SO-X');
     await hold('activity.view', 'inventory.view', 'sellorders.view');
     expect(JSON.stringify((await feed(token, '&area=inv')).events)).toContain('SO-X');
+  });
+
+  it('names another area’s record only with that area’s key', async () => {
+    const sql = getTestDb();
+    const [so] = await sql<{ id: string }[]>`SELECT id FROM sell_orders LIMIT 1`;
+    const [rp] = await sql<{ id: string }[]>`SELECT id FROM ref_prices LIMIT 1`;
+    await sql`INSERT INTO ebay_listings (id, qty, list_price, title, spec, status) VALUES ('EB-T1', 1, 10, 't', 's', 'Listed')`;
+    await sql`INSERT INTO ebay_listing_events (listing_id, kind, detail) VALUES
+      ('EB-T1', 'created', ${sql.json({ qty: 1, inventoryId: 'LOT-X' })}),
+      ('EB-T1', 'sale_detected', ${sql.json({ qty: 1, restored: true, closedSellOrderId: 'SO-X' })})`;
+    await sql`INSERT INTO sell_order_events (sell_order_id, kind, detail) VALUES
+      (${so!.id}, 'line_removed', ${sql.json({ no: 1, reason: 'po_archived', orderId: 'PO-X' })}),
+      (${so!.id}, 'stock_found', ${sql.json({ qty: 1, lot: 'PO-X #3', sourceLineId: 'LOT-X' })})`;
+    await sql`INSERT INTO ref_price_events (ref_price_id, price, source) VALUES
+      (${rp!.id}, 5, 'sale:SO-X'), (${rp!.id}, 5, 'bid:SO-X')`;
+    const text = async (token: string, area: string) =>
+      JSON.stringify(((await feed(token, `&area=${area}`)).events as Any[]).map((e) => e.detail));
+    const token = await marcus('activity.view', 'ebay.view', 'market.view');
+    expect(await text(token, 'ebay')).not.toMatch(/SO-X|LOT-X/);
+    expect(await text(token, 'ebay')).toContain('"restored":true');
+    const prices = await text(token, 'price');
+    expect(prices).not.toContain('SO-X');
+    for (const source of ['sale', 'bid', 'manual']) expect(prices).toContain(`"source":"${source}"`);
+
+    await hold('activity.view', 'sellorders.view');
+    expect(await text(token, 'so')).not.toMatch(/PO-X|LOT-X/);
+    expect(await text(token, 'so')).toContain('po_archived');
+    await hold('activity.view', 'sellorders.view', 'orders.view');
+    expect(await text(token, 'so')).toContain('"orderId":"PO-X"');
+    expect(await text(token, 'so')).not.toMatch(/#3|LOT-X/);
+    await hold('activity.view', 'sellorders.view', 'inventory.view', 'ebay.view', 'market.view');
+    expect(await text(token, 'so')).toMatch(/PO-X #3.*LOT-X|LOT-X.*PO-X #3/);
+    expect(await text(token, 'ebay')).toMatch(/closedSellOrderId/);
+    expect(await text(token, 'price')).toContain('sale:SO-X');
+    expect(await text((await loginAs(ALEX)).token, 'price')).toContain('bid:SO-X');
   });
 });

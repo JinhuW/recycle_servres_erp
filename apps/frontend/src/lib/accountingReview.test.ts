@@ -107,6 +107,10 @@ describe('the review panel\'s words', () => {
     expect(rowChip(row({ checks: [record('matches', 0), dup] }), t, 'en-US')).toEqual({ label: 'acctChipDuplicate', tone: 'warn' });
     expect(rowChip(row({ checks: [record('matches', 0)] }), t, 'en-US')).toEqual({ label: 'acctChipMatches', tone: 'pos' });
     expect(rowChip(row({ checks: [record('short', -200)] }), t, 'en-US').tone).toBe('muted');
+    const unseen: AccountingCheck = { kind: 'notShown', tone: 'info', what: 'payments' };
+    expect(rowChip(row({ checks: [record('matches', 0), unseen] }), t, 'en-US')).toEqual({ label: 'acctChipNotChecked', tone: 'muted' });
+    expect(rowChip(row({ checks: [record('short', -200), unseen] }), t, 'en-US').label).toContain('acctChipShort');
+    expect(rowChip(row({ checks: [{ ...unseen, what: 'record' }, unseen] }), t, 'en-US').label).toBe('acctChipNotChecked');
     expect(rowChip(row({ checks: [] }), t, 'en-US')).toEqual({ label: '', tone: 'muted' });
   });
 
@@ -115,6 +119,10 @@ describe('the review panel\'s words', () => {
     expect(l.head).toContain('acctChkOver');
     expect(l.text).toContain('$100.00');
     expect(checkLines({ kind: 'businessReceived', tone: 'warn' }, row({}), t, 'en-US').head).toBe('acctChkBusinessReceived');
+    expect(checkLines({ kind: 'notShown', tone: 'info', what: 'record' }, row({}), t, 'en-US'))
+      .toEqual({ head: 'acctChkRecordNotChecked', text: 'acctChkRecordNotCheckedText' });
+    expect(checkLines({ kind: 'notShown', tone: 'info', what: 'payments' }, row({}), t, 'en-US'))
+      .toEqual({ head: 'acctChkPaymentsNotChecked', text: 'acctChkPaymentsNotCheckedText' });
   });
 
   it('reads a changed value the way the entry\'s form shows it', () => {

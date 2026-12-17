@@ -377,7 +377,9 @@ bankTx.get('/', async (c) => {
 
   // Only the rows the manager can still act on need candidates; a linked,
   // ignored or transfer row is already off the queue.
-  const openLegs: MatchLeg[] = slice
+  // The best match is the link picker's first candidate and names a PO, so it
+  // is a Manager's alone, as /suggestions is.
+  const openLegs: MatchLeg[] = !canRead(c.var.user, 'settings.manage') ? [] : slice
     .filter((r) => !r.order_id && !r.sell_order_id && !r.ignored && r.category === 'external'
       && !isDead(r) && r.currency === 'USD')
     .map((r) => ({

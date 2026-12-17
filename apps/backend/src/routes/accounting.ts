@@ -1384,9 +1384,10 @@ async function withFacts(sql: SqlLike, rows: FactRow[], sees: FactsFor) {
     const target = targetFor(r);
     const facts: AccountingReviewFacts = {
       record: target ? { amount: target.amount, currency: target.currency, recordedCny: target.recordedCny } : null,
+      recordHidden: r.kind !== 'other' && !lensOpen(LENS_OF[r.kind], sees),
       ledgerRate: r.ledger_rate,
       duplicateOf: r.duplicate_of,
-      businessReceived: sees.bank && r.business_received,
+      businessReceived: sees.bank ? r.business_received : undefined,
     };
     return {
       ...shapeEntry(r),

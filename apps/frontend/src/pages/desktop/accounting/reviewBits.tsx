@@ -34,6 +34,9 @@ export function checkLines(
     case 'noFigure': return { head: t('acctChkNoFigure'), text: t('acctChkNoFigureText') };
     case 'noRecord': return { head: t('acctChkNoRecord'), text: t('acctChkNoRecordText') };
     case 'recordGone': return { head: t('acctChkRecordGone'), text: t('acctChkRecordGoneText') };
+    case 'notShown': return c.what === 'record'
+      ? { head: t('acctChkRecordNotChecked'), text: t('acctChkRecordNotCheckedText') }
+      : { head: t('acctChkPaymentsNotChecked'), text: t('acctChkPaymentsNotCheckedText') };
     case 'rate': return {
       head: t(c.pct > 0 ? 'acctChkRateHigh' : 'acctChkRateLow', { pct: pct(c.pct) }),
       text: t('acctChkRateText', { rate: c.rate.toFixed(4), ledger: c.ledgerRate.toFixed(4) }),
@@ -51,7 +54,9 @@ export function rowChip(row: AcctReviewRow, t: Translate, locale: string): { lab
     return { label: t('acctChipChanged', { fields: fields.join(', ') }), tone: 'warn' };
   }
   const warn = row.checks.find(c => c.tone === 'warn');
-  const c = warn ?? row.checks[0];
+  // A match is only clean when nothing was left unchecked.
+  const unseen = row.checks[0]?.tone === 'ok' ? row.checks.find(c => c.kind === 'notShown') : undefined;
+  const c = warn ?? unseen ?? row.checks[0];
   if (!c) return { label: '', tone: 'muted' };
   switch (c.kind) {
     case 'record':
@@ -64,6 +69,7 @@ export function rowChip(row: AcctReviewRow, t: Translate, locale: string): { lab
     case 'duplicate': return { label: t('acctChipDuplicate'), tone: 'warn' };
     case 'businessReceived': return { label: t('acctChipBusinessReceived'), tone: 'warn' };
     case 'noRecord': return { label: t('acctChipNoRecord'), tone: 'muted' };
+    case 'notShown': return { label: t('acctChipNotChecked'), tone: 'muted' };
     case 'noFigure': case 'recordGone': return { label: checkLines(c, row, t, locale).head.replace(/\.$/, ''), tone: 'muted' };
   }
 }

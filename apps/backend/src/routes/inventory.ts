@@ -1294,7 +1294,8 @@ inventory.get('/:id', async (c) => {
   // A lot held for a shipped sale keeps its qty and cost as well (PATCH
   // refuses them). Its own flag: the PO sits at Reviewing, so the closed
   // book's "move it back to Reviewing" would be no advice.
-  row.line_held = (await heldLines(sql, [id])).size > 0;
+  const holders = (await heldLines(sql, [id])).get(id.toLowerCase());
+  row.line_held = holders !== undefined;
 
   const events = await sql`
     SELECT e.id, e.kind, ${eventDetailCol(sql, u)} AS detail, e.created_at,
@@ -1313,6 +1314,13 @@ inventory.get('/:id', async (c) => {
     delete r.margin;
     return c.json({ item: r, events });
   }
+  if (!canRead(u, 'transfers.view')) delete row.transfer_order_id;
+  // That a sell order or an eBay listing holds the lot is that area's to say,
+  // and "not held" takes both keys.
+  const seesSales = canRead(u, 'sellorders.view');
+  const seesEbay = canRead(u, 'ebay.view');
+  const heldInView = (seesSales && !!holders?.sellOrderIds.length) || (seesEbay && !!holders?.ebayListingIds.length);
+  if (!heldInView && !(seesSales && seesEbay)) delete row.line_held;
   return c.json({ item: row, events });
 });
 

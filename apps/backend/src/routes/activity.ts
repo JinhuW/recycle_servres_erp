@@ -5,7 +5,7 @@ import {
 } from '@recycle-erp/shared';
 import { getDb } from '../db';
 import { canRead, requireAccess } from '../lib/access';
-import { visibleDetailSql } from '../lib/eventDetail';
+import { visibleDetailSql, visiblePriceSourceSql } from '../lib/eventDetail';
 import { isIsoInstant } from '../lib/isoInstant';
 import { dayStart } from '../lib/reporting-window';
 import { restageSoldEvent, soldSettleEventSql } from '../services/orderSold';
@@ -176,7 +176,7 @@ activity.get('/', requireAccess('activity.view'), async (c) => {
               e.actor_user_id AS actor_id, act.name AS actor_name, act.initials AS actor_initials,
               COALESCE(NULLIF(rp.part_number, ''), rp.label) AS target,
               e.ref_price_id AS target_ref, 'priced' AS kind,
-              jsonb_build_object('price', e.price, 'source', e.source, 'note', e.note) AS detail
+              jsonb_build_object('price', e.price, 'source', ${visiblePriceSourceSql(sql, u)}, 'note', e.note) AS detail
             ${tail('price')}`,
     // An entry's own event says what happened; the entry says what it is, so
     // a sign-off line can name the money it signed and the record it is for.
