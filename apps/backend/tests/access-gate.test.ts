@@ -1,4 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Hono } from 'hono';
 import { ALL_ACCESS, type AccessKey } from '@recycle-erp/shared';
 import app from '../src/index';
@@ -71,6 +73,30 @@ beforeAll(() => {
 });
 afterAll(() => { vi.unstubAllGlobals(); });
 afterEach(() => { vi.restoreAllMocks(); });
+
+describe('the routes the gate judges by', () => {
+  // It takes the first matched entry that is not ALL for the handler, so a
+  // method's own route on a wildcard path would be judged in place of the real
+  // one, and a handler registered for ALL would be passed over.
+  it('no method has a route on a wildcard path', () => {
+    expect(app.routes.filter((r) => r.method !== 'ALL' && r.path.includes('*')).map((r) => `${r.method} ${r.path}`)).toEqual([]);
+  });
+
+  it('what is registered for ALL is middleware, never a handler', () => {
+    // Hono wraps a mounted router's entries; what it was given hangs off the wrapper.
+    type Wrapped = { (...args: never[]): unknown; __COMPOSED_HANDLER?: Wrapped };
+    const given = (h: Wrapped): Wrapped => (h.__COMPOSED_HANDLER ? given(h.__COMPOSED_HANDLER) : h);
+    const all = app.routes.filter((r) => r.method === 'ALL');
+    expect(all.length).toBeGreaterThan(10);
+    expect(all.filter((r) => given(r.handler as unknown as Wrapped).length < 2).map((r) => r.path)).toEqual([]);
+
+    // The arity misses a handler that names `next`, so the source is read too.
+    const src = join(__dirname, '..', 'src');
+    const found = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts'))
+      .filter((f) => /\.all\(\s*['"`]|\.on\(\s*\[?[^)]*['"`]ALL['"`]|\.mount\(/.test(readFileSync(join(src, f), 'utf8')));
+    expect(found).toEqual([]);
+  });
+});
 
 describe('the rules', () => {
   it('every cookie route has a rule', () => {
