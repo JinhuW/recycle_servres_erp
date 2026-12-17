@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { resetDb } from './helpers/db';
 import { api } from './helpers/app';
-import { loginAs, ALEX, MARCUS } from './helpers/auth';
+import { loginAs, ALEX, SOFIA, MARCUS } from './helpers/auth';
 import { freeSellableLine } from './helpers/inventory';
 import { getTestDb } from './helpers/db';
 import { eventsOf } from './helpers/sellOrderEvents';
@@ -563,146 +563,80 @@ describe('POST /api/sell-orders oversell guard', () => {
 describe('sell-order payment receiver', () => {
   beforeEach(async () => { await resetDb(); });
 
-  async function createWithReceiver(token: string, paymentReceivedBy: string | null) {
+  async function createOrder(token: string, extra: Record<string, unknown> = {}) {
     const line = await findSellableLine(token);
-    const customerId = await firstCustomerId(token);
-    return api<{ id: string; error?: string }>('POST', '/api/sell-orders', {
+    const r = await api<{ id: string }>('POST', '/api/sell-orders', {
       token,
       body: {
-        customerId,
-        paymentReceivedBy,
+        customerId: await firstCustomerId(token),
         lines: [{
           inventoryId: line.id, category: 'RAM', label: 'Sample',
           partNumber: 'PN-1', qty: 1, unitPrice: line.sell_price,
           warehouseId: 'WH-LA1', condition: 'Pulled — Tested',
         }],
+        ...extra,
       },
     });
+    expect(r.status).toBe(201);
+    return r.body.id;
   }
 
-  it('create stores the receiver; detail returns id + name and createdBy; list returns the name', async () => {
-    const { token, user } = await loginAs(ALEX);
-    const r = await createWithReceiver(token, user.id);
+  async function receipt(token: string, targetId: string, managerId: string, extra: Record<string, unknown> = {}) {
+    const r = await api<{ id: string }>('POST', '/api/accounting/entries', {
+      token,
+      body: {
+        direction: 'in', kind: 'sale', amount: 100, currency: 'CNY', method: 'alipay',
+        occurredOn: '2026-10-05', managerId, targetId, ...extra,
+      },
+    });
     expect(r.status).toBe(201);
+    return r.body.id;
+  }
 
-    const got = await api<{ order: {
-      createdBy: string | null;
-      paymentReceivedBy: { id: string; name: string } | null;
-    } }>('GET', `/api/sell-orders/${r.body.id}`, { token });
-    expect(got.status).toBe(200);
-    expect(got.body.order.createdBy).toBe(user.id);
-    expect(got.body.order.paymentReceivedBy).toEqual({ id: user.id, name: 'Alex Chen' });
+  // What the page and the list say, which have to agree.
+  async function receiver(token: string, id: string) {
+    const got = await api<{ order: { paymentReceiverName: string | null } }>('GET', `/api/sell-orders/${id}`, { token });
+    const list = await api<{ rows: { id: string; paymentReceiverName: string | null }[] }>('GET', '/api/sell-orders', { token });
+    const name = got.body.order.paymentReceiverName;
+    expect(list.body.rows.find(x => x.id === id)?.paymentReceiverName).toBe(name);
+    return name;
+  }
 
-    const list = await api<{ rows: { id: string; paymentReceiverName: string | null }[] }>(
-      'GET', '/api/sell-orders', { token });
-    const row = list.body.rows.find(x => x.id === r.body.id);
-    expect(row?.paymentReceiverName).toBe('Alex Chen');
+  it('is whoever took the order\'s live Sale receipts, first receipt first', async () => {
+    const { token, user: alex } = await loginAs(ALEX);
+    const { user: sofia } = await loginAs(SOFIA);
+    const id = await createOrder(token);
+    expect(await receiver(token, id)).toBeNull();
+
+    const first = await receipt(token, id, alex.id);
+    await receipt(token, id, alex.id, { occurredOn: '2026-10-07' });
+    expect(await receiver(token, id)).toBe(alex.name);
+
+    const earlier = await receipt(token, id, sofia.id, { occurredOn: '2026-10-01' });
+    expect(await receiver(token, id)).toBe(`${sofia.name}, ${alex.name}`);
+
+    await api('POST', `/api/accounting/entries/${earlier}/void`, { token, body: { reason: 'wrong order' } });
+    expect(await receiver(token, id)).toBe(alex.name);
+    await api('PATCH', `/api/accounting/entries/${first}`, { token, body: { managerId: sofia.id } });
+    expect(await receiver(token, id)).toBe(`${sofia.name}, ${alex.name}`);
   });
 
-  it('create with an unknown receiver: 400', async () => {
-    const { token } = await loginAs(ALEX);
-    const r = await createWithReceiver(token, '00000000-0000-4000-8000-000000000000');
-    expect(r.status).toBe(400);
-    expect(r.body.error).toMatch(/paymentReceivedBy/);
-  });
-
-  it('receiver must be a manager — purchaser id: 400 on create and PATCH', async () => {
-    const { user: marcus } = await loginAs(MARCUS);
-    const { token } = await loginAs(ALEX);
-    const r = await createWithReceiver(token, marcus.id);
-    expect(r.status).toBe(400);
-    expect(r.body.error).toMatch(/manager/);
-
-    const ok = await createWithReceiver(token, null);
-    const patched = await api<{ error: string }>('PATCH', `/api/sell-orders/${ok.body.id}`, {
-      token, body: { paymentReceivedBy: marcus.id },
-    });
-    expect(patched.status).toBe(400);
-  });
-
-  it('PATCH sets, keeps when omitted, and clears with null; meta_changed logged', async () => {
+  it('money paid back out names no receiver', async () => {
     const { token, user } = await loginAs(ALEX);
-    const create = await createWithReceiver(token, null);
-    const id = create.body.id;
+    const id = await createOrder(token);
+    await receipt(token, id, user.id, { direction: 'out' });
+    expect(await receiver(token, id)).toBeNull();
+  });
 
-    const set = await api('PATCH', `/api/sell-orders/${id}`, {
-      token, body: { paymentReceivedBy: user.id },
-    });
-    expect(set.status).toBe(200);
-
-    const sql = getTestDb();
-    let row = (await sql`SELECT payment_received_by FROM sell_orders WHERE id = ${id}`)[0];
-    expect(row.payment_received_by).toBe(user.id);
-
-    // Omitting the field must not touch it.
-    const untouched = await api('PATCH', `/api/sell-orders/${id}`, {
-      token, body: { notes: 'edited notes' },
-    });
-    expect(untouched.status).toBe(200);
-    row = (await sql`SELECT payment_received_by FROM sell_orders WHERE id = ${id}`)[0];
-    expect(row.payment_received_by).toBe(user.id);
-
-    // Explicit null clears.
-    const clear = await api('PATCH', `/api/sell-orders/${id}`, {
-      token, body: { paymentReceivedBy: null },
-    });
-    expect(clear.status).toBe(200);
-    row = (await sql`SELECT payment_received_by FROM sell_orders WHERE id = ${id}`)[0];
+  it('ignores a receiver picked on a page from before the change', async () => {
+    const { token, user } = await loginAs(ALEX);
+    const id = await createOrder(token, { paymentReceivedBy: user.id });
+    const patched = await api('PATCH', `/api/sell-orders/${id}`, { token, body: { paymentReceivedBy: user.id } });
+    expect(patched.status).toBe(200);
+    expect(await receiver(token, id)).toBeNull();
+    const row = (await getTestDb()`SELECT payment_received_by FROM sell_orders WHERE id = ${id}`)[0];
     expect(row.payment_received_by).toBeNull();
-
-    const events = (await eventsOf(id)).filter(e => e.kind === 'meta_changed');
-    const receiverChanges = events.flatMap(e =>
-      (e.detail.changes as { field: string; from: unknown; to: unknown }[])
-        .filter(ch => ch.field === 'payment_received_by'));
-    expect(receiverChanges.length).toBe(2);
-    expect(receiverChanges[0]).toMatchObject({ from: null, to: user.id });
-    expect(receiverChanges[1]).toMatchObject({ from: user.id, to: null });
-  });
-
-  it('PATCH with an unknown receiver: 400', async () => {
-    const { token } = await loginAs(ALEX);
-    const create = await createWithReceiver(token, null);
-    const r = await api('PATCH', `/api/sell-orders/${create.body.id}`, {
-      token, body: { paymentReceivedBy: '00000000-0000-4000-8000-000000000000' },
-    });
-    expect(r.status).toBe(400);
-  });
-
-  // The receiver is the one field that stays open after the deal closes — the
-  // desktop modal offers it inline on Done / Closed orders, where the line
-  // set, customer and currency are all frozen. Lock that in so a broader
-  // "freeze everything on Done" guard can't take it away unnoticed.
-  it('PATCH receiver still works on a Done and on a Closed order', async () => {
-    const { token, user } = await loginAs(ALEX);
-    const sql = getTestDb();
-
-    const done = (await createWithReceiver(token, null)).body.id;
-    await signOffAll(done);
-    const toDone = await api('POST', `/api/sell-orders/${done}/status`, {
-      token, body: { to: 'Done', note: 'paid' },
-    });
-    expect(toDone.status).toBe(200);
-    const setDone = await api('PATCH', `/api/sell-orders/${done}`, {
-      token, body: { paymentReceivedBy: user.id },
-    });
-    expect(setDone.status).toBe(200);
-    const detail = await api<{ order: { status: string; paymentReceivedBy: { id: string } | null } }>(
-      'GET', `/api/sell-orders/${done}`, { token });
-    expect(detail.body.order.status).toBe('Done');
-    expect(detail.body.order.paymentReceivedBy?.id).toBe(user.id);
-
-    const closed = (await createWithReceiver(token, null)).body.id;
-    const toClosed = await api('POST', `/api/sell-orders/${closed}/status`, {
-      token, body: { to: 'Closed', note: 'drop', closeReasonId: 'other' },
-    });
-    expect(toClosed.status).toBe(200);
-    const setClosed = await api('PATCH', `/api/sell-orders/${closed}`, {
-      token, body: { paymentReceivedBy: user.id },
-    });
-    expect(setClosed.status).toBe(200);
-    const row = (await sql`SELECT status, payment_received_by FROM sell_orders WHERE id = ${closed}`)[0];
-    expect(row.status).toBe('Closed');
-    expect(row.payment_received_by).toBe(user.id);
+    expect((await eventsOf(id)).filter(e => e.kind === 'meta_changed')).toEqual([]);
   });
 });
 

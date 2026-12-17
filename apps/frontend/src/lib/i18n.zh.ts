@@ -905,7 +905,7 @@ const zh: Record<string, string> = {
   reopenSoSubmitting: '正在重新打开…',
   reopenSoError: '重新打开失败',
   paymentReceiverLabel: '收款人',
-  paymentReceiverNone: '未指定',
+  paymentReceiverNone: '暂无收款记录',
   fieldPaymentReceiver: '收款人',
   poOnBehalfLabel: '采购员',
   poOnBehalfSelf: '本人',

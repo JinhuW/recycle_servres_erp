@@ -8,7 +8,6 @@ import { fmtUSD, fmtMoney, fmtDate } from '../../lib/format';
 import { fetchRateToUsd, type FxInfo } from '../../lib/fxRate';
 import { useT } from '../../lib/i18n';
 import { useEscapeKey } from '../../lib/useEscapeKey';
-import { useManagerOptions } from '../../lib/useManagers';
 
 // Draft-sell-order modal: manager picks items off Inventory, the modal lets
 // them pick a customer, tweak qty / unit price per line, and save a Draft sell
@@ -64,9 +63,6 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
   const { t, locale } = useT();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerId, setCustomerId] = useState<string>('');
-  // Receivers are managers only — the backend rejects anyone else.
-  const members = useManagerOptions();
-  const [paymentReceivedBy, setPaymentReceivedBy] = useState<string>('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   // Per-order currency. Line prices are entered in it; the FX snapshot (only
@@ -177,7 +173,6 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
         customerId,
         notes,
         currency,
-        paymentReceivedBy: paymentReceivedBy || null,
         lines: lines.map(l => ({
           inventoryId: l.inventoryId,
           category:    l.category,
@@ -248,19 +243,6 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
             <div style={{ marginTop: 12 }}>
               <label className="so-label">{t('currency.label')}</label>
               <CurrencyPicker value={currency} onChange={setCurrency} t={t} />
-            </div>
-            <div style={{ marginTop: 12 }}>
-              <label className="so-label">{t('paymentReceiverLabel')}</label>
-              <select
-                className="select"
-                value={paymentReceivedBy}
-                onChange={e => setPaymentReceivedBy(e.target.value)}
-              >
-                <option value="">{t('paymentReceiverNone')}</option>
-                {members.map(m => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
-              </select>
             </div>
           </div>
 

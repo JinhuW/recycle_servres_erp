@@ -1739,7 +1739,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
 
     // Payment receiver
     paymentReceiverLabel: 'Payment receiver',
-    paymentReceiverNone: 'Not assigned',
+    paymentReceiverNone: 'No receipt yet',
     fieldPaymentReceiver: 'Payment receiver',
 
     // Manager filing a PO for a purchaser
