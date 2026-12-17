@@ -127,7 +127,7 @@ members.post('/', async (c) => {
       phone: body.phone,
       title: body.title,
       password: body.password,
-    });
+    }, c.var.user.id);
     return c.json(r, 201);
   } catch (err) {
     if ((err as { code?: string }).code !== '23505') throw err;
@@ -176,7 +176,7 @@ members.patch('/:id', async (c) => {
   // The pre-check above answers the ordinary case cheaply; the transaction's
   // own count, under the membership lock, is the one that holds under a race.
   try {
-    await updateMember(sql, id, body);
+    await updateMember(sql, id, body, c.var.user.id);
   } catch (e) {
     if (e instanceof LastManagerError) return c.json({ error: e.message }, 400);
     throw e;

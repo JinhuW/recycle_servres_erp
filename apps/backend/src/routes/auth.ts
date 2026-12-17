@@ -11,6 +11,7 @@ import {
   clearAuthCookies,
   sha256hex,
 } from '../auth';
+import { accessCols, withAccess, type RawUser } from '../lib/access';
 import { clientIp } from '../lib/clientIp';
 import { reserveAttempt } from '../lib/loginAttempts';
 import { isEmail } from '../lib/email';
@@ -53,19 +54,11 @@ auth.post('/login', async (c) => {
   const attempt = await reserveAttempt(sql, { email, ip, ipKnown });
   if (attempt.locked) return tooMany();
   try {
-    const rows = await sql<
-      {
-        id: string; email: string; name: string; initials: string;
-        role: string; team: string | null; language: string;
-        defaultWarehouseId: string | null;
-        preferences: Record<string, unknown>; ebayAccess: boolean; password_hash: string;
-        credential_version: number;
-      }[]
-    >`
+    const rows = await sql<(RawUser & { password_hash: string; credential_version: number })[]>`
       SELECT id, email, name, initials, role, team, language,
              default_warehouse_id AS "defaultWarehouseId",
              COALESCE(preferences, '{}'::jsonb) AS preferences,
-             (role = 'purchaser' AND ebay_access) AS "ebayAccess",
+             ${accessCols(sql)},
              password_hash, credential_version
       FROM users
       WHERE email = ${email} AND active = TRUE
@@ -91,15 +84,8 @@ auth.post('/login', async (c) => {
       c.env, { id: u.id, email: u.email, role: u.role, credentialVersion: u.credential_version }, familyId,
     );
     setAuthCookies(c, c.env as Env, token, refreshRaw);
-    return c.json({
-      user: {
-        id: u.id, email: u.email, name: u.name, initials: u.initials,
-        role: u.role, team: u.team, language: u.language,
-        defaultWarehouseId: u.defaultWarehouseId,
-        preferences: u.preferences ?? {},
-        ebayAccess: u.ebayAccess,
-      },
-    });
+    const { password_hash: _hash, credential_version: _cv, ...row } = u;
+    return c.json({ user: withAccess(row) });
   } finally {
     await attempt.release();
   }

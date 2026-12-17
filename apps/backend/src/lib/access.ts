@@ -1,0 +1,53 @@
+import type { MiddlewareHandler } from 'hono';
+import { ALL_ACCESS, parseAccess, type AccessKey } from '@recycle-erp/shared';
+import type { SqlLike } from '../db';
+import type { Env, User } from '../types';
+
+// A `users` row as accessCols leaves it: the stored keys, not yet checked
+// against what this build knows.
+export type RawUser = Omit<User, 'access' | 'viewAccess' | 'ebayAccess'> & { access: string[] };
+
+/** Select-list columns for a query on `users` (unaliased), for withAccess to finish. */
+export function accessCols(sql: SqlLike) {
+  return sql`
+    users.role_id AS "roleId",
+    (SELECT r.name FROM roles r WHERE r.id = users.role_id) AS "roleName",
+    ARRAY(
+      SELECT ra.access FROM role_access ra WHERE ra.role_id = users.role_id
+      UNION
+      SELECT ma.access FROM member_access ma WHERE ma.user_id = users.id
+    ) AS access`;
+}
+
+// Manager's set is the registry itself, so a key added by a release is theirs
+// at once and no stored row can take one away.
+export function withAccess<T extends RawUser>(row: T): Omit<T, 'access'> & User {
+  const access = row.role === 'manager' ? [...ALL_ACCESS] : parseAccess(row.access);
+  return {
+    ...row,
+    access,
+    viewAccess: access,
+    // Tabs still open on a bundle that knows only this flag.
+    ebayAccess: row.role === 'purchaser' && access.includes('ebay.view'),
+  };
+}
+
+export function can(user: User, key: AccessKey): boolean {
+  return user.access.includes(key);
+}
+
+export function canRead(user: User, key: AccessKey): boolean {
+  return user.viewAccess.includes(key);
+}
+
+// Router- or route-level gate: holding any one of the keys is enough.
+export function requireAccess(...any: AccessKey[]): MiddlewareHandler<{
+  Bindings: Env;
+  Variables: { user: User };
+}> {
+  return async (c, next) => {
+    const holds = c.req.method === 'GET' || c.req.method === 'HEAD' ? canRead : can;
+    if (!any.some((key) => holds(c.var.user, key))) return c.json({ error: 'Forbidden' }, 403);
+    return next();
+  };
+}

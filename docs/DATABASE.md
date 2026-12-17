@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-10:** ERP migration `0301`, Reddit tracker migration `0017`,
+**As of 2026-12-17:** ERP migration `0305`, Reddit tracker migration `0017`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -39,7 +39,7 @@ refresh a section.
 
 | Database | Owner | Engine | Where it runs | Connection | Schema source | Tables |
 | --- | --- | --- | --- | --- | --- | --- |
-| **ERP** | `apps/backend` | Postgres 18 | Railway project `recycle-erp-experiment`, with one Postgres per environment (production, dev) | `DATABASE_URL` | `apps/backend/migrations/*.sql`, applied by `scripts/migrate.mjs` | 82 |
+| **ERP** | `apps/backend` | Postgres 18 | Railway project `recycle-erp-experiment`, with one Postgres per environment (production, dev) | `DATABASE_URL` | `apps/backend/migrations/*.sql`, applied by `scripts/migrate.mjs` | 138 |
 | **Reddit tracker** | `trackers/reddit` (`api`, `worker` and the OCI worker VMs) | Postgres | Railway project `reddits-tracker`, with public networking on so the OCI VMs can reach it | `DATABASE_URL` | `trackers/reddit/migrations/*.sql`, applied by `scripts/migrate.ts` | 21 + 1 view |
 | **Facebook coordinator** | `trackers/facebook/rs_coordinator` | Postgres 16 in prod; SQLite locally and in tests | Railway project `facebook-tracker` (Terraform in `trackers/facebook/infra/`), reached by the coordinator on the homelab VM through Railway's TCP proxy | `RS_DATABASE_URL`, else `DATABASE_URL`; with neither set, SQLite at `RS_COORDINATOR_DB` | `SCHEMA` plus the `*_EXTRA_COLUMNS` lists in `rs_coordinator/db.py`, applied at boot | 32 |
 
@@ -187,13 +187,15 @@ isolation boundary (`trackers/facebook/infra/README.md`).
 
 ### People, sign-in and connectors
 
-Staff accounts and everything that proves who is calling. users holds the managers and purchasers, login_attempts throttles password guesses, and refresh_tokens backs the browser's session cookie; oauth_clients, oauth_pending_consent, oauth_authorization_codes and oauth_refresh_tokens are the OAuth 2.1 server behind the MCP connectors and the service clients (the market scraper, memtrade). notifications is each user's in-app inbox.
+Staff accounts and everything that proves who is calling. users holds the managers and purchasers, roles, role_access and member_access say what each may open and access_events is the history of changes to them, login_attempts throttles password guesses, and refresh_tokens backs the browser's session cookie; oauth_clients, oauth_pending_consent, oauth_authorization_codes and oauth_refresh_tokens are the OAuth 2.1 server behind the MCP connectors and the service clients (the market scraper, memtrade). notifications is each user's in-app inbox.
 
-Tables: [`users`](#erp-users), [`login_attempts`](#erp-login-attempts), [`refresh_tokens`](#erp-refresh-tokens), [`oauth_clients`](#erp-oauth-clients), [`oauth_authorization_codes`](#erp-oauth-authorization-codes), [`oauth_refresh_tokens`](#erp-oauth-refresh-tokens), [`oauth_pending_consent`](#erp-oauth-pending-consent), [`notifications`](#erp-notifications)
+Tables: [`users`](#erp-users), [`roles`](#erp-roles), [`role_access`](#erp-role-access), [`member_access`](#erp-member-access), [`access_events`](#erp-access-events), [`login_attempts`](#erp-login-attempts), [`refresh_tokens`](#erp-refresh-tokens), [`oauth_clients`](#erp-oauth-clients), [`oauth_authorization_codes`](#erp-oauth-authorization-codes), [`oauth_refresh_tokens`](#erp-oauth-refresh-tokens), [`oauth_pending_consent`](#erp-oauth-pending-consent), [`notifications`](#erp-notifications)
 
 ```mermaid
 erDiagram
   warehouses |o--o{ users : "default_warehouse_id"
+  roles ||--o{ users : "role_id"
+  roles ||--o{ role_access : "role_id"
   oauth_clients ||--o{ oauth_authorization_codes : "client_id"
   oauth_clients ||--o{ oauth_refresh_tokens : "client_id"
   oauth_refresh_tokens |o--o{ oauth_refresh_tokens : "parent_id"
@@ -212,7 +214,7 @@ One row per staff member who can sign in: a manager, a purchaser or the eBay ope
 | `email` | `text` | ✓ |  | Login name, stored lower-cased; unique. |
 | `name` | `text` | ✓ |  |  |
 | `initials` | `text` | ✓ |  | Avatar letters: first letters of up to two words of the name. Set at creation; a rename does not recompute it. |
-| `role` | `text` | ✓ |  | manager (sees and does everything), purchaser (the buying side and their own POs) or ebay (the eBay desk only; authMiddleware denies every other route, and OAuth grants it no scope). |
+| `role` | `text` | ✓ |  | manager (sees and does everything), purchaser (the buying side and their own POs) or ebay (the eBay desk only; authMiddleware denies every other route, and OAuth grants it no scope). Derived from `role_id` by a trigger since 0305, for the checks that still read it: a custom role is stored as purchaser, never manager. |
 | `team` | `text` |  |  | Free-text team label, edited on Members. |
 | `password_hash` | `text` | ✓ |  | bcrypt hash (cost 10) of the password. |
 | `language` | `text` | ✓ | `'en'` | UI language, en or zh. Legacy mirror of preferences.language, kept in sync by the preferences endpoint and still returned at sign-in. |
@@ -225,15 +227,92 @@ One row per staff member who can sign in: a manager, a purchaser or the eBay ope
 | `default_warehouse_id` | `text` |  |  | → warehouses. The member's home warehouse; new POs filed for them default to it. |
 | `tokens_valid_after` | `timestamptz` |  |  | The second of the last password change or reset; cookie and OAuth tokens issued earlier are refused. NULL = never changed. |
 | `credential_version` | `integer` | ✓ | `1` | Bumped by every password change, reset or deactivation; a token carries the version it was minted under and is refused once this moves. |
-| `ebay_access` | `boolean` | ✓ | `false` | A purchaser who also works the eBay desk, set on Settings → Members (0294). Read only as `role = 'purchaser' AND ebay_access`; cleared when the role moves off purchaser. |
+| `ebay_access` | `boolean` | ✓ | `false` | A purchaser who also works the eBay desk (0294). Since 0305 a copy of the `ebay.view` extra in `member_access`, which is what the app reads; kept only so a build from before 0305 gives the same answer, and to be dropped a release later. Cleared by any role change. |
+| `role_id` | `text` | ✓ |  | → roles. The member's role (0305). A write that changes `role` alone, as older builds do, moves it along. |
 
 - **Primary key:** `id`
-- **References:** `default_warehouse_id` → `warehouses.id` (on delete set null)
+- **References:** `default_warehouse_id` → `warehouses.id` (on delete set null); `role_id` → `roles.id` (on delete restrict)
 - **Unique:** `(email)`
 - **Checks:** `role IN ('manager', 'purchaser', 'ebay')` (0254)
-- **Indexes:** `users_default_warehouse_idx` (default_warehouse_id)
+- **Indexes:** `users_default_warehouse_idx` (default_warehouse_id); `users_role_id_idx` (role_id)
+- **Triggers:** `users_role_sync` (before insert or update of role, role_id → `users_role_sync()`); `users_extras_sync` (after insert or update of role, role_id, ebay_access → `users_extras_sync()`)
 
 Soft delete via `active`. A password change or reset stamps tokens_valid_after and bumps credential_version, and a deactivation bumps credential_version, so every cookie and OAuth token issued before stops working on its next request.
+
+<a id="erp-roles"></a>
+
+#### `roles`
+
+One row per role a member can have (0305): a named set of accesses. Manager, Purchaser and eBay operator are built in; the rest are made by a manager.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `text` | ✓ |  | manager, purchaser or ebay for the built-in three. |
+| `name` | `text` | ✓ |  | Shown on Members and Roles; unique ignoring case. |
+| `built_in` | `boolean` | ✓ | `false` | TRUE for the three the code knows by id; they cannot be deleted. |
+| `created_at` | `timestamptz` | ✓ | `now()` |  |
+| `updated_at` | `timestamptz` | ✓ | `now()` |  |
+
+- **Primary key:** `id`
+- **Indexes:** `roles_name_lower_key` (unique, lower(name))
+
+A role still held by a member can't be deleted (`users.role_id` restricts it).
+
+<a id="erp-role-access"></a>
+
+#### `role_access`
+
+The accesses each role gives, one row per access. Read with the user on every request (`lib/access.ts`).
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `role_id` | `text` | ✓ |  | → roles. Manager has no rows: it holds every access the running build knows. |
+| `access` | `text` | ✓ |  | A key of `packages/shared/src/access.ts`, such as orders.view. One this build doesn't know (saved by a later release) is ignored, so there is no CHECK. |
+
+- **Primary key:** `(role_id, access)`
+- **References:** `role_id` → `roles.id` (on delete cascade)
+
+<a id="erp-member-access"></a>
+
+#### `member_access`
+
+Extra accesses given to one member on top of their role. Extras only add, and a role change clears them.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `user_id` | `uuid` | ✓ |  | → users. The member who holds the extra. |
+| `access` | `text` | ✓ |  | As in `role_access`. `ebay.view` is the eBay desk toggle on Settings → Members. |
+| `granted_by` | `uuid` |  |  | → users. The manager who gave it; NULL for one carried over by 0305 or written by an older build through `users.ebay_access`. |
+| `granted_at` | `timestamptz` | ✓ | `now()` |  |
+
+- **Primary key:** `(user_id, access)`
+- **References:** `user_id` → `users.id` (on delete cascade); `granted_by` → `users.id` (on delete set null)
+- **Indexes:** `member_access_granted_by_idx` (granted_by)
+
+Until `users.ebay_access` is dropped, code that writes the `ebay.view` extra writes that column too. The `users_extras_sync` trigger covers the other direction only.
+
+<a id="erp-access-events"></a>
+
+#### `access_events`
+
+History of changes to roles and to members' access. Created empty by 0305; nothing writes it yet.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `uuid` | ✓ | `gen_random_uuid()` |  |
+| `created_at` | `timestamptz` | ✓ | `now()` |  |
+| `actor_id` | `uuid` |  |  | → users. Who made the change. |
+| `kind` | `text` | ✓ |  | role_created, role_edited, role_deleted, member_role, member_extras, signed_out or mode (the gate switched between logging and refusing). |
+| `role_id` | `text` |  |  | The role concerned. Not a foreign key, so the history outlives a deleted role. |
+| `role_name` | `text` |  |  | The role's name at the time. |
+| `user_id` | `uuid` |  |  | → users. The member concerned. |
+| `before` | `text[]` |  |  | What was held before the change. |
+| `after` | `text[]` |  |  | What was held after it. |
+
+- **Primary key:** `id`
+- **References:** `actor_id` → `users.id` (on delete set null); `user_id` → `users.id` (on delete cascade)
+- **Checks:** `kind IN ('role_created', 'role_edited', 'role_deleted', 'member_role', 'member_extras', 'signed_out', 'mode')`
+- **Indexes:** `access_events_user_idx` (user_id, created_at); `access_events_role_idx` (role_id, created_at); `access_events_actor_idx` (actor_id)
 
 <a id="erp-login-attempts"></a>
 
@@ -3489,6 +3568,8 @@ These are the app's own functions. The rest of `public`'s functions belong to
 | `orders_sync_accounting_payer()` | `trigger` | AFTER UPDATE trigger on orders, firing when commission_paid_by, commission_paid_by_company, payment or paid_by changes, that calls accounting_sync_payer for the PO. |
 | `sell_order_events_lock()` | `trigger` | Trigger functions behind the BEFORE UPDATE and BEFORE DELETE triggers (<table>_no_update, <table>_no_delete) on accounting_entry_events, fb_pool_events, inventory_events, order_events and sell_order_events: they raise, which makes those ledgers append-only. The inventory, order and accounting-entry versions let a DELETE through when another trigger fired it (pg_trigger_depth() > 1), so a parent's FK cascade can still remove its history; the fb_pool and sell-order versions refuse every update and delete. |
 | `supplier_name_key(name text)` | `text` | A supplier's identity key from its name: an all-ASCII name upper-cased and stripped to A–Z and 0–9, otherwise 'U:' plus the trimmed, whitespace-folded, lower-cased text. It generates suppliers.match_key (with the zip) and is called by routes/suppliers.ts and routes/packages.ts for suggestions, package adoption and the duplicate check. |
+| `users_extras_sync()` | `trigger` | AFTER INSERT OR UPDATE OF role, role_id, ebay_access trigger on users: a changed role_id deletes the member's `member_access` rows, and ebay_access turned on or off adds or removes the `ebay.view` extra, so a build from before 0305 that writes only the column still changes what the member holds. |
+| `users_role_sync()` | `trigger` | BEFORE INSERT OR UPDATE OF role, role_id trigger on users: role_id follows a role written alone (an older build), then role is derived from role_id (manager and ebay as themselves, any other role purchaser). A changed role_id also clears an ebay_access that was already on. |
 
 #### Role `mcp_reader`
 

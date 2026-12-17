@@ -7,6 +7,7 @@
 // network request can never be a key: there is no header to forge.
 
 import type { Sql } from 'postgres';
+import { accessCols, withAccess, type RawUser } from '../lib/access';
 import type { Env, OAuthCtx, User } from '../types';
 
 type FetchApp = { fetch: (req: Request, env: Env) => Response | Promise<Response> };
@@ -44,18 +45,18 @@ export async function loadBridgeUser(sql: Sql, ctx: OAuthCtx): Promise<User> {
   if (!ctx.userId) {
     throw new Error('this tool reads as a signed-in user; a service-client token has none');
   }
-  const rows = await sql<User[]>`
+  const rows = await sql<RawUser[]>`
     SELECT id, email, name, initials, role, team, language,
            default_warehouse_id AS "defaultWarehouseId",
            COALESCE(preferences, '{}'::jsonb) AS preferences,
-           (role = 'purchaser' AND ebay_access) AS "ebayAccess"
+           ${accessCols(sql)}
     FROM users WHERE id = ${ctx.userId} AND active = TRUE LIMIT 1
   `;
   if (rows.length === 0) throw new Error('the connector\'s user is no longer active');
   // "Preview as purchaser" is a lens on the manager's screen. An agent asked
   // for the business's numbers must not inherit it silently.
   const { ['tweaks.rolePreview']: _preview, ...preferences } = rows[0].preferences ?? {};
-  return { ...rows[0], preferences };
+  return withAccess({ ...rows[0], preferences });
 }
 
 type Query = Record<string, string | undefined>;

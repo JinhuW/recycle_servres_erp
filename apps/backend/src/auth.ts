@@ -12,6 +12,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { setCookie, deleteCookie, getCookie } from 'hono/cookie';
 import type postgres from 'postgres';
 import { getDb, type SqlLike } from './db';
+import { accessCols, withAccess, type RawUser } from './lib/access';
 import { addLogContext } from './lib/log';
 import { bridgedUser } from './mcp/bridge';
 import type { Env, User } from './types';
@@ -146,11 +147,11 @@ export const authMiddleware: MiddlewareHandler<{
   if (!payload) return c.json({ error: 'Invalid auth token' }, 401);
 
   const sql = getDb(c.env);
-  const rows = await sql<(User & { stale: boolean; sessionLive: boolean })[]>`
+  const rows = await sql<(RawUser & { stale: boolean; sessionLive: boolean })[]>`
     SELECT id, email, name, initials, role, team, language,
            default_warehouse_id AS "defaultWarehouseId",
            COALESCE(preferences, '{}'::jsonb) AS preferences,
-           (role = 'purchaser' AND ebay_access) AS "ebayAccess",
+           ${accessCols(sql)},
            ((tokens_valid_after IS NOT NULL
               AND to_timestamp(${payload.iat}) < tokens_valid_after)
             OR (${payload.cv ?? null}::int IS NOT NULL
@@ -165,12 +166,13 @@ export const authMiddleware: MiddlewareHandler<{
     LIMIT 1
   `;
   if (rows.length === 0) return c.json({ error: 'User not found' }, 401);
-  const { stale, sessionLive, ...user } = rows[0];
+  const { stale, sessionLive, ...row } = rows[0];
   // Minted before the credentials last changed, or after its session ended.
   // A plain 401, so a session that kept its refresh family (the one that made
   // the change) refreshes past it.
   if (stale || !sessionLive) return c.json({ error: 'Session expired' }, 401);
 
+  const user = withAccess(row);
   c.set('user', user);
   addLogContext({ userId: user.id });
   if (user.role === 'ebay' && !ebayRoleMayCall(c.req.method, c.req.path)) {

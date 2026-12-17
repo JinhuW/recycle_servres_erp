@@ -97,7 +97,9 @@ export async function listMembers(
   // Uses a scalar subquery to avoid inflating order_count via the sell-side joins.
   const rows = await sql`
     SELECT u.id, u.email, u.name, u.initials, u.role,
-           (u.role = 'purchaser' AND u.ebay_access) AS "ebayAccess",
+           (u.role = 'purchaser' AND EXISTS (
+             SELECT 1 FROM member_access ma WHERE ma.user_id = u.id AND ma.access = 'ebay.view'
+           )) AS "ebayAccess",
            u.team, u.phone, u.title,
            u.active, u.created_at,
            u.last_seen_at,
@@ -128,26 +130,43 @@ export async function listMembers(
 export async function createMember(
   sql: Sql,
   input: CreateMemberInput,
+  actorId: string | null = null,
 ): Promise<{ id: string; password: string }> {
   const password = input.password || generateTempPassword();
   const hash = await hashPassword(password);
   const initials = initialsFor(input.name);
-  const r = await sql`
-    INSERT INTO users (email, name, initials, role, ebay_access, team, phone, title, password_hash)
-    VALUES (
-      ${input.email.trim().toLowerCase()}, ${input.name}, ${initials}, ${input.role},
-      ${input.role === 'purchaser' && input.ebayAccess === true},
-      ${input.team ?? null}, ${input.phone ?? null}, ${input.title ?? null}, ${hash}
-    )
-    RETURNING id
+  const id = await sql.begin(async (tx) => {
+    const [r] = await tx<{ id: string }[]>`
+      INSERT INTO users (email, name, initials, role, ebay_access, team, phone, title, password_hash)
+      VALUES (
+        ${input.email.trim().toLowerCase()}, ${input.name}, ${initials}, ${input.role},
+        ${input.role === 'purchaser' && input.ebayAccess === true},
+        ${input.team ?? null}, ${input.phone ?? null}, ${input.title ?? null}, ${hash}
+      )
+      RETURNING id
+    `;
+    if (input.ebayAccess === true) await grantEbayDeskTx(tx, r.id, actorId);
+    return r.id;
+  });
+  return { id, password };
+}
+
+// `ebay_access` is written with the extra until the column is dropped, so a
+// build from before extras reads the same answer. A trigger (0305) makes the
+// extra from the column, without knowing who gave it; this names them.
+async function grantEbayDeskTx(tx: SqlLike, id: string, actorId: string | null): Promise<void> {
+  await tx`
+    INSERT INTO member_access (user_id, access, granted_by)
+    SELECT id, 'ebay.view', ${actorId} FROM users WHERE id = ${id} AND role = 'purchaser'
+    ON CONFLICT (user_id, access) DO UPDATE SET granted_by = EXCLUDED.granted_by
   `;
-  return { id: (r[0] as { id: string }).id, password };
 }
 
 export async function updateMember(
   sql: Sql,
   id: string,
   input: UpdateMemberInput,
+  actorId: string | null = null,
 ): Promise<void> {
   const hash = input.password ? await hashPassword(input.password) : null;
   // A reset also kills the access tokens already issued, which revoking the
@@ -164,7 +183,11 @@ export async function updateMember(
     // a demotion has to end them now rather than at the next refresh. The cv
     // bump stops the access tokens already issued — cookie sessions read the
     // role from the row anyway and just re-mint.
-    const [cur] = await tx<{ role: MemberRole }[]>`SELECT role FROM users WHERE id = ${id} FOR UPDATE`;
+    const [cur] = await tx<{ role: MemberRole; hadEbay: boolean }[]>`
+      SELECT role, EXISTS (
+               SELECT 1 FROM member_access ma WHERE ma.user_id = users.id AND ma.access = 'ebay.view'
+             ) AS "hadEbay"
+      FROM users WHERE id = ${id} FOR UPDATE`;
     // Becoming the eBay operator drops every scope too (restrictScopesToRole).
     const demoted = input.role !== undefined && input.role !== cur?.role
       && (cur?.role === 'manager' || input.role === 'ebay');
@@ -185,6 +208,12 @@ export async function updateMember(
         credential_version = credential_version + (CASE WHEN ${bumpsCv} THEN 1 ELSE 0 END)
       WHERE id = ${id}
     `;
+    // A role change cleared the extras (0305's trigger), so this grant is new.
+    const roleChanged = input.role !== undefined && input.role !== cur?.role;
+    if (input.ebayAccess === true && (roleChanged || !cur?.hadEbay)) await grantEbayDeskTx(tx, id, actorId);
+    if (input.ebayAccess === false) {
+      await tx`DELETE FROM member_access WHERE user_id = ${id} AND access = 'ebay.view'`;
+    }
     if (endsSessions) await revokeUserRefreshTokens(tx, id);
     if (bumpsCv) await revokeUserOAuthTokens(tx, id);
   });
