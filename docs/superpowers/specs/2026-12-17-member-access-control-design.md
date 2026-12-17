@@ -73,7 +73,7 @@ done; split one only when someone needs the halves apart.
 **`costs.view` means other people's costs and profit.** What a member entered
 themselves, and their own profit and commission, stay visible without it.
 
-**Tables.** `roles` (name, base type, built-in flag), `role_access` (role,
+**Tables.** `roles` (name, built-in flag), `role_access` (role,
 access), `member_access` (member, extra access, who gave it), `users.role_id`.
 Effective access = the role's set plus the extras.
 
