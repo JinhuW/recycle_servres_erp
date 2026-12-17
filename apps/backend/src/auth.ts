@@ -12,7 +12,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { setCookie, deleteCookie, getCookie } from 'hono/cookie';
 import type postgres from 'postgres';
 import { getDb, type SqlLike } from './db';
-import { accessCols, withAccess, type RawUser } from './lib/access';
+import { accessCols, liveAccess, withAccess, type RawUser } from './lib/access';
 import { gateMode, passesGate } from './lib/accessGate';
 import { addLogContext } from './lib/log';
 import { bridgedUser } from './mcp/bridge';
@@ -123,6 +123,39 @@ export async function verifyToken(env: Env, token: string): Promise<AccessTokenP
   }
 }
 
+// Whether the session behind a verified token still stands, for a query on
+// `users`: stale = minted before the credentials last changed; sessionLive =
+// its refresh family is neither revoked nor expired.
+const sessionCols = (sql: SqlLike, payload: AccessTokenPayload) => sql`
+  ((tokens_valid_after IS NOT NULL
+     AND to_timestamp(${payload.iat}) < tokens_valid_after)
+   OR (${payload.cv ?? null}::int IS NOT NULL
+       AND credential_version <> ${payload.cv ?? null}::int)) AS stale,
+  EXISTS (
+    SELECT 1 FROM refresh_tokens rt
+    WHERE rt.family_id = ${payload.fid ?? null}::uuid
+      AND rt.revoked_at IS NULL AND rt.expires_at > NOW()
+  ) AS "sessionLive"`;
+
+/**
+ * For a write that outlives the session making it, such as approving a
+ * connector: takes the caller's row as whatever ends their sessions does, then
+ * asks again whether this one still stands. authMiddleware's answer is from
+ * before the wait. Null when it doesn't; otherwise what the caller holds now.
+ */
+export async function holdSessionTx(
+  tx: SqlLike, env: Env, at: string, userId: string,
+): Promise<Awaited<ReturnType<typeof liveAccess>>> {
+  const payload = await verifyToken(env, at);
+  if (payload?.sub !== userId) return null;
+  await tx`SELECT 1 FROM users WHERE id = ${userId} FOR SHARE`;
+  // Its own statement: one that waited for the row would still read the
+  // refresh tokens as they were before the wait.
+  const [row] = await tx<{ stale: boolean; sessionLive: boolean }[]>`
+    SELECT ${sessionCols(tx, payload)} FROM users WHERE id = ${userId}`;
+  return row && !row.stale && row.sessionLive ? liveAccess(tx, userId) : null;
+}
+
 // Hono middleware: reads the access JWT from the httpOnly `at` cookie, looks
 // up the user, and attaches it as c.var.user. 401s if missing/invalid.
 export const authMiddleware: MiddlewareHandler<{
@@ -154,15 +187,7 @@ export const authMiddleware: MiddlewareHandler<{
            default_warehouse_id AS "defaultWarehouseId",
            COALESCE(preferences, '{}'::jsonb) AS preferences,
            ${accessCols(sql)},
-           ((tokens_valid_after IS NOT NULL
-              AND to_timestamp(${payload.iat}) < tokens_valid_after)
-            OR (${payload.cv ?? null}::int IS NOT NULL
-                AND credential_version <> ${payload.cv ?? null}::int)) AS stale,
-           EXISTS (
-             SELECT 1 FROM refresh_tokens rt
-             WHERE rt.family_id = ${payload.fid ?? null}::uuid
-               AND rt.revoked_at IS NULL AND rt.expires_at > NOW()
-           ) AS "sessionLive"
+           ${sessionCols(sql, payload)}
     FROM users
     WHERE id = ${payload.sub} AND active = TRUE
     LIMIT 1

@@ -11,7 +11,7 @@ import { epochSeconds, hashPassword, generateTempPassword, revokeUserRefreshToke
 import { revokeUserOAuthTokens } from '../oauth/tokens';
 import { effUnitCost, poFeeBasis } from '../lib/po-cost';
 import {
-  assignableRoleTx, findMemberTx, lockAccessTx, loses, memberTx, recordEventTx, writeExtrasTx, type MemberHeld,
+  assignableRoleTx, beginAccessWriteTx, findMemberTx, loses, memberTx, recordEventTx, writeExtrasTx, type MemberHeld,
 } from './roles';
 
 export type MemberRole = 'manager' | 'purchaser' | 'ebay';
@@ -142,7 +142,7 @@ export async function createMember(
   const hash = await hashPassword(password);
   const initials = initialsFor(input.name);
   const id = await sql.begin(async (tx) => {
-    await lockAccessTx(tx);
+    await beginAccessWriteTx(tx, actorId);
     const role = await assignableRoleTx(tx, input.roleId);
     const extras = withEbayDesk([], input.ebayAccess, role);
     // users.role is left to 0305's trigger, which derives it from role_id.
@@ -189,7 +189,7 @@ export async function updateMember(
   // (possibly stolen) tokens working against the new state.
   const endsSessions = hash !== null || input.active === false;
   await sql.begin(async (tx) => {
-    await lockAccessTx(tx);
+    await beginAccessWriteTx(tx, actorId);
     const member = await memberTx(tx, id);
     const moving = input.roleId !== undefined && input.roleId !== member.roleRow.id;
     const role = moving ? await assignableRoleTx(tx, input.roleId!) : member.roleRow;
@@ -252,9 +252,9 @@ export async function canHoldAction(sql: SqlLike, userId: string): Promise<boole
 // are always consistent: a crash between the two would leave a deactivated
 // user whose refresh tokens can still mint new access tokens. Returns true if
 // a row was updated, false if no such user.
-export async function deactivateMember(sql: Sql, id: string): Promise<boolean> {
+export async function deactivateMember(sql: Sql, id: string, actorId: string | null = null): Promise<boolean> {
   return sql.begin(async (tx) => {
-    await lockAccessTx(tx);
+    await beginAccessWriteTx(tx, actorId);
     const member = await findMemberTx(tx, id);
     if (!member) return false;
     await assertNotLastManagerTx(tx, member);
@@ -268,7 +268,7 @@ export async function deactivateMember(sql: Sql, id: string): Promise<boolean> {
 // still signs in.
 export async function signOutMember(sql: Sql, id: string, actorId: string): Promise<{ sessionsEnded: number }> {
   return sql.begin(async (tx) => {
-    await lockAccessTx(tx);
+    await beginAccessWriteTx(tx, actorId);
     const member = await memberTx(tx, id);
     const sessionsEnded = await endSessionsTx(tx, id);
     await recordEventTx(tx, { kind: 'signed_out', actorId, role: member.roleRow, userId: id });

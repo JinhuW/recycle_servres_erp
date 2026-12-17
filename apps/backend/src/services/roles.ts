@@ -1,5 +1,5 @@
 // Roles, members' extra accesses, the gate's mode and the history of all
-// three. Every write runs under one advisory lock (lockAccessTx): what each of
+// three. Every write runs under one advisory lock (beginAccessWriteTx): what each of
 // them checks (who is the last manager, who holds a role, whether the gate
 // refuses yet) is something another of them changes.
 
@@ -9,7 +9,7 @@ import {
   type AccessEvent, type AccessEventKind, type AccessKey,
 } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
-import { accessFrom } from '../lib/access';
+import { accessFrom, liveAccess } from '../lib/access';
 import { AccessRefusal } from '../lib/accessRefusal';
 import { forgetGateMode, storedGateMode, type GateMode } from '../lib/accessGate';
 import { UUID_RE } from '../lib/pagination';
@@ -21,8 +21,16 @@ const HISTORY_LIMIT = 200;
 // The one role whose set is every access, so there is nothing to edit.
 const LOCKED_ROLE_ID = 'manager';
 
-export async function lockAccessTx(tx: SqlLike): Promise<void> {
+/**
+ * How every access write begins: the lock, then the actor again. The route
+ * checked them before the wait, and what it waited for may have been their own
+ * demotion. A null actor is a script, with nobody to check.
+ */
+export async function beginAccessWriteTx(tx: SqlLike, actorId: string | null): Promise<void> {
   await tx`SELECT pg_advisory_xact_lock(hashtext('members:active-managers'))`;
+  if (actorId === null) return;
+  const actor = await liveAccess(tx, actorId);
+  if (!actor?.access.includes('access.manage')) throw new AccessRefusal(403, 'Forbidden');
 }
 
 // While the gate only logs, a custom role would still reach whatever a handler
@@ -149,7 +157,7 @@ export async function createRole(
 ): Promise<{ id: string }> {
   const access = grantable(input.access ?? [], 'access');
   return sql.begin(async (tx) => {
-    await lockAccessTx(tx);
+    await beginAccessWriteTx(tx, actorId);
     const name = await freeNameTx(tx, input.name, null);
     await assertEnforcingTx(tx);
     const id = crypto.randomUUID();
@@ -168,7 +176,7 @@ export async function editRole(
   }
   const asked = input.access === undefined ? null : grantable(input.access, 'access');
   await sql.begin(async (tx) => {
-    await lockAccessTx(tx);
+    await beginAccessWriteTx(tx, actorId);
     const role = await roleTx(tx, id);
     if (!role) throw new AccessRefusal(404, 'Role not found');
     if (asked && id === LOCKED_ROLE_ID) throw new AccessRefusal(400, "The Manager role's accesses can't be changed");
@@ -201,6 +209,9 @@ export async function editRole(
 // that still gives it. The version bump stops the access tokens already out;
 // a cookie session refreshes past it.
 async function endConnectorsTx(tx: SqlLike, roleId: string, removed: readonly AccessKey[]): Promise<void> {
+  // In id order, as a warehouse delete takes them: an UPDATE locks rows as it
+  // meets them, and two of those can each hold what the other waits for.
+  await tx`SELECT 1 FROM users WHERE role_id = ${roleId} ORDER BY id FOR NO KEY UPDATE`;
   const lost = await tx<{ id: string }[]>`
     UPDATE users SET credential_version = credential_version + 1
     WHERE role_id = ${roleId} AND EXISTS (
@@ -213,7 +224,7 @@ async function endConnectorsTx(tx: SqlLike, roleId: string, removed: readonly Ac
 
 export async function deleteRole(sql: Sql, id: string, actorId: string): Promise<void> {
   await sql.begin(async (tx) => {
-    await lockAccessTx(tx);
+    await beginAccessWriteTx(tx, actorId);
     const role = await roleTx(tx, id);
     if (!role) throw new AccessRefusal(404, 'Role not found');
     if (role.builtIn) throw new AccessRefusal(400, "A built-in role can't be deleted");
@@ -236,7 +247,7 @@ export const roleHistory = (sql: Sql, id: string): Promise<AccessEvent[]> => his
 export async function setGateMode(sql: Sql, mode: unknown, actorId: string): Promise<void> {
   if (mode !== 'log' && mode !== 'enforce') throw new AccessRefusal(400, 'mode must be log or enforce');
   await sql.begin(async (tx) => {
-    await lockAccessTx(tx);
+    await beginAccessWriteTx(tx, actorId);
     const before = await storedGateMode(tx);
     if (before === mode) return;
     if (mode === 'log') await assertNothingCustomTx(tx);
@@ -316,7 +327,7 @@ export async function writeExtrasTx(
 export async function setMemberExtras(sql: Sql, id: string, asked: unknown, actorId: string): Promise<void> {
   const keys = grantable(asked, 'extras');
   await sql.begin(async (tx) => {
-    await lockAccessTx(tx);
+    await beginAccessWriteTx(tx, actorId);
     const member = await memberTx(tx, id);
     if (member.roleRow.id === LOCKED_ROLE_ID && keys.length > 0) {
       throw new AccessRefusal(400, 'A manager already has every access');

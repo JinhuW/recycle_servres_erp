@@ -8,7 +8,7 @@ import { authorizationServerMetadata, protectedResourceMetadata, resolvePublicOr
 import { getDb } from '../db';
 import { clientIp } from '../lib/clientIp';
 import { createRateLimiter } from '../lib/rate-limit';
-import { authMiddleware, sha256hex, verifyToken } from '../auth';
+import { authMiddleware, holdSessionTx, sha256hex, verifyToken } from '../auth';
 import { createOAuthClient, findOAuthClient, verifyClientSecret, listOAuthClients, revokeOAuthClient } from './clients';
 import { liveAccess, requireAccess } from '../lib/access';
 import { verifyChallenge } from './pkce';
@@ -387,9 +387,14 @@ oauth.post('/authorize/consent', authMiddleware, async (c) => {
 
   type Outcome =
     | { ok: true; redirectUri: string; code: string; state: string | null }
-    | { ok: false; status: 400 | 404; error: string };
+    | { ok: false; status: 400 | 401 | 404; error: string };
 
   const result: Outcome = await sql.begin(async (tx): Promise<Outcome> => {
+    // Before anything is written: a sign-out, reset or deactivation under way
+    // has already deleted this person's codes, and one added after it would be
+    // exchanged as if it were new.
+    const holder = await holdSessionTx(tx, c.env, getCookie(c, 'at') ?? '', user.id);
+    if (!holder) return { ok: false, status: 401, error: 'Session expired' };
     const row = (await tx`
       SELECT client_id, redirect_uri, scopes, code_challenge, state,
              user_id_from_cookie, (expires_at <= NOW()) AS expired
@@ -410,7 +415,7 @@ oauth.post('/authorize/consent', authMiddleware, async (c) => {
     // Authoritative scope gate: the pending row was frozen at /authorize;
     // re-derive against what the user holds now so an access lost since (or a
     // tampered row) can't leak above-ceiling scopes.
-    const allowed = restrictScopes(row.scopes, user);
+    const allowed = restrictScopes(row.scopes, holder);
     // Intersect, never union: the user can only narrow what /authorize already
     // parked, so a tampered request body can't widen the grant past what the
     // client asked for or past what their access permits.

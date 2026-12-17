@@ -8,7 +8,7 @@ import { createOAuthClient } from '../src/oauth/clients';
 import {
   generateSigningKey, issueRefreshToken, restrictScopes, rotateRefreshToken, signAccessToken,
 } from '../src/oauth/tokens';
-import { rotateRefresh } from '../src/auth';
+import { sha256hex } from '../src/auth';
 import { challengeS256, generateVerifier } from '../src/oauth/pkce';
 import type { OAuthScope } from '../src/types';
 
@@ -61,28 +61,50 @@ async function refreshed(who: LoginResult): Promise<LoginResult> {
   return { ...who, token: r.setCookies.at!, cookies: r.setCookies };
 }
 
-// Starts the calls while the advisory lock is held, so they meet at it, then
-// lets go of it.
-async function allAtOnce(calls: (() => Promise<ApiResult<Refusal>>)[]): Promise<ApiResult<Refusal>[]> {
+type Conn = Awaited<ReturnType<typeof sql.reserve>>;
+
+// Until `n` of this database's connections stand waiting for a lock. Not asked
+// on the holder: a transaction sees pg_stat_activity as it first read it.
+async function untilWaiting(n: number): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const [w] = await sql<{ n: number }[]>`
+      SELECT COUNT(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    if (w!.n === n) return;
+    if (Date.now() > deadline) throw new Error(`${w!.n} of ${n} calls wait for a lock`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+// Runs `during` on a connection holding whatever `take` locked.
+async function holding<T>(take: (h: Conn) => Promise<unknown>, during: (h: Conn) => Promise<T>): Promise<T> {
   const holder = await sql.reserve();
-  let running: Promise<ApiResult<Refusal>[]>;
   try {
-    await holder`SELECT pg_advisory_lock(hashtext('members:active-managers'))`;
-    running = Promise.all(calls.map((call) => call()));
-    const deadline = Date.now() + 5_000;
-    for (;;) {
-      const [w] = await holder<{ n: number }[]>`
-        SELECT COUNT(*)::int AS n FROM pg_locks l JOIN pg_database d ON d.oid = l.database
-        WHERE l.locktype = 'advisory' AND NOT l.granted AND d.datname = current_database()`;
-      if (w!.n === calls.length) break;
-      if (Date.now() > deadline) throw new Error(`${w!.n} of ${calls.length} calls wait for the lock`);
-      await new Promise((r) => setTimeout(r, 10));
-    }
+    await holder`BEGIN`;
+    await take(holder);
+    return await during(holder);
   } finally {
-    await holder`SELECT pg_advisory_unlock_all()`;
+    await holder`ROLLBACK`;
     holder.release();
   }
-  return running;
+}
+
+// Starts the calls while the advisory lock is held, so they meet at it, then
+// lets go of it. `meanwhile` happens while they wait.
+async function allAtOnce(
+  calls: (() => Promise<ApiResult<Refusal>>)[], meanwhile: () => Promise<unknown> = async () => {},
+): Promise<ApiResult<Refusal>[]> {
+  const running = await holding(
+    (h) => h`SELECT pg_advisory_xact_lock(hashtext('members:active-managers'))`,
+    async () => {
+      const started = Promise.all(calls.map((call) => call()));
+      await untilWaiting(calls.length);
+      await meanwhile();
+      return { started };
+    },
+  );
+  return running.started;
 }
 
 async function connectorFor(userId: string, scopes: OAuthScope[]) {
@@ -434,23 +456,77 @@ describe('sign out everywhere', () => {
     expect((await as(again, 'GET', '/api/me')).status).toBe(200);
   });
 
+  // The route is stopped half-way, at the first of the member's tokens it has
+  // to revoke, while a later one is refreshed.
   it('a refresh that meets it does not slip a new session past', async () => {
+    const first = await loginAs(MARCUS);
+    const second = await loginAs(MARCUS);
+    const marcusId = first.user.id;
+    const one = await connectorFor(marcusId, ['market:read']);
+    const two = await connectorFor(marcusId, ['market:read']);
+    const live = async () => (await sql`
+      SELECT 1 FROM refresh_tokens WHERE user_id = ${marcusId} AND revoked_at IS NULL
+      UNION ALL SELECT 1 FROM oauth_refresh_tokens WHERE user_id = ${marcusId} AND revoked_at IS NULL`).length;
+    expect(await live()).toBe(4);
+
+    const meet = async (at: (h: Conn) => Promise<unknown>, refresh: () => Promise<unknown>, refused: unknown) => {
+      const { signOut, refreshing } = await holding(at, async () => {
+        const signOut = manage('POST', `/api/members/${marcusId}/sign-out`);
+        await untilWaiting(1);
+        const refreshing = refresh();
+        await Promise.race([refreshing, untilWaiting(2)]);
+        return { signOut, refreshing };
+      });
+      expect((await signOut).status).toBe(200);
+      expect(await refreshing).toEqual(refused);
+      expect(await live()).toBe(0);
+    };
+    const firstToken = first.cookies.rt!;
+    await meet(
+      (h) => h`SELECT 1 FROM refresh_tokens WHERE token_hash = ${sha256hex(firstToken)} FOR UPDATE`,
+      async () => (await api('POST', '/api/auth/refresh', { cookies: { rt: second.cookies.rt! } })).status,
+      401,
+    );
+    // The connectors are revoked after the sessions, so they get a turn of
+    // their own.
+    expect((await one.rotate()).ok).toBe(false);
+    expect((await two.rotate()).ok).toBe(false);
+    const three = await connectorFor(marcusId, ['market:read']);
+    const four = await connectorFor(marcusId, ['market:read']);
+    await meet(
+      (h) => h`SELECT 1 FROM oauth_refresh_tokens WHERE client_id = ${three.clientId} FOR UPDATE`,
+      () => four.rotate(),
+      { ok: false, reason: 'reused' },
+    );
+  });
+
+  it.each([
+    ['signed out', 'POST', '/sign-out', undefined],
+    ['given a new password', 'PATCH', '', { password: 'a-brand-new-pass-1' }],
+    ['deactivated', 'DELETE', '', undefined],
+  ] as const)('a connector approved while its owner is %s does not outlive it', async (_what, method, suffix, body) => {
     const marcus = await loginAs(MARCUS);
-    const connector = await connectorFor(marcus.user.id, ['market:read']);
-    let refreshes: Promise<{ ok: boolean }[]>;
-    await sql.begin(async (tx) => {
-      // As sign-out does: the member's row first, then their tokens.
-      await tx`UPDATE users SET credential_version = credential_version + 1 WHERE id = ${marcus.user.id}`;
-      refreshes = Promise.all([rotateRefresh(sql, marcus.cookies.rt!), connector.rotate()]);
-      await new Promise((r) => setTimeout(r, 150));
-      await tx`UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = ${marcus.user.id} AND revoked_at IS NULL`;
-      await tx`UPDATE oauth_refresh_tokens SET revoked_at = NOW() WHERE user_id = ${marcus.user.id} AND revoked_at IS NULL`;
+    const client = await createOAuthClient(sql, {
+      name: 'meets', redirectUris: ['https://example.com/cb'], grantTypes: ['authorization_code', 'refresh_token'],
+      scopes: ['market:read'], createdBy: alex.user.id, public: true,
     });
-    expect((await refreshes!).map((r) => r.ok)).toEqual([false, false]);
-    const live = await sql`
-      SELECT 1 FROM refresh_tokens WHERE user_id = ${marcus.user.id} AND revoked_at IS NULL
-      UNION ALL SELECT 1 FROM oauth_refresh_tokens WHERE user_id = ${marcus.user.id} AND revoked_at IS NULL`;
-    expect(live).toHaveLength(0);
+    const parked = await as(marcus, 'GET', `/oauth/authorize?response_type=code&client_id=${client.clientId}`
+      + `&redirect_uri=https://example.com/cb&code_challenge=${challengeS256(generateVerifier())}&code_challenge_method=S256`);
+    const req = new URL(parked.headers.get('location')!, 'http://x').searchParams.get('req')!;
+
+    const { ending, consenting } = await holding(
+      (h) => h`SELECT 1 FROM refresh_tokens WHERE user_id = ${marcus.user.id} FOR UPDATE`,
+      async () => {
+        const ending = manage(method, `/api/members/${marcus.user.id}${suffix}`, body);
+        await untilWaiting(1);
+        const consenting = as(marcus, 'POST', '/oauth/authorize/consent', { req });
+        await untilWaiting(2);
+        return { ending, consenting };
+      },
+    );
+    expect((await ending).status).toBe(200);
+    expect((await consenting).status).toBe(401);
+    expect(await sql`SELECT 1 FROM oauth_authorization_codes WHERE user_id = ${marcus.user.id}`).toHaveLength(0);
   });
 });
 
@@ -539,16 +615,84 @@ describe('connectors', () => {
 });
 
 describe('changes that meet', () => {
-  it('two managers moved at once leave one', async () => {
+  it('two managers moving themselves at once leave one', async () => {
+    const id = await makeRole('Accountant', []);
+    const sofia = await loginAs(SOFIA);
+    const out = await allAtOnce([
+      () => as(sofia, 'PATCH', `/api/members/${sofia.user.id}`, { roleId: id }),
+      () => manage('PATCH', `/api/members/${alex.user.id}`, { roleId: id }),
+    ]);
+    expect(out.map((r) => r.status).sort()).toEqual([200, 400]);
+    expect(await sql`SELECT 1 FROM users WHERE role_id = 'manager' AND active`).toHaveLength(1);
+    expect((await events()).filter((e) => e.kind === 'member_role')).toHaveLength(1);
+  });
+
+  it('two managers moving each other leave one: the one moved first may no longer write', async () => {
     const id = await makeRole('Accountant', []);
     const sofia = await loginAs(SOFIA);
     const out = await allAtOnce([
       () => manage('PATCH', `/api/members/${sofia.user.id}`, { roleId: id }),
       () => as(sofia, 'PATCH', `/api/members/${alex.user.id}`, { roleId: id }),
     ]);
-    expect(out.map((r) => r.status).sort()).toEqual([200, 400]);
+    expect(out.map((r) => r.status).sort()).toEqual([200, 403]);
     expect(await sql`SELECT 1 FROM users WHERE role_id = 'manager' AND active`).toHaveLength(1);
-    expect((await events()).filter((e) => e.kind === 'member_role')).toHaveLength(1);
+  });
+
+  it('a manager who stops being one while their write waits has none of it applied', async () => {
+    const id = await makeRole('Accountant', ['payments.view']);
+    const marcusId = await idOf(MARCUS);
+    const before = { events: await events(), roles: await roles(), marcus: await userRow(MARCUS) };
+    const sofia = await loginAs(SOFIA);
+    const calls: [Parameters<typeof as>[1], string, unknown?][] = [
+      ['POST', '/api/roles', { name: 'Clerk', access: [] }],
+      ['PATCH', `/api/roles/${id}`, { name: 'Books', access: [] }],
+      ['DELETE', `/api/roles/${id}`],
+      ['PUT', '/api/roles/mode', { mode: 'log' }],
+      ['PUT', `/api/members/${marcusId}/access`, { extras: ['rmb.view'] }],
+      ['POST', `/api/members/${marcusId}/sign-out`],
+      ['POST', '/api/members', { email: 'n1@x.io', name: 'N', role: 'manager', password: 'a-long-password-1' }],
+      ['PATCH', `/api/members/${marcusId}`, { role: 'manager' }],
+      ['PATCH', `/api/members/${marcusId}`, { name: 'Changed' }],
+      ['DELETE', `/api/members/${marcusId}`],
+    ];
+    const became = [
+      () => sql`UPDATE users SET role_id = 'purchaser' WHERE id = ${sofia.user.id}`,
+      () => sql`UPDATE users SET active = FALSE WHERE id = ${sofia.user.id}`,
+    ];
+    for (const [method, path, body] of calls) {
+      for (const change of became) {
+        const [r] = await allAtOnce([() => as(sofia, method, path, body)], change);
+        await sql`UPDATE users SET role_id = 'manager', active = TRUE WHERE id = ${sofia.user.id}`;
+        expect(`${method} ${path} ${r!.status} ${r!.body.error}`).toBe(`${method} ${path} 403 Forbidden`);
+      }
+    }
+    expect(await userRow(MARCUS)).toEqual(before.marcus);
+    expect(await events()).toEqual(before.events);
+    expect((await roles()).roles).toEqual(before.roles.roles);
+    expect(await sql`SELECT 1 FROM users WHERE email = 'n1@x.io'`).toHaveLength(0);
+  });
+
+  it.each(['role edit', 'warehouse moved', 'warehouse deleted'])('a %s takes its members in id order', async (what) => {
+    const role = await makeRole('Buyer', ['market.view']);
+    await sql`INSERT INTO warehouses (id, name, short, region) VALUES
+      ('WH-ORD', 'Order', 'ORD', 'X'), ('WH-ORD2', 'Order two', 'OR2', 'X')`;
+    const [low, high] = [await idOf(MARCUS), await idOf(PRIYA)].sort();
+    // Written in the opposite order, so a plain UPDATE would meet them in it.
+    for (const id of [high!, low!]) {
+      await sql`UPDATE users SET role_id = ${role}, default_warehouse_id = 'WH-ORD' WHERE id = ${id}`;
+    }
+    const running = await holding(
+      (h) => h`SELECT 1 FROM users WHERE id = ${low!} FOR UPDATE`,
+      async (h) => {
+        const started = what === 'role edit' ? manage('PATCH', `/api/roles/${role}`, { access: [] })
+          : manage('DELETE', `/api/warehouses/WH-ORD${what === 'warehouse moved' ? '?transferTo=WH-ORD2' : ''}`);
+        await untilWaiting(1);
+        // Free, or the two would each hold what the other waits for.
+        expect(await h`SELECT 1 FROM users WHERE id = ${high!} FOR UPDATE NOWAIT`).toHaveLength(1);
+        return { started };
+      },
+    );
+    expect((await running.started).status).toBe(200);
   });
 
   it('a role is deleted or given to someone, never both', async () => {

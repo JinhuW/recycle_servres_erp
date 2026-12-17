@@ -169,7 +169,7 @@ members.delete('/:id', async (c) => {
     return c.json({ error: "You can't remove yourself" }, 400);
   }
   return answerRefusal(c, async () => {
-    if (!(await deactivateMember(getDb(c.env), id))) return c.json({ error: 'Member not found' }, 404);
+    if (!(await deactivateMember(getDb(c.env), id, c.var.user.id))) return c.json({ error: 'Member not found' }, 404);
     return c.json({ ok: true });
   });
 });

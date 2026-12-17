@@ -6,7 +6,7 @@ import type { Context } from 'hono';
  */
 export class AccessRefusal extends Error {
   constructor(
-    readonly status: 400 | 404 | 409,
+    readonly status: 400 | 403 | 404 | 409,
     message: string,
     readonly code?: string,
   ) {
