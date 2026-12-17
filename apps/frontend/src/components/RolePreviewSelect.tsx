@@ -13,7 +13,7 @@ export function RolePreviewSelect({ style }: { style?: React.CSSProperties }) {
   const choices = usePreviewChoices();
   const switchTo = useSwitchPreview();
   const [busy, setBusy] = useState(false);
-  return (
+  const select = (
     <select
       className="select"
       aria-label={t('roleViewLabel')}
@@ -28,5 +28,13 @@ export function RolePreviewSelect({ style }: { style?: React.CSSProperties }) {
       <option value="">{t('managerFullAccess')}</option>
       {choices.map(r => <option key={r.id} value={r.id}>{roleName(t, r)}</option>)}
     </select>
+  );
+  if (!user?.preview) return select;
+  // The server refuses the list of roles inside a preview.
+  return (
+    <div className="role-preview-select" style={{ maxWidth: style?.maxWidth }}>
+      {select}
+      <span>{t('rolePickerMore')}</span>
+    </div>
   );
 }

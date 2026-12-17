@@ -12,6 +12,7 @@ vi.stubGlobal('document', { documentElement: { setAttribute: () => undefined } }
 const { LangProvider } = await import('../lib/i18n');
 const { RolePreviewBanner } = await import('./RolePreviewBanner');
 const { RolePicker } = await import('../pages/RolePicker');
+const { RolePreviewSelect } = await import('./RolePreviewSelect');
 const show = (el: JSX.Element) => renderToString(<LangProvider>{el}</LangProvider>).replace(/<!-- -->/g, '');
 
 const manager: User = {
@@ -35,8 +36,13 @@ describe('a previewing manager', () => {
     }
   });
 
+  it('is told by the select that other roles are missing from it', () => {
+    expect(show(<RolePreviewSelect />)).toContain('Leave the preview to choose from every role.');
+  });
+
   it('sees no banner once out of it', () => {
     auth.user = { ...manager, preview: null };
     expect(show(<RolePreviewBanner />)).toBe('');
+    expect(show(<RolePreviewSelect />)).not.toContain('Leave the preview');
   });
 });

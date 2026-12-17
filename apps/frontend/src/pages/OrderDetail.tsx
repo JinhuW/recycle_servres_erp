@@ -54,6 +54,7 @@ import { ApiError } from '../lib/api';
 import { usePaymentProof, type ProofAttachment } from '../lib/usePaymentProof';
 import { PaymentFields } from '../components/PaymentFields';
 import { CommissionDoneAsk, CommissionPaidByConfirm, CommissionPaymentFields, type CommissionShots } from '../components/CommissionPaymentFields';
+import { RolePreviewBanner } from '../components/RolePreviewBanner';
 import { useCommissionPayments } from '../lib/useCommissionPayments';
 import { useCommissionPaidBy } from '../lib/useCommissionPaidBy';
 import {
@@ -338,7 +339,7 @@ export function OrderDetail({
   });
   // Only a manager handles the commission money, and picks who paid it.
   const managers = useManagerOptions();
-  const commissionPayments = useCommissionPayments(order.id, !isPurchaser);
+  const commissionPayments = useCommissionPayments(order.id, !isPurchaser, !!user?.preview);
   const commissionPaidBy = useCommissionPaidBy({
     orderId: order.id,
     paidBy: order.commissionPaidBy ?? null,
@@ -866,6 +867,7 @@ export function OrderDetail({
 
   return (
     <div className="phone-app">
+      <RolePreviewBanner />
       <PhHeader
         title={headerTitle}
         sub={headerSub}
@@ -1931,6 +1933,7 @@ export function OrderDetail({
           attachments={commissionShots}
           apiBase="/api/orders"
           variant="purchase"
+          notice={commissionPayments.hidden && t('cpHiddenInPreview')}
           // The note live-saves inside the dialog, so a cancel still needs a
           // refetch for the read-only block to reflect it.
           onCancel={() => { setDoneDialogOpen(false); setTakeoverAnswer(null); refetchOrder(); }}

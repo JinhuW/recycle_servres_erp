@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Icon } from '../components/Icon';
+import { RolePreviewBanner } from '../components/RolePreviewBanner';
 import { confirmDiscard, useUnsavedGuard } from '../lib/unsavedGuard';
 import { PhHeader } from '../components/PhHeader';
 import { PhCategoryFields } from '../components/PhCategoryFields';
@@ -349,6 +350,7 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
 
   return (
     <div className="phone-app">
+      <RolePreviewBanner />
       <PhHeader
         title={title}
         sub={sub}

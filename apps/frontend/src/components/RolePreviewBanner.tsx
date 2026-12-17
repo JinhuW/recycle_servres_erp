@@ -5,7 +5,8 @@ import { useSwitchPreview } from '../lib/rolePreview';
 import { roleName } from '../lib/roles';
 import { Icon } from './Icon';
 
-// Shown above every desktop page while a manager previews a role.
+// Shown above every page, on the desktop and the phone, while a manager
+// previews a role.
 export function RolePreviewBanner() {
   const { user } = useAuth();
   const { t } = useT();
@@ -13,7 +14,10 @@ export function RolePreviewBanner() {
   return (
     <div className="role-preview-banner">
       <Icon name="eye" size={13} />
-      <span>{t('previewingAsRole', { role: roleName(t, user.preview) })}</span>
+      <span>
+        {t('previewingAsRole', { role: roleName(t, user.preview) })}
+        <span className="role-preview-more"> {t('previewingMore')}</span>
+      </span>
       <LeavePreview />
     </div>
   );

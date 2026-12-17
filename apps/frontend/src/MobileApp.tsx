@@ -10,7 +10,7 @@ import { ErrorDialog, useErrorDialogQueue } from './components/ErrorDialog';
 
 import { Login } from './pages/Login';
 import { RolePicker } from './pages/RolePicker';
-import { LeavePreview } from './components/RolePreviewBanner';
+import { LeavePreview, RolePreviewBanner } from './components/RolePreviewBanner';
 import { useEffectiveUser } from './lib/tweaks';
 import { Dashboard } from './pages/Dashboard';
 import { Home } from './pages/Home';
@@ -958,6 +958,8 @@ function Shell() {
 
   return (
     <div className="phone-app">
+      {/* The order screen lies over this one and has its own. */}
+      {!orderDetailOpen && <RolePreviewBanner />}
       {view === 'home' && (
         <Home
           goSubmit={startSubmit}
@@ -1074,11 +1076,14 @@ function Shell() {
 export function MobileApp() {
   const { pendingRoleChoice } = useAuth();
   const user = useEffectiveUser();
+  const { path } = useRoute();
+  // What a connector is granted is the manager's own, whatever they preview.
+  const consenting = !!user?.previewing && isAuthorizePath(path);
   // The eBay desk is desktop only, and the backend refuses this role every
   // screen of the phone app: it gets this one notice, ahead of the shell's
   // loads, which would only collect 403s. A manager fresh from signing in is
   // asked which role first, by the shell.
-  if (user?.role === 'ebay' && !pendingRoleChoice) return <EbayOnDesktop />;
+  if (user?.role === 'ebay' && !pendingRoleChoice && !consenting) return <EbayOnDesktop />;
   return <Shell />;
 }
 

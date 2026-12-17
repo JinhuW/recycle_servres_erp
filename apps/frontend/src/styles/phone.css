@@ -1065,6 +1065,27 @@ body.env-dev.phone-mode .env-dev-bar {
 .ph-login-shell { padding-top: calc(var(--safe-top) + 70px); }
 .ph-sheet { padding-bottom: calc(var(--safe-bottom) + 24px); }
 
+/* In the flow above the header, so it takes the notch area and the header
+   under it no longer pads for it. One line: Profile has the rest. */
+.phone-app > .role-preview-banner {
+  margin: 0;
+  padding: calc(var(--safe-top) + var(--space-2)) var(--space-4) var(--space-2);
+  border-width: 0 0 1px;
+  border-radius: 0;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.phone-app > .role-preview-banner ~ :not(.ph-cam-screen),
+.phone-app > .role-preview-banner + .ph-cam-screen { --safe-top: 0px; }
+/* The label camera is a page, so it starts under the banner. The serial
+   scanner opens over a form and still takes the whole screen. */
+.phone-app > .role-preview-banner + .ph-cam-screen { position: relative; flex: 1 1 0; min-height: 0; }
+/* A long role name wraps beside the button; only the failure goes below. */
+.phone-app > .role-preview-banner > span:first-of-type { flex: 1 1 0; min-width: 0; }
+.phone-app > .role-preview-banner .role-preview-leave { flex-shrink: 1; }
+.phone-app > .role-preview-banner .btn { flex-shrink: 0; white-space: nowrap; }
+.phone-app .role-preview-more { display: none; }
+
 /* On a wide desktop browser, clamp to a phone-sized column so the design
    doesn't stretch awkwardly while we're focused on the mobile build.
    Scoped to body.phone-mode so the desktop shell isn't painted with the

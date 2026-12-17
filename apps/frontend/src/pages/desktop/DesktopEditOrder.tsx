@@ -468,7 +468,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
     () => members.filter(m => m.role === 'manager').map(m => ({ id: m.id, name: m.name })),
     [members],
   );
-  const commissionPayments = useCommissionPayments(order.id, !isPurchaser);
+  const commissionPayments = useCommissionPayments(order.id, !isPurchaser, !!user?.preview);
   const commissionPaidBy = useCommissionPaidBy({
     orderId: order.id,
     paidBy: order.commissionPaidBy ?? null,
@@ -2312,6 +2312,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
           attachments={commissionShots}
           apiBase="/api/orders"
           variant="purchase"
+          notice={commissionPayments.hidden && t('cpHiddenInPreview')}
           onCancel={() => setDoneDialogOpen(false)}
           onConfirm={({ note }) => {
             setDoneNote(note);

@@ -151,8 +151,9 @@ export function DesktopApp() {
   }, [boxCheckId, user]);
 
   // The eBay role has one page: any other address is rewritten to it, so the
-  // URL never names a page it isn't shown.
-  const ebayElsewhere = user?.role === 'ebay' && view !== 'ebay';
+  // URL never names a page it isn't shown. Except a manager's connector
+  // consent: what it grants is their own, whatever they preview.
+  const ebayElsewhere = user?.role === 'ebay' && view !== 'ebay' && !(user.previewing && isAuthorizePath(path));
   useEffect(() => {
     if (ebayElsewhere) replaceRoute('/ebay');
   }, [ebayElsewhere]);

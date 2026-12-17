@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { ALL_ACCESS, builtInAccess, effectiveRole, type AccessKey } from '@recycle-erp/shared';
 import { forgetGateMode } from '../src/lib/accessGate';
 import { bridgeGet, loadBridgeUser } from '../src/mcp/bridge';
+import { createOAuthClient } from '../src/oauth/clients';
 import type { Role } from '../src/types';
 import { api, testEnv } from './helpers/app';
 import { ALEX, loginAs, MARCUS } from './helpers/auth';
@@ -159,6 +160,27 @@ describe('a manager previewing a role', () => {
     expect(user).toMatchObject({ preview: null, viewAccess: [...ALL_ACCESS] });
     expect(await bridgeGet(testEnv, user, '/api/sell-orders')).toHaveProperty('items');
     expect((await bridgeGet(testEnv, user, '/api/dashboard')).role).toBe('manager');
+  });
+});
+
+describe('connecting an app while previewing', () => {
+  afterAll(() => forgetGateMode());
+
+  it('is judged by the manager, whatever the preview', async () => {
+    await resetDb();
+    const { token } = await loginAs(ALEX);
+    const client = await createOAuthClient(getTestDb(), {
+      name: 'preview-consent', redirectUris: ['https://example.com/cb'],
+      grantTypes: ['authorization_code'], scopes: ['market:read'], createdBy: null,
+    });
+    await setMode('enforce');
+    await preview(token, 'ebay');
+    const parked = await api('GET', `/oauth/authorize?response_type=code&client_id=${client.clientId}&redirect_uri=https://example.com/cb&code_challenge=ch&code_challenge_method=S256&scope=market:read&state=s1`, { token });
+    const req = new URLSearchParams(parked.headers.get('location')!.split('?')[1]).get('req')!;
+    const shown = await api<{ scopes: string[] }>('GET', `/oauth/authorize/pending/${req}`, { token });
+    expect([shown.status, shown.body.scopes]).toEqual([200, ['market:read']]);
+    // Nothing else the eBay desk may not read opens with it.
+    expect(await statusOf(token, '/api/home')).toBe(403);
   });
 });
 

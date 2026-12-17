@@ -19,6 +19,8 @@ export type GateRule = {
   // Any one of the keys opens it. 'shared' is every signed-in member; 'home'
   // is everyone but someone whose only access is the eBay desk.
   any: readonly AccessKey[] | 'shared' | 'home';
+  // Judged by what the caller holds even for a read: a preview doesn't reach it.
+  own?: true;
 };
 
 const PRICED: readonly AccessKey[] = ['market.view', 'orders.view', 'inventory.view', 'sellorders.view'];
@@ -34,8 +36,9 @@ export const GATE_RULES: readonly GateRule[] = [
   { path: '/api/warehouses', methods: 'read', any: 'shared' },
 
   { path: '/api/home', any: 'home' },
-  // Approving a connector. Its scopes are cut to the member's accesses there.
-  { path: '/oauth/authorize', any: 'home' },
+  // Approving a connector. Its scopes are cut to the member's accesses there,
+  // and what it is granted is theirs, not a previewed role's.
+  { path: '/oauth/authorize', any: 'home', own: true },
 
   { path: '/api/dashboard', any: ['analysis.view'] },
   { path: '/api/orders', any: ['orders.view'] },
@@ -107,7 +110,7 @@ export function ruleFor(method: string, path: string): GateRule | null {
 
 function ruleAllows(rule: GateRule, user: User, method: string): boolean {
   if (rule.any === 'shared') return true;
-  const held = heldFor(user, method);
+  const held = rule.own ? user.access : heldFor(user, method);
   if (rule.any === 'home') return !(held.length === 1 && held[0] === 'ebay.view');
   return rule.any.some((key) => held.includes(key));
 }

@@ -105,17 +105,18 @@ export function CommissionPaymentFields({ orderId, paidBy, shots, editable, paym
   // land closes the form by itself.
   const [addingAt, setAddingAt] = useState<number | null>(null);
 
-  const { data, loading } = payments;
+  const { data, loading, hidden } = payments;
   const live = data ? liveCommissionPayments(data) : 0;
   const adding = live > 0 && addingAt === live;
-  const picking = editable && !loading && (live === 0 || adding);
+  const picking = editable && !loading && !hidden && (live === 0 || adding);
   const bank = data?.bank ?? [];
   // The RMB Flow card lists its own entries.
   const rmb = picking && source === 'rmb' ? [] : (data?.book.entries ?? []).filter(e => !e.voided);
 
   return (
     <div className="commission-transactions">
-      {live === 0 && <div className="acct-hint">{t('cpPaidByLabel')}: {paidByLabel(paidBy.paidBy, t)}</div>}
+      {hidden && <div className="acct-hint" role="status">{t('cpHiddenInPreview')}</div>}
+      {live === 0 && (!hidden || paidBy.paidBy) && <div className="acct-hint">{t('cpPaidByLabel')}: {paidByLabel(paidBy.paidBy, t)}</div>}
       {(bank.length > 0 || rmb.length > 0) && (
         <div className="commission-paid-list">
           {bank.map(p => <BankPaymentCard key={p.id} orderId={orderId} payment={p} />)}
