@@ -69,6 +69,16 @@ export function parseAccess(keys: readonly string[]): AccessKey[] {
   return ALL_ACCESS.filter((k) => asked.has(k));
 }
 
+/**
+ * The role a member's reads are scoped by, and the app is drawn for: their
+ * own, or the previewed one's type, as 0305's trigger derives it. The server
+ * names a preview only for a manager.
+ */
+export function effectiveRole(user: { role: BuiltInRoleId; preview?: { id: string } | null }): BuiltInRoleId {
+  if (!user.preview) return user.role;
+  return user.preview.id === 'ebay' ? 'ebay' : 'purchaser';
+}
+
 /** 'log' until a manager turns refusing on; custom access can't be given before. */
 export type AccessGateMode = 'log' | 'enforce';
 

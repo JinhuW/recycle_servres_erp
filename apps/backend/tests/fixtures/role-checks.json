@@ -6,7 +6,7 @@
   "fleet/proxyHealth.ts": 2,
   "fleet/workers.ts": 3,
   "lib/access.ts": 3,
-  "lib/role.ts": 3,
+  "lib/role.ts": 2,
   "oauth/tokens.ts": 1,
   "routes/accounting.ts": 2,
   "routes/actions.ts": 3,

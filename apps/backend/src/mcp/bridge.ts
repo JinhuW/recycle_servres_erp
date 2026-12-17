@@ -53,10 +53,9 @@ export async function loadBridgeUser(sql: Sql, ctx: OAuthCtx): Promise<User> {
     FROM users WHERE id = ${ctx.userId} AND active = TRUE LIMIT 1
   `;
   if (rows.length === 0) throw new Error('the connector\'s user is no longer active');
-  // "Preview as purchaser" is a lens on the manager's screen. An agent asked
+  // No previewCol: a preview is a lens on the manager's screen. An agent asked
   // for the business's numbers must not inherit it silently.
-  const { ['tweaks.rolePreview']: _preview, ...preferences } = rows[0].preferences ?? {};
-  return withAccess({ ...rows[0], preferences });
+  return withAccess(rows[0]);
 }
 
 type Query = Record<string, string | undefined>;

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
-import { useAuth } from '../../lib/auth';
+import { useEffectiveUser } from '../../lib/tweaks';
 import { useT } from '../../lib/i18n';
 import { useAppVersion } from '../../lib/useAppVersion';
 import { fmtDate } from '../../lib/format';
@@ -46,7 +46,7 @@ const SECTIONS: { id: SectionId; labelKey: string; subKey: string; icon: IconNam
 
 export function DesktopSettings({ showToast }: { showToast?: (msg: string, kind?: 'success' | 'error') => void }) {
   const { t, locale } = useT();
-  const { user } = useAuth();
+  const user = useEffectiveUser();
   const sections = SECTIONS.filter(s => !s.managerOnly || user?.role === 'manager');
   // `?section=` opens a section directly: the eBay consent comes back to
   // `#/settings?section=ebay`.

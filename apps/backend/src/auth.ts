@@ -12,7 +12,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { setCookie, deleteCookie, getCookie } from 'hono/cookie';
 import type postgres from 'postgres';
 import { getDb, type SqlLike } from './db';
-import { accessCols, liveAccess, withAccess, type RawUser } from './lib/access';
+import { accessCols, liveAccess, previewCol, withAccess, type RawUser } from './lib/access';
 import { gateMode, passesGate } from './lib/accessGate';
 import { addLogContext } from './lib/log';
 import { bridgedUser } from './mcp/bridge';
@@ -187,6 +187,7 @@ export const authMiddleware: MiddlewareHandler<{
            default_warehouse_id AS "defaultWarehouseId",
            COALESCE(preferences, '{}'::jsonb) AS preferences,
            ${accessCols(sql)},
+           ${previewCol(sql)},
            ${sessionCols(sql, payload)}
     FROM users
     WHERE id = ${payload.sub} AND active = TRUE

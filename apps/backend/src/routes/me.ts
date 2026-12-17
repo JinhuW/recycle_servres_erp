@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { MIN_PASSWORD_LEN, MAX_PASSWORD_LEN } from '@recycle-erp/shared';
 import { getDb } from '../db';
+import { previewCol, withAccess, type RawUser } from '../lib/access';
 import { clientIp } from '../lib/clientIp';
 import { reserveAttempt } from '../lib/loginAttempts';
 import { epochSeconds, hashPassword, verifyPassword, verifyToken } from '../auth';
@@ -114,19 +115,18 @@ me.patch('/preferences', async (c) => {
 
   // Allowlist values are JSON-safe (strings, string unions, string arrays),
   // but TS's strict JSONValue rejects `unknown`; cast at the boundary.
-  const [row] = await sql<{ preferences: Record<string, unknown>; language: 'en' | 'zh' }[]>`
+  const [row] = await sql<Pick<RawUser, 'preferences' | 'language' | 'preview'>[]>`
     UPDATE users
        SET preferences = (COALESCE(preferences, '{}'::jsonb)
                           || ${sql.json(sets as Record<string, never>)}::jsonb)
                          - ${removed}::text[],
            language    = COALESCE(${nextLanguage}, language)
      WHERE id = ${u.id}
-     RETURNING COALESCE(preferences, '{}'::jsonb) AS preferences, language
+     RETURNING COALESCE(preferences, '{}'::jsonb) AS preferences, language, ${previewCol(sql)}
   `;
 
-  return c.json({
-    user: { ...u, preferences: row.preferences, language: row.language },
-  });
+  // This save may have started or ended a preview.
+  return c.json({ user: withAccess({ ...u, ...row, preview: row.preview }) });
 });
 
 // POST /api/me/password — change the signed-in user's own password.

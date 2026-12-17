@@ -1913,9 +1913,6 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                     : <AccountingCard key={order.paidBy?.id ?? ''} scope={{ orderId: order.id, kind: 'purchase' }} />,
                 } : undefined}
               />
-              {/* The ledger follows the real role, as its API does: a manager
-                  previewing as a purchaser still sees the bank payments. */}
-              {!isManager && user?.role === 'manager' && <PoPaymentsLedger scope={{ orderId: order.id, kind: 'cost' }} locale={locale} />}
             </div>
           ),
           commission: (

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '../../components/Icon';
 import { api } from '../../lib/api';
-import { useAuth } from '../../lib/auth';
+import { useEffectiveUser } from '../../lib/tweaks';
 import { handleFetchError } from '../../lib/errorToast';
 import { useT } from '../../lib/i18n';
 import { ConfirmDialog } from './settings/dialogs';
@@ -87,7 +87,7 @@ const REDIRECT_PRESETS = [
 
 export function DesktopSettingsConnectors() {
   const { t, locale } = useT();
-  const { user } = useAuth();
+  const user = useEffectiveUser();
   const isManager = user?.role === 'manager';
   const [clients, setClients] = useState<Client[] | null>(null);
   // Connectors self-register when DCR is on, which makes the manual

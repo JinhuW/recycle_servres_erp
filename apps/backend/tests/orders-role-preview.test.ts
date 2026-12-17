@@ -1,15 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { resetDb } from './helpers/db';
+import { getTestDb, resetDb } from './helpers/db';
 import { api } from './helpers/app';
 import { loginAs, ALEX, MARCUS, PRIYA } from './helpers/auth';
 
 type OrderSummary = { id: string; userId: string; lifecycle: string };
 
-// When a manager has tweaks.rolePreview = 'as_purchaser' they're previewing
+// When a manager has tweaks.previewRole = 'purchaser' they're previewing
 // the system as if they were a purchaser; the backend must scope reads to
-// their own POs so the FE preview and BE authority don't disagree. Setting
-// the preference back to 'actual' restores manager visibility.
-describe('GET /api/orders manager rolePreview=as_purchaser scoping', () => {
+// their own POs so the FE preview and BE authority don't disagree. Unsetting
+// the preference restores manager visibility.
+describe('GET /api/orders manager role preview scoping', () => {
   beforeEach(async () => { await resetDb(); });
 
   async function makeAdvancedPO(token: string): Promise<string> {
@@ -28,7 +28,7 @@ describe('GET /api/orders manager rolePreview=as_purchaser scoping', () => {
     return created.body.id;
   }
 
-  it('manager sees other purchasers\' POs by default (rolePreview=actual)', async () => {
+  it('manager sees other purchasers\' POs when not previewing', async () => {
     const { token: marcusTok } = await loginAs(MARCUS);
     const marcusPo = await makeAdvancedPO(marcusTok);
 
@@ -43,14 +43,14 @@ describe('GET /api/orders manager rolePreview=as_purchaser scoping', () => {
     expect(ids).toContain(priyaPo);
   });
 
-  it('manager in as_purchaser preview is scoped to own POs and 403s on others', async () => {
+  it('manager previewing a purchaser is scoped to own POs and 403s on others', async () => {
     const { token: marcusTok } = await loginAs(MARCUS);
     const marcusPo = await makeAdvancedPO(marcusTok);
 
     const { token: alexTok } = await loginAs(ALEX);
     const setPref = await api('PATCH', '/api/me/preferences', {
       token: alexTok,
-      body: { 'tweaks.rolePreview': 'as_purchaser' },
+      body: { 'tweaks.previewRole': 'purchaser' },
     });
     expect(setPref.status).toBe(200);
 
@@ -66,16 +66,32 @@ describe('GET /api/orders manager rolePreview=as_purchaser scoping', () => {
     expect(events.status).toBe(403);
   });
 
-  it('reverting rolePreview to actual restores full manager visibility', async () => {
+  it('a role of its own with the tab is scoped alike, and still saves as the manager', async () => {
+    const { token: marcusTok } = await loginAs(MARCUS);
+    const marcusPo = await makeAdvancedPO(marcusTok);
+    const { token } = await loginAs(ALEX);
+    const sql = getTestDb();
+    await sql`INSERT INTO roles (id, name) VALUES ('r1', 'Buyer')`;
+    await sql`INSERT INTO role_access (role_id, access) VALUES ('r1', 'orders.view')`;
+    await api('PATCH', '/api/me/preferences', { token, body: { 'tweaks.previewRole': 'r1' } });
+
+    const list = await api<{ orders: OrderSummary[] }>('GET', '/api/orders', { token });
+    expect(list.status).toBe(200);
+    expect(list.body.orders.find(o => o.id === marcusPo)).toBeUndefined();
+    expect((await api('GET', `/api/orders/${marcusPo}`, { token })).status).toBe(403);
+    expect((await api('PATCH', `/api/orders/${marcusPo}`, { token, body: { notes: 'mine to change' } })).status).toBe(200);
+  });
+
+  it('ending the preview restores full manager visibility', async () => {
     const { token: marcusTok } = await loginAs(MARCUS);
     const marcusPo = await makeAdvancedPO(marcusTok);
 
     const { token: alexTok } = await loginAs(ALEX);
     await api('PATCH', '/api/me/preferences', {
-      token: alexTok, body: { 'tweaks.rolePreview': 'as_purchaser' },
+      token: alexTok, body: { 'tweaks.previewRole': 'purchaser' },
     });
     await api('PATCH', '/api/me/preferences', {
-      token: alexTok, body: { 'tweaks.rolePreview': 'actual' },
+      token: alexTok, body: { 'tweaks.previewRole': null },
     });
 
     const list = await api<{ orders: OrderSummary[] }>('GET', '/api/orders', { token: alexTok });

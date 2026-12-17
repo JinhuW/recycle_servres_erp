@@ -264,7 +264,7 @@ describe('actions board', () => {
     expect(asMarcus.get(ids.ownClient)).toMatchObject({ canOpen: true, name: 'Marcus Salvage' });
 
     // A manager previewing as a purchaser gets the purchaser shape.
-    await api('PATCH', '/api/me/preferences', { token: alex.token, body: { 'tweaks.rolePreview': 'as_purchaser' } });
+    await api('PATCH', '/api/me/preferences', { token: alex.token, body: { 'tweaks.previewRole': 'purchaser' } });
     const asPreview = new Map((await board(alex)).map(i => [i.id, i.link!]));
     expect(asPreview.get(ids.so)!.canOpen).toBe(false);
     expect('status' in asPreview.get(ids.so)!).toBe(false);

@@ -56,6 +56,13 @@ UPDATE users SET ebay_access = FALSE WHERE role <> 'purchaser' AND ebay_access;
 INSERT INTO member_access (user_id, access)
 SELECT id, 'ebay.view' FROM users WHERE role = 'purchaser' AND ebay_access;
 
+-- A manager previews any role now, by its id: 'tweaks.previewRole', unset for
+-- none, replaces the two values of 'tweaks.rolePreview'.
+UPDATE users SET preferences = (preferences - 'tweaks.rolePreview')
+  || CASE WHEN preferences->>'tweaks.rolePreview' = 'as_purchaser'
+       THEN '{"tweaks.previewRole": "purchaser"}'::jsonb ELSE '{}'::jsonb END
+WHERE preferences ? 'tweaks.rolePreview';
+
 -- role_id is not a foreign key: the history outlives a deleted role, which is
 -- also why the name is kept beside it. role_name_before is a renamed role's
 -- old name, or the role a member was moved from.

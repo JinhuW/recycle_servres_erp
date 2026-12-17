@@ -21,6 +21,7 @@ describe('PATCH /api/me/preferences allowlist', () => {
         'language': 'en',
         'tweaks.density': 'compact',
         'tweaks.rolePreview': 'actual',
+        'tweaks.previewRole': 'purchaser',
         'inventory.cols.manager': ['partNumber'],
         'inventory.cols.purchaser': ['partNumber'],
         'analysis.collapsed': ['ram'],

@@ -185,8 +185,10 @@ export type User = {
   // What the member holds: the role's set plus their own extras
   // (lib/access.ts). Ask can() and canRead(), not the arrays.
   access: AccessKey[];
-  // What reads are answered by.
+  // What reads are answered by: `access`, or the previewed role's own set.
   viewAccess: AccessKey[];
+  // The role a manager is looking at the app as.
+  preview: { id: string; name: string } | null;
   // `ebay.view` on a purchaser-typed member, for bundles older than `access`.
   ebayAccess: boolean;
 };

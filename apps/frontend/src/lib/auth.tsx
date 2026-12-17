@@ -74,9 +74,9 @@ type AuthState = {
   setDefaultWarehouse: (warehouseId: string | null) => Promise<void>;
   // Set to true after a successful login() when the freshly-authenticated user
   // is a manager — the app shell renders the RolePicker gate so they can pick
-  // whether to enter as Manager or as Purchaser. NOT set when the session is
+  // whether to enter as Manager or as another role. NOT set when the session is
   // restored from /api/me on cold-load: a page reload should respect the
-  // already-chosen rolePreview without re-asking.
+  // already-chosen preview without re-asking.
   pendingRoleChoice: boolean;
   confirmRoleChoice: () => void;
 };

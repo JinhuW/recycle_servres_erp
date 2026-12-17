@@ -88,19 +88,18 @@ describe('global activity feed', () => {
     expect(r.status).toBe(403);
   });
 
-  it('serves a manager who is previewing the app as a purchaser', async () => {
+  it('answers a manager in preview as it answers the previewed role', async () => {
     await seedAllLedgers();
     const sql = getTestDb();
     await sql`UPDATE users
               SET preferences = COALESCE(preferences, '{}'::jsonb)
-                                || ${sql.json({ 'tweaks.rolePreview': 'as_purchaser' })}
+                                || ${sql.json({ 'tweaks.previewRole': 'purchaser' })}
               WHERE email = ${ALEX}`;
     const { token } = await loginAs(ALEX);
 
-    // Role preview is a viewing convenience, not a permission demotion — the
-    // audit page must not vanish when a manager toggles it.
-    const r = await get(token);
-    expect(r.status).toBe(200);
+    expect((await get(token)).status).toBe(403);
+    await sql`INSERT INTO role_access (role_id, access) VALUES ('purchaser', 'activity.view')`;
+    expect((await get(token)).status).toBe(200);
   });
 
   it('keeps price events whose actor has been deleted', async () => {

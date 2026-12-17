@@ -11,7 +11,6 @@ import { accessGateRefusalsTotal } from '../metrics';
 import type { Env, User } from '../types';
 import { heldFor, isRead } from './access';
 import { log } from './log';
-import { effectiveRole } from './role';
 import { getWorkspaceSetting } from './settings';
 
 export type GateRule = {
@@ -185,7 +184,7 @@ export function passesGate(c: Context<{ Bindings: Env; Variables: { user: User }
     ...(!rule && { route }),
     method,
     roleId: user.roleId,
-    ...(effectiveRole(user) !== user.role && { previewing: true }),
+    ...(user.preview && { previewing: true }),
   });
   return true;
 }

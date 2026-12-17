@@ -253,7 +253,7 @@ describe('on requests', () => {
     expect(lines()[0]).toMatchObject({ rule: null, route: '/api/not-listed/:id', roleId: 'manager' });
     expect(lines()[0]).not.toHaveProperty('previewing');
 
-    await getTestDb()`UPDATE users SET preferences = '{"tweaks.rolePreview":"as_purchaser"}' WHERE email = ${ALEX}`;
+    await getTestDb()`UPDATE users SET preferences = '{"tweaks.previewRole":"purchaser"}' WHERE email = ${ALEX}`;
     expect((await get()).status).toBe(200);
     expect(lines()[1]).toMatchObject({ rule: null, previewing: true });
 

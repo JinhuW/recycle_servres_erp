@@ -131,7 +131,7 @@ describe('final sell price on PO lines', () => {
     expect((await lineOf(own.id, mgr, own.lineIds[0])).finalSellPrice).toBe(75);
 
     expect((await api('PATCH', '/api/me/preferences', {
-      token: mgr, body: { 'tweaks.rolePreview': 'as_purchaser' },
+      token: mgr, body: { 'tweaks.previewRole': 'purchaser' },
     })).status).toBe(200);
     const previewing = await lineOf(own.id, mgr, own.lineIds[0]);
     expect(previewing).not.toHaveProperty('finalSellPrice');

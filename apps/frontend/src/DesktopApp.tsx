@@ -205,7 +205,7 @@ export function DesktopApp() {
   }
   if (!user) return <Login variant="desktop" />;
   // Fresh manager login: gate the app until they pick a role to enter as.
-  // Tested on realUser so the rolePreview transformation in useEffectiveUser
+  // Tested on realUser so the preview useEffectiveUser applies
   // doesn't accidentally close the gate.
   if (pendingRoleChoice && realUser?.role === 'manager') return <RolePicker variant="desktop" />;
   // OAuth consent screen — render standalone (no sidebar/topbar). Reached via

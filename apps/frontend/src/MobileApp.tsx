@@ -10,6 +10,8 @@ import { ErrorDialog, useErrorDialogQueue } from './components/ErrorDialog';
 
 import { Login } from './pages/Login';
 import { RolePicker } from './pages/RolePicker';
+import { LeavePreview } from './components/RolePreviewBanner';
+import { useEffectiveUser } from './lib/tweaks';
 import { Dashboard } from './pages/Dashboard';
 import { Home } from './pages/Home';
 import { Camera } from './pages/Camera';
@@ -1070,11 +1072,13 @@ function Shell() {
 // MobileApp is mounted by App.tsx when the viewport is phone-sized.
 // LangProvider is set up at the top of App.tsx so both shells share state.
 export function MobileApp() {
-  const { user } = useAuth();
+  const { pendingRoleChoice } = useAuth();
+  const user = useEffectiveUser();
   // The eBay desk is desktop only, and the backend refuses this role every
   // screen of the phone app: it gets this one notice, ahead of the shell's
-  // loads, which would only collect 403s.
-  if (user?.role === 'ebay') return <EbayOnDesktop />;
+  // loads, which would only collect 403s. A manager fresh from signing in is
+  // asked which role first, by the shell.
+  if (user?.role === 'ebay' && !pendingRoleChoice) return <EbayOnDesktop />;
   return <Shell />;
 }
 
@@ -1098,6 +1102,7 @@ function EbayOnDesktop() {
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>{t('ebayDesktopOnlyTitle')}</h1>
         <p style={{ margin: 0, fontSize: 14, color: 'var(--fg-muted)', lineHeight: 1.5 }}>{t('ebayDesktopOnlyBody')}</p>
         <p style={{ margin: 0, fontSize: 12.5, color: 'var(--fg-subtle)' }}>{t('ebayDesktopOnlySignedIn', { name: user?.name ?? '' })}</p>
+        {user?.preview && <LeavePreview />}
         <button type="button" className="btn" onClick={logout}>
           <Icon name="logout" size={14} /> {t('signOut')}
         </button>

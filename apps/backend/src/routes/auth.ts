@@ -11,7 +11,7 @@ import {
   clearAuthCookies,
   sha256hex,
 } from '../auth';
-import { accessCols, withAccess, type RawUser } from '../lib/access';
+import { accessCols, previewCol, withAccess, type RawUser } from '../lib/access';
 import { clientIp } from '../lib/clientIp';
 import { reserveAttempt } from '../lib/loginAttempts';
 import { isEmail } from '../lib/email';
@@ -59,6 +59,7 @@ auth.post('/login', async (c) => {
              default_warehouse_id AS "defaultWarehouseId",
              COALESCE(preferences, '{}'::jsonb) AS preferences,
              ${accessCols(sql)},
+             ${previewCol(sql)},
              password_hash, credential_version
       FROM users
       WHERE email = ${email} AND active = TRUE

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { resetDb } from './helpers/db';
+import { getTestDb, resetDb } from './helpers/db';
 import { api } from './helpers/app';
 import { loginAs, ALEX, MARCUS } from './helpers/auth';
 
@@ -8,11 +8,11 @@ type Dashboard = {
   recent: { user_id: string }[];
 };
 
-// A manager previewing as a purchaser (tweaks.rolePreview = 'as_purchaser')
+// A manager previewing as a purchaser (tweaks.previewRole = 'purchaser')
 // must see a dashboard scoped to their own work — same downgrade the orders
 // list already applies via effectiveRole. The "Recent activity" panel is the
 // PO-side ingest feed, so it must not surface other purchasers' POs.
-describe('GET /api/dashboard manager rolePreview=as_purchaser scoping', () => {
+describe('GET /api/dashboard manager role preview scoping', () => {
   beforeEach(async () => { await resetDb(); });
 
   async function makeAdvancedPO(token: string): Promise<string> {
@@ -41,7 +41,7 @@ describe('GET /api/dashboard manager rolePreview=as_purchaser scoping', () => {
     expect(asManager.body.recent.some(r => r.user_id === marcus.id)).toBe(true);
 
     const setPref = await api('PATCH', '/api/me/preferences', {
-      token: alexTok, body: { 'tweaks.rolePreview': 'as_purchaser' },
+      token: alexTok, body: { 'tweaks.previewRole': 'purchaser' },
     });
     expect(setPref.status).toBe(200);
 
@@ -49,5 +49,20 @@ describe('GET /api/dashboard manager rolePreview=as_purchaser scoping', () => {
     expect(asPurchaser.status).toBe(200);
     expect(asPurchaser.body.role).toBe('purchaser');
     expect(asPurchaser.body.recent.some(r => r.user_id === marcus.id)).toBe(false);
+  });
+
+  it('any role but Manager is scoped the same way, as the type of role it is', async () => {
+    const { user: marcus, token: marcusTok } = await loginAs(MARCUS);
+    await makeAdvancedPO(marcusTok);
+    const { token } = await loginAs(ALEX);
+    const sql = getTestDb();
+    await sql`INSERT INTO roles (id, name) VALUES ('r1', 'Analyst')`;
+    await sql`INSERT INTO role_access (role_id, access) VALUES ('r1', 'analysis.view')`;
+    for (const [previewed, role] of [['r1', 'purchaser'], ['ebay', 'ebay']] as const) {
+      await api('PATCH', '/api/me/preferences', { token, body: { 'tweaks.previewRole': previewed } });
+      const r = await api<Dashboard>('GET', '/api/dashboard?range=90d', { token });
+      expect([previewed, r.status, r.body.role]).toEqual([previewed, 200, role]);
+      expect(r.body.recent.some(x => x.user_id === marcus.id)).toBe(false);
+    }
   });
 });

@@ -6,7 +6,11 @@ import { requireManager } from './role';
 
 // A `users` row as accessCols leaves it: the stored keys, not yet checked
 // against what this build knows.
-export type RawUser = Omit<User, 'access' | 'viewAccess' | 'ebayAccess'> & { access: string[] };
+export type RawUser = Omit<User, 'access' | 'viewAccess' | 'ebayAccess' | 'preview'> & {
+  access: string[];
+  preview?: RawPreview | null;
+};
+type RawPreview = { id: string; name: string; access: string[] };
 
 /** Select-list columns for a query on `users` (unaliased), for withAccess to finish. */
 export function accessCols(sql: SqlLike) {
@@ -20,6 +24,20 @@ export function accessCols(sql: SqlLike) {
     ) AS access`;
 }
 
+/**
+ * The role a manager previews, for a signed-in caller's own query on `users`.
+ * Anyone else's preference, Manager itself and a role since deleted come back
+ * null. A query that leaves this out has no preview.
+ */
+export function previewCol(sql: SqlLike) {
+  return sql`
+    (SELECT json_build_object('id', p.id, 'name', p.name,
+              'access', ARRAY(SELECT pa.access FROM role_access pa WHERE pa.role_id = p.id))
+     FROM roles p
+     WHERE users.role_id = 'manager' AND p.id <> 'manager'
+       AND p.id = users.preferences->>'tweaks.previewRole') AS preview`;
+}
+
 // The Manager role's id and its users.role are the same word, so `role` may be
 // either. Its set is the registry itself, so a key added by a release is theirs
 // at once and no stored row can take one away. Nor can a stored row give
@@ -29,12 +47,14 @@ export function accessFrom(role: string, stored: readonly string[]): AccessKey[]
     : parseAccess(stored).filter((key) => GRANTABLE_ACCESS.includes(key));
 }
 
-export function withAccess<T extends RawUser>(row: T): Omit<T, 'access'> & User {
+export function withAccess<T extends RawUser>(row: T): Omit<T, 'access' | 'preview'> & User {
   const access = accessFrom(row.role, row.access);
+  const preview = row.preview ?? null;
   return {
     ...row,
     access,
-    viewAccess: access,
+    viewAccess: preview ? accessFrom(preview.id, preview.access) : access,
+    preview: preview && { id: preview.id, name: preview.name },
     // Tabs still open on a bundle that knows only this flag.
     ebayAccess: row.role === 'purchaser' && access.includes('ebay.view'),
   };

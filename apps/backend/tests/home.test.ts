@@ -157,7 +157,7 @@ describe('GET /api/home', () => {
   it('gives a manager previewing as a purchaser the purchaser Home', async () => {
     const alex = await loginAs(ALEX);
     const pref = await api('PATCH', '/api/me/preferences', {
-      token: alex.token, body: { 'tweaks.rolePreview': 'as_purchaser' },
+      token: alex.token, body: { 'tweaks.previewRole': 'purchaser' },
     });
     expect(pref.status).toBe(200);
     const r = await api<PurchaserHome>('GET', '/api/home', { token: alex.token });

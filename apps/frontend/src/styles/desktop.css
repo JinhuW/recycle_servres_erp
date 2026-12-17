@@ -194,7 +194,7 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 [data-density="compact"] .topbar { padding: var(--space-2) var(--space-5) 0; }
 
 /* ===== Role-preview banner =====
-   Shown when a manager has the rolePreview tweak set to "as_purchaser". */
+   Shown while a manager previews another role. */
 .role-preview-banner {
   margin: var(--space-3) 0 0;
   padding: var(--space-2) 14px;
@@ -207,6 +207,9 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   align-items: center;
   gap: var(--space-2);
 }
+
+.role-preview-leave { display: flex; align-items: center; gap: var(--space-2); }
+.role-preview-banner .role-preview-leave { margin-left: auto; flex-shrink: 0; }
 
 /* ===== Tweaks floating panel ===== */
 .tweaks-fab {

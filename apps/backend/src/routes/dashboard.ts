@@ -13,7 +13,7 @@ const dashboard = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 dashboard.get('/', async (c) => {
   const u = c.var.user;
   const sql = getDb(c.env);
-  // A manager previewing as a purchaser (tweaks.rolePreview) is scoped to their
+  // A manager previewing another role is scoped to their
   // own work, matching the orders list — every KPI, the leaderboard financials,
   // and the recent-activity feed key off this so the two layers can't disagree.
   const role = effectiveRole(u);
