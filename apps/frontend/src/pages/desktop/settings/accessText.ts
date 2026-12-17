@@ -4,7 +4,7 @@
 import { parseAccess, type AccessEvent, type AccessKey } from '@recycle-erp/shared';
 import { ApiError } from '../../../lib/api';
 import { handleFetchError } from '../../../lib/errorToast';
-import { storedRoleName } from '../../../lib/roles';
+import { roleName, storedRoleName } from '../../../lib/roles';
 import { accessLabel } from './AccessGrid';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -40,8 +40,25 @@ export function roleSaveLines(t: T, locale: string, c: {
   const nobody = c.members.length === 0;
   if (gained.length > 0) lines.push(t(nobody ? 'rolesSaveGives' : 'rolesSaveGain', { list: labels(t, locale, gained) }));
   if (lost.length > 0) lines.push(t(nobody ? 'rolesSaveStops' : 'rolesSaveLose', { list: labels(t, locale, lost) }));
-  if (lost.length > 0 && c.members.length > 0) lines.push(t('rolesSaveLoseNote'));
+  // Holders' extras aren't listed here, so a gain is one only for those without it.
+  if (gained.length > 0 && !nobody) lines.push(t('rolesSaveGainNote'));
+  if (lost.length > 0 && !nobody) lines.push(t('rolesSaveLoseNote'));
   return lines;
+}
+
+/**
+ * The name box holds the stored name, so leaving it alone, or typing and
+ * deleting, is no change. The confirm speaks of an unrenamed built-in role in
+ * the reader's language.
+ */
+export function roleNameCopy(t: T, role: { id: string; name: string }, draftName: string): {
+  dirty: boolean; title: string; nameBefore: string; nameAfter: string;
+} {
+  const nameBefore = roleName(t, role);
+  const next = draftName.trim();
+  const dirty = next !== role.name;
+  const nameAfter = dirty ? next : nameBefore;
+  return { dirty, title: t('rolesSaveTitle', { role: nameAfter }), nameBefore, nameAfter };
 }
 
 const LAST_MANAGER = "Can't remove the last active manager";
@@ -60,6 +77,17 @@ export function refusalText(t: T, err: unknown, ctx: { roleName?: string } = {})
     return t('accessErrNameTaken');
   }
   return err.message;
+}
+
+/**
+ * A member's save is the profile and role first, then the extras. When the
+ * second call is refused the first has landed, and the sentence says so, as
+ * when a second manager took the saver's access meanwhile.
+ */
+export function memberSaveRefusal(t: T, err: unknown, landed: 'nothing' | 'role' | 'details'): string {
+  if (landed === 'nothing') return refusalText(t, err);
+  const why = err instanceof ApiError && err.status === 403 ? t('memExtrasForbidden') : refusalText(t, err);
+  return t(landed === 'role' ? 'memSavedRoleButExtras' : 'memSavedDetailsButExtras', { why });
 }
 
 export function signOutText(t: T, name: string, self: boolean): string {

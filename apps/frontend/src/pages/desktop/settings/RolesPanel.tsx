@@ -8,8 +8,8 @@ import { showSuccessToast } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
 import { roleName, type RoleSummary, type RolesAnswer } from '../../../lib/roles';
 import { AccessGrid } from './AccessGrid';
-import { readFailed, refusalText, roleSaveLines } from './accessText';
-import { AccessConfirm } from './dialogs';
+import { readFailed, refusalText, roleNameCopy, roleSaveLines } from './accessText';
+import { AccessConfirm, ConfirmDialog } from './dialogs';
 import { AccessHistory } from './MemberAccessTab';
 import { SettingsHeader } from './_shared';
 
@@ -33,6 +33,27 @@ export function ModeBanner({ mode, onTurnOn, onTurnOff }: {
   );
 }
 
+/** What picking role `to` in the list does while `from` is open. */
+export function nextPick(from: string, to: string, dirty: boolean): { stay: true } | { go: string } | { ask: string } {
+  if (to === from) return { stay: true };
+  return dirty ? { ask: to } : { go: to };
+}
+
+export function DiscardRoleEdits({ role, onKeep, onDiscard }: { role: string; onKeep: () => void; onDiscard: () => void }) {
+  const { t } = useT();
+  return (
+    <ConfirmDialog
+      title={t('rolesDiscardTitle', { role })}
+      message={t('rolesDiscardBody')}
+      confirmLabel={t('rolesDiscard')}
+      cancelLabel={t('rolesKeepEditing')}
+      danger
+      onCancel={onKeep}
+      onConfirm={onDiscard}
+    />
+  );
+}
+
 type Asking =
   | { kind: 'save' }
   | { kind: 'delete' }
@@ -51,6 +72,7 @@ export function RolesPanel() {
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
+  const [leavingFor, setLeavingFor] = useState<string | null>(null);
 
   const load = () => api.get<RolesAnswer>('/api/roles').then(setData).catch(readFailed);
   useEffect(() => { void load(); }, []);
@@ -71,7 +93,14 @@ export function RolesPanel() {
 
   const log = data?.mode === 'log';
   const shownName = (r: RoleSummary) => roleName(t, r);
-  const dirty = !!role && !!draft && (draft.name.trim() !== role.name || !sameSet(draft.access, role.access));
+  const naming = role && draft ? roleNameCopy(t, role, draft.name) : null;
+  const dirty = !!naming && !!role && !!draft && (naming.dirty || !sameSet(draft.access, role.access));
+  const pick = (id: string) => {
+    if (!role) return;
+    const next = nextPick(role.id, id, dirty);
+    if ('go' in next) setPicked(next.go);
+    else if ('ask' in next) setLeavingFor(next.ask);
+  };
 
   const ask = (a: Asking) => { setRefusal(null); setAsking(a); };
   const close = () => { if (!busy) { setAsking(null); setRefusal(null); } };
@@ -94,7 +123,7 @@ export function RolesPanel() {
   const save = () => run(async () => {
     if (!role || !draft) return;
     const body: { name?: string; access?: AccessKey[] } = {};
-    if (draft.name.trim() !== role.name) body.name = draft.name.trim();
+    if (roleNameCopy(t, role, draft.name).dirty) body.name = draft.name.trim();
     if (!sameSet(draft.access, role.access)) body.access = draft.access;
     await api.patch(`/api/roles/${role.id}`, body);
   }, t('rolesSaved'));
@@ -151,7 +180,7 @@ export function RolesPanel() {
                 key={r.id}
                 type="button"
                 className={'roles-list-item ' + (r.id === role.id ? 'active' : '')}
-                onClick={() => setPicked(r.id)}
+                onClick={() => pick(r.id)}
               >
                 <span className="roles-list-name">{shownName(r)}</span>
                 <span className="roles-list-count num">{r.members.length}</span>
@@ -166,7 +195,7 @@ export function RolesPanel() {
                   <input
                     className="input roles-name"
                     aria-label={t('rolesNameLabel')}
-                    value={role.builtIn && draft.name === role.name ? shownName(role) : draft.name}
+                    value={draft.name}
                     onChange={e => setDraft({ ...draft, name: e.target.value })}
                     maxLength={40}
                   />
@@ -229,7 +258,7 @@ export function RolesPanel() {
 
       {asking?.kind === 'save' && role && draft && (
         <AccessConfirm
-          title={t('rolesSaveTitle', { role: draft.name.trim() || shownName(role) })}
+          title={naming!.title}
           confirmLabel={t('save')}
           busy={busy}
           error={refusal}
@@ -239,9 +268,17 @@ export function RolesPanel() {
           {roleSaveLines(t, locale, {
             members: role.members.map(m => m.name),
             before: role.access, after: draft.access,
-            nameBefore: shownName(role), nameAfter: draft.name.trim() === role.name ? shownName(role) : draft.name.trim(),
+            nameBefore: naming!.nameBefore, nameAfter: naming!.nameAfter,
           }).map(line => <p key={line} className="access-confirm-line">{line}</p>)}
         </AccessConfirm>
+      )}
+
+      {leavingFor && role && (
+        <DiscardRoleEdits
+          role={shownName(role)}
+          onKeep={() => setLeavingFor(null)}
+          onDiscard={() => { setPicked(leavingFor); setLeavingFor(null); }}
+        />
       )}
 
       {asking?.kind === 'delete' && role && (

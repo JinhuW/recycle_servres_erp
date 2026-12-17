@@ -10,13 +10,20 @@ vi.stubGlobal('document', { documentElement: { setAttribute: () => undefined } }
 
 const { LangProvider, I18N, countKey } = await import('../../../lib/i18n');
 const { ApiError } = await import('../../../lib/api');
-const { ModeBanner } = await import('./RolesPanel');
-const { roleSaveLines, refusalText, historyLine, signOutText } = await import('./accessText');
+const { ModeBanner, DiscardRoleEdits, nextPick } = await import('./RolesPanel');
+const { roleSaveLines, refusalText, historyLine, signOutText, roleNameCopy, memberSaveRefusal } = await import('./accessText');
+const zh = (await import('../../../lib/i18n.zh')).default;
 
 const show = (el: JSX.Element) => renderToString(<LangProvider>{el}</LangProvider>).replace(/<!-- -->/g, '');
 // The English table, filled in as useT() does.
 const t = (key: string, vars?: Record<string, string | number>) => {
   let s = I18N.en![countKey(key, vars)] ?? key;
+  for (const [k, v] of Object.entries(vars ?? {})) s = s.split('{' + k + '}').join(String(v));
+  return s;
+};
+// The Chinese table, the same way.
+const tz = (key: string, vars?: Record<string, string | number>) => {
+  let s = zh[key] ?? key;
   for (const [k, v] of Object.entries(vars ?? {})) s = s.split('{' + k + '}').join(String(v));
   return s;
 };
@@ -156,5 +163,92 @@ describe('a line of history', () => {
 
   it('records a sign-out', () => {
     expect(historyLine(t, 'en-US', event({ kind: 'signed_out' }))).toBe('Signed out everywhere.');
+  });
+});
+
+describe('a built-in role’s name', () => {
+  const ebay = { id: 'ebay', name: 'eBay operator' };
+  const manager = { id: 'manager', name: 'Manager' };
+
+  it('is edited from the stored name, and unchanged is not a change', () => {
+    const copy = roleNameCopy(t, ebay, 'eBay operator');
+    expect(copy.dirty).toBe(false);
+    expect(copy.title).toBe('Save eBay?');
+    expect(roleSaveLines(t, 'en-US', { members: [], before: [], after: [], ...copy }).join(' ')).not.toMatch(/Renamed/);
+  });
+
+  it('titles the confirm in the reader’s language', () => {
+    const copy = roleNameCopy(tz, manager, 'Manager');
+    expect(copy.dirty).toBe(false);
+    expect(copy.title).toBe('保存 经理？');
+    expect(copy.nameAfter).toBe('经理');
+  });
+
+  it('names a rename from the label the reader knows', () => {
+    const copy = roleNameCopy(tz, manager, ' Owners ');
+    expect(copy.dirty).toBe(true);
+    expect(copy.title).toBe('保存 Owners？');
+    expect(roleSaveLines(tz, 'zh-CN', { members: [], before: [], after: [], ...copy })).toContain('从 经理 改名为 Owners。');
+  });
+
+  it('is not changed by typing a character and deleting it', () => {
+    expect(roleNameCopy(t, ebay, 'eBay operatorx'.slice(0, -1)).dirty).toBe(false);
+  });
+});
+
+describe('a member save refused half-way', () => {
+  it('says the role change landed when only the extras were refused', () => {
+    const text = memberSaveRefusal(t, refused(403, 'Forbidden'), 'role');
+    expect(text).toMatch(/role change was saved/);
+    expect(text).toMatch(/extra access was not/);
+    expect(text).not.toMatch(/nothing was saved/);
+  });
+
+  it('says nothing was saved when the first call was refused', () => {
+    expect(memberSaveRefusal(t, refused(403, 'Forbidden'), 'nothing')).toBe(t('accessErrForbidden'));
+  });
+
+  it('gives the reason for other refusals of the extras', () => {
+    const text = memberSaveRefusal(t, refused(409, 'Turn on access limits first', 'gate_not_enforced'), 'role');
+    expect(text).toMatch(/role change was saved/);
+    expect(text).toContain(t('accessErrNotEnforced'));
+  });
+
+  it('says the other details landed when the role was not changed', () => {
+    const text = memberSaveRefusal(t, refused(403, 'Forbidden'), 'details');
+    expect(text).toMatch(/other changes were saved/);
+    expect(text).not.toMatch(/role change/);
+  });
+});
+
+describe('the confirm on gaining a tab', () => {
+  it('says a holder with it as an extra gains nothing new', () => {
+    const lines = roleSaveLines(t, 'en-US', {
+      members: ['Ann'], before: [], after: ['payments.view'], nameBefore: 'A', nameAfter: 'A',
+    });
+    expect(lines).toContain(t('rolesSaveGainNote'));
+    expect(t('rolesSaveGainNote')).toMatch(/extra/);
+  });
+
+  it('leaves the note out when nobody holds the role or nothing is gained', () => {
+    expect(roleSaveLines(t, 'en-US', { members: [], before: [], after: ['payments.view'], nameBefore: 'A', nameAfter: 'A' }))
+      .not.toContain(t('rolesSaveGainNote'));
+    expect(roleSaveLines(t, 'en-US', { members: ['Ann'], before: ['payments.view'], after: [], nameBefore: 'A', nameAfter: 'A' }))
+      .not.toContain(t('rolesSaveGainNote'));
+  });
+});
+
+describe('picking another role with unsaved edits', () => {
+  it('asks first, and moves at once when there is nothing to lose', () => {
+    expect(nextPick('acct', 'ebay', true)).toEqual({ ask: 'ebay' });
+    expect(nextPick('acct', 'ebay', false)).toEqual({ go: 'ebay' });
+    expect(nextPick('acct', 'acct', true)).toEqual({ stay: true });
+  });
+
+  it('names the role whose edits would be lost', () => {
+    const html = show(<DiscardRoleEdits role="Accountant" onKeep={() => undefined} onDiscard={() => undefined} />);
+    expect(html).toContain('Discard your changes to Accountant?');
+    expect(html).toContain('Keep editing');
+    expect(html).toContain('Discard');
   });
 });

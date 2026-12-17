@@ -36,9 +36,11 @@ export function AccessHistory({ items }: { items: readonly AccessEvent[] }) {
  * history of all three. The modal around it owns the draft and saves it.
  */
 export function MemberAccessTab({
-  memberName, roles, mode, answer, roleId, onRole, extras, onExtras,
+  memberName, roles, mode, answer, roleId, onRole, extras, onExtras, self,
 }: {
   memberName: string;
+  /** The signed-in manager's own record. */
+  self: boolean;
   roles: readonly RoleSummary[];
   mode: AccessGateMode;
   answer: MemberAccessAnswer | null;
@@ -52,6 +54,9 @@ export function MemberAccessTab({
   const role = roles.find(r => r.id === roleId);
   const saved = answer?.extras.map(e => e.access) ?? [];
   const clearing = answer !== null && roleId !== answer.roleId && saved.length > 0;
+  // Off Manager they no longer manage access, so the API would refuse the
+  // extras sent after the move.
+  const leavingManager = self && answer?.roleId === 'manager' && roleId !== 'manager';
 
   return (
     <>
@@ -59,6 +64,8 @@ export function MemberAccessTab({
         {roles.map(r => {
           // Nothing but a built-in role can be given before limits are on.
           const closed = log && !r.builtIn && r.id !== answer?.roleId;
+          // A pick made before the saved role is read would be overwritten by it.
+          const waiting = answer === null;
           return (
             <label key={r.id} className={'role-card ' + (roleId === r.id ? 'active' : '') + (closed ? ' is-closed' : '')}>
               <input
@@ -66,7 +73,7 @@ export function MemberAccessTab({
                 name="role"
                 value={r.id}
                 checked={roleId === r.id}
-                disabled={closed}
+                disabled={closed || waiting}
                 onChange={() => onRole(r.id)}
               />
               <div className="role-card-body">
@@ -103,10 +110,13 @@ export function MemberAccessTab({
         </>
       ) : (
         <>
-          {log && <div className="help">{t('memAccessLogOnlyEbay')}</div>}
+          {leavingManager
+            ? <div className="access-warning" role="status"><Icon name="alert" size={14} /><span>{t('memSelfMoveNoExtras')}</span></div>
+            : log && <div className="help">{t('memAccessLogOnlyEbay')}</div>}
           <AccessGrid
             held={extras}
             fixed={role.access}
+            readOnly={leavingManager}
             onChange={onExtras}
             editable={log ? k => k === 'ebay.view' || extras.includes(k) : undefined}
           />

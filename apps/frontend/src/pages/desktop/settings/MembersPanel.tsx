@@ -15,7 +15,7 @@ import { useT } from '../../../lib/i18n';
 import { forgetMembers } from '../../../lib/useManagers';
 import { roleCardDesc, roleChipTone, roleName, type RolesAnswer } from '../../../lib/roles';
 import { MemberAccessTab, type MemberAccessAnswer } from './MemberAccessTab';
-import { readFailed, refusalText, signOutText } from './accessText';
+import { memberSaveRefusal, readFailed, refusalText, signOutText } from './accessText';
 
 const memberRole = (m: Member) => ({ id: m.roleId, name: m.roleName });
 
@@ -542,14 +542,20 @@ function MemberEditModal({ member, roles, onClose, onSaved, onRefused }: {
       active: draft.active,
       password: password || undefined,
     };
+    let landed: 'nothing' | 'role' | 'details' = 'nothing';
     try {
-      if (Object.values(patch).some(x => x !== undefined)) await api.patch(`/api/members/${member.id}`, patch);
+      if (Object.values(patch).some(x => x !== undefined)) {
+        await api.patch(`/api/members/${member.id}`, patch);
+        landed = moving ? 'role' : 'details';
+      }
       if (extrasChanged) await api.put(`/api/members/${member.id}/access`, { extras });
       // A second manager may have been editing us; the app reads what we hold.
       if (isMe) void checkAccess();
       onSaved();
     } catch (e) {
-      setRefusal(refusalText(t, e));
+      setRefusal(memberSaveRefusal(t, e, landed));
+      // A resend would reset the password again, ending the sessions it just began.
+      if (landed !== 'nothing') setPassword('');
       onRefused();
       void loadAccess();
     } finally { setSaving(false); }
@@ -632,6 +638,7 @@ function MemberEditModal({ member, roles, onClose, onSaved, onRefused }: {
             onRole={pickRole}
             extras={extras ?? []}
             onExtras={setExtras}
+            self={isMe}
           />
         )}
 
