@@ -7,12 +7,13 @@
 // SEVERAL real movements and has text. Filing a row here is a category verdict:
 // it leaves the reconciliation queue, because it is not a seller payment.
 //
-// Manager-only, like the Payments page it belongs to, so the sub-app
-// self-applies auth + the role gate (coordinator pattern).
+// Gated like the Payments page it belongs to (payments.view reads, the rest is
+// a manager's), so the sub-app self-applies auth + its gate (coordinator
+// pattern).
 
 import { Hono } from 'hono';
 import { authMiddleware } from '../auth';
-import { requireManager } from '../lib/role';
+import { readsOpenTo } from '../lib/access';
 import { lockBankGroupTx } from '../services/bankTxLocks';
 import { getDb, type SqlLike } from '../db';
 import { isDead } from '../banktx/types';
@@ -23,7 +24,7 @@ import type { Env, User } from '../types';
 
 const internalTx = new Hono<{ Bindings: Env; Variables: { user: User } }>()
   .use('*', authMiddleware)
-  .use('*', requireManager);
+  .use('*', readsOpenTo('payments.view'));
 
 type SqlClient = ReturnType<typeof getDb>;
 

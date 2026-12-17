@@ -12,6 +12,7 @@ import { isActiveManager } from '../services/members';
 import { commissionLinkedFrag } from '../banktx/match';
 import { notify } from '../lib/notify';
 import { authMiddleware } from '../auth';
+import { canRead, requireAccess, readsOpenTo } from '../lib/access';
 import { requireManager } from '../lib/role';
 import { lockPayerTx, paidByErr, recordPayerTx, type CommissionPaidBy, type PayerRow } from './orders/shared';
 import { writeOrderEvent, type AuditChange } from '../services/orderAudit';
@@ -45,7 +46,7 @@ import {
 type AcctEnv = { Bindings: Env; Variables: { user: User } };
 const accounting = new Hono<AcctEnv>()
   .use('*', authMiddleware)
-  .use('*', requireManager);
+  .use('*', readsOpenTo('rmb.view'));
 
 const receiptRateLimited = createRateLimiter(60_000, 20);
 accounting.post('/scan-receipt', async (c) => {
@@ -179,6 +180,15 @@ function targetOf(r: { order_id: string | null; sell_order_id: string | null; af
   if (r.after_sales_id) return { type: 'as' as const, id: r.after_sales_id };
   return null;
 }
+
+// Who may read what an entry is for: a sale's and a case's own figures, and
+// whether the bank holds money for them, go by those tabs' keys. A write checks
+// against all of it, whoever asks.
+type FactsFor = { so: boolean; as: boolean; bank: boolean };
+const ALL_FACTS: FactsFor = { so: true, as: true, bank: true };
+const factsFor = (u: User): FactsFor => ({
+  so: canRead(u, 'sellorders.view'), as: canRead(u, 'aftersales.view'), bank: canRead(u, 'payments.view'),
+});
 
 const person = (id: string | null, name: string | null) => (id ? { id, name: name ?? '' } : null);
 
@@ -558,7 +568,7 @@ accounting.get('/entries', async (c) => {
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   // In turn: the lookup already fans out to the limit.
-  const targetFor = await targetsByRow(sql, page);
+  const targetFor = await targetsByRow(sql, page, factsFor(c.var.user));
   const fx = await latestCnyPerUsd(sql);
   return c.json({
     rows: page.map(r => {
@@ -582,7 +592,8 @@ accounting.get('/entries/:id', async (c) => {
   `)[0];
   if (!row) return c.json({ error: 'Not found' }, 404);
   const entry = shapeEntry(row);
-  const lens = row.kind === 'other' ? null : LENS_OF[row.kind];
+  const sees = factsFor(c.var.user);
+  const lens = row.kind === 'other' || !lensOpen(LENS_OF[row.kind], sees) ? null : LENS_OF[row.kind];
   const [events, target, attachments] = await allLimited([
     () => sql<{
       id: string; kind: EventKind; detail: Record<string, unknown>; created_at: string;
@@ -599,7 +610,7 @@ accounting.get('/entries/:id', async (c) => {
       ...entry,
       attachments: attachments.get(id) ?? [],
       cleared: clearedOf(row),
-      targetFacts: target[0] ?? null,
+      targetFacts: lens && target[0] ? shownFacts(target[0], lens, sees) : null,
       events: events.map(e => ({
         id: e.id, kind: e.kind, detail: e.detail, at: e.created_at,
         actor: e.actor_id ? { id: e.actor_id, name: e.actor_name } : null,
@@ -1341,24 +1352,33 @@ function reviewFactCols(sql: SqlLike) {
 
 type FactRow = ClearedRow & { ledger_rate: number | null; duplicate_of: string | null; business_received: boolean };
 
+const lensOpen = (lens: TargetLens, sees: FactsFor) => (lens === 'so' ? sees.so : lens === 'as' ? sees.as : true);
+
+// A commission reads as the company's when a bank row is linked as it.
+function shownFacts(t: TargetFacts, lens: TargetLens, sees: FactsFor): TargetFacts {
+  if (lens !== 'commission' || sees.bank) return t;
+  const { payerId: _i, payerName: _n, payerBusiness: _b, ...rest } = t;
+  return rest;
+}
+
 // Every record a page of rows names, looked up once per lens.
-async function targetsByRow(sql: SqlLike, rows: EntryRow[]) {
+async function targetsByRow(sql: SqlLike, rows: EntryRow[], sees: FactsFor) {
   const ids: Record<TargetLens, Set<string>> = { purchase: new Set(), commission: new Set(), so: new Set(), as: new Set() };
   for (const r of rows) {
     const t = targetOf(r);
     if (t && r.kind !== 'other') ids[LENS_OF[r.kind]].add(t.id);
   }
-  const lenses = (Object.keys(ids) as TargetLens[]).filter(l => ids[l].size > 0);
+  const lenses = (Object.keys(ids) as TargetLens[]).filter(l => ids[l].size > 0 && lensOpen(l, sees));
   const found = await allLimited(lenses.map(l => () => findTargets(sql, l, { ids: [...ids[l]] })));
-  const byLens = new Map(lenses.map((l, i) => [l, new Map(found[i].map(t => [t.id, t]))]));
+  const byLens = new Map(lenses.map((l, i) => [l, new Map(found[i].map(t => [t.id, shownFacts(t, l, sees)]))]));
   return (r: EntryRow): TargetFacts | null => {
     const t = targetOf(r);
     return t && r.kind !== 'other' ? byLens.get(LENS_OF[r.kind])?.get(t.id) ?? null : null;
   };
 }
 
-async function withFacts(sql: SqlLike, rows: FactRow[]) {
-  const targetFor = await targetsByRow(sql, rows);
+async function withFacts(sql: SqlLike, rows: FactRow[], sees: FactsFor) {
+  const targetFor = await targetsByRow(sql, rows, sees);
   return rows.map(r => {
     const t = targetOf(r);
     const target = targetFor(r);
@@ -1366,7 +1386,7 @@ async function withFacts(sql: SqlLike, rows: FactRow[]) {
       record: target ? { amount: target.amount, currency: target.currency, recordedCny: target.recordedCny } : null,
       ledgerRate: r.ledger_rate,
       duplicateOf: r.duplicate_of,
-      businessReceived: r.business_received,
+      businessReceived: sees.bank && r.business_received,
     };
     return {
       ...shapeEntry(r),
@@ -1419,7 +1439,7 @@ accounting.get('/review', async (c) => {
   ]);
   // The proof sits beside the figure it proves, so a sign-off can see it.
   const [faceted, attachments] = await allLimited([
-    () => withFacts(sql, rows),
+    () => withFacts(sql, rows, factsFor(c.var.user)),
     () => attachmentsOf(sql, rows.map(r => r.id)),
   ]);
   return c.json({
@@ -1465,7 +1485,7 @@ accounting.post('/review/bulk', async (c) => {
     FROM accounting_entries e ${entryJoins(sql)}
     WHERE e.id = ANY(${ids}) AND e.voided_at IS NULL AND e.reviewed_at IS NULL
       AND ${reviewStateSql(sql)} = 'open' AND e.author_id IS DISTINCT FROM ${me}`;
-  const warned = new Map((await withFacts(sql, candidates)).map(r => [r.id, hasAccountingWarning(r.checks)]));
+  const warned = new Map((await withFacts(sql, candidates, ALL_FACTS)).map(r => [r.id, hasAccountingWarning(r.checks)]));
 
   const skipped: { id: string; reason: string }[] = [];
   const signed: EntryRow[] = [];
@@ -1495,7 +1515,8 @@ accounting.post('/review/bulk', async (c) => {
 
 // ── Records an entry can be for ─────────────────────────────────────────────
 
-accounting.get('/targets', async (c) => {
+// Every PO, commission, sale and case to pick from. Only the entry form asks.
+accounting.get('/targets', requireManager, async (c) => {
   const kind = c.req.query('kind');
   if (!isAccountingKind(kind) || kind === 'other') return c.json({ error: 'kind must name a record' }, 400);
   const q = (c.req.query('q') ?? '').trim().slice(0, 100);
@@ -1505,7 +1526,7 @@ accounting.get('/targets', async (c) => {
 
 // One record's side of the book: its live entries, what they come to, and
 // the record's own figure with its RMB equivalent at today's rate.
-async function ledgerFor(sql: SqlLike, lens: TargetLens, id: string, entriesWhere: Frag) {
+async function ledgerFor(sql: SqlLike, lens: TargetLens, id: string, entriesWhere: Frag, sees: FactsFor) {
   const [rows, target, fx] = await allLimited([
     () => sql<EntryRow[]>`
       SELECT ${entryCols(sql)} FROM accounting_entries e ${entryJoins(sql)}
@@ -1514,8 +1535,8 @@ async function ledgerFor(sql: SqlLike, lens: TargetLens, id: string, entriesWher
     () => findTargets(sql, lens, { id }),
     () => latestCnyPerUsd(sql),
   ]);
-  const t = target[0];
-  if (!t) return null;
+  if (!target[0]) return null;
+  const t = shownFacts(target[0], lens, sees);
   return {
     entries: rows.map(shapeEntry),
     net: t.recordedCny,
@@ -1533,22 +1554,24 @@ accounting.get('/by-order/:id', async (c) => {
   if (kind !== 'purchase' && kind !== 'commission') return c.json({ error: 'kind must be purchase or commission' }, 400);
   const sql = getDb(c.env);
   const id = c.req.param('id');
-  const out = await ledgerFor(sql, kind, id, sql`e.order_id = ${id} AND e.kind = ${kind}`);
+  const out = await ledgerFor(sql, kind, id, sql`e.order_id = ${id} AND e.kind = ${kind}`, factsFor(c.var.user));
   return out ? c.json(out) : c.json({ error: 'Not found' }, 404);
 });
 
-accounting.get('/by-sell-order/:id', async (c) => {
+// The sell order's own page shows this, and so does the case's below: each
+// takes that page's key as well.
+accounting.get('/by-sell-order/:id', requireAccess('sellorders.view'), async (c) => {
   const sql = getDb(c.env);
   const id = c.req.param('id');
   const out = await ledgerFor(sql, 'so', id, sql`(e.sell_order_id = ${id}
-    OR e.after_sales_id IN (SELECT ac.id FROM after_sales_cases ac WHERE ac.sell_order_id = ${id}))`);
+    OR e.after_sales_id IN (SELECT ac.id FROM after_sales_cases ac WHERE ac.sell_order_id = ${id}))`, factsFor(c.var.user));
   return out ? c.json(out) : c.json({ error: 'Not found' }, 404);
 });
 
-accounting.get('/by-after-sales/:id', async (c) => {
+accounting.get('/by-after-sales/:id', requireAccess('aftersales.view'), async (c) => {
   const sql = getDb(c.env);
   const id = c.req.param('id');
-  const out = await ledgerFor(sql, 'as', id, sql`e.after_sales_id = ${id}`);
+  const out = await ledgerFor(sql, 'as', id, sql`e.after_sales_id = ${id}`, factsFor(c.var.user));
   return out ? c.json(out) : c.json({ error: 'Not found' }, 404);
 });
 

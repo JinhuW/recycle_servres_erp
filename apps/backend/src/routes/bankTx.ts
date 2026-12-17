@@ -1,6 +1,7 @@
-// Bank-transaction reconciliation API (manager Payments page). Fully
-// manager-only, so the sub-app self-applies auth + the role gate (coordinator
-// pattern) and index.ts mounts it with a single app.route().
+// Bank-transaction reconciliation API (Payments page). Reads take
+// payments.view and the rest is a manager's, so the sub-app self-applies auth +
+// its gate (coordinator pattern) and index.ts mounts it with a single
+// app.route().
 //
 // The list serves payments (bank_payments, PAY-<n>), each holding one or more
 // transactions (TX-<n>): a PayPal charge and the Mercury pull that funded it,
@@ -13,6 +14,7 @@
 import { Hono } from 'hono';
 import type { TransactionSql } from 'postgres';
 import { authMiddleware } from '../auth';
+import { canRead, readsOpenTo } from '../lib/access';
 import { requireManager } from '../lib/role';
 import {
   counterpartyRuleTargetFrag, fetchCandidates, groupSettleFrag, hasMatchFrag, isLinked,
@@ -37,7 +39,7 @@ import { PAYMENT_NOTE_MAX, PAYMENT_NO_PREFIX, parsePaymentNo, parseTxnNo, TXN_NO
 
 const bankTx = new Hono<{ Bindings: Env; Variables: { user: User } }>()
   .use('*', authMiddleware)
-  .use('*', requireManager);
+  .use('*', readsOpenTo('payments.view'));
 
 type SqlClient = ReturnType<typeof getDb>;
 
@@ -307,6 +309,7 @@ bankTx.get('/', async (c) => {
   //
   // The join is aliased `po`, not `o`: `hasMatchFrag` lands in this WHERE
   // carrying its own `EXISTS (SELECT 1 FROM orders o …)`.
+  const seesSales = canRead(c.var.user, 'sellorders.view');
   const rows = await sql`
     SELECT bt.id, bp.payment_no, bt.txn_no, bt.payment_id, ${sourceLabelFrag} AS source_label,
            bt.source, bt.external_id, bt.posted_at, ${sortVal} AS cursor_ts,
@@ -426,8 +429,8 @@ bankTx.get('/', async (c) => {
       orderId: r.order_id,
       orderCost: r.order_cost,
       sellOrderId: r.sell_order_id,
-      sellOrderTotal: r.sell_order_id ? r.sell_order_total : null,
-      sellOrderCurrency: r.sell_order_currency ?? null,
+      sellOrderTotal: seesSales && r.sell_order_id ? r.sell_order_total : null,
+      sellOrderCurrency: seesSales ? r.sell_order_currency ?? null : null,
       linkKind: r.link_kind,
       linkAuto: r.link_auto,
       linkedAt: r.linked_at,
@@ -1479,9 +1482,10 @@ bankTx.post('/:id/note', async (c) => {
 // Ranked candidates, computed at read time and never persisted (see
 // banktx/match.ts). Amount + date proximity while the box is untouched; free
 // text takes over the moment the manager types, because then they know
-// something the ranking doesn't.
+// something the ranking doesn't. It searches every PO, commission and sell
+// order, and only a link needs it, so it stays a manager's.
 
-bankTx.get('/:id/suggestions', async (c) => {
+bankTx.get('/:id/suggestions', requireManager, async (c) => {
   const sql = getDb(c.env);
   const group = await groupOf(sql, c.req.param('id'));
   if (group.length === 0) return c.json({ error: 'Not found' }, 404);

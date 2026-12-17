@@ -159,6 +159,13 @@ together with its other side (root AGENTS.md → *Contracts*).
   `workspace_settings.access_gate`; a path with no rule is refused once it
   refuses, managers included.  `tests/access-gate.test.ts` fails on a missing
   rule.  The handler still does its own checks.
+- **Ask for an access, not the role.**  A read takes `requireAccess(key)` or
+  `canRead(user, key)`, a write `can(user, key)` (`lib/access.ts`).  A router
+  whose writes are still a Manager's uses `readsOpenTo(key)`.  Where a response
+  carries another area's figures, leave them out for someone without that
+  area's key.  `tests/role-check-ratchet.test.ts` counts the remaining
+  `role === 'manager'` checks per file and fails when one is added;
+  `tests/access-view-grants.test.ts` holds what each view key opens.
 - Refresh-token reuse revokes the whole family.  Don't relax that.
 - A password change or reset stamps `users.tokens_valid_after`
   (app-clock second); `authMiddleware` and `bearerGuard` refuse any token whose

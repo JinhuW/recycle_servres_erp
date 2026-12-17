@@ -20,7 +20,7 @@ import { allLimited } from '../lib/concurrency';
 import { addLogContext, log } from '../lib/log';
 import { telegramCaller } from '../lib/telegramBot';
 import { armWake, holdsDraining, listening } from '../lib/pgWake';
-import { requireManager } from '../lib/role';
+import { canRead, readsOpenTo } from '../lib/access';
 import { bearerGuard } from '../oauth/guard';
 import { StorageUnavailableError } from '../r2';
 import {
@@ -53,8 +53,9 @@ import type { Env, OAuthCtx, User } from '../types';
 // Telegram or on the ERP's Leads ▸ Facebook page. The backend owns the one
 // bot, so any number of extensions share one group. Self-applies its auth (oauthAdmin pattern): on /push/* a device
 // bearer a manager approved, or a fbchat:write service token from extensions
-// set up before enrollment existed; /enroll is open; the session cookie and a
-// manager gate on everything else.
+// set up before enrollment existed; /enroll is open; the session cookie on
+// everything else, leads_facebook.view for the inbox's reads and a manager for
+// the rest.
 
 type Vars = { user: User; oauthCtx: OAuthCtx; device: DeviceRow | null };
 
@@ -68,6 +69,14 @@ const HOLD_RECHECK_MS = 5_000;
 
 const asVars = (mw: unknown) => mw as MiddlewareHandler<{ Bindings: Env; Variables: Vars }>;
 const oauthPushGuard = asVars(bearerGuard({ scopes: ['fbchat:write'] }));
+
+// The inbox. Settings, devices and the Telegram link stay a manager's, reads too.
+const INBOX_READS = /^\/api\/fb-chat\/(accounts|summary|threads|threads\/[^/]+\/messages|media\/[^/]+)$/;
+const viewGuard = asVars(readsOpenTo('leads_facebook.view', INBOX_READS));
+// So what the inbox shows of them goes by who may read them.
+const seesSetup = (u: User) => canRead(u, 'settings.manage');
+const topicChat = async (env: Env, u: User) =>
+  (seesSetup(u) ? (await telegramSettings(env)).chatId ?? undefined : undefined);
 
 // A device may only ask about itself until it is approved, so the extension
 // can show its pairing code and learn when to start.
@@ -95,7 +104,7 @@ const fbChat = new Hono<{ Bindings: Env; Variables: Vars }>()
     if (c.req.path === ENROLL_PATH) return next();
     return isPush(c.req.path) ? pushGuard(c, next) : asVars(authMiddleware)(c, next);
   })
-  .use('*', (c, next) => (isPush(c.req.path) || c.req.path === ENROLL_PATH ? next() : asVars(requireManager)(c, next)))
+  .use('*', (c, next) => (isPush(c.req.path) || c.req.path === ENROLL_PATH ? next() : viewGuard(c, next)))
   .onError((err, c) => {
     if (err instanceof FbChatAccountTaken) return c.json({ error: 'conflict', detail: err.message }, 409);
     throw err;
@@ -303,9 +312,16 @@ function rowId(v: string | undefined): number | null {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 // Polled by the sidebar every half minute: two counts and nothing else.
-fbChat.get('/summary', async (c) => c.json(await summary(getDb(c.env))));
+fbChat.get('/summary', async (c) => {
+  const counts = await summary(getDb(c.env));
+  return c.json(seesSetup(c.var.user) ? counts : { ...counts, pending_devices: 0 });
+});
 
-fbChat.get('/accounts', async (c) => c.json(await listAccounts(getDb(c.env))));
+fbChat.get('/accounts', async (c) => {
+  const answer = await listAccounts(getDb(c.env));
+  if (seesSetup(c.var.user)) return c.json(answer);
+  return c.json({ ...answer, accounts: answer.accounts.map((a) => ({ ...a, device: null })) });
+});
 
 fbChat.patch('/accounts/:id', async (c) => {
   const id = rowId(c.req.param('id'));
@@ -335,7 +351,7 @@ fbChat.get('/threads', async (c) => {
   }
   const q = c.req.query('q')?.trim().slice(0, 100);
   if (q) query.q = q;
-  const answer: FbChatThreadsAnswer = { threads: await listThreads(getDb(c.env), (await telegramSettings(c.env)).chatId ?? undefined, query) };
+  const answer: FbChatThreadsAnswer = { threads: await listThreads(getDb(c.env), await topicChat(c.env, c.var.user), query) };
   return c.json(answer);
 });
 
@@ -345,7 +361,7 @@ fbChat.get('/threads/:id/messages', async (c) => {
   const id = rowId(c.req.param('id'));
   if (id === null) return c.json({ error: 'not_found' }, 404);
   const sql = getDb(c.env);
-  const chatId = (await telegramSettings(c.env)).chatId ?? undefined;
+  const chatId = await topicChat(c.env, c.var.user);
   const [threads, messages, also] = await allLimited([
     () => listThreads(sql, chatId, { id }),
     () => listMessages(sql, { threadId: id }),

@@ -2,6 +2,7 @@ import type { MiddlewareHandler } from 'hono';
 import { ALL_ACCESS, GRANTABLE_ACCESS, parseAccess, type AccessKey } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
 import type { Env, User } from '../types';
+import { requireManager } from './role';
 
 // A `users` row as accessCols leaves it: the stored keys, not yet checked
 // against what this build knows.
@@ -59,4 +60,16 @@ export function requireAccess(...any: AccessKey[]): MiddlewareHandler<{
     if (!any.some((key) => held.includes(key))) return c.json({ error: 'Forbidden' }, 403);
     return next();
   };
+}
+
+// A whole tab's gate, for a router that was a Manager's alone: the key opens
+// its reads, or only those on a path `reads` matches. Everything else stays a
+// Manager's until the area is converted.
+export function readsOpenTo(key: AccessKey, reads?: RegExp): MiddlewareHandler<{
+  Bindings: Env;
+  Variables: { user: User };
+}> {
+  const read = requireAccess(key);
+  return (c, next) =>
+    (isRead(c.req.method) && (!reads || reads.test(c.req.path)) ? read : requireManager)(c, next);
 }

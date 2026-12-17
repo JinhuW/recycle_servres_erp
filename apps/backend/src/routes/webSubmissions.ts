@@ -1,4 +1,5 @@
-// Manager-only inbox for the public website forms (routes/publicForms.ts):
+// Inbox for the public website forms (routes/publicForms.ts). leads_website.view
+// reads it, a manager works it:
 //   GET    /api/web-submissions            list, filter by site/status/q, keyset paged
 //   GET    /api/web-submissions/count      how many are still `new` (the nav badge)
 //   GET    /api/web-submissions/:id        one submission with its photos
@@ -8,14 +9,14 @@
 //   GET    /api/web-submissions/:id/messages  the email thread + mail mode
 //   POST   /api/web-submissions/:id/messages  send a reply from the shared box
 //
-// Self-applies authMiddleware + requireManager (tracker.ts pattern), so
-// index.ts mounts it with a single app.route().
+// Self-applies authMiddleware + its gate (tracker.ts pattern), so index.ts
+// mounts it with a single app.route().
 
 import { Hono } from 'hono';
 import { authMiddleware } from '../auth';
 import { getDb, type SqlLike } from '../db';
 import { log } from '../lib/log';
-import { requireManager } from '../lib/role';
+import { readsOpenTo } from '../lib/access';
 import { clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike } from '../lib/pagination';
 import { copyAttachment, deleteAttachments } from '../r2';
 import { insertDraftOrderTx } from '../services/orderDraft';
@@ -32,7 +33,7 @@ import type { Env, User } from '../types';
 
 const webSubmissions = new Hono<{ Bindings: Env; Variables: { user: User } }>()
   .use('*', authMiddleware)
-  .use('*', requireManager);
+  .use('*', readsOpenTo('leads_website.view'));
 
 const STATUSES = ['new', 'contacted', 'converted', 'archived', 'spam'] as const;
 type Status = (typeof STATUSES)[number];
