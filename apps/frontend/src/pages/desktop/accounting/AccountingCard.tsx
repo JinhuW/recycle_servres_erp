@@ -27,11 +27,9 @@ export const scopeKind = (s: AcctScope): Exclude<AccountingKind, 'other'> =>
 // A record's side of the managers' RMB book, on the record's own page: what
 // has been booked against it, what that comes to, and a Record button with
 // the record already chosen. The host shows it to managers only.
-export function AccountingCard({ scope, className, managerId, onRecorded, recordLabel, recordHint }: {
+export function AccountingCard({ scope, className, onRecorded, recordLabel, recordHint }: {
   scope: AcctScope;
   className?: string;
-  // Who usually holds this money — a sell order's payment receiver.
-  managerId?: string | null;
   onRecorded?: (r: SavedEntry) => void;
   recordLabel?: string;
   recordHint?: string;
@@ -46,8 +44,11 @@ export function AccountingCard({ scope, className, managerId, onRecorded, record
   // Money a CNY order still has to bring in is the obvious amount to book.
   const owed = target.currency === 'CNY' && target.amount != null && kind === 'sale'
     ? owedOnSale(target.amount, ledger.entries) : 0;
+  // The next receipt usually goes to whoever took the last one.
+  const lastReceiver = kind === 'sale'
+    ? ledger.entries.find(e => e.kind === 'sale' && e.direction === 'in')?.manager.id : undefined;
   const preset: EntryPreset = {
-    kind, target, managerId: managerId ?? undefined, ...(owed > 0 ? { amount: owed } : {}),
+    kind, target, managerId: lastReceiver, ...(owed > 0 ? { amount: owed } : {}),
   };
   const action = t(recordLabel ?? recordActionKey(kind, KIND_DEFAULT_DIRECTION[kind]));
 

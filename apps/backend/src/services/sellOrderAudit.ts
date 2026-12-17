@@ -37,7 +37,6 @@ export const META_FIELDS_SO = [
   'notes',
   'customer_id',
   'currency_code',
-  'payment_received_by',
 ] as const;
 
 // Per-line fields whose change we surface as line_edited. Excludes ids,

@@ -42,7 +42,6 @@ import { syncMarketPrices, syncedBidParts, retractUnpricedBids } from '../lib/se
 import { maybeRenameReceipt } from '../ai/receipt';
 import { shrinkImageToFit } from '../lib/image-shrink';
 import { poLineNo, sellLineOrder } from '../lib/poLineNo';
-import { isActiveManager } from '../services/members';
 import {
   missingSigners, orderFingerprint, signoffState, type SignoffState,
 } from '../services/sellOrderSignoff';
@@ -87,6 +86,19 @@ async function metaStatusAndOrder(
   return [metaStatusSet, rows.length > 0];
 }
 
+// Who took the customer's money: the managers on the order's live Sale receipts
+// in the RMB Flow, first receipt first. NULL until one is recorded.
+const paymentReceiverSql = (sql: SqlClient) => sql`(
+  SELECT string_agg(r.name, ', ' ORDER BY r.first_on, r.first_at, r.name)
+  FROM (
+    SELECT u.name, MIN(e.occurred_on) AS first_on, MIN(e.created_at) AS first_at
+    FROM accounting_entries e
+    JOIN users u ON u.id = e.manager_id
+    WHERE e.sell_order_id = so.id AND e.kind = 'sale' AND e.direction = 'in' AND e.voided_at IS NULL
+    GROUP BY u.id, u.name
+  ) r
+)`;
+
 sellOrders.get('/', async (c) => {
   const u = c.var.user;
   if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
@@ -116,7 +128,7 @@ sellOrders.get('/', async (c) => {
       ${cursorTsSelect(sql, sql`so.created_at`)} AS cursor_ts,
       (so.adjusted_at IS NOT NULL) AS adjusted,
       c.id AS customer_id, c.name AS customer_name, c.short_name AS customer_short, c.region AS customer_region,
-      pu.name AS payment_received_by_name,
+      ${paymentReceiverSql(sql)} AS payment_receiver_name,
       -- Products, by #; a line not numbered yet counts on its own.
       COUNT(DISTINCT COALESCE(sol.product_no::text, sol.id::text))::int AS line_count,
       COALESCE(SUM(sol.qty), 0)::int                    AS qty,
@@ -124,10 +136,9 @@ sellOrders.get('/', async (c) => {
       COALESCE(SUM(sol.qty * COALESCE(sol.source_unit_price, sol.unit_price)), 0)::float AS native_total
     FROM sell_orders so
     JOIN customers c ON c.id = so.customer_id
-    LEFT JOIN users pu ON pu.id = so.payment_received_by
     LEFT JOIN sell_order_lines sol ON sol.sell_order_id = so.id
     WHERE ${statusFrag} AND ${archivedFrag} ${cursorFrag}
-    GROUP BY so.id, c.id, pu.name
+    GROUP BY so.id, c.id
     ORDER BY so.created_at DESC, so.id DESC
     LIMIT ${limit + 1}
   `;
@@ -145,7 +156,7 @@ sellOrders.get('/', async (c) => {
     archivedAt: r.archived_at,
     currency: r.currency_code,
     customer: { id: r.customer_id, name: r.customer_name, short: r.customer_short, region: r.customer_region ?? '' },
-    paymentReceiverName: r.payment_received_by_name ?? null,
+    paymentReceiverName: (r.payment_receiver_name as string | null) ?? null,
     lineCount: r.line_count, qty: r.qty,
     // subtotal/total are USD — sol.unit_price is always the USD value, so the
     // inbox sorts apples-to-apples regardless of each order's source currency.
@@ -271,7 +282,7 @@ sellOrders.get('/:id', async (c) => {
     customer_id: string; customer_name: string; customer_short: string;
     customer_region: string;
     created_by: string | null;
-    payment_received_by: string | null; payment_received_by_name: string | null;
+    payment_receiver_name: string | null;
     pre_adjust_native_total: number | null; adjusted_at: string | null;
     adjusted_by: string | null; adjusted_by_name: string | null;
     next_product_no: number;
@@ -279,13 +290,12 @@ sellOrders.get('/:id', async (c) => {
     SELECT so.id, so.status, so.notes, so.created_at, so.updated_at, so.archived_at, so.close_reason_id,
            so.done_at, so.next_product_no,
            so.currency_code, so.fx_rate_to_usd::float AS fx_rate_to_usd, so.fx_source,
-           so.created_by, so.payment_received_by, pu.name AS payment_received_by_name,
+           so.created_by, ${paymentReceiverSql(sql)} AS payment_receiver_name,
            so.pre_adjust_native_total::float AS pre_adjust_native_total,
            so.adjusted_at, so.adjusted_by, au.name AS adjusted_by_name,
            c.id AS customer_id, c.name AS customer_name, c.short_name AS customer_short, c.region AS customer_region
     FROM sell_orders so
     JOIN customers c ON c.id = so.customer_id
-    LEFT JOIN users pu ON pu.id = so.payment_received_by
     LEFT JOIN users au ON au.id = so.adjusted_by
     WHERE so.id = ${id} LIMIT 1
   `)[0];
@@ -432,9 +442,7 @@ sellOrders.get('/:id', async (c) => {
       // Set on a reopened sale as well as a Done one: it keeps its date.
       doneAt: head.done_at,
       createdBy: head.created_by,
-      paymentReceivedBy: head.payment_received_by
-        ? { id: head.payment_received_by, name: head.payment_received_by_name }
-        : null,
+      paymentReceiverName: head.payment_receiver_name,
       currency: head.currency_code,
       fxRateToUsd: head.fx_rate_to_usd,
       fxSource: head.fx_source,
@@ -722,20 +730,13 @@ sellOrders.post('/', async (c) => {
   const sql = getDb(c.env);
 
   const body = (await c.req.json().catch(() => null)) as
-    | { customerId: string; lines: DraftLineInput[]; notes?: string; currency?: string;
-        paymentReceivedBy?: string | null }
+    | { customerId: string; lines: DraftLineInput[]; notes?: string; currency?: string }
     | null;
   if (!body || !body.customerId || !Array.isArray(body.lines) || body.lines.length === 0) {
     return c.json({ error: 'customerId and at least one product required' }, 400);
   }
   if (typeof body.customerId !== 'string' || !UUID_RE.test(body.customerId)) {
     return c.json({ error: 'customerId must be a uuid' }, 400);
-  }
-  // Receiver must be an active manager — catch a stale/forged id as a clean
-  // 400 instead of an FK violation 500.
-  if (body.paymentReceivedBy != null
-      && !(await isActiveManager(sql, body.paymentReceivedBy))) {
-    return c.json({ error: 'paymentReceivedBy must be an active manager' }, 400);
   }
   // Currency is per-order; every line is quoted in it. Default USD keeps the
   // common path unchanged. unitPrice on each line is the NATIVE price.
@@ -750,7 +751,6 @@ sellOrders.post('/', async (c) => {
     customerId: body.customerId,
     currency,
     notes: body.notes ?? null,
-    paymentReceivedBy: body.paymentReceivedBy ?? null,
     lines: body.lines,
     actorUserId: u.id,
     source: 'manager',
@@ -850,7 +850,7 @@ sellOrders.patch('/:id', async (c) => {
   const body = (await c.req.json().catch(() => null)) as
     | { status?: string; notes?: string;
         customerId?: string; lines?: SaveLineInput[]; currency?: string;
-        paymentReceivedBy?: string | null; linesVersion?: unknown }
+        linesVersion?: unknown }
     | null;
   if (!body) return c.json({ error: 'invalid body' }, 400);
   if (body.linesVersion !== undefined && typeof body.linesVersion !== 'string') {
@@ -881,12 +881,6 @@ sellOrders.patch('/:id', async (c) => {
     return c.json({ error: 'customerId must be a uuid' }, 400);
   }
   const sql = getDb(c.env);
-
-  // Same active-manager gate as POST; explicit null is a clear (always allowed).
-  if (body.paymentReceivedBy != null
-      && !(await isActiveManager(sql, body.paymentReceivedBy))) {
-    return c.json({ error: 'paymentReceivedBy must be an active manager' }, 400);
-  }
 
   const editsStructure = body.customerId !== undefined || body.lines !== undefined
     || body.currency !== undefined;
@@ -926,9 +920,9 @@ sellOrders.patch('/:id', async (c) => {
     // inside the same tx so no extra lock is needed.
     const beforeHead = (await tx<{
       status: string; notes: string | null; customer_id: string;
-      currency_code: string; payment_received_by: string | null;
+      currency_code: string;
     }[]>`
-      SELECT status, notes, customer_id, currency_code, payment_received_by
+      SELECT status, notes, customer_id, currency_code
       FROM sell_orders WHERE id = ${id} LIMIT 1 FOR UPDATE
     `)[0];
     if (!beforeHead) return { code: 404, msg: 'Not found' };
@@ -980,8 +974,6 @@ sellOrders.patch('/:id', async (c) => {
       const err = await validateSellLines(tx, body.lines, id);
       if (err) return { code: 400, msg: err };
     }
-    // COALESCE can't express "clear to NULL", so the receiver (the one nullable
-    // editable field) gets a CASE keyed on whether the key was present at all.
     await tx`
       UPDATE sell_orders SET
         notes          = COALESCE(${body.notes ?? null}, notes),
@@ -989,9 +981,6 @@ sellOrders.patch('/:id', async (c) => {
         currency_code  = COALESCE(${fx ? effectiveCurrency : null}, currency_code),
         fx_rate_to_usd = COALESCE(${fx ? fx.rate : null}, fx_rate_to_usd),
         fx_source      = COALESCE(${fx ? fx.source : null}, fx_source),
-        payment_received_by = CASE WHEN ${body.paymentReceivedBy !== undefined}
-                                   THEN ${body.paymentReceivedBy ?? null}::uuid
-                                   ELSE payment_received_by END,
         -- A line rewrite replaces the priced set wholesale, so the negotiated
         -- baseline no longer describes this order — clear the adjustment badge.
         -- The price_adjusted events stay in the immutable timeline.
@@ -1041,8 +1030,8 @@ sellOrders.patch('/:id', async (c) => {
     }
 
     // Diff events — emitted only when something actually changed.
-    const afterHead = (await tx<{ notes: string | null; customer_id: string; currency_code: string; payment_received_by: string | null }[]>`
-      SELECT notes, customer_id, currency_code, payment_received_by
+    const afterHead = (await tx<{ notes: string | null; customer_id: string; currency_code: string }[]>`
+      SELECT notes, customer_id, currency_code
       FROM sell_orders WHERE id = ${id} LIMIT 1
     `)[0];
     const metaChanges: AuditChange[] = diff(

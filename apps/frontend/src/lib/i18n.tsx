@@ -1739,7 +1739,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
 
     // Payment receiver
     paymentReceiverLabel: 'Payment receiver',
-    paymentReceiverNone: 'Not assigned',
+    paymentReceiverNone: 'No receipt yet',
     fieldPaymentReceiver: 'Payment receiver',
 
     // Manager filing a PO for a purchaser
@@ -3015,6 +3015,11 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     cpCreateRmb: 'Create payment',
     cpRmbCreateHint: 'Record who paid, the amount and the screenshot. This PO’s commission is already linked.',
     cpPaymentSource: "Payment source",
+    cpPaidFrom: 'Paid from {source}',
+    cpPaymentFrom: '{source} payment',
+    cpOpenPayment: 'Open payment',
+    cpAddAnother: 'Add another payment',
+    cpPaymentsLoading: 'Loading payments…',
     cpSearchTransactions: "Search transactions",
     cpSearchBusinessPh: "Name, PayPal or Mercury transaction, or description",
     cpSearchHint: "Only unlinked outgoing Business Account payments are shown.",

@@ -25,7 +25,6 @@ import { shareOrCopy } from '../../lib/shareOrCopy';
 import { fmtUSD, fmtUSD0, fmtMoney, fmtOrderTotal0, fmtDate, fmtDateShort, CURRENCY_SYMBOL, canonicalPartNumber } from '../../lib/format';
 import { fetchRateToUsd, type FxInfo } from '../../lib/fxRate';
 import { sellOrderStatuses, sellOrderStatusShort } from '../../lib/lookups';
-import { useManagerOptions, type MemberOption } from '../../lib/useManagers';
 import { CASEABLE_SELL_STATUSES, ramFamily, ramFamilyLabel } from '@recycle-erp/shared';
 import { closeReasonLabelKey } from '../../lib/closeReasons';
 import { usePersisted } from '../../lib/listMemory';
@@ -314,7 +313,7 @@ type SellOrderDetailType = {
   // a backend older than this bundle.
   doneAt?: string | null;
   createdBy: string | null;
-  paymentReceivedBy: { id: string; name: string } | null;
+  paymentReceiverName: string | null;
   currency: Currency;
   fxRateToUsd: number;
   fxSource: string;
@@ -808,38 +807,6 @@ function NoteCard({ anchor, note, onClose }: {
   );
 }
 
-// ─── Payment receiver picker ─────────────────────────────────────────────────
-// Shared by the edit form (draft state, saved with the rest) and the view
-// mode (saved on change). `current` is the order's saved receiver: a
-// deactivated one isn't in the active-members list, so keep them selectable
-// or opening the picker would silently clear the assignment.
-function ReceiverSelect({ value, current, members, disabled, onChange }: {
-  value: string;
-  current: { id: string; name: string } | null;
-  members: MemberOption[];
-  disabled?: boolean;
-  onChange: (id: string) => void;
-}) {
-  const { t } = useT();
-  return (
-    <select
-      className="select"
-      style={{ maxWidth: 260 }}
-      value={value}
-      disabled={disabled}
-      onChange={e => onChange(e.target.value)}
-    >
-      <option value="">{t('paymentReceiverNone')}</option>
-      {current && !members.some(m => m.id === current.id) && (
-        <option value={current.id}>{current.name}</option>
-      )}
-      {members.map(m => (
-        <option key={m.id} value={m.id}>{m.name}</option>
-      ))}
-    </select>
-  );
-}
-
 // ─── Download menu ───────────────────────────────────────────────────────────
 // Three exports off one order behind one button, and they go to different
 // people: the bid sheet is emailed to a vendor, the packing lists stay in the
@@ -1219,7 +1186,7 @@ function LineGroupSwitch({ value, onChange }: {
 // An open order is the full builder (same as a new sell order): re-pick the
 // customer, edit line qty / unit price, drop lines, plus advance the status and
 // edit internal notes. Saved via PATCH /sell-orders/:id. Done and Closed are
-// locked, so they read as a record whose receiver and notes still save alone.
+// locked, so they read as a record whose notes still save alone.
 function SellOrderDetail({ id, onToast }: {
   id: string;
   onToast?: (msg: string, kind?: 'success' | 'error') => void;
@@ -1256,14 +1223,12 @@ function SellOrderDetail({ id, onToast }: {
     status: SellOrderDetailType['status'];
     notes: string;
     customerId: string;
-    paymentReceivedBy: string;   // '' = not assigned
     currency: Currency;
     lines: EditLine[];
   } | null>(null);
   // FX snapshot for the draft's currency (null for USD or until it loads).
   const [fx, setFx] = useState<FxInfo | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const members = useManagerOptions();
   const [saving, setSaving] = useState(false);
   // Per-status evidence — loaded from the order, mutated live by the dialog,
   // and used to render paperclip badges on each step.
@@ -1304,7 +1269,6 @@ function SellOrderDetail({ id, onToast }: {
   // draft (`pendingAdjust`) and is applied on Save alongside the other edits.
   const [adjusting, setAdjusting] = useState(false);
   const [adjustInput, setAdjustInput] = useState('');
-  const [receiverSaving, setReceiverSaving] = useState(false);
   const [pendingAdjust, setPendingAdjust] = useState<number | null>(null);
   const prefilled = useRef(false);
   const [prefillAllPresent, setPrefillAllPresent] = useState(false);
@@ -1338,7 +1302,6 @@ function SellOrderDetail({ id, onToast }: {
           status: r.order.status,
           notes: r.order.notes ?? '',
           customerId: r.order.customer.id,
-          paymentReceivedBy: r.order.paymentReceivedBy?.id ?? '',
           currency: r.order.currency,
           lines: merged.lines,
         });
@@ -1400,14 +1363,11 @@ function SellOrderDetail({ id, onToast }: {
 
   const customerChanged = !!order && !!draft && draft.customerId !== order.customer.id;
   const currencyChanged = !!order && !!draft && draft.currency !== order.currency;
-  const receiverChanged = !!order && !!draft
-    && (draft.paymentReceivedBy || null) !== (order.paymentReceivedBy?.id ?? null);
   const linesChanged = !!order && !!draft
     && linesSig(draft.lines) !== linesSig(order.lines.map(toEditLine));
   const editsUnsaved = !!order && !!draft && (
     (draft.notes ?? '') !== (order.notes ?? '')
     || customerChanged
-    || receiverChanged
     || currencyChanged
     || linesChanged
     || pendingAdjust != null
@@ -1494,11 +1454,8 @@ function SellOrderDetail({ id, onToast }: {
     setAdjusting(false);
   };
 
-  // A locked order's receiver change: no draft, no Save button — it hits the
-  // server at once (the editor folds the receiver into its PATCH instead). The
-  // detail and history reload.
-  // Its notes save on their own too: the server locks only products and
-  // customer once an order is Done.
+  // A locked order's notes save on their own, with no draft or Save button: the
+  // server locks only products and customer once an order is Done.
   const [notesDraft, setNotesDraft] = useState('');
   const [notesSaving, setNotesSaving] = useState(false);
   const savedNotes = order?.notes ?? '';
@@ -1520,18 +1477,11 @@ function SellOrderDetail({ id, onToast }: {
     }
   };
 
-  const saveReceiver = async (userId: string) => {
-    if (!order || userId === (order.paymentReceivedBy?.id ?? '')) return;
-    setReceiverSaving(true);
-    try {
-      await api.patch(`/api/sell-orders/${order.id}`, { paymentReceivedBy: userId || null });
-      refreshOrder();
-      setHistoryKey(k => k + 1);
-    } catch (e) {
-      handleFetchError(e);
-    } finally {
-      setReceiverSaving(false);
-    }
+  // Only the order's field: a reload would replace the draft being edited.
+  const refreshReceiver = () => {
+    api.get<{ order: SellOrderDetailType }>(`/api/sell-orders/${id}`)
+      .then(r => setOrder(o => o && o.id === r.order.id ? { ...o, paymentReceiverName: r.order.paymentReceiverName } : o))
+      .catch(handleFetchError);
   };
 
   // One card per warehouse or per source PO. Edit groups keep each line's
@@ -1679,7 +1629,6 @@ function SellOrderDetail({ id, onToast }: {
       const patchBody: Record<string, unknown> = {};
       if ((draft.notes ?? '') !== (order.notes ?? '')) patchBody.notes = draft.notes;
       if (customerChanged) patchBody.customerId = draft.customerId;
-      if (receiverChanged) patchBody.paymentReceivedBy = draft.paymentReceivedBy || null;
       // A currency change re-prices every line at the new rate, so the backend
       // requires the full line set alongside it — resend lines whenever either
       // the currency or the lines themselves changed.
@@ -2037,7 +1986,7 @@ function SellOrderDetail({ id, onToast }: {
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <span style={{ fontSize: 12, color: 'var(--fg-subtle)', whiteSpace: 'nowrap' }}>{t('paymentReceiverLabel')}</span>
-                        <span>{order.paymentReceivedBy?.name ?? t('paymentReceiverNone')}</span>
+                        <span>{order.paymentReceiverName ?? t('paymentReceiverNone')}</span>
                       </div>
                     </div>
                   ) : (
@@ -2064,12 +2013,7 @@ function SellOrderDetail({ id, onToast }: {
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <span style={{ fontSize: 12, color: 'var(--fg-subtle)', whiteSpace: 'nowrap' }}>{t('paymentReceiverLabel')}</span>
-                          <ReceiverSelect
-                            value={draft.paymentReceivedBy}
-                            current={order.paymentReceivedBy}
-                            members={members}
-                            onChange={id => setDraft({ ...draft, paymentReceivedBy: id })}
-                          />
+                          <span style={{ fontSize: 13 }}>{order.paymentReceiverName ?? t('paymentReceiverNone')}</span>
                         </div>
                       </div>
                       {currencyChanged && (
@@ -2498,33 +2442,16 @@ function SellOrderDetail({ id, onToast }: {
                 </div>
               )}
 
-              {/* Payment receiver — live picker on a Done or Closed order: who
-                  took the money is often only known after the deal is closed.
-                  The editor has the select up in the Customer block, saved with
-                  the rest of the form. */}
-              {!editable && (
-                <div className="card so-page-card">
-                  <div className="so-section-head"><Icon name="user" size={14} /> {t('paymentReceiverLabel')}</div>
-                  <ReceiverSelect
-                    value={order.paymentReceivedBy?.id ?? ''}
-                    current={order.paymentReceivedBy}
-                    members={members}
-                    disabled={receiverSaving}
-                    onChange={saveReceiver}
-                  />
-                </div>
-              )}
-
               {/* What the bank received for this order, linked on the Payments
                   page. Renders nothing until something is linked. */}
               <PoPaymentsLedger scope={{ sellOrderId: order.id }} locale={locale} className="card so-page-card" />
 
               {/* The managers' RMB book for this order: receipts, and its cases'
-                  refunds. The payment receiver is who usually holds it. */}
+                  refunds. Its receipts name the payment receiver. */}
               <AccountingCard
                 scope={{ sellOrderId: order.id }}
                 className="card so-page-card"
-                managerId={order.paymentReceivedBy?.id ?? null}
+                onRecorded={refreshReceiver}
               />
 
               <ActionsPanel {...recActions.panel} className="so-page-card" />

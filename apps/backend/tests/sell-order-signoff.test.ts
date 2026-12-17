@@ -133,13 +133,12 @@ describe('sell-order sign-off before Done', () => {
     expect((await toDone(id)).status).toBe(200);
   });
 
-  it('notes, the receiver and resending identical lines keep the sign-offs', async () => {
+  it('notes and resending identical lines keep the sign-offs', async () => {
     const { id } = await newDraft();
     await signBoth(id);
-    const [me] = await getTestDb()<{ id: string }[]>`SELECT id FROM users WHERE email = ${SOFIA}`;
 
     expect((await api('PATCH', `/api/sell-orders/${id}`, {
-      token: alex, body: { notes: 'call before shipping', paymentReceivedBy: me.id },
+      token: alex, body: { notes: 'call before shipping' },
     })).status).toBe(200);
     expect((await api('PATCH', `/api/sell-orders/${id}`, {
       token: alex, body: { lines: resendable((await detail(id)).lines).reverse() },

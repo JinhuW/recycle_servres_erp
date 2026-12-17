@@ -20,6 +20,16 @@ const PLACEHOLDERS = new Set([
   'MISC', 'VARIOUS', 'TBD', 'TBC', 'NC', 'NO', 'NOPN', 'NOPARTNUMBER', '?',
 ]);
 
+/**
+ * Whether a part number is a stand-in for one (n/a, None, MIXED, No-PN), as
+ * written or once canonicalised. Inventory grouping uses it too: lots sharing
+ * a placeholder share nothing else, so they must not fold into one product.
+ */
+export function isPlaceholderPartNumber(raw: string | null | undefined): boolean {
+  const pn = (raw ?? '').replace(/\s+/g, ' ').trim().toUpperCase();
+  return PLACEHOLDERS.has(pn) || PLACEHOLDERS.has(canonicalPartNumber(pn));
+}
+
 // A word anywhere in the value that marks it as a note about the part rather
 // than the part itself.
 const NOTE_WORDS = /\b(?:MIXED|BROKEN|DEFECT(?:IVE)?|TEST|SMOKETEST|DUP(?:LICATE)?|UNKNOWN|CHECK|VERIFY|TBD|NOTE|SAMPLE|LOT|BULK|ASSORTED)\b/i;
@@ -47,7 +57,7 @@ const MAX_WORDS = 3;
 export function ebayPartQuery(raw: string | null | undefined): EbayPartQuery {
   const pn = (raw ?? '').replace(/\s+/g, ' ').trim();
   if (!pn) return { ok: false, reason: 'empty' };
-  if (PLACEHOLDERS.has(pn.toUpperCase())) return { ok: false, reason: 'note' };
+  if (isPlaceholderPartNumber(pn)) return { ok: false, reason: 'note' };
   if (NOTE_MARKS.test(pn) || SPEC_LEAD.test(pn) || NOTE_WORDS.test(pn.replace(/_/g, ' '))) {
     return { ok: false, reason: 'note' };
   }

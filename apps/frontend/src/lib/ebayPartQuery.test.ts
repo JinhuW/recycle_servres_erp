@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ebayPartQuery, ebayTitleIsMultiUnit, ebayTitleMatches } from '@recycle-erp/shared';
+import { ebayPartQuery, ebayTitleIsMultiUnit, ebayTitleMatches, isPlaceholderPartNumber } from '@recycle-erp/shared';
 
 // The values are taken from the Market list as it stood.
 describe('ebayPartQuery', () => {
@@ -146,5 +146,15 @@ describe('ebayTitleIsMultiUnit', () => {
     'Intel Xeon Gold 6130 x 2',
   ])('several units: %j', (title) => {
     expect(ebayTitleIsMultiUnit(title)).toBe(true);
+  });
+});
+
+describe('isPlaceholderPartNumber', () => {
+  it.each(['mixed', ' MIXED ', 'N/A', 'n/a', 'No-PN', 'unknown', '?'])('%j is a placeholder', (pn) => {
+    expect(isPlaceholderPartNumber(pn)).toBe(true);
+  });
+
+  it.each(['', null, 'M393A2K40BB1-CRC', 'MIXED_512GB_SATA', 'NA-1'])('%j is not', (pn) => {
+    expect(isPlaceholderPartNumber(pn)).toBe(false);
   });
 });

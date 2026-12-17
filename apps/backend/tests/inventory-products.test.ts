@@ -154,6 +154,63 @@ describe('GET /api/inventory/products', () => {
     }
   });
 
+  it('keeps lots with a placeholder part number apart, as if they had none', async () => {
+    const { token } = await loginAs(ALEX);
+    await po(token, { brand: 'PLACEHOLDX', partNumber: 'mixed' });
+    await po(token, { brand: 'PLACEHOLDX', partNumber: 'MIXED' });
+    await po(token, { brand: 'PLACEHOLDX', partNumber: 'N/A' });
+
+    const r = await products(token, 'placeholdx');
+    expect(r.status).toBe(200);
+    expect(r.body.products.length).toBe(3);
+    for (const g of r.body.products) {
+      expect(g.key.startsWith('line:')).toBe(true);
+      expect(g.lot_count).toBe(1);
+    }
+  });
+
+  it('narrows a product to the lots the attribute chips match, and counts chips per lot', async () => {
+    // One product, two lots: a laptop SODIMM and a server RDIMM. Under the
+    // Server chip the product lists as the server lot alone.
+    const { token } = await loginAs(ALEX);
+    await po(token, { brand: 'DEVSCOPEX', partNumber: 'DEVSCOPE-1', qty: 3 });
+    await po(token, { brand: 'DEVSCOPEX', partNumber: 'DEVSCOPE-1', qty: 5 });
+    const sql = getTestDb();
+    const [laptop, server] = (await sql<{ id: string }[]>`
+      SELECT id FROM order_lines WHERE brand = 'DEVSCOPEX' ORDER BY qty
+    `).map((r) => r.id);
+    await sql`UPDATE order_lines SET type = 'Laptop', classification = 'SODIMM' WHERE id = ${laptop}`;
+    await sql`UPDATE order_lines SET type = 'Server', classification = 'RDIMM' WHERE id = ${server}`;
+
+    type Facets = Record<string, Record<string, number>>;
+    type SpecGroup = Group & { type: string; classification: string };
+    const get = (q: string) => api<{ products: SpecGroup[]; facets: Facets; total: number }>(
+      'GET', `/api/inventory/products?q=devscopex${q}`, { token });
+
+    const all = await get('');
+    expect(all.body.products).toHaveLength(1);
+    expect(all.body.products[0].qty).toBe(8);
+
+    const srv = await get('&type=Server');
+    expect(srv.status).toBe(200);
+    expect(srv.body.products).toHaveLength(1);
+    const g = srv.body.products[0];
+    expect(g.lines.map((l) => l.id)).toEqual([server]);
+    expect(g.qty).toBe(5);
+    expect(g.lot_count).toBe(1);
+    expect(g.type).toBe('Server');
+    expect(g.classification).toBe('RDIMM');
+    // Drop-self: the Device chips still offer both; Form offers only what a
+    // server lot carries.
+    expect(srv.body.facets.type).toEqual({ Laptop: 1, Server: 1 });
+    expect(srv.body.facets.classification).toEqual({ RDIMM: 1 });
+
+    // Two chips that only different lots match list nothing.
+    const split = await get('&type=Server&classification=SODIMM');
+    expect(split.body.products).toHaveLength(0);
+    expect(split.body.total).toBe(0);
+  });
+
   it('aggregates qty by status', async () => {
     const { token } = await loginAs(ALEX);
     const created = await api<{ id: string }>('POST', '/api/orders', {
