@@ -1,16 +1,18 @@
 import { describe, it, expect } from 'vitest';
+import { builtInAccess } from '@recycle-erp/shared';
 import { placeCard, shouldAutoStart, tourSteps, type TourShell } from './onboarding';
 import { shownNav } from './desktopNav';
 import { I18N } from './i18n';
 import zh from './i18n.zh';
 
 const shells: TourShell[] = ['desktop', 'phone'];
+const purchaser = builtInAccess('purchaser');
 
 describe('tourSteps', () => {
   // Step copy is looked up by key from a table, which the literal-t() coverage
   // test cannot see.
   it.each(shells)('has every %s step string in English and Chinese', (shell) => {
-    for (const s of tourSteps(shell)) {
+    for (const s of tourSteps(shell, purchaser)) {
       for (const key of [s.titleKey, s.bodyKey, ...s.pointKeys]) {
         expect(I18N.en?.[key], key).toBeTruthy();
         expect(zh[key], key).toBeTruthy();
@@ -20,7 +22,7 @@ describe('tourSteps', () => {
 
   it('covers submitting, the hand-off, the payment proof and getting paid on both shells', () => {
     for (const shell of shells) {
-      expect(tourSteps(shell).map(s => s.id)).toEqual(
+      expect(tourSteps(shell, purchaser).map(s => s.id)).toEqual(
         ['welcome', 'home', 'submit', 'handoff', 'payment', 'review', 'paid', 'tools', 'done'],
       );
     }
@@ -29,31 +31,47 @@ describe('tourSteps', () => {
   // A step pointing at something the purchaser's sidebar does not render
   // would sit centred over a hole in nothing.
   it('only points at places a purchaser has on desktop', () => {
-    const leaves = shownNav('purchaser', 'home').flatMap(g =>
+    const leaves = shownNav(builtInAccess('purchaser'), 'home').flatMap(g =>
       g.items.flatMap(i => (i.kind === 'leaf' ? [i.leaf.id] : i.children.map(c => c.leaf.id))));
-    const anchors = tourSteps('desktop').map(s => s.anchor).filter(a => a !== null);
+    const anchors = tourSteps('desktop', purchaser).map(s => s.anchor).filter(a => a !== null);
     for (const a of anchors) expect([...leaves, 'guide']).toContain(a);
   });
 
   it('only points at tabs a purchaser has on the phone', () => {
     const tabs = ['home', 'history', 'submit', 'market', 'me'];
-    for (const s of tourSteps('phone')) if (s.anchor) expect(tabs).toContain(s.anchor);
+    for (const s of tourSteps('phone', purchaser)) if (s.anchor) expect(tabs).toContain(s.anchor);
+  });
+});
+
+describe('the tour for a custom role', () => {
+  it('leaves out the steps about pages the role does not open', () => {
+    for (const shell of shells) {
+      expect(tourSteps(shell, ['orders.view']).map(s => s.id)).toEqual(
+        ['welcome', 'submit', 'handoff', 'payment', 'review', 'paid', 'done']);
+    }
+  });
+
+  it('opens by itself only for someone who submits purchase orders', () => {
+    const at = { role: 'purchaser', done: false, serverDone: undefined };
+    expect(shouldAutoStart({ ...at, held: ['orders.view'] })).toBe(true);
+    expect(shouldAutoStart({ ...at, held: ['payments.view'] })).toBe(false);
+    expect(shouldAutoStart({ ...at, held: [] })).toBe(false);
   });
 });
 
 describe('shouldAutoStart', () => {
   it('opens for a purchaser with no flag anywhere', () => {
-    expect(shouldAutoStart({ role: 'purchaser', done: false, serverDone: undefined })).toBe(true);
+    expect(shouldAutoStart({ role: 'purchaser', held: purchaser, done: false, serverDone: undefined })).toBe(true);
   });
 
   it('stays shut once either the live preference or the sign-in snapshot says done', () => {
-    expect(shouldAutoStart({ role: 'purchaser', done: true, serverDone: undefined })).toBe(false);
-    expect(shouldAutoStart({ role: 'purchaser', done: false, serverDone: true })).toBe(false);
+    expect(shouldAutoStart({ role: 'purchaser', held: purchaser, done: true, serverDone: undefined })).toBe(false);
+    expect(shouldAutoStart({ role: 'purchaser', held: purchaser, done: false, serverDone: true })).toBe(false);
   });
 
   it('never opens by itself for a manager', () => {
-    expect(shouldAutoStart({ role: 'manager', done: false, serverDone: undefined })).toBe(false);
-    expect(shouldAutoStart({ role: undefined, done: false, serverDone: undefined })).toBe(false);
+    expect(shouldAutoStart({ role: 'manager', held: builtInAccess('manager'), done: false, serverDone: undefined })).toBe(false);
+    expect(shouldAutoStart({ role: undefined, held: [], done: false, serverDone: undefined })).toBe(false);
   });
 });
 

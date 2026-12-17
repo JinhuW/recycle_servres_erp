@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { ActionItem, ActionLink, ActionLinkType, ActionStatus } from '@recycle-erp/shared';
 import { Icon } from '../../../components/Icon';
 import { actionsApi, actionsChanged, STATUS_KEY } from '../../../lib/actions';
+import { useCan } from '../../../lib/access';
 import { handleFetchError } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
 import { actionPath, navigate } from '../../../lib/route';
@@ -23,14 +24,17 @@ type Options = {
  * a dialog can place it beside its <Modal> rather than inside.
  */
 export function useRecordActions(type: ActionLinkType, id: string, { label, openInBoard = false }: Options) {
+  // The hosts are other tabs' records, which someone without Actions opens too.
+  const enabled = useCan()('actions.view');
   const [items, setItems] = useState<ActionItem[] | null>(null);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ActionItem | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
 
   const load = useCallback(() => {
+    if (!enabled) return;
     actionsApi.byRecord(type, id).then(r => setItems(r.items), handleFetchError);
-  }, [type, id]);
+  }, [type, id, enabled]);
   useEffect(() => { load(); }, [load]);
 
   const link: ActionLink = type === 'client'
@@ -38,7 +42,7 @@ export function useRecordActions(type: ActionLinkType, id: string, { label, open
     : { type, id, label, canOpen: true, deleted: false };
   const open = (item: ActionItem) => (openInBoard ? navigate(actionPath(item.id)) : setOpenId(item.id));
 
-  const overlay: ReactNode = (
+  const overlay: ReactNode = enabled && (
     <>
       {openId && (
         <ActionDrawer
@@ -71,13 +75,16 @@ export function useRecordActions(type: ActionLinkType, id: string, { label, open
   );
 
   return {
+    /** False without Actions: the host leaves the panel, and any heading of it, out. */
+    enabled,
     open: (items ?? []).filter(i => i.status !== 'done').length,
-    panel: { items, onNew: () => setCreating(true), onOpen: open },
+    panel: { enabled, items, onNew: () => setCreating(true), onOpen: open },
     overlay,
   };
 }
 
 type PanelProps = {
+  enabled: boolean;
   items: ActionItem[] | null;
   onNew: () => void;
   onOpen: (item: ActionItem) => void;
@@ -87,8 +94,9 @@ type PanelProps = {
 };
 
 /** The cards about one record, open first, with a button to add one. */
-export function ActionsPanel({ items, onNew, onOpen, bare = false, className }: PanelProps) {
+export function ActionsPanel({ enabled, items, onNew, onOpen, bare = false, className }: PanelProps) {
   const { t } = useT();
+  if (!enabled) return null;
   const today = actionToday();
   const open = (items ?? []).filter(i => i.status !== 'done').length;
   return (

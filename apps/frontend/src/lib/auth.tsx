@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError } from './api';
+import { api, ApiError, onForbidden } from './api';
 import { takeBoot } from './boot';
 import { loadLookups, resetLookups } from './lookups';
 import { loadWorkspaceSettings, resetWorkspaceSettings } from './workspace';
@@ -63,6 +63,28 @@ async function loadSessionCaches(ctx: 'bootstrap' | 'login'): Promise<void> {
     return;
   }
   await Promise.all([load(loadLookups, 'Lookups'), load(loadWorkspaceSettings, 'Workspace settings')]);
+}
+
+const ACCESS_FIELDS = ['role', 'ebayAccess', 'access', 'viewAccess', 'preview', 'roleId', 'roleName'] as const;
+const accessOf = (u: User): Partial<User> => Object.fromEntries(ACCESS_FIELDS.map(k => [k, u[k] ?? undefined]));
+
+/**
+ * Re-reads what the member may do, and says whether it had changed. Only that
+ * is taken from the answer: the language, the warehouse and the preferences
+ * here may be newer than the server's. An unchanged answer sets nothing, so
+ * the page they are on isn't redrawn.
+ */
+export async function rereadAccess(
+  currentUser: () => User | null,
+  setUser: (u: User) => void,
+): Promise<boolean> {
+  const { user: fresh } = await api.get<{ user: User }>('/api/me');
+  const was = currentUser();
+  if (!was || was.id !== fresh.id) return false;
+  const now = accessOf(fresh);
+  if (JSON.stringify(accessOf(was)) === JSON.stringify(now)) return false;
+  setUser({ ...was, ...now });
+  return true;
 }
 
 type AuthState = {
@@ -164,6 +186,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // logout only touches stable setters/module resets; safe to bind once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => onForbidden(() => rereadAccess(() => userRef.current, setUser)), []);
 
   const setLanguage = async (lang: Lang) => {
     if (!user) return;

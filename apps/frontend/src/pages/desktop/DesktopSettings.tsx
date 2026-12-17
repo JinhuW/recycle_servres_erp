@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
-import { useEffectiveUser } from '../../lib/tweaks';
+import type { AccessKey } from '@recycle-erp/shared';
+import { useCan } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { useAppVersion } from '../../lib/useAppVersion';
 import { fmtDate } from '../../lib/format';
@@ -27,33 +28,34 @@ type SectionId = 'account' | 'members' | 'warehouses' | 'customers' | 'categorie
 // Section labels are looked up via t() at render time — id ↔ tKey is the
 // only declarative mapping we need; pluralization / casing belongs to the
 // dictionary.
-// Purchasers reach Settings too (the desktop shell no longer bounces them),
-// but only for the self-service sections: Account and Connectors — the MCP
-// connect page, where their OAuth consent yields read-only market access.
-// Everything else drives manager-only APIs.
-const SECTIONS: { id: SectionId; labelKey: string; subKey: string; icon: IconName; managerOnly?: boolean }[] = [
+// Everyone reaches Settings for the self-service sections: Account and
+// Connectors, the MCP connect page, where a purchaser's OAuth consent yields
+// read-only market access. The rest name the access their APIs ask for.
+const SECTIONS: { id: SectionId; labelKey: string; subKey: string; icon: IconName; access?: AccessKey }[] = [
   { id: 'account',    labelKey: 'settingsNavAccount',    subKey: 'settingsNavAccountSub',    icon: 'lock' },
-  { id: 'members',    labelKey: 'settingsNavMembers',    subKey: 'settingsNavMembersSub',    icon: 'user', managerOnly: true },
-  { id: 'warehouses', labelKey: 'settingsNavWarehouses', subKey: 'settingsNavWarehousesSub', icon: 'warehouse', managerOnly: true },
-  { id: 'customers',  labelKey: 'settingsNavCustomers',  subKey: 'settingsNavCustomersSub',  icon: 'shield', managerOnly: true },
-  { id: 'categories', labelKey: 'settingsNavCategories', subKey: 'settingsNavCategoriesSub', icon: 'box', managerOnly: true },
-  { id: 'general',    labelKey: 'settingsNavGeneral',    subKey: 'settingsNavGeneralSub',    icon: 'settings', managerOnly: true },
-  { id: 'ai',         labelKey: 'settingsNavAi',         subKey: 'settingsNavAiSub',         icon: 'chip', managerOnly: true },
-  { id: 'fx',         labelKey: 'settingsNavFx',         subKey: 'settingsNavFxSub',         icon: 'refresh', managerOnly: true },
-  { id: 'ebay',       labelKey: 'settingsNavEbay',       subKey: 'settingsNavEbaySub',       icon: 'tag', managerOnly: true },
+  { id: 'members',    labelKey: 'settingsNavMembers',    subKey: 'settingsNavMembersSub',    icon: 'user', access: 'access.manage' },
+  { id: 'warehouses', labelKey: 'settingsNavWarehouses', subKey: 'settingsNavWarehousesSub', icon: 'warehouse', access: 'settings.manage' },
+  { id: 'customers',  labelKey: 'settingsNavCustomers',  subKey: 'settingsNavCustomersSub',  icon: 'shield', access: 'settings.manage' },
+  { id: 'categories', labelKey: 'settingsNavCategories', subKey: 'settingsNavCategoriesSub', icon: 'box', access: 'settings.manage' },
+  { id: 'general',    labelKey: 'settingsNavGeneral',    subKey: 'settingsNavGeneralSub',    icon: 'settings', access: 'settings.manage' },
+  { id: 'ai',         labelKey: 'settingsNavAi',         subKey: 'settingsNavAiSub',         icon: 'chip', access: 'settings.manage' },
+  { id: 'fx',         labelKey: 'settingsNavFx',         subKey: 'settingsNavFxSub',         icon: 'refresh', access: 'settings.manage' },
+  { id: 'ebay',       labelKey: 'settingsNavEbay',       subKey: 'settingsNavEbaySub',       icon: 'tag', access: 'settings.manage' },
   { id: 'connectors', labelKey: 'connectorsTab',         subKey: 'settingsNavConnectorsSub', icon: 'chip' },
 ];
 
 export function DesktopSettings({ showToast }: { showToast?: (msg: string, kind?: 'success' | 'error') => void }) {
   const { t, locale } = useT();
-  const user = useEffectiveUser();
-  const sections = SECTIONS.filter(s => !s.managerOnly || user?.role === 'manager');
+  const can = useCan();
+  const sections = SECTIONS.filter(s => !s.access || can(s.access));
   // `?section=` opens a section directly: the eBay consent comes back to
   // `#/settings?section=ebay`.
-  const [section, setSection] = useState<SectionId>(() => {
+  const [picked, setSection] = useState<SectionId>(() => {
     const asked = readHashQuery().get('section');
     return sections.find(s => s.id === asked)?.id ?? 'account';
   });
+  // The one open may have gone with an access taken away since.
+  const section = sections.some(s => s.id === picked) ? picked : 'account';
   const build = useAppVersion();
 
   return (

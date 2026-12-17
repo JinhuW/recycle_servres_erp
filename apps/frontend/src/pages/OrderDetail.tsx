@@ -16,6 +16,7 @@ import { zeroCostLines } from '../lib/lineRequirements';
 import { PhScrollJump } from '../components/PhScrollJump';
 import { AttachmentChip } from '../components/AttachmentChip';
 import { AttachmentDropzone } from '../components/AttachmentDropzone';
+import { useCan } from '../lib/access';
 import { useT } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
 import { useEffectiveUser } from '../lib/tweaks';
@@ -781,6 +782,7 @@ export function OrderDetail({
     }
     return STAGE_FOLD[effectiveStatus] ?? null;
   };
+  const can = useCan();
   const [openFold, setOpenFold] = useState<FoldId | null>(stageFold);
   const seenStatus = useRef(effectiveStatus);
   useEffect(() => {
@@ -1568,15 +1570,17 @@ export function OrderDetail({
           )}
         </PhFold>
 
-        <PhFold
-          id="actions"
-          title={t('eoTabActions')}
-          summary=""
-          open={openFold === 'actions'}
-          onToggle={() => toggleFold('actions')}
-        >
-          <PhActionsSection scope={{ po: order.id }} title={t('actPanelTitle')} />
-        </PhFold>
+        {can('actions.view') && (
+          <PhFold
+            id="actions"
+            title={t('eoTabActions')}
+            summary=""
+            open={openFold === 'actions'}
+            onToggle={() => toggleFold('actions')}
+          >
+            <PhActionsSection scope={{ po: order.id }} title={t('actPanelTitle')} />
+          </PhFold>
+        )}
 
         <PhFold
           id="activity"

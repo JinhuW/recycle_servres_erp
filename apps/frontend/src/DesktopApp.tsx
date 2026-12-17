@@ -10,14 +10,15 @@ import { usePreference } from './lib/preferences';
 import { useEffectiveUser } from './lib/tweaks';
 import {
   useRoute, match, matchPurchaseOrder, matchPoCheck, matchSellOrderPack, navigate, parseShippingRoute,
-  pathToDesktopView, isAuthorizePath, readSafeNext, hrefFor, onLinkClick, replaceRoute, ACCOUNTING_REVIEW_PATH,
+  pathToDesktopView, isAuthorizePath, DESKTOP_VIEW_TO_PATH, readSafeNext, hrefFor, onLinkClick, replaceRoute, ACCOUNTING_REVIEW_PATH,
 } from './lib/route';
 import { api, ApiError } from './lib/api';
 import { showErrorDialog } from './lib/errorToast';
 import { ErrorDialog, useErrorDialogQueue } from './components/ErrorDialog';
 import { useWalkthroughAutoStart, useWalkthroughOpen } from './lib/onboarding';
 import { confirmDiscard } from './lib/unsavedGuard';
-import { desktopViewFor } from './lib/desktopNav';
+import { heldAccess } from './lib/access';
+import { desktopViewFor, mayOpen } from './lib/desktopNav';
 
 // Eager: the landing view, and the two gates a logged-out or freshly-logged-in
 // user hits before anything else. Making these lazy would only buy a spinner.
@@ -80,13 +81,17 @@ export function DesktopApp() {
 
   const { path } = useRoute();
   const view: DesktopView = pathToDesktopView(path);
+  // The page shown: the one asked for, or where someone without its access
+  // lands instead. Everything below that mounts or fetches goes by this one.
+  const held = heldAccess(user);
+  const view2: DesktopView = desktopViewFor(held, view);
   // /inventory/:id opens the edit page; otherwise no item is being edited.
-  const editingItemId = view === 'inventory' ? (match('/inventory/:id', path)?.id ?? null) : null;
+  const editingItemId = view2 === 'inventory' ? (match('/inventory/:id', path)?.id ?? null) : null;
   // Dashboard / add-label — the parser owns the shapes.
   const shippingRoute = parseShippingRoute(path);
   // Box check takes over the whole window — no sidebar, no top bar — and
   // shares the loaded order with the PO page it opens from.
-  const boxCheck = matchPoCheck(path);
+  const boxCheck = view2 === 'history' ? matchPoCheck(path) : null;
   const walkthroughOpen = useWalkthroughOpen();
   useWalkthroughAutoStart(!loading && !!realUser && !pendingRoleChoice && !boxCheck && !isAuthorizePath(path));
 
@@ -97,11 +102,11 @@ export function DesktopApp() {
   // writes lines the other's copy doesn't know about (Confirm line, a count),
   // and the PO page re-sends every line on a stage save.
   const orderRouteKind = useRef<'page' | 'check' | null>(null);
+  // Not before the user is known: whether the order may be asked for depends
+  // on what they hold.
+  const ordersOpen = !!user && mayOpen(held, 'history');
   useEffect(() => {
-    // The eBay role is sent to its desk below; fetching the order would only
-    // put a 403 in front of it.
-    if (user?.role === 'ebay') return;
-    const m = matchPurchaseOrder(path) ?? boxCheck;
+    const m = ordersOpen ? matchPurchaseOrder(path) ?? boxCheck : null;
     const kind = boxCheck ? 'check' : 'page';
     const kindChanged = orderRouteKind.current !== null && orderRouteKind.current !== kind;
     orderRouteKind.current = m ? kind : null;
@@ -120,7 +125,8 @@ export function DesktopApp() {
     api.get<{ order: Order }>(`/api/orders/${m.id}`)
       .then(r => { if (alive) setEditingOrder(r.order); })
       .catch((err) => {
-        if (!alive) return;
+        // Their access was taken away meanwhile: they are already off the page.
+        if (!alive || (err instanceof ApiError && err.accessChanged)) return;
         // Clear the unreachable URL so the failing fetch doesn't re-fire on
         // every re-render, and tell the user why nothing opened. Common case:
         // a manager in role-preview mode follows a link to a PO they don't own.
@@ -140,7 +146,7 @@ export function DesktopApp() {
       setLoadingOrderId(cur => (cur === m.id ? null : cur));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, [path, ordersOpen]);
 
   // Box check is a manager's page; anyone else (a manager previewing as a
   // purchaser included) lands on the PO itself — in place of the bounced
@@ -150,13 +156,14 @@ export function DesktopApp() {
     if (boxCheckId && user && user.role !== 'manager') replaceRoute('/purchase-orders/' + boxCheckId);
   }, [boxCheckId, user]);
 
-  // The eBay role has one page: any other address is rewritten to it, so the
-  // URL never names a page it isn't shown. Except a manager's connector
-  // consent: what it grants is their own, whatever they preview.
-  const ebayElsewhere = user?.role === 'ebay' && view !== 'ebay' && !(user.previewing && isAuthorizePath(path));
+  // The address of a page they don't hold is rewritten to the one shown.
+  // Except a manager's connector consent: what it grants is their own,
+  // whatever they preview.
+  const landing = user && view2 !== view && !(user.previewing && isAuthorizePath(path))
+    ? DESKTOP_VIEW_TO_PATH[view2] : null;
   useEffect(() => {
-    if (ebayElsewhere) replaceRoute('/ebay');
-  }, [ebayElsewhere]);
+    if (landing) replaceRoute(landing);
+  }, [landing, path]);
 
   // Apply 'desktop' class to <html> so the desktop CSS overrides take effect
   // and undo the mobile shell's overflow lock.
@@ -215,9 +222,6 @@ export function DesktopApp() {
     return <Suspense fallback={<FormSkeleton fields={4} />}><Authorize /></Suspense>;
   }
 
-  // A view the role may not open lands on the role's home: Home, or the eBay
-  // desk for the eBay role.
-  const view2: DesktopView = desktopViewFor(user.role, view, !!user.ebayAccess);
   // Review mode and Pack mode take over the whole window — no sidebar, no top
   // bar. Pack mode only once the view stands: a bounced purchaser lands on
   // Home, which keeps its chrome.

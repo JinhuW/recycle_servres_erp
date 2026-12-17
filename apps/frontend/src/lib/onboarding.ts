@@ -3,6 +3,8 @@
 // and the phone's install card all read.
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import type { AccessKey } from '@recycle-erp/shared';
+import { heldAccess } from './access';
 import { useAuth } from './auth';
 import { usePreference } from './preferences';
 
@@ -25,9 +27,16 @@ export type TourStep = {
   anchor: TourAnchor | null;
 };
 
-export function tourSteps(shell: TourShell): TourStep[] {
+// The steps about a page besides Purchase orders, which the tour is for.
+const STEP_NEEDS: Record<string, readonly AccessKey[]> = {
+  home: ['analysis.view'],
+  tools: ['market.view', 'clients.view'],
+};
+
+/** The tour, less the steps about pages the viewer doesn't have. */
+export function tourSteps(shell: TourShell, held: readonly AccessKey[]): TourStep[] {
   const desk = shell === 'desktop';
-  return [
+  const steps: TourStep[] = [
     { id: 'welcome', titleKey: 'onbWelcomeTitle', bodyKey: 'onbWelcomeBody', pointKeys: [], visual: 'journey', anchor: null },
     {
       id: 'home', titleKey: 'onbHomeTitle', bodyKey: desk ? 'onbHomeBodyDesktop' : 'onbHomeBodyPhone',
@@ -58,16 +67,21 @@ export function tourSteps(shell: TourShell): TourStep[] {
       pointKeys: [], visual: 'ready', anchor: desk ? 'guide' : 'me',
     },
   ];
+  return steps.filter(s => (STEP_NEEDS[s.id] ?? []).every(k => held.includes(k)));
 }
+
+/** Whether the tour has anything to teach: it is about submitting orders. */
+export const hasTour = (held: readonly AccessKey[]): boolean => held.includes('orders.view');
 
 // The real role, never the preview: a manager looking at the purchaser shell
 // has not just joined.
 export function shouldAutoStart(opts: {
   role: string | undefined;
+  held: readonly AccessKey[];
   done: boolean;
   serverDone: unknown;
 }): boolean {
-  return opts.role === 'purchaser' && !opts.done && opts.serverDone !== true;
+  return opts.role === 'purchaser' && hasTour(opts.held) && !opts.done && opts.serverDone !== true;
 }
 
 // ── Open / closed ──────────────────────────────────────────────────────────
@@ -104,7 +118,7 @@ export function useWalkthroughAutoStart(ready: boolean): void {
   // reads false for a moment. The sign-in snapshot covers that moment.
   const serverDone = user?.preferences?.['onboarding.done'];
   const startedFor = useRef<string | null>(null);
-  const eligible = shouldAutoStart({ role: user?.role, done, serverDone });
+  const eligible = shouldAutoStart({ role: user?.role, held: heldAccess(user), done, serverDone });
   useEffect(() => {
     if (!ready || !eligible || !user || startedFor.current === user.id) return;
     startedFor.current = user.id;

@@ -105,6 +105,9 @@ export function handleFetchError(err: unknown): void {
   console.error(err);
 
   const api = err instanceof ApiError ? err : null;
+  // The page that asked is gone, or has already dropped what it lost. A write
+  // still says so: the user's change was not saved.
+  if (api?.accessChanged && api.method === 'GET') return;
   const raw = err instanceof Error ? err.message : '';
 
   // The log greps on the machine code the dialog no longer shows.

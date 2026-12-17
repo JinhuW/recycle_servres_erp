@@ -10,8 +10,7 @@ import { handleFetchError } from '../lib/errorToast';
 import { fmtMoney } from '../lib/format';
 import { forEachKeysetPage } from '../lib/keysetPages';
 import { usePhScrolled } from '../lib/usePhScrolled';
-import { useEffectiveUser } from '../lib/tweaks';
-import { accountingEntryPath, matchAccountingEntry, navigateBack, replaceRoute, useRoute } from '../lib/route';
+import { accountingEntryPath, matchAccountingEntry, navigateBack, useRoute } from '../lib/route';
 import {
   PHONE_PERIODS, acctEntries, acctEntry, acctRestore, acctSummary, acctVoid, fmtBookDay, localToday,
   phonePeriod, signedCny,
@@ -21,16 +20,11 @@ import '../styles/accounting.css';
 
 type Props = { showToast: (msg: string) => void };
 
-// The managers' RMB book on the phone: the period as a tape that adds up,
+// The RMB book on the phone: the period as a tape that adds up,
 // then the entries day by day. `/accounting/:id` is one entry, full screen.
 export function Accounting({ showToast }: Props) {
   const { path } = useRoute();
-  const user = useEffectiveUser();
   const entryId = matchAccountingEntry(path);
-  const allowed = user?.role === 'manager';
-  // Manager-only, like the API: anyone else is sent home.
-  useEffect(() => { if (user && !allowed) replaceRoute('/'); }, [user, allowed]);
-  if (!allowed) return null;
   return entryId ? <EntryScreen id={entryId} showToast={showToast} /> : <BookScreen showToast={showToast} />;
 }
 

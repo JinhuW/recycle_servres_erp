@@ -42,6 +42,9 @@ export class ApiError extends Error {
   // The decoded response body, for the few endpoints whose 4xx carries more
   // than a message — a `code` and the records the caller has to decide about.
   body?: unknown;
+  // The member's access was edited, and this call was refused under the new
+  // set: the app has already moved them off what they lost.
+  accessChanged = false;
 
   constructor(public status: number, message: string, meta?: ApiErrorMeta, body?: unknown) {
     super(message);
@@ -118,6 +121,40 @@ async function tryRefresh(requestedAt: number): Promise<boolean> {
   return refreshing;
 }
 
+// A refusal is how an open tab learns its member's role was edited, so one
+// asks what they hold now. The answer is AuthProvider's to give: it owns the
+// user, and imports this module. Every page of a lost tab refuses at once, and
+// some refusals are ordinary, hence the spacing.
+const REREAD_GAP_MS = 10_000;
+let rereadAccess: (() => Promise<boolean>) | null = null;
+let rereadAt = -Infinity;
+let rereading: Promise<void> | null = null;
+let accessChangedAt = -Infinity;
+
+/** `reread` re-reads /api/me and says whether the member's access had changed. */
+export function onForbidden(reread: () => Promise<boolean>): () => void {
+  rereadAccess = reread;
+  return () => { if (rereadAccess === reread) rereadAccess = null; };
+}
+
+// The thrown error for a refused call, once it is known whether the access
+// behind it has changed. Only the bare refusal counts: one that gives its own
+// reason is about the record, and has to be read.
+async function refusal(err: ApiError, requestedAt: number): Promise<ApiError> {
+  const code = (err.body as { error?: unknown } | null | undefined)?.error;
+  if (err.status !== 403 || code !== 'Forbidden' || err.path === '/api/me' || !rereadAccess) return err;
+  if (!rereading && Date.now() - rereadAt >= REREAD_GAP_MS) {
+    rereadAt = Date.now();
+    rereading = rereadAccess()
+      .then(changed => { if (changed) accessChangedAt = Date.now(); }, () => {})
+      .finally(() => { rereading = null; });
+  }
+  await rereading;
+  // A call already under way when the change was noticed was refused by it too.
+  err.accessChanged = requestedAt <= accessChangedAt;
+  return err;
+}
+
 // A 401 from login means "wrong password" and from refresh means "no session"
 // — neither is an expired access cookie. Running the refresh-and-retry path on
 // them fires a pointless refresh POST and an `auth:unauthorized` that wipes the
@@ -176,7 +213,8 @@ async function request<T>(
   const json = text ? safeJson(text) : null;
 
   if (!res.ok) {
-    throw new ApiError(res.status, responseReason(json), { path, method, requestId: reqId(res) }, json);
+    throw await refusal(
+      new ApiError(res.status, responseReason(json), { path, method, requestId: reqId(res) }, json), requestedAt);
   }
   return json as T;
 }
@@ -232,9 +270,9 @@ async function download(path: string, fallbackName: string, body?: unknown): Pro
   }
   if (!res.ok) {
     const text = await res.text();
-    throw new ApiError(res.status, responseReason(text ? safeJson(text) : null), {
-      path, method, requestId: reqId(res),
-    });
+    const json = text ? safeJson(text) : null;
+    throw await refusal(
+      new ApiError(res.status, responseReason(json), { path, method, requestId: reqId(res) }, json), requestedAt);
   }
   const blob = await res.blob();
   const name = filenameFromContentDisposition(res.headers.get('Content-Disposition'));

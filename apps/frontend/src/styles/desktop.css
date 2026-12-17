@@ -4923,6 +4923,7 @@ a.home-money-row:hover .home-money-label { color: var(--accent-strong); }
 
 .home-clear { display: flex; align-items: center; gap: 8px; color: var(--fg-subtle); font-size: var(--text-sm); padding: 6px 0; }
 .home-clear svg { color: var(--pos); }
+.home-none { margin: 16px 0 0; color: var(--fg-subtle); font-size: var(--text-sm); }
 .home-callout {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   margin-top: 12px; padding: 9px 12px; border-radius: var(--radius-md);

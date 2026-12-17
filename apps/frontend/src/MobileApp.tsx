@@ -32,6 +32,8 @@ import {
 } from './lib/linePhotos';
 import { lineRequirements, missingFieldNames } from './lib/lineRequirements';
 
+import { heldAccess, isEbayOnly } from './lib/access';
+import { phoneMayOpen } from './lib/phoneNav';
 import { useAuth } from './lib/auth';
 import { useT, translateIn } from './lib/i18n';
 import { api, ApiError, createDraftOrder, deleteOrder } from './lib/api';
@@ -45,7 +47,7 @@ import {
   matchAccountingEntry,
 } from './lib/route';
 import { confirmDiscard } from './lib/unsavedGuard';
-import { openWalkthrough, useWalkthroughAutoStart, useWalkthroughOpen } from './lib/onboarding';
+import { hasTour, openWalkthrough, useWalkthroughAutoStart, useWalkthroughOpen } from './lib/onboarding';
 import type { Category, DraftLine, Notification, Order, OrderLine, OrderSummary, ScanResponse } from './lib/types';
 import { buildOrderSubmit, toAddLine } from './lib/orderSubmit';
 import { findDuplicateLine } from './lib/dupParts';
@@ -136,7 +138,14 @@ function Shell() {
   const { user, loading, logout, pendingRoleChoice } = useAuth();
   const { t, lang } = useT();
   const { path } = useRoute();
-  const view: View = pathToMobileView(path);
+  // The screen shown: the one asked for, or Home for someone without its
+  // access. Everything below that mounts or fetches goes by this one.
+  const held = heldAccess(user);
+  const asked = pathToMobileView(path);
+  const view: View = phoneMayOpen(held, asked) ? asked : 'home';
+  // Purchase orders, and capture with them. Not before the user is known.
+  const ordersOpen = !!user && held.includes('orders.view');
+  const sharing = path === '/share-target' || path.startsWith('/share-target?');
   // The 'submit' tab triggers the capture flow (onCenterPress) and has no
   // URL of its own, so we ignore it here.
   // Asks first, like a tab-bar link: navigate() alone passes the unsaved-edit
@@ -242,9 +251,9 @@ function Shell() {
   // Where the products screen opens on the way back from the line form. Held
   // here for the same reason: the form unmounts that screen.
   const [productsLanding, setProductsLanding] = useState<ProductsLanding | null>(null);
-  const orderDetailMatch = matchPurchaseOrder(path);
+  const orderDetailMatch = ordersOpen ? matchPurchaseOrder(path) : null;
   const orderDetailOpen = view === 'history' && !!orderDetailMatch && !!detailOrder;
-  const shippingRoute = parseShippingRoute(path);
+  const shippingRoute = view === 'shipping' ? parseShippingRoute(path) : null;
   // Add / focus / wizard-handoff are focused task screens like the order
   // detail: the header's back button is the way out, not the tab bar.
   const shippingTaskOpen = !!shippingRoute && shippingRoute.kind !== 'dashboard';
@@ -269,6 +278,7 @@ function Shell() {
     const lost = readHashQuery().has('sharedLost');
     replaceRoute('/');
     const shared = takeSharedFile();
+    if (!ordersOpen) return;
     if (shared) sharedPhotoRef.current = shared;
     if (captureRef.current.phase === 'idle') startNewDraft();
     if (shared) showToast(t('sharedPhotoReady'));
@@ -276,6 +286,18 @@ function Shell() {
     // startNewDraft and showToast are stable for the component's lifetime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, user?.id]);
+
+  // The address of a screen they don't hold is rewritten to Home's.
+  const elsewhere = !!user && (view !== asked || (sharing && !ordersOpen));
+  useEffect(() => {
+    if (elsewhere) replaceRoute('/');
+  }, [elsewhere, path]);
+
+  // A capture under way when their access is taken away has nowhere to save.
+  useEffect(() => {
+    if (user && !ordersOpen) { captureGen.current++; setCapture({ phase: 'idle' }); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, ordersOpen]);
 
   // Load notifications when the user is signed in.
   useEffect(() => {
@@ -317,7 +339,8 @@ function Shell() {
     api.get<{ order: Order }>(`/api/orders/${orderDetailMatch.id}`)
       .then(r => { if (alive) setDetailOrder(r.order); })
       .catch((err) => {
-        if (!alive) return;
+        // Their access was taken away meanwhile: they are already off the page.
+        if (!alive || (err instanceof ApiError && err.accessChanged)) return;
         // Clear the unreachable URL so the failing fetch doesn't re-fire on
         // every re-render, and tell the user why nothing opened. Common case:
         // a manager in role-preview mode follows a link to a PO they don't own.
@@ -331,7 +354,7 @@ function Shell() {
       });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, capture.phase]);
+  }, [path, capture.phase, ordersOpen]);
 
   // A landing belongs to the PO whose line form set it. Another PO opening
   // first means that return never came, and the landing must not reach a
@@ -422,7 +445,9 @@ function Shell() {
         setCapture({ phase: 'draftPicker', drafts: r.orders });
         return;
       }
-    } catch {
+    } catch (e) {
+      // Orders were taken away meanwhile: there is nothing to start.
+      if (e instanceof ApiError && e.accessChanged) return;
       // Better to let them work than to block on a probe failure.
     }
     startNewDraft();
@@ -855,7 +880,7 @@ function Shell() {
   // the page can claim the stashed file and forward it into the AI flow.
   // Placed after the auth gate so the downstream /api/scan/label call has a
   // session; unauth users bounce through Login first.
-  if (path === '/share-target' || path.startsWith('/share-target?')) return <ShareTarget />;
+  if (sharing && ordersOpen) return <ShareTarget />;
 
   // Full-screen camera/form/review intercept the normal tab UI
   // The capture-flow screens (camera/form/review) are early returns, so the
@@ -998,7 +1023,7 @@ function Shell() {
         />
       )}
       {view === 'market' && <Market />}
-      {view === 'inventory' && <Inventory onNewEntry={startSubmit} />}
+      {view === 'inventory' && <Inventory onNewEntry={ordersOpen ? startSubmit : undefined} />}
       {view === 'accounting' && <Accounting showToast={showToast} />}
       {view === 'me' && (
         <Profile
@@ -1006,7 +1031,7 @@ function Shell() {
           onOpenNotifications={() => setNotifSheet(true)}
           onOpenAbout={() => setAboutSheet(true)}
           onOpenSecurity={() => setPwSheet(true)}
-          onOpenGuide={openWalkthrough}
+          onOpenGuide={hasTour(held) ? openWalkthrough : undefined}
         />
       )}
 
@@ -1079,11 +1104,11 @@ export function MobileApp() {
   const { path } = useRoute();
   // What a connector is granted is the manager's own, whatever they preview.
   const consenting = !!user?.previewing && isAuthorizePath(path);
-  // The eBay desk is desktop only, and the backend refuses this role every
-  // screen of the phone app: it gets this one notice, ahead of the shell's
-  // loads, which would only collect 403s. A manager fresh from signing in is
-  // asked which role first, by the shell.
-  if (user?.role === 'ebay' && !pendingRoleChoice && !consenting) return <EbayOnDesktop />;
+  // The eBay desk is desktop only, and the backend refuses someone with nothing
+  // else every screen of the phone app, Home included: they get this one
+  // notice, ahead of the shell's loads, which would only collect 403s. A
+  // manager fresh from signing in is asked which role first, by the shell.
+  if (user && isEbayOnly(heldAccess(user)) && !pendingRoleChoice && !consenting) return <EbayOnDesktop />;
   return <Shell />;
 }
 

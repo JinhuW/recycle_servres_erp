@@ -29,6 +29,8 @@ export type User = {
   access?: AccessKey[];
   viewAccess?: AccessKey[];
   preview?: PreviewRole | null;
+  roleId?: string;
+  roleName?: string;
 };
 
 export type PreviewRole = { id: string; name: string };

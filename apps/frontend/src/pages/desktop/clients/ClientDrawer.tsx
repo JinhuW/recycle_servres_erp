@@ -7,6 +7,7 @@ import { Icon } from '../../../components/Icon';
 import { RouteLink } from '../../../components/RouteLink';
 import { Modal } from '../../../components/Modal';
 import { RhythmStrip } from '../../../components/RhythmStrip';
+import { useCan } from '../../../lib/access';
 import { api } from '../../../lib/api';
 import { handleFetchError } from '../../../lib/errorToast';
 import { fmtUSD0 } from '../../../lib/format';
@@ -25,6 +26,7 @@ export function ClientDrawer({ id, onClose, onChanged, showToast }: {
   showToast: (m: string, k?: 'success' | 'error' | 'warn') => void;
 }) {
   const { t, locale } = useT();
+  const can = useCan();
   const [c, setC] = useState<ClientDetail | null>(null);
   const [editing, setEditing] = useState(false);
   // A card opens on the board: this drawer is itself a dialog.
@@ -175,10 +177,12 @@ export function ClientDrawer({ id, onClose, onChanged, showToast }: {
           </section>
         )}
 
-        <section className="cli-sec">
-          <h3 className="cli-sec-h">{t('actPanelTitle')}</h3>
-          <ActionsPanel bare {...recActions.panel} />
-        </section>
+        {recActions.enabled && (
+          <section className="cli-sec">
+            <h3 className="cli-sec-h">{t('actPanelTitle')}</h3>
+            <ActionsPanel bare {...recActions.panel} />
+          </section>
+        )}
 
         <section className="cli-sec">
           <h3 className="cli-sec-h">{t('cliHistoryH')}</h3>
@@ -206,16 +210,21 @@ export function ClientDrawer({ id, onClose, onChanged, showToast }: {
           <section className="cli-sec">
             <h3 className="cli-sec-h">{t('cliOrdersH', { n: c.orders.length })}</h3>
             <div className="cli-orders">
-              {c.orders.slice(0, 8).map((o) => (
-                <RouteLink className="cli-order" key={o.id} to={`/purchase-orders/${o.id}`}>
-                  <span className="cli-order-id">{o.id}</span>
-                  <span className="cli-order-date">
-                    {new Date(o.created_at).toLocaleDateString(locale,
-                      { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                  <span className="cli-order-total">{o.total_cost ? fmtUSD0(o.total_cost) : '—'}</span>
-                </RouteLink>
-              ))}
+              {c.orders.slice(0, 8).map((o) => {
+                const row = (
+                  <>
+                    <span className="cli-order-id">{o.id}</span>
+                    <span className="cli-order-date">
+                      {new Date(o.created_at).toLocaleDateString(locale,
+                        { month: 'short', day: 'numeric', year: 'numeric' })}
+                    </span>
+                    <span className="cli-order-total">{o.total_cost ? fmtUSD0(o.total_cost) : '—'}</span>
+                  </>
+                );
+                return can('orders.view')
+                  ? <RouteLink className="cli-order" key={o.id} to={`/purchase-orders/${o.id}`}>{row}</RouteLink>
+                  : <div className="cli-order" key={o.id}>{row}</div>;
+              })}
             </div>
           </section>
         )}

@@ -3,6 +3,7 @@ import { sortSheetRows } from '@recycle-erp/shared';
 import { Icon } from '../components/Icon';
 import { PhHeader } from '../components/PhHeader';
 import { useT } from '../lib/i18n';
+import { useCan } from '../lib/access';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { forEachKeysetPage } from '../lib/keysetPages';
@@ -39,7 +40,8 @@ type InventoryItem = {
 };
 
 type Props = {
-  onNewEntry: () => void;
+  /** Absent for someone who can't submit purchase orders. */
+  onNewEntry?: () => void;
 };
 
 // The server sorts each page on its own, so the pages laid end to end restart
@@ -88,6 +90,7 @@ export function Inventory({ onNewEntry }: Props) {
     return () => { alive = false; };
   }, [filter, showSold]);
 
+  const can = useCan();
   const isManager = user?.role === 'manager';
   const { activeItems, activeUnits } = useMemo(() => {
     // Line statuses, not PO stages: a Sold lot left with its sale, so it
@@ -105,9 +108,9 @@ export function Inventory({ onNewEntry }: Props) {
     <>
       <PhHeader
         title={t('inventoryTitle')}
-        sub={isManager ? t('invAcrossTeams') : t('invItemsYou')}
+        sub={can('inventory.view') ? t('invAcrossTeams') : t('invItemsYou')}
         scrolled={scrolled}
-        trailing={<button className="ph-icon-btn" onClick={onNewEntry}><Icon name="plus" size={16} /></button>}
+        trailing={onNewEntry && <button className="ph-icon-btn" onClick={onNewEntry}><Icon name="plus" size={16} /></button>}
       />
       <div className="ph-scroll" ref={scrollRef}>
         {!isManager && (

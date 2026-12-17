@@ -19,7 +19,8 @@ type Props = {
   onOpenNotifications: () => void;
   onOpenAbout: () => void;
   onOpenSecurity: () => void;
-  onOpenGuide: () => void;
+  /** Absent for someone the tour has nothing to teach. */
+  onOpenGuide?: () => void;
 };
 
 export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOpenSecurity, onOpenGuide }: Props) {
@@ -70,7 +71,9 @@ export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOp
         </select>
       ),
     },
-    { id: 'guide', icon: 'book', label: t('onbGuidePhone'), sub: t('onbGuidePhoneSub'), onClick: onOpenGuide },
+    ...(onOpenGuide
+      ? [{ id: 'guide', icon: 'book' as const, label: t('onbGuidePhone'), sub: t('onbGuidePhoneSub'), onClick: onOpenGuide }]
+      : []),
     { id: 'about', icon: 'info', label: t('about'),         sub: t('aboutSub'),         onClick: onOpenAbout },
   ];
   // Managers only: the RolePicker gate shows on login, but a restored session
