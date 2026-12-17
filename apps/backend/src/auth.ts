@@ -13,6 +13,7 @@ import { setCookie, deleteCookie, getCookie } from 'hono/cookie';
 import type postgres from 'postgres';
 import { getDb, type SqlLike } from './db';
 import { accessCols, withAccess, type RawUser } from './lib/access';
+import { gateMode, passesGate } from './lib/accessGate';
 import { addLogContext } from './lib/log';
 import { bridgedUser } from './mcp/bridge';
 import type { Env, User } from './types';
@@ -128,6 +129,9 @@ export const authMiddleware: MiddlewareHandler<{
   Bindings: Env;
   Variables: { user: User };
 }> = async (c, next) => {
+  // A path registered bare beside its `/*` runs this twice; the first pass
+  // settled who is calling and what they may reach.
+  if (c.get('user')) return next();
   // An MCP tool reading through a GET handler (mcp/bridge.ts). bearerGuard
   // already checked the token, its client and the user; only that module can
   // put a Request in this map.
@@ -135,9 +139,7 @@ export const authMiddleware: MiddlewareHandler<{
   if (bridged) {
     c.set('user', bridged);
     addLogContext({ userId: bridged.id });
-    if (bridged.role === 'ebay' && !ebayRoleMayCall(c.req.method, c.req.path)) {
-      return c.json({ error: 'Forbidden' }, 403);
-    }
+    if (!(await mayCall(c))) return c.json({ error: 'Forbidden' }, 403);
     return next();
   }
   const token = getCookie(c, 'at') || '';
@@ -175,11 +177,17 @@ export const authMiddleware: MiddlewareHandler<{
   const user = withAccess(row);
   c.set('user', user);
   addLogContext({ userId: user.id });
-  if (user.role === 'ebay' && !ebayRoleMayCall(c.req.method, c.req.path)) {
-    return c.json({ error: 'Forbidden' }, 403);
-  }
+  if (!(await mayCall(c))) return c.json({ error: 'Forbidden' }, 403);
   await next();
 };
+
+// While the access gate only logs, the eBay operator's own list below still
+// holds; once it refuses, the gate covers the operator with everyone else.
+async function mayCall(c: Context<{ Bindings: Env; Variables: { user: User } }>): Promise<boolean> {
+  const mode = await gateMode(getDb(c.env));
+  if (mode === 'log' && c.var.user.role === 'ebay' && !ebayRoleMayCall(c.req.method, c.req.path)) return false;
+  return passesGate(c, mode);
+}
 
 // The eBay operator is denied by default, here, because many routes check only
 // for 'manager' where they mean to let a purchaser in: anything that isn't the

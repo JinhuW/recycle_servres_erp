@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
-import { ALL_ACCESS, parseAccess, type AccessKey } from '@recycle-erp/shared';
+import { ALL_ACCESS, GRANTABLE_ACCESS, parseAccess, type AccessKey } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
 import type { Env, User } from '../types';
 
@@ -20,9 +20,11 @@ export function accessCols(sql: SqlLike) {
 }
 
 // Manager's set is the registry itself, so a key added by a release is theirs
-// at once and no stored row can take one away.
+// at once and no stored row can take one away. Nor can a stored row give
+// anyone else an access only Managers may hold.
 export function withAccess<T extends RawUser>(row: T): Omit<T, 'access'> & User {
-  const access = row.role === 'manager' ? [...ALL_ACCESS] : parseAccess(row.access);
+  const access = row.role === 'manager' ? [...ALL_ACCESS]
+    : parseAccess(row.access).filter((key) => GRANTABLE_ACCESS.includes(key));
   return {
     ...row,
     access,
@@ -40,14 +42,21 @@ export function canRead(user: User, key: AccessKey): boolean {
   return user.viewAccess.includes(key);
 }
 
+export const isRead = (method: string): boolean => method === 'GET' || method === 'HEAD';
+
+/** The accesses a call of this kind is judged by. */
+export function heldFor(user: User, method: string): readonly AccessKey[] {
+  return isRead(method) ? user.viewAccess : user.access;
+}
+
 // Router- or route-level gate: holding any one of the keys is enough.
 export function requireAccess(...any: AccessKey[]): MiddlewareHandler<{
   Bindings: Env;
   Variables: { user: User };
 }> {
   return async (c, next) => {
-    const holds = c.req.method === 'GET' || c.req.method === 'HEAD' ? canRead : can;
-    if (!any.some((key) => holds(c.var.user, key))) return c.json({ error: 'Forbidden' }, 403);
+    const held = heldFor(c.var.user, c.req.method);
+    if (!any.some((key) => held.includes(key))) return c.json({ error: 'Forbidden' }, 403);
     return next();
   };
 }

@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { resetDb } from './helpers/db';
+import { getTestDb, resetDb } from './helpers/db';
 import { api } from './helpers/app';
 import { loginAs, ALEX, EBAY, MARCUS } from './helpers/auth';
 import { fillParams, sessionGetPaths } from './helpers/routes';
+import { forgetGateMode } from '../src/lib/accessGate';
 
 // What each of today's roles can reach, recorded before roles became editable.
 // Later changes to the gate must leave every answer here as it is. Columns:
@@ -31,8 +32,11 @@ describe('access baseline', () => {
   });
   afterAll(() => { vi.unstubAllGlobals(); });
 
-  it('every role reaches what it reached before', async () => {
+  it.each(['log', 'enforce'])('every role reaches what it reached before, with the gate in %s mode', async (mode) => {
     await resetDb();
+    const sql = getTestDb();
+    await sql`INSERT INTO workspace_settings (key, value) VALUES ('access_gate', ${sql.json(mode)})`;
+    forgetGateMode();
     const paths = sessionGetPaths();
     const alex = await loginAs(ALEX);
     const marcus = await loginAs(MARCUS);
@@ -49,7 +53,7 @@ describe('access baseline', () => {
       actual[`GET ${p}`] = [manager[i]!, purchaser[i]!, purchaserEbay[i]!, operator[i]!];
     });
 
-    if (process.env.UPDATE_ACCESS_BASELINE === '1') {
+    if (process.env.UPDATE_ACCESS_BASELINE === '1' && mode === 'log') {
       // One row per line keeps a diff of the fixture readable.
       const rows = Object.entries(actual).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`);
       writeFileSync(FIXTURE, `{\n${rows.join(',\n')}\n}\n`);

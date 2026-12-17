@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { closeSharedDb } from '../../src/db';
 import { invalidateAiKeys } from '../../src/ai/keys';
 import { invalidateAiModelsSetting } from '../../src/ai/llm';
+import { forgetGateMode } from '../../src/lib/accessGate';
 import { invalidateTelegramSettings } from '../../src/services/fbChatTelegramSettings';
 import { adminUrl } from './pg-urls';
 
@@ -154,10 +155,11 @@ export async function resetDb(): Promise<void> {
   } finally {
     await admin.end({ timeout: 5 });
   }
-  // Keys and models are cached for 30 s: a test must not see the last one's.
+  // Keys, models and the gate's mode are cached for 30 s: a test must not see the last one's.
   invalidateAiKeys();
   invalidateAiModelsSetting();
   invalidateTelegramSettings();
+  forgetGateMode();
   // getTestDb()/getDb() reconnect lazily to the freshly-cloned working DB.
 }
 

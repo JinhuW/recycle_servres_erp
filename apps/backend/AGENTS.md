@@ -153,6 +153,12 @@ together with its other side (root AGENTS.md → *Contracts*).
     not listed gets the 1 MiB JSON body cap, so a phone photo or PDF 413s
     before the handler's own upload limits run.  `tests/body-limit.test.ts`
     covers the listed routes.
+- **Every path behind `authMiddleware` needs a rule in `GATE_RULES`**
+  (`lib/accessGate.ts`), naming the accesses that open it.  The gate judges the
+  matched route pattern, not the URL.  It logs or refuses by
+  `workspace_settings.access_gate`; a path with no rule is refused once it
+  refuses, managers included.  `tests/access-gate.test.ts` fails on a missing
+  rule.  The handler still does its own checks.
 - Refresh-token reuse revokes the whole family.  Don't relax that.
 - A password change or reset stamps `users.tokens_valid_after`
   (app-clock second); `authMiddleware` and `bearerGuard` refuse any token whose

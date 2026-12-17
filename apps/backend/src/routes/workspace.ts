@@ -32,6 +32,8 @@ const KNOWN_SETTINGS: Record<string, (v: unknown) => boolean> = {
   ai_env_imported: () => false,
   // The buyer catalog link: its own routes mint, switch and rotate it.
   public_catalog: () => false,
+  // Whether the access gate refuses or only logs (lib/accessGate.ts).
+  access_gate: () => false,
 };
 
 // Most settings expose internal pricing/margin/upload config and stay

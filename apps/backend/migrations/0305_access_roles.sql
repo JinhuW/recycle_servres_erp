@@ -49,6 +49,10 @@ CREATE TABLE member_access (
 );
 CREATE INDEX member_access_granted_by_idx ON member_access (granted_by);
 
+-- The flag means nothing on another role. Left on, it would come back as an
+-- eBay desk nobody gave when an older build makes the member a purchaser.
+UPDATE users SET ebay_access = FALSE WHERE role <> 'purchaser' AND ebay_access;
+
 INSERT INTO member_access (user_id, access)
 SELECT id, 'ebay.view' FROM users WHERE role = 'purchaser' AND ebay_access;
 

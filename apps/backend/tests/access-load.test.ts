@@ -72,6 +72,9 @@ describe('migration 0305', () => {
     expect(await sql`SELECT 1 FROM users WHERE role_id <> role`).toHaveLength(0);
     expect(await extrasOf(MARCUS)).toEqual(['ebay.view']);
     expect(await sql`SELECT 1 FROM member_access`).toHaveLength(1);
+    // Cleared, or a later change to purchaser by an older build would carry it over.
+    expect((await userRow(ALEX)).ebay_access).toBe(false);
+    expect((await userRow(MARCUS)).ebay_access).toBe(true);
   });
 });
 
@@ -157,6 +160,14 @@ describe('the access a request carries', () => {
     expect(me.roleId).toBe('purchaser');
     expect(me.roleName).toBe('Purchaser');
     expect(me.ebayAccess).toBe(true);
+  });
+
+  it('a stored key only Managers may hold grants nobody else', async () => {
+    for (const k of ['fleet.control', 'access.manage', 'rmb.view']) await addExtra(MARCUS, k);
+    await sql`INSERT INTO role_access (role_id, access) VALUES ('purchaser', 'settings.manage')`;
+    const me = await meAs(MARCUS);
+    expect(me.access).toEqual(parseAccess([...builtInAccess('purchaser'), 'rmb.view']));
+    expect(me.viewAccess).toEqual(me.access);
   });
 
   it('a manager holds every access, whatever is stored', async () => {
