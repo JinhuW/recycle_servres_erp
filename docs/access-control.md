@@ -10,9 +10,12 @@ The design behind it is
 
 Every member has one **role**. A role is a named set of **tabs**. A member can
 open the tabs their role gives, plus any **extra** tabs a manager gave to them
-alone. Everything else is hidden in the menu and refused by the server, so
-typing an address does not get around it. Managers edit roles on
-**Settings ▸ Roles** and a member's role and extras on **Settings ▸ Members**.
+alone. Everything else is hidden in the menu, and once access limits are on
+it is also refused by the server, so typing an address does not get around
+it. Release 1 ships with limits being tested: the server only logs what it
+would refuse until the owner turns them on (see *Two modes, and the
+rollout*). Managers edit roles on **Settings ▸ Roles** and a member's role and
+extras on **Settings ▸ Members**.
 
 ## Roles
 
@@ -67,18 +70,20 @@ member who is not a Manager gets from it today:
 | | Monitors › Reddit | View only | |
 | | Monitors › WeChat | View only | |
 
-Home and Settings ▸ Account are always there. Home shows only the parts of the
-tabs a member holds; with no tab at all it says
+Home and Settings (Account and Connectors) are there for every member except
+one who holds eBay and nothing else: that member gets the eBay page alone, with
+no Home and no Settings, and on a phone a note that eBay is on desktop. Home
+shows only the parts of the tabs a member holds; with no tab at all it says
 "Your role doesn't open any pages yet. Ask a manager for access."
 
 ## Manager-only rights
 
 Three rights are not switches. Only the built-in Manager role has them:
 
-- **Manage access**: Settings ▸ Members and Settings ▸ Roles.
-- **Manage settings**: every other Settings section except Account and
+- **Manage roles and access**: Settings ▸ Members and Settings ▸ Roles.
+- **Workspace settings**: every other Settings section except Account and
   Connectors.
-- **Control the fleet**: starting, stopping and changing Facebook workers.
+- **Fleet control**: starting, stopping and changing Facebook workers.
 
 ## Extras
 
@@ -220,7 +225,8 @@ Connectors) follow the same tabs:
 
 - A permission a connector asks for needs the matching tab. Non-managers can
   approve only market prices (`market:read`), and only if they hold Market
-  value.
+  value. For a member without it, Settings ▸ Connectors says their role gives
+  a connector nothing to read yet.
 - Losing a tab ends the connectors that member approved; they approve them
   again with what they still hold.
 - `erp:sql` needs the full Manager set.

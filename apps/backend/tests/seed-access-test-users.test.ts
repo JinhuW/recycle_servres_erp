@@ -9,9 +9,13 @@ const tsx = join(backend, 'node_modules', '.bin', 'tsx');
 const script = join(backend, 'scripts', 'seed-access-test-users.mjs');
 
 function run(databaseUrl: string, ...args: string[]) {
+  return runIn('development', databaseUrl, ...args);
+}
+
+function runIn(nodeEnv: string, databaseUrl: string, ...args: string[]) {
   return spawnSync(tsx, [script, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, DATABASE_URL: databaseUrl, ALLOW_DESTRUCTIVE_SEED: '', NODE_ENV: 'development' },
+    env: { ...process.env, DATABASE_URL: databaseUrl, ALLOW_DESTRUCTIVE_SEED: '', NODE_ENV: nodeEnv },
     timeout: 60_000,
   });
 }
@@ -45,6 +49,14 @@ describe('seed-access-test-users', () => {
     expect(r.stdout + r.stderr).toContain('db.example.invalid, which is not a local database');
   });
 
+  it('refuses under NODE_ENV=production, even on a local database', async () => {
+    const before = await state();
+    const r = runIn('production', TEST_DATABASE_URL);
+    expect(r.status).toBe(1);
+    expect(r.stdout + r.stderr).toContain('NODE_ENV is production');
+    expect(await state()).toEqual(before);
+  });
+
   it('leaves the mode alone and gives only the eBay desk while limits are tested', async () => {
     const r = run(TEST_DATABASE_URL);
     expect(r.status, r.stderr).toBe(0);
@@ -54,6 +66,11 @@ describe('seed-access-test-users', () => {
     expect(priya.extras).toEqual(['ebay.view']);
     expect(users.find((u) => u.email === 'diego@recycleservers.io')!.roleName).toBe('Purchaser');
     expect(r.stdout).toContain('Not done while access limits are being tested');
+
+    const first = await state();
+    const again = run(TEST_DATABASE_URL);
+    expect(again.status, again.stderr).toBe(0);
+    expect(await state()).toEqual(first);
   });
 
   it('with --limits-on makes every test user, and a second run changes nothing', async () => {

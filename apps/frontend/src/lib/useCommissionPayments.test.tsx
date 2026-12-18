@@ -17,9 +17,9 @@ const answer = (bank: unknown, rmb: unknown) => get.mockImplementation((path: st
 });
 
 // No DOM: the hook is called once and its check() used as a page would.
-function payments(previewing: boolean): CommissionPayments {
+function payments(previewing: boolean, readable = true): CommissionPayments {
   let held: CommissionPayments | null = null;
-  function Page() { held = useCommissionPayments('PO-1', true, previewing); return null; }
+  function Page() { held = useCommissionPayments('PO-1', true, { previewing, readable }); return null; }
   renderToString(<Page />);
   return held!;
 }
@@ -39,6 +39,12 @@ describe('whether the commission is paid', () => {
     expect(await payments(true).check()).toBe(false);
     answer({ payments: [], net: 0 }, refused());
     expect(await payments(true).check()).toBe(false);
+  });
+
+  it('is not asked for in a preview whose role cannot read the ledgers', async () => {
+    answer(refused(), refused());
+    expect(await payments(true, false).check()).toBe(false);
+    expect(get).not.toHaveBeenCalled();
   });
 
   it('a load that failed still stops the move, in a preview too', async () => {

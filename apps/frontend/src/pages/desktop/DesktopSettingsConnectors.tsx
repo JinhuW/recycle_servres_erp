@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Icon } from '../../components/Icon';
 import { api } from '../../lib/api';
 import { useEffectiveUser } from '../../lib/tweaks';
+import { useCan } from '../../lib/access';
 import { handleFetchError } from '../../lib/errorToast';
 import { useT } from '../../lib/i18n';
 import { ConfirmDialog } from './settings/dialogs';
@@ -89,6 +90,9 @@ export function DesktopSettingsConnectors() {
   const { t, locale } = useT();
   const user = useEffectiveUser();
   const isManager = user?.role === 'manager';
+  // Market prices are the one scope a non-Manager can approve, so without
+  // Market value a connector they approve gets no tools at all.
+  const readsMarket = useCan()('market.view');
   const [clients, setClients] = useState<Client[] | null>(null);
   // Connectors self-register when DCR is on, which makes the manual
   // connector-client form dead UI. Only surface it when it's the only way in.
@@ -347,10 +351,10 @@ export function DesktopSettingsConnectors() {
             <li>{t('connectorsMcpStep3')}</li>
             {/* Step 4's manager wording points at the minting forms below,
                 which non-managers don't get. */}
-            <li>{t(isManager ? 'connectorsMcpStep4' : 'connectorsMcpStep4ReadOnly')}</li>
+            <li>{t(isManager ? 'connectorsMcpStep4' : readsMarket ? 'connectorsMcpStep4ReadOnly' : 'connectorsMcpStep4NoTools')}</li>
           </ol>
           <div className="so-tip" style={{ marginTop: 14 }}>
-            <span>{t(isManager ? 'connectorsMcpNote' : 'connectorsReadOnlyNote')}</span>
+            <span>{t(isManager ? 'connectorsMcpNote' : readsMarket ? 'connectorsReadOnlyNote' : 'connectorsNoToolsNote')}</span>
           </div>
         </div>
       </div>

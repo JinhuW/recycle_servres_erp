@@ -794,6 +794,8 @@ const zh: Record<string, string> = {
   connectorsMcpStep4ReadOnly: '批准所请求的访问权限。你的账户将获得市场价格的只读访问权限。',
   connectorsMcpNote: '下方的服务客户端仅用于非交互式集成（例如抓取器），它们使用客户端 ID + 密钥进行认证，而不是登录。',
   connectorsReadOnlyNote: '连接后，可直接向 AI 助手查询任意零件号的当前市场价。你的访问为只读 — 只能查询价格，不能修改。',
+  connectorsMcpStep4NoTools: '批准所请求的访问权限。你的角色目前不会让连接器读取任何内容。',
+  connectorsNoToolsNote: '只有拥有“市场价格”权限的角色，连接器才能读取市场价格。如需此权限，请联系经理。',
   connectorsAddConnectorTitle: '添加连接器客户端（Claude / ChatGPT）',
   connectorsAddConnectorSub: '仅当客户端要求填写 OAuth 客户端 ID、而非自动注册时才需要。选择对应的平台以填入其回调地址。',
   connectorsRedirectLabel: '回调地址',

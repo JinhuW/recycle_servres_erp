@@ -16,8 +16,19 @@ the test-user script refuses any database that isn't local.
 From the repo root:
 
 1. `pnpm install`
-2. A local Postgres, and a repo-root `.env` with at least
-   `DATABASE_URL=postgres://…@127.0.0.1:…/<a database of your own>` and
+2. A Postgres on your own computer. The compose Postgres publishes no port
+   to the host, so the quickest way is a throwaway one (Docker running; the
+   port 55498 is only an example of a free one, never 5432, 5433 or 55432):
+
+   ```sh
+   docker run -d --rm --name erp-qa-pg -e POSTGRES_USER=qa -e POSTGRES_PASSWORD=qa \
+     -e POSTGRES_DB=erp_qa -p 127.0.0.1:55498:5432 postgres:18-alpine
+   ```
+
+   README.md (*Host-side dev loop*) shows the other way: the compose Postgres
+   re-published on 127.0.0.1 by a `docker-compose.override.yml`.
+   Then a repo-root `.env` with at least
+   `DATABASE_URL=postgres://qa:qa@127.0.0.1:55498/erp_qa` and
    `JWT_SECRET=<anything>`. Leave `COORDINATOR_*` and `TRACKER_*` unset.
 3. `pnpm db:reset` — drops every table, migrates and loads the demo data.
    (On a new, empty database: `pnpm db:migrate`, then `pnpm db:seed`.)
@@ -35,9 +46,29 @@ only gives Priya the eBay desk and adds sample records. It ends with
 omar@…". That is expected: case A3 turns limits on, and then you run the
 script again (case A4).
 
-The script can be run at any time. It changes nothing that is already right,
-and it puts back any test user a case moved. It never turns limits on unless
-you add `--limits-on`.
+The script can be run at any time, and it changes nothing that is already
+right. It puts back:
+
+- each test user's role and extras (Alex and Sofia back to Manager too);
+- the tabs of Accountant, Warehouse viewer and Empty role, found by name;
+- a sample record that is missing.
+
+It does not put back:
+
+- what Purchaser and eBay operator give (put a tab you took away back by
+  hand, as in G2);
+- a custom role you renamed: it makes a new role with the old name and moves
+  the test user to it, and the renamed one stays;
+- a sample record a case changed, such as Alex's PO after I3;
+- the mode: it never turns limits on unless you add `--limits-on`, and never
+  turns them off.
+
+To start clean, run `pnpm db:reset`, then the script.
+
+Like `pnpm db:seed`, the script works only on a local database (localhost,
+127.0.0.1 or `postgres`) and refuses when `NODE_ENV` is production.
+`ALLOW_DESTRUCTIVE_SEED=true` unlocks it as well as `db:seed`, so never leave
+that set.
 
 | Email | Password | Role | Extras | What it is for |
 | --- | --- | --- | --- | --- |
@@ -224,7 +255,7 @@ That is the intended behaviour, not a fault.
 
 | # | Who | View | Steps | Expected | Pass/Fail |
 | --- | --- | --- | --- | --- | --- |
-| H1 | Diego + Alex | Desktop | Diego signs in and opens Accounting ▸ Payments. Alex: Members ▸ Diego ▸ **Security** ▸ **Sign out everywhere**, read the dialog, **Sign out everywhere**. Diego clicks **RMB Flow**. | Security tab text: "Ends every sign-in on every device, and every connector they approved." Dialog "Sign Diego Ramos out everywhere?" says their password still works. Alex sees "Signed out of 1 session". Diego's window shows the sign-in form. Diego can sign in again with `demo`. ![](access-control-release-1/sign-out-everywhere-confirm.png) | |
+| H1 | Diego + Alex | Desktop | Diego signs in and opens Accounting ▸ Payments. Alex: Members ▸ Diego ▸ **Security** ▸ **Sign out everywhere**, read the dialog, **Sign out everywhere**. Diego clicks **RMB Flow**. | Security tab text: "Ends every sign-in on every device, and every connector they approved." Dialog "Sign Diego Ramos out everywhere?" says their password still works. Alex sees "Signed out of N sessions" ("Signed out of 1 session" when N is 1), where N is the number of Diego's sign-ins still alive: every earlier case where Diego signed in (B6, B12, C1, C6, D14, K3) left one, because closing a window doesn't end a sign-in. N is at least 1. Diego's window shows the sign-in form. Diego can sign in again with `demo`. ![](access-control-release-1/sign-out-everywhere-confirm.png) | |
 | H2 | Sofia | Desktop | Sign in, **Continue as Manager**. Settings ▸ Members ▸ Sofia (yourself) ▸ **Security** ▸ **Sign out everywhere**, then **Sign out everywhere**. | Dialog "Sign yourself out everywhere?" with "this one included" and "Your password still works". Her window shows the sign-in form. | |
 
 ## I. Preview as any role
@@ -233,7 +264,7 @@ That is the intended behaviour, not a fault.
 | --- | --- | --- | --- | --- | --- |
 | I1 | Alex | Desktop | In a fresh window, while signed out, open `http://localhost:5173/#/sell-orders/SO-4001`. Sign in. Read the buttons, then **Continue as Manager**. | The choices are Continue as Manager, Purchaser, eBay, Accountant, Empty role, Warehouse viewer, with "Your account stays a Manager. Another role only narrows what you see; anything you save is still saved as you." After Manager, SO-4001 opens: the link was kept. | |
 | I2 | Alex | Desktop | Gear at the bottom right (Tweaks) ▸ **Role** ▸ **Accountant**. Then open `#/sell-orders`. | The page reloads with the banner "Previewing as Accountant. You see what this role sees; anything you save is still saved as you." and **Leave preview**. Sidebar: Home, Accounting, Settings; the role under the name reads Accountant. `#/sell-orders` lands on Home. ![](access-control-release-1/preview-banner-desktop.png) | |
-| I3 | Alex | Desktop | **Leave preview**. Tweaks ▸ Role ▸ **Purchaser**. Open Alex's own PO from the script (`#/purchase-orders/PO-1370` on a fresh seed). **Mark as Done**, then **Confirm**. | The full sidebar returns after leaving. In the Purchaser preview the PO opens; the Done dialog says "Commission payments aren't shown in this preview, so one may already be recorded. Leave the preview to check or add one." After Confirm the PO is Done (no more Mark as Done) and no error shows: the write was Alex's own. ![](access-control-release-1/preview-mark-done.png) | |
+| I3 | Alex | Desktop | **Leave preview**. Tweaks ▸ Role ▸ **Purchaser**. Open Alex's own PO from the script (`#/purchase-orders/PO-1370` on a fresh seed). It opens on the **Commission** tab, as every PO at Ready to Pay does. In the **Order status** section, in the box headed **Next step**, press the green **Mark as Done**. In the dialog press **Confirm**. | The full sidebar returns after leaving. In the Purchaser preview the PO opens at Ready to Pay. **Mark as Done** opens the dialog "Mark order as Done", which says "Commission payments aren't shown in this preview, so one may already be recorded. Leave the preview to check or add one." After Confirm the PO is Done (the stepper's last step is reached, no more Mark as Done) and no error shows: the write was Alex's own. If **Mark as Done** goes straight to Done with no dialog, a commission payment or screenshot is already on file. That is how it works for a Manager too, not a fault. ![](access-control-release-1/preview-mark-done.png) | |
 | I4 | Alex | Desktop | **Leave preview**. | Full Manager sidebar, no banner. | |
 | I5 | Alex | Phone | Sign in, **Continue as Manager**. **Profile** ▸ **Role** ▸ **Accountant**. Then **Leave preview**. | The banner "Previewing as Accountant." with Leave preview sits above the page; the tab bar is Home, RMB Flow, Profile. After leaving: Home, Orders, Capture, Profile. ![](access-control-release-1/preview-banner-phone.png) | |
 
@@ -254,7 +285,7 @@ Don't connect a real client; only look at the page.
 | --- | --- | --- | --- | --- | --- |
 | K1 | Marcus | Desktop | Settings. | Only **Account** and **Connectors** in the Settings menu. | |
 | K2 | Marcus | Desktop | Settings ▸ **Connectors**. | MCP server URL with Copy and the setup steps. "MCP tools available to you": "Read market prices (market:read) 2 tools". | |
-| K3 | Diego | Desktop | Settings ▸ **Connectors**. | Same page, with no tools list: Diego doesn't hold Market value, so a connector could be given nothing. (Step 4 still says "Your account grants read-only access to market prices." This is a known wording fault, reported; see the task report.) ![](access-control-release-1/connectors-non-manager.png) | |
+| K3 | Diego | Desktop | Settings ▸ **Connectors**. | Same page, with no tools list. Step 4 reads "Approve the requested access. Your role gives a connector nothing to read yet." and the note under the steps "A connector can read market prices only for a role that holds Market value. Ask a manager if you need it.": Diego doesn't hold Market value, so a connector would get nothing. Lina sees the same. ![](access-control-release-1/connectors-non-manager.png) | |
 | K4 | Alex | Desktop | Settings ▸ **Connectors**. | The Manager view: "Approve the requested access (read, or read + write)…", the service-client note, and "MCP tools available to you" listing every permission group (market, sell orders, WeChat, finance, purchase orders, inventory, CRM, leads, ops, read-only SQL). | |
 
 ## L. Not expected to work yet
@@ -269,6 +300,7 @@ Check these behave as described, so nobody files them:
 
 ## When you are done
 
-Run `pnpm db:seed:access` to put every test user back. To start completely
+Run `pnpm db:seed:access` to put the test users and custom roles back (what
+it does not restore is listed under *The test users*). To start completely
 over, `pnpm db:reset`, then the script once, then case A3, then the script
 again.

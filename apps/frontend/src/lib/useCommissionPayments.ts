@@ -22,8 +22,18 @@ export function liveCommissionPayments(r: CommissionPaymentsData): number {
 
 const refused = (e: unknown) => e instanceof ApiError && e.status === 403;
 
+export type CommissionReads = {
+  /** A manager looking as another role, whose ledgers may be refused. */
+  previewing: boolean;
+  /** Whether the role the page is drawn for holds RMB Flow and Payments. */
+  readable: boolean;
+};
+
 /** Null when a preview hides a ledger: whether it is paid is then not known. */
-async function readPayments(orderId: string, previewing: boolean): Promise<CommissionPaymentsData | null> {
+async function readPayments(orderId: string, { previewing, readable }: CommissionReads): Promise<CommissionPaymentsData | null> {
+  // Asking anyway only collects a refusal, and each one has the app re-read
+  // the member's access.
+  if (previewing && !readable) return null;
   const [book, bank] = await Promise.allSettled([
     api.get<AcctLedger>(acctLedgerPath({ orderId, kind: 'commission' })),
     api.get<{ payments: CommissionBankPayment[]; net: number }>(`/api/bank-transactions/by-order/${encodeURIComponent(orderId)}?kind=commission`),
@@ -39,15 +49,14 @@ async function readPayments(orderId: string, previewing: boolean): Promise<Commi
   return null;
 }
 
-/** `previewing`: a manager looking as another role, whose ledgers may be refused. */
-export function useCommissionPayments(orderId: string, enabled: boolean, previewing: boolean) {
+export function useCommissionPayments(orderId: string, enabled: boolean, { previewing, readable }: CommissionReads) {
   const [version, setVersion] = useState(0);
   const [data, setData] = useState<CommissionPaymentsData | null>(null);
   // The load that last answered, read or refused: until this version has, what
   // is linked is not known.
   const [answered, setAnswered] = useState(-1);
   const [hidden, setHidden] = useState(false);
-  const read = useCallback(() => readPayments(orderId, previewing), [orderId, previewing]);
+  const read = useCallback(() => readPayments(orderId, { previewing, readable }), [orderId, previewing, readable]);
   const take = (r: CommissionPaymentsData | null) => { setData(r); setHidden(r === null); };
   useEffect(() => {
     if (!enabled) return;

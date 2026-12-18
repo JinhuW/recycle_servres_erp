@@ -340,7 +340,10 @@ export function OrderDetail({
   });
   // Only a manager handles the commission money, and picks who paid it.
   const managers = useManagerOptions();
-  const commissionPayments = useCommissionPayments(order.id, !isPurchaser, !!user?.preview);
+  const canView = useCan();
+  const commissionPayments = useCommissionPayments(order.id, !isPurchaser, {
+    previewing: !!user?.preview, readable: canView('rmb.view') && canView('payments.view'),
+  });
   const commissionPaidBy = useCommissionPaidBy({
     orderId: order.id,
     paidBy: order.commissionPaidBy ?? null,

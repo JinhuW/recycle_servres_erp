@@ -1627,6 +1627,8 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     connectorsMcpStep4ReadOnly: 'Approve the requested access. Your account grants read-only access to market prices.',
     connectorsMcpNote: 'The service client below is only for non-interactive integrations (e.g. a scraper) that authenticate with a client ID + secret instead of signing in.',
     connectorsReadOnlyNote: 'Once connected, ask your AI assistant for the current market price of any part number. Your access is read-only — prices can be looked up, not changed.',
+    connectorsMcpStep4NoTools: 'Approve the requested access. Your role gives a connector nothing to read yet.',
+    connectorsNoToolsNote: 'A connector can read market prices only for a role that holds Market value. Ask a manager if you need it.',
     connectorsAddConnectorTitle: 'Add a connector client (Claude / ChatGPT)',
     connectorsAddConnectorSub: "Only needed when the client asks for an OAuth client ID instead of registering itself. Pick the host to fill in its callback URL.",
     connectorsRedirectLabel: 'Redirect URIs',

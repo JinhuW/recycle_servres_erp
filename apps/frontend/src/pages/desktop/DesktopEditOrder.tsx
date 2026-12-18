@@ -472,7 +472,10 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
     () => members.filter(m => m.role === 'manager').map(m => ({ id: m.id, name: m.name })),
     [members],
   );
-  const commissionPayments = useCommissionPayments(order.id, !isPurchaser, !!user?.preview);
+  const canView = useCan();
+  const commissionPayments = useCommissionPayments(order.id, !isPurchaser, {
+    previewing: !!user?.preview, readable: canView('rmb.view') && canView('payments.view'),
+  });
   const commissionPaidBy = useCommissionPaidBy({
     orderId: order.id,
     paidBy: order.commissionPaidBy ?? null,
