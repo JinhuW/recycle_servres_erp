@@ -12,6 +12,8 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { setCookie, deleteCookie, getCookie } from 'hono/cookie';
 import type postgres from 'postgres';
 import { getDb, type SqlLike } from './db';
+import { accessCols, liveAccess, previewCol, withAccess, type RawUser } from './lib/access';
+import { gateMode, passesGate } from './lib/accessGate';
 import { addLogContext } from './lib/log';
 import { bridgedUser } from './mcp/bridge';
 import type { Env, User } from './types';
@@ -121,12 +123,48 @@ export async function verifyToken(env: Env, token: string): Promise<AccessTokenP
   }
 }
 
+// Whether the session behind a verified token still stands, for a query on
+// `users`: stale = minted before the credentials last changed; sessionLive =
+// its refresh family is neither revoked nor expired.
+const sessionCols = (sql: SqlLike, payload: AccessTokenPayload) => sql`
+  ((tokens_valid_after IS NOT NULL
+     AND to_timestamp(${payload.iat}) < tokens_valid_after)
+   OR (${payload.cv ?? null}::int IS NOT NULL
+       AND credential_version <> ${payload.cv ?? null}::int)) AS stale,
+  EXISTS (
+    SELECT 1 FROM refresh_tokens rt
+    WHERE rt.family_id = ${payload.fid ?? null}::uuid
+      AND rt.revoked_at IS NULL AND rt.expires_at > NOW()
+  ) AS "sessionLive"`;
+
+/**
+ * For a write that outlives the session making it, such as approving a
+ * connector: takes the caller's row as whatever ends their sessions does, then
+ * asks again whether this one still stands. authMiddleware's answer is from
+ * before the wait. Null when it doesn't; otherwise what the caller holds now.
+ */
+export async function holdSessionTx(
+  tx: SqlLike, env: Env, at: string, userId: string,
+): Promise<Awaited<ReturnType<typeof liveAccess>>> {
+  const payload = await verifyToken(env, at);
+  if (payload?.sub !== userId) return null;
+  await tx`SELECT 1 FROM users WHERE id = ${userId} FOR SHARE`;
+  // Its own statement: one that waited for the row would still read the
+  // refresh tokens as they were before the wait.
+  const [row] = await tx<{ stale: boolean; sessionLive: boolean }[]>`
+    SELECT ${sessionCols(tx, payload)} FROM users WHERE id = ${userId}`;
+  return row && !row.stale && row.sessionLive ? liveAccess(tx, userId) : null;
+}
+
 // Hono middleware: reads the access JWT from the httpOnly `at` cookie, looks
 // up the user, and attaches it as c.var.user. 401s if missing/invalid.
 export const authMiddleware: MiddlewareHandler<{
   Bindings: Env;
   Variables: { user: User };
 }> = async (c, next) => {
+  // A path registered bare beside its `/*` runs this twice; the first pass
+  // settled who is calling and what they may reach.
+  if (c.get('user')) return next();
   // An MCP tool reading through a GET handler (mcp/bridge.ts). bearerGuard
   // already checked the token, its client and the user; only that module can
   // put a Request in this map.
@@ -134,9 +172,7 @@ export const authMiddleware: MiddlewareHandler<{
   if (bridged) {
     c.set('user', bridged);
     addLogContext({ userId: bridged.id });
-    if (bridged.role === 'ebay' && !ebayRoleMayCall(c.req.method, c.req.path)) {
-      return c.json({ error: 'Forbidden' }, 403);
-    }
+    if (!(await mayCall(c))) return c.json({ error: 'Forbidden' }, 403);
     return next();
   }
   const token = getCookie(c, 'at') || '';
@@ -146,38 +182,38 @@ export const authMiddleware: MiddlewareHandler<{
   if (!payload) return c.json({ error: 'Invalid auth token' }, 401);
 
   const sql = getDb(c.env);
-  const rows = await sql<(User & { stale: boolean; sessionLive: boolean })[]>`
+  const rows = await sql<(RawUser & { stale: boolean; sessionLive: boolean })[]>`
     SELECT id, email, name, initials, role, team, language,
            default_warehouse_id AS "defaultWarehouseId",
            COALESCE(preferences, '{}'::jsonb) AS preferences,
-           (role = 'purchaser' AND ebay_access) AS "ebayAccess",
-           ((tokens_valid_after IS NOT NULL
-              AND to_timestamp(${payload.iat}) < tokens_valid_after)
-            OR (${payload.cv ?? null}::int IS NOT NULL
-                AND credential_version <> ${payload.cv ?? null}::int)) AS stale,
-           EXISTS (
-             SELECT 1 FROM refresh_tokens rt
-             WHERE rt.family_id = ${payload.fid ?? null}::uuid
-               AND rt.revoked_at IS NULL AND rt.expires_at > NOW()
-           ) AS "sessionLive"
+           ${accessCols(sql)},
+           ${previewCol(sql)},
+           ${sessionCols(sql, payload)}
     FROM users
     WHERE id = ${payload.sub} AND active = TRUE
     LIMIT 1
   `;
   if (rows.length === 0) return c.json({ error: 'User not found' }, 401);
-  const { stale, sessionLive, ...user } = rows[0];
+  const { stale, sessionLive, ...row } = rows[0];
   // Minted before the credentials last changed, or after its session ended.
   // A plain 401, so a session that kept its refresh family (the one that made
   // the change) refreshes past it.
   if (stale || !sessionLive) return c.json({ error: 'Session expired' }, 401);
 
+  const user = withAccess(row);
   c.set('user', user);
   addLogContext({ userId: user.id });
-  if (user.role === 'ebay' && !ebayRoleMayCall(c.req.method, c.req.path)) {
-    return c.json({ error: 'Forbidden' }, 403);
-  }
+  if (!(await mayCall(c))) return c.json({ error: 'Forbidden' }, 403);
   await next();
 };
+
+// While the access gate only logs, the eBay operator's own list below still
+// holds; once it refuses, the gate covers the operator with everyone else.
+async function mayCall(c: Context<{ Bindings: Env; Variables: { user: User } }>): Promise<boolean> {
+  const mode = await gateMode(getDb(c.env));
+  if (mode === 'log' && c.var.user.role === 'ebay' && !ebayRoleMayCall(c.req.method, c.req.path)) return false;
+  return passesGate(c, mode);
+}
 
 // The eBay operator is denied by default, here, because many routes check only
 // for 'manager' where they mean to let a purchaser in: anything that isn't the
@@ -229,6 +265,13 @@ export async function rotateRefresh(sql: postgres.Sql, raw: string): Promise<Rot
   // path instead of minting a second live successor. Passing an existing
   // TransactionSql just opens a savepoint, which is fine.
   return sql.begin<RotateResult>(async (tx) => {
+    // The member's row first, as everything that ends their sessions takes it:
+    // a rotation under way would otherwise insert a successor the revoke
+    // can't see, and the session would outlive it.
+    await tx`
+      SELECT 1 FROM users
+      WHERE id = (SELECT user_id FROM refresh_tokens WHERE token_hash = ${sha256hex(raw)})
+      FOR SHARE`;
     const row = (await tx<{
       id: string;
       user_id: string;

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { getDb, type SqlLike } from '../db';
+import { requireAccess } from '../lib/access';
 import { nextHumanId } from '../lib/id-seq';
 import { isActiveManager } from '../services/members';
 import { cnyPerUsdOnFrag, isSupportedCurrency } from '../lib/fx';
@@ -55,8 +56,7 @@ function parseAmount(v: unknown): number | null | undefined {
   return Math.round(n * 100) / 100;
 }
 
-afterSales.get('/', async (c) => {
-  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+afterSales.get('/', requireAccess('aftersales.view'), async (c) => {
   const sql = getDb(c.env);
   const status = c.req.query('status');
   if (status && !KNOWN_STATUSES.has(status)) return c.json({ error: `unknown status: ${status}` }, 400);
@@ -118,8 +118,7 @@ afterSales.get('/', async (c) => {
 
 // The page's tiles: every case in scope, not the page the list has loaded.
 // Totals are USD; an RMB case converts at the ledger rate of the day it opened.
-afterSales.get('/summary', async (c) => {
-  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+afterSales.get('/summary', requireAccess('aftersales.view'), async (c) => {
   const sql = getDb(c.env);
   const rows = await sql<{ status: string; count: number; amount: number }[]>`
     SELECT c.status, COUNT(*)::int AS count,
@@ -134,8 +133,7 @@ afterSales.get('/summary', async (c) => {
   return c.json({ byStatus });
 });
 
-afterSales.get('/by-order/:sellOrderId', async (c) => {
-  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+afterSales.get('/by-order/:sellOrderId', requireAccess('aftersales.view'), async (c) => {
   const sql = getDb(c.env);
   const rows = await sql<{
     id: string; status: string; resolution: string | null; amount: number | null; currency: string; issue: string;
@@ -153,8 +151,7 @@ afterSales.get('/by-order/:sellOrderId', async (c) => {
   });
 });
 
-afterSales.get('/:id', async (c) => {
-  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+afterSales.get('/:id', requireAccess('aftersales.view'), async (c) => {
   const sql = getDb(c.env);
   const id = c.req.param('id');
   const head = (await sql<{

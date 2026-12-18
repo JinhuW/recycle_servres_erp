@@ -1,6 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError } from './api';
+import { heldAccess } from './access';
+import { api, ApiError, checkAccess, onAccessCheck, type AccessAnswer } from './api';
 import { takeBoot } from './boot';
+import { splitHash } from './route';
+import { leavesPage } from './shownRoute';
 import { loadLookups, resetLookups } from './lookups';
 import { loadWorkspaceSettings, resetWorkspaceSettings } from './workspace';
 import { resetWarehouses } from './warehouses';
@@ -65,6 +68,52 @@ async function loadSessionCaches(ctx: 'bootstrap' | 'login'): Promise<void> {
   await Promise.all([load(loadLookups, 'Lookups'), load(loadWorkspaceSettings, 'Workspace settings')]);
 }
 
+const ACCESS_FIELDS = ['role', 'ebayAccess', 'access', 'viewAccess', 'preview', 'roleId', 'roleName'] as const;
+const accessOf = (u: User): Partial<User> => Object.fromEntries(ACCESS_FIELDS.map(k => [k, u[k] ?? undefined]));
+
+/**
+ * Re-reads what the member may do. Only that is taken from the answer: the
+ * language, the warehouse and the preferences here may be newer than the
+ * server's. An unchanged answer sets nothing, so the page they are on isn't
+ * redrawn. `leavesPage` says whether someone is moved off the page shown.
+ */
+export async function rereadAccess(
+  currentUser: () => User | null,
+  setUser: (u: User) => void,
+  leavesPage: (u: User) => boolean,
+): Promise<AccessAnswer> {
+  const { user: fresh } = await api.getQuiet<{ user: User }>('/api/me');
+  const was = currentUser();
+  const now = heldAccess(fresh);
+  return {
+    takesAway: heldAccess(was).some(k => !now.includes(k)),
+    apply: () => {
+      const user = currentUser();
+      if (!user || user.id !== fresh.id) return false;
+      const next = { ...user, ...accessOf(fresh) };
+      if (JSON.stringify(accessOf(user)) === JSON.stringify(accessOf(next))) return false;
+      const lost = leavesPage(next);
+      setUser(next);
+      return lost;
+    },
+  };
+}
+
+/** Runs `run` each time the window is looked at again. */
+export function onReturn(run: () => void, win: Window = window, doc: Document = document): () => void {
+  const onVisible = () => { if (doc.visibilityState === 'visible') run(); };
+  doc.addEventListener('visibilitychange', onVisible);
+  win.addEventListener('focus', run);
+  return () => {
+    doc.removeEventListener('visibilitychange', onVisible);
+    win.removeEventListener('focus', run);
+  };
+}
+
+// The shells mark the body with which of them is up.
+const leavesShownPage = (u: User) => leavesPage(
+  document.body.classList.contains('phone-mode') ? 'phone' : 'desktop', u, splitHash(window.location.hash).path || '/');
+
 type AuthState = {
   user: User | null;
   loading: boolean;
@@ -74,9 +123,9 @@ type AuthState = {
   setDefaultWarehouse: (warehouseId: string | null) => Promise<void>;
   // Set to true after a successful login() when the freshly-authenticated user
   // is a manager — the app shell renders the RolePicker gate so they can pick
-  // whether to enter as Manager or as Purchaser. NOT set when the session is
+  // whether to enter as Manager or as another role. NOT set when the session is
   // restored from /api/me on cold-load: a page reload should respect the
-  // already-chosen rolePreview without re-asking.
+  // already-chosen preview without re-asking.
   pendingRoleChoice: boolean;
   confirmRoleChoice: () => void;
 };
@@ -163,6 +212,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('auth:unauthorized', onUnauthorized);
     // logout only touches stable setters/module resets; safe to bind once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const stop = onAccessCheck(() => rereadAccess(() => userRef.current, setUser, leavesShownPage));
+    const off = onReturn(() => { if (userRef.current) void checkAccess(); });
+    return () => { stop(); off(); };
   }, []);
 
   const setLanguage = async (lang: Lang) => {

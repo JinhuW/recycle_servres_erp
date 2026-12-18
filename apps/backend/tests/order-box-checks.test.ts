@@ -122,7 +122,7 @@ describe('box check', () => {
     expect((await api('PUT', `/api/orders/${id}/checks/${lineIds[0]}`, { token: pur, body: { counted: 1 } })).status).toBe(403);
     expect((await api('POST', `/api/orders/${id}/checks/send`, { token: pur, body: {} })).status).toBe(403);
 
-    expect((await api('PATCH', '/api/me/preferences', { token: mgr, body: { 'tweaks.rolePreview': 'as_purchaser' } })).status).toBe(200);
+    expect((await api('PATCH', '/api/me/preferences', { token: mgr, body: { 'tweaks.previewRole': 'purchaser' } })).status).toBe(200);
     expect((await api('GET', `/api/orders/${id}/checks`, { token: mgr })).status).toBe(200);
   });
 

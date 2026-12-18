@@ -10,14 +10,14 @@ import { usePreference } from './lib/preferences';
 import { useEffectiveUser } from './lib/tweaks';
 import {
   useRoute, match, matchPurchaseOrder, matchPoCheck, matchSellOrderPack, navigate, parseShippingRoute,
-  pathToDesktopView, isAuthorizePath, readSafeNext, hrefFor, onLinkClick, replaceRoute, ACCOUNTING_REVIEW_PATH,
+  isAuthorizePath, readSafeNext, hrefFor, onLinkClick, replaceRoute, ACCOUNTING_REVIEW_PATH,
 } from './lib/route';
 import { api, ApiError } from './lib/api';
 import { showErrorDialog } from './lib/errorToast';
 import { ErrorDialog, useErrorDialogQueue } from './components/ErrorDialog';
 import { useWalkthroughAutoStart, useWalkthroughOpen } from './lib/onboarding';
 import { confirmDiscard } from './lib/unsavedGuard';
-import { desktopViewFor } from './lib/desktopNav';
+import { desktopRoute } from './lib/shownRoute';
 
 // Eager: the landing view, and the two gates a logged-out or freshly-logged-in
 // user hits before anything else. Making these lazy would only buy a spinner.
@@ -79,14 +79,16 @@ export function DesktopApp() {
   const [orderReloads, setOrderReloads] = useState(0);
 
   const { path } = useRoute();
-  const view: DesktopView = pathToDesktopView(path);
+  // The page shown: the one asked for, or where someone without its access
+  // lands instead. Everything below that mounts or fetches goes by this one.
+  const { view: shownView, ordersOpen, landing } = desktopRoute({ user, pendingRoleChoice, path });
   // /inventory/:id opens the edit page; otherwise no item is being edited.
-  const editingItemId = view === 'inventory' ? (match('/inventory/:id', path)?.id ?? null) : null;
+  const editingItemId = shownView === 'inventory' ? (match('/inventory/:id', path)?.id ?? null) : null;
   // Dashboard / add-label — the parser owns the shapes.
   const shippingRoute = parseShippingRoute(path);
   // Box check takes over the whole window — no sidebar, no top bar — and
   // shares the loaded order with the PO page it opens from.
-  const boxCheck = matchPoCheck(path);
+  const boxCheck = shownView === 'history' ? matchPoCheck(path) : null;
   const walkthroughOpen = useWalkthroughOpen();
   useWalkthroughAutoStart(!loading && !!realUser && !pendingRoleChoice && !boxCheck && !isAuthorizePath(path));
 
@@ -98,10 +100,7 @@ export function DesktopApp() {
   // and the PO page re-sends every line on a stage save.
   const orderRouteKind = useRef<'page' | 'check' | null>(null);
   useEffect(() => {
-    // The eBay role is sent to its desk below; fetching the order would only
-    // put a 403 in front of it.
-    if (user?.role === 'ebay') return;
-    const m = matchPurchaseOrder(path) ?? boxCheck;
+    const m = ordersOpen ? matchPurchaseOrder(path) ?? boxCheck : null;
     const kind = boxCheck ? 'check' : 'page';
     const kindChanged = orderRouteKind.current !== null && orderRouteKind.current !== kind;
     orderRouteKind.current = m ? kind : null;
@@ -120,7 +119,8 @@ export function DesktopApp() {
     api.get<{ order: Order }>(`/api/orders/${m.id}`)
       .then(r => { if (alive) setEditingOrder(r.order); })
       .catch((err) => {
-        if (!alive) return;
+        // Purchase orders were closed to them meanwhile: they are already off the page.
+        if (!alive || (err instanceof ApiError && err.pageLost)) return;
         // Clear the unreachable URL so the failing fetch doesn't re-fire on
         // every re-render, and tell the user why nothing opened. Common case:
         // a manager in role-preview mode follows a link to a PO they don't own.
@@ -140,22 +140,12 @@ export function DesktopApp() {
       setLoadingOrderId(cur => (cur === m.id ? null : cur));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, [path, ordersOpen]);
 
-  // Box check is a manager's page; anyone else (a manager previewing as a
-  // purchaser included) lands on the PO itself — in place of the bounced
-  // entry, so Back doesn't return to it.
-  const boxCheckId = boxCheck?.id ?? null;
+  // In place of the bounced entry, so Back doesn't return to it.
   useEffect(() => {
-    if (boxCheckId && user && user.role !== 'manager') replaceRoute('/purchase-orders/' + boxCheckId);
-  }, [boxCheckId, user]);
-
-  // The eBay role has one page: any other address is rewritten to it, so the
-  // URL never names a page it isn't shown.
-  const ebayElsewhere = user?.role === 'ebay' && view !== 'ebay';
-  useEffect(() => {
-    if (ebayElsewhere) replaceRoute('/ebay');
-  }, [ebayElsewhere]);
+    if (landing) replaceRoute(landing);
+  }, [landing, path]);
 
   // Apply 'desktop' class to <html> so the desktop CSS overrides take effect
   // and undo the mobile shell's overflow lock.
@@ -205,7 +195,7 @@ export function DesktopApp() {
   }
   if (!user) return <Login variant="desktop" />;
   // Fresh manager login: gate the app until they pick a role to enter as.
-  // Tested on realUser so the rolePreview transformation in useEffectiveUser
+  // Tested on realUser so the preview useEffectiveUser applies
   // doesn't accidentally close the gate.
   if (pendingRoleChoice && realUser?.role === 'manager') return <RolePicker variant="desktop" />;
   // OAuth consent screen — render standalone (no sidebar/topbar). Reached via
@@ -214,14 +204,11 @@ export function DesktopApp() {
     return <Suspense fallback={<FormSkeleton fields={4} />}><Authorize /></Suspense>;
   }
 
-  // A view the role may not open lands on the role's home: Home, or the eBay
-  // desk for the eBay role.
-  const view2: DesktopView = desktopViewFor(user.role, view, !!user.ebayAccess);
   // Review mode and Pack mode take over the whole window — no sidebar, no top
   // bar. Pack mode only once the view stands: a bounced purchaser lands on
   // Home, which keeps its chrome.
-  const accountingReview = view2 === 'accounting' && path === ACCOUNTING_REVIEW_PATH;
-  const focus = !!boxCheck || (view2 === 'sellorders' && matchSellOrderPack(path) !== null) || accountingReview;
+  const accountingReview = !landing && shownView === 'accounting' && path === ACCOUNTING_REVIEW_PATH;
+  const focus = !!boxCheck || (!landing && shownView === 'sellorders' && matchSellOrderPack(path) !== null) || accountingReview;
 
   // Edit page is rendered in place of the inventory list when an item is open.
   const inventoryOrEdit = editingItemId
@@ -270,29 +257,31 @@ export function DesktopApp() {
   return (
     <div className={'app' + (focus ? ' app-focus' : sidebarFolded ? ' sidebar-folded' : '')}>
       {!focus && (
-        <Sidebar view={view2} folded={sidebarFolded} onToggleFold={() => setSidebarFolded(!sidebarFolded)} />
+        <Sidebar view={shownView} folded={sidebarFolded} onToggleFold={() => setSidebarFolded(!sidebarFolded)} />
       )}
       <main className="main">
         {!focus && <Topbar />}
         {!focus && <RolePreviewBanner />}
         <div className={'page'
-          + (view2 === 'history' && boxCheck ? ' page-box-check' : '')
-          + (view2 === 'history' && !editingOrder && !boxCheck ? ' page-history' : '')
-          + (view2 === 'history' && editingOrder && !boxCheck ? ' page-order-edit' : '')
-          + (view2 === 'market' ? ' page-market' : '')
-          + (view2 === 'inventory' && !editingItemId ? ' page-inventory' : '')
-          + (view2 === 'home' ? ' page-home' : '')
-          + (view2 === 'analysis' ? ' page-dashboard' : '')
-          + (view2 === 'shipping' && shippingRoute?.kind === 'dashboard' ? ' page-shipping' : '')
-          + (view2 === 'activity' ? ' page-activity' : '')
-          + (view2 === 'leadsFacebook' ? ' page-fbchat' : '')}>
+          + (shownView === 'history' && boxCheck ? ' page-box-check' : '')
+          + (shownView === 'history' && !editingOrder && !boxCheck ? ' page-history' : '')
+          + (shownView === 'history' && editingOrder && !boxCheck ? ' page-order-edit' : '')
+          + (shownView === 'market' ? ' page-market' : '')
+          + (shownView === 'inventory' && !editingItemId ? ' page-inventory' : '')
+          + (shownView === 'home' ? ' page-home' : '')
+          + (shownView === 'analysis' ? ' page-dashboard' : '')
+          + (shownView === 'shipping' && shippingRoute?.kind === 'dashboard' ? ' page-shipping' : '')
+          + (shownView === 'activity' ? ' page-activity' : '')
+          + (shownView === 'leadsFacebook' ? ' page-fbchat' : '')}>
           {/* One boundary for the whole page area: every view below except the
               Home is a lazy chunk, and they are mutually exclusive. */}
           <Suspense fallback={<FormSkeleton fields={8} />}>
-            {view2 === 'home'       && <DesktopHome />}
-            {view2 === 'analysis'   && <DesktopDashboard />}
-            {view2 === 'actions'    && <DesktopActions showToast={showToast} />}
-            {view2 === 'submit'     && (
+            {/* About to move: what stands here must not mount, or it would ask for what the reader can't have. */}
+            {landing ? <FormSkeleton fields={8} /> : <>
+            {shownView === 'home'       && <DesktopHome />}
+            {shownView === 'analysis'   && <DesktopDashboard />}
+            {shownView === 'actions'    && <DesktopActions showToast={showToast} />}
+            {shownView === 'submit'     && (
               <DesktopSubmit
                 onDone={(toast) => {
                   if (toast) showToast(toast.msg, toast.kind ?? 'success');
@@ -300,31 +289,32 @@ export function DesktopApp() {
                 }}
               />
             )}
-            {view2 === 'history'    && ordersOrEdit}
-            {view2 === 'shipping'   && shippingRoute && <DesktopShipping route={shippingRoute} showToast={showToast} />}
-            {view2 === 'clients'    && <DesktopClients showToast={showToast} />}
-            {view2 === 'market'     && <DesktopMarket />}
-            {view2 === 'inventory'  && inventoryOrEdit}
-            {view2 === 'inventorydata' && <DesktopInventoryData />}
-            {view2 === 'sellorders' && (
+            {shownView === 'history'    && ordersOrEdit}
+            {shownView === 'shipping'   && shippingRoute && <DesktopShipping route={shippingRoute} showToast={showToast} />}
+            {shownView === 'clients'    && <DesktopClients showToast={showToast} />}
+            {shownView === 'market'     && <DesktopMarket />}
+            {shownView === 'inventory'  && inventoryOrEdit}
+            {shownView === 'inventorydata' && <DesktopInventoryData />}
+            {shownView === 'sellorders' && (
               <DesktopSellOrders onNewFromInventory={() => navigate('/inventory')} onToast={showToast} />
             )}
-            {view2 === 'aftersales' && <DesktopAfterSales onToast={showToast} />}
-            {view2 === 'ebay'      && <DesktopEbay onToast={showToast} />}
-            {view2 === 'transfers' && <DesktopTransfers onToast={showToast} />}
-            {view2 === 'websubmissions' && <DesktopWebSubmissions onToast={showToast} />}
-            {view2 === 'activity'  && <DesktopActivity />}
-            {view2 === 'payments'  && <DesktopPayments onToast={showToast} />}
-            {view2 === 'internaltx' && <DesktopInternalTxns onToast={showToast} />}
-            {view2 === 'accounting' && (accountingReview
+            {shownView === 'aftersales' && <DesktopAfterSales onToast={showToast} />}
+            {shownView === 'ebay'      && <DesktopEbay onToast={showToast} />}
+            {shownView === 'transfers' && <DesktopTransfers onToast={showToast} />}
+            {shownView === 'websubmissions' && <DesktopWebSubmissions onToast={showToast} />}
+            {shownView === 'activity'  && <DesktopActivity />}
+            {shownView === 'payments'  && <DesktopPayments onToast={showToast} />}
+            {shownView === 'internaltx' && <DesktopInternalTxns onToast={showToast} />}
+            {shownView === 'accounting' && (accountingReview
               ? <DesktopAccountingReview onToast={showToast} />
               : <DesktopAccounting onToast={showToast} />)}
-            {view2 === 'tracker'   && <DesktopTracker showToast={showToast} />}
-            {view2 === 'wechat'    && <DesktopWechat />}
-            {view2 === 'coordinator' && <DesktopCoordinator showToast={showToast} />}
-            {view2 === 'leadsReddit' && <LeadsReddit showToast={showToast} />}
-            {view2 === 'leadsFacebook' && <FbChatsPage showToast={showToast} />}
-            {view2 === 'settings'   && <DesktopSettings showToast={showToast} />}
+            {shownView === 'tracker'   && <DesktopTracker showToast={showToast} />}
+            {shownView === 'wechat'    && <DesktopWechat />}
+            {shownView === 'coordinator' && <DesktopCoordinator showToast={showToast} />}
+            {shownView === 'leadsReddit' && <LeadsReddit showToast={showToast} />}
+            {shownView === 'leadsFacebook' && <FbChatsPage showToast={showToast} />}
+            {shownView === 'settings'   && <DesktopSettings showToast={showToast} />}
+            </>}
           </Suspense>
         </div>
       </main>

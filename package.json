@@ -1,6 +1,6 @@
 {
   "name": "recycle-erp",
-  "version": "1.521.0",
+  "version": "1.522.0",
   "private": true,
   "packageManager": "pnpm@11.0.9",
   "engines": {
@@ -14,6 +14,7 @@
     "typecheck": "pnpm -r run typecheck",
     "db:migrate": "pnpm --filter recycle-erp-backend db:migrate",
     "db:seed": "pnpm --filter recycle-erp-backend db:seed",
+    "db:seed:access": "pnpm --filter recycle-erp-backend db:seed:access",
     "db:reset": "pnpm --filter recycle-erp-backend db:reset"
   },
   "devDependencies": {

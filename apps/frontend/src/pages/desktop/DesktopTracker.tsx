@@ -4,6 +4,8 @@ import { Modal } from '../../components/Modal';
 import { useAiModels } from '../../components/ModelPicker';
 import { ProviderModelSelect, useTrackerAiProviders } from '../../components/ProviderModelSelect';
 import { Skeleton } from '../../components/Skeleton';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
+import { useMayWork } from '../../lib/access';
 import { modelShapeHintKey } from '../../lib/aiModels';
 import { ApiError } from '../../lib/api';
 import { handleFetchError } from '../../lib/errorToast';
@@ -78,6 +80,7 @@ type Props = { showToast?: (msg: string, kind?: 'success' | 'error') => void };
 
 export function DesktopTracker({ showToast }: Props) {
   const { t, locale } = useT();
+  const mayWork = useMayWork('tracker.view');
   const { path } = useRoute();
   const promptsOpen = path === '/tracker/prompts';
   const workflowOpen = path === '/tracker/workflow';
@@ -141,11 +144,14 @@ export function DesktopTracker({ showToast }: Props) {
     trackerApi.listRules().then(r => { if (alive) setRules(r); }).catch(err => { if (alive) fail(err); });
     loadSubs();
     loadLivePrompt().catch(err => { if (alive) fail(err); });
-    trackerApi.stallAlertMinutes().then(m => { if (alive) setStallMin(m); }).catch(() => {});
-    trackerApi.maxTokens().then(n => { if (alive && typeof n === 'number') setMaxTokens(n); }).catch(() => {});
-    trackerApi.creditAlertUsd().then(n => { if (alive && typeof n === 'number') setCreditUsd(n); }).catch(() => {});
+    // The tracker's settings are a manager's read.
+    if (mayWork) {
+      trackerApi.stallAlertMinutes().then(m => { if (alive) setStallMin(m); }).catch(() => {});
+      trackerApi.maxTokens().then(n => { if (alive && typeof n === 'number') setMaxTokens(n); }).catch(() => {});
+      trackerApi.creditAlertUsd().then(n => { if (alive && typeof n === 'number') setCreditUsd(n); }).catch(() => {});
+    }
     return () => { alive = false; };
-  }, [fail, loadLivePrompt, loadSubs]);
+  }, [fail, loadLivePrompt, loadSubs, mayWork]);
 
   const loadLive = useCallback(() => {
     // A failed refresh keeps the last counts; a first one that fails reads "—".
@@ -173,7 +179,8 @@ export function DesktopTracker({ showToast }: Props) {
 
   const head = (
     <div className="page-head"><div><div className="page-sub">{t('nav_monitors')} / {t('nav_tracker')}</div>
-      <h1 className="page-title">{promptsOpen ? t('trkPromptsTitle') : workflowOpen ? t('trkWorkflowTitle') : analyticsOpen ? t('trkAnalyticsTitle') : seenOpen ? t('trkSeenTitle') : t('trkTitle')}</h1></div></div>
+      <h1 className="page-title">{promptsOpen ? t('trkPromptsTitle') : workflowOpen ? t('trkWorkflowTitle') : analyticsOpen ? t('trkAnalyticsTitle') : seenOpen ? t('trkSeenTitle') : t('trkTitle')}</h1>
+      <ViewOnlyNote access="tracker.view" /></div></div>
   );
   const tabs = (
     <nav className="tabs fp-view-tabs" aria-label={t('trkViews')}>
@@ -375,6 +382,7 @@ function WorkersCard({ filter, query, onQuery, onClear, fleetSize, funnel, subs,
   onRemoved: () => void;
 }) {
   const { t } = useT();
+  const mayWork = useMayWork('tracker.view');
   const [workers, setWorkers] = useState<TrackerWorker[] | null>(null);
   const [total, setTotal] = useState(0);
   const [now, setNow] = useState(() => Date.now());
@@ -509,7 +517,7 @@ function WorkersCard({ filter, query, onQuery, onClear, fleetSize, funnel, subs,
               <th>{t('trkColWorker')}</th>
               <th>{t('trkColStatus')}</th>
               {LOOPS.map(loop => <th key={loop} title={t(`trkLoopHint_${loop}`)}>{t(`trkLoop_${loop}`)}</th>)}
-              <th aria-label={t('trkRemoveWorker')} />
+              {mayWork && <th aria-label={t('trkRemoveWorker')} />}
             </tr>
           </thead>
           <tbody>
@@ -573,6 +581,7 @@ function WorkerRow({ worker: w, now, locale, terms, onRemove }: {
   onRemove: () => void;
 }) {
   const { t } = useT();
+  const mayWork = useMayWork('tracker.view');
   const state = liveness(w.lastHeartbeatAt, now);
   const beat = relTime(w.lastHeartbeatAt, locale);
   return (
@@ -600,14 +609,14 @@ function WorkerRow({ worker: w, now, locale, terms, onRemove }: {
           </td>
         );
       })}
-      <td>
+      {mayWork && <td>
         {state === 'dead' && (
           <button className="btn ghost icon sm" title={t('trkRemoveWorker')} aria-label={t('trkRemoveWorkerOf', { id: w.workerId })}
             onClick={onRemove}>
             <Icon name="trash" size={13} />
           </button>
         )}
-      </td>
+      </td>}
     </tr>
   );
 }
@@ -685,6 +694,7 @@ function FlowCard({ stats, subs, vendor, rules, live, locale, onSubsChanged, onD
   showToast?: (msg: string, kind?: 'success' | 'error') => void;
 }) {
   const { t } = useT();
+  const mayWork = useMayWork('tracker.view');
   const [stage, setStage] = useState<LoopName>('evaluate');
   const fmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const posts = stats && stats !== 'unavailable' ? stats.posts : null;
@@ -708,15 +718,16 @@ function FlowCard({ stats, subs, vendor, rules, live, locale, onSubsChanged, onD
         const oldest = stats && stats !== 'unavailable' ? stats.oldestPending : null;
         return [
           { label: t('trkSetModel'), value: live?.model ?? '—',
-            onEdit: live === null ? undefined : onEditModel, editLabel: t('trkEditModel') },
-          { label: t('trkSetStall'),
+            onEdit: live === null || !mayWork ? undefined : onEditModel, editLabel: t('trkEditModel') },
+          // These three are read with the settings, which only a manager is sent.
+          ...(mayWork ? [{ label: t('trkSetStall'),
             value: stallMin === null ? '—' : stallMin === 0 ? t('trkStallOff') : t('trkStallValue', { n: stallMin }),
             onEdit: stallMin === null ? undefined : () => onEditNumber('stall'), editLabel: t('trkEditStall') },
           { label: t('trkSetMaxTokens'), value: maxTokens === null ? '—' : fmt.format(maxTokens),
             onEdit: maxTokens === null ? undefined : () => onEditNumber('tokens'), editLabel: t('trkEditMaxTokens') },
           { label: t('trkSetCredit'),
             value: creditUsd === null ? '—' : creditUsd === 0 ? t('trkCreditOff') : t('trkCreditValue', { n: fmt.format(creditUsd) }),
-            onEdit: creditUsd === null ? undefined : () => onEditNumber('credit'), editLabel: t('trkEditCredit') },
+            onEdit: creditUsd === null ? undefined : () => onEditNumber('credit'), editLabel: t('trkEditCredit') }] : []),
           { label: t('trkSetRules'), value: rules ? `${rules.filter(r => r.enabled).length} / ${rules.length}` : '—' },
           { label: t('trkSetPending'), value: v(n('new')) },
           { label: t('trkSetRejected'), value: v(n('rejected')) },
@@ -821,6 +832,7 @@ function FlowCard({ stats, subs, vendor, rules, live, locale, onSubsChanged, onD
 // promoting one folds the enabled rules into the base prompt.
 function LivePromptPanel({ prompt }: { prompt: string | null }) {
   const { t } = useT();
+  const mayWork = useMayWork('tracker.view');
   return (
     <>
       <div className="fp-section-label">{t('trkLivePromptTitle')}</div>
@@ -831,10 +843,10 @@ function LivePromptPanel({ prompt }: { prompt: string | null }) {
             </div>
           : <pre>{prompt}</pre>}
       </div>
-      <span className="fp-muted rt-help">
+      {mayWork && <span className="fp-muted rt-help">
         {t('trkLivePromptSub')}{' '}
         <a href={hrefFor('/tracker/prompts')} onClick={onLinkClick('/tracker/prompts')}>{t('trkTabPrompts')}</a>
-      </span>
+      </span>}
     </>
   );
 }
@@ -851,6 +863,7 @@ function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, 
   showToast?: (msg: string, kind?: 'success' | 'error') => void;
 }) {
   const { t } = useT();
+  const mayWork = useMayWork('tracker.view');
   const [name, setName] = useState('');
   const [interval, setIntervalStr] = useState('90');
   const [formError, setFormError] = useState<string | null>(null);
@@ -901,25 +914,27 @@ function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, 
           <VendorBar vendor={vendor} locale={locale} onReload={onReload} onSetKey={onSetVendorKey}
             onError={onError} showToast={showToast} />
         )}
-        <div className="rt-add">
-          <label className="rt-add-name">
-            <span className="rt-prefix" aria-hidden>r/</span>
-            <input className="input" placeholder="homelabsales" aria-label={t('trkSubName')} autoComplete="off"
-              value={name} onChange={e => setName(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') add(); }} />
-          </label>
-          <label className="rt-add-interval">
-            <span className="fp-muted">{t('trkEvery')}</span>
-            <input className="input" inputMode="numeric" aria-label={t('trkInterval')}
-              value={interval} onChange={e => setIntervalStr(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') add(); }} />
-            <span className="fp-muted">s</span>
-          </label>
-          <button className="btn primary sm" onClick={add} disabled={adding}>
-            <Icon name="plus" size={13} />
-            {t('trkAddSub')}
-          </button>
-        </div>
+        {mayWork && (
+          <div className="rt-add">
+            <label className="rt-add-name">
+              <span className="rt-prefix" aria-hidden>r/</span>
+              <input className="input" placeholder="homelabsales" aria-label={t('trkSubName')} autoComplete="off"
+                value={name} onChange={e => setName(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') add(); }} />
+            </label>
+            <label className="rt-add-interval">
+              <span className="fp-muted">{t('trkEvery')}</span>
+              <input className="input" inputMode="numeric" aria-label={t('trkInterval')}
+                value={interval} onChange={e => setIntervalStr(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') add(); }} />
+              <span className="fp-muted">s</span>
+            </label>
+            <button className="btn primary sm" onClick={add} disabled={adding}>
+              <Icon name="plus" size={13} />
+              {t('trkAddSub')}
+            </button>
+          </div>
+        )}
         {formError && <div className="rt-add-error">{formError}</div>}
         <div className="fp-table-wrap">
           <table className="fp-table">
@@ -929,7 +944,7 @@ function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, 
                 <th>{vendorFed(vendor) ? t('trkLastPost') : t('trkColLastPolled')}</th>
                 <th>{t('trkColClaimedBy')}</th>
                 <th>{t('trkColEnabled')}</th>
-                <th aria-label={t('trkDeleteSub')} />
+                {mayWork && <th aria-label={t('trkDeleteSub')} />}
               </tr>
             </thead>
             <tbody>
@@ -949,7 +964,7 @@ function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, 
           </table>
         </div>
       </div>
-      <span className="fp-muted rt-help">{t('trkSubNameHelp')} {t('trkIntervalHelp')}</span>
+      {mayWork && <span className="fp-muted rt-help">{t('trkSubNameHelp')} {t('trkIntervalHelp')}</span>}
     </>
   );
 }
@@ -965,6 +980,7 @@ function VendorBar({ vendor, locale, onReload, onSetKey, onError, showToast }: {
   showToast?: (msg: string, kind?: 'success' | 'error') => void;
 }) {
   const { t } = useT();
+  const mayWork = useMayWork('tracker.view');
   const [asking, setAsking] = useState(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
@@ -992,10 +1008,12 @@ function VendorBar({ vendor, locale, onReload, onSetKey, onError, showToast }: {
           : vendor.lastOkAt ? t('trkVendorOk', { when: relTime(vendor.lastOkAt, locale) })
           : t('trkVendorWaiting')}
       </span>
-      <button className="btn sm" onClick={onSetKey}>{t('trkVendorSetKey')}</button>
-      <button className="btn sm" onClick={syncNow} disabled={asking || !vendor.keyConfigured}>
-        {t('trkVendorSyncNow')}
-      </button>
+      {mayWork && <>
+        <button className="btn sm" onClick={onSetKey}>{t('trkVendorSetKey')}</button>
+        <button className="btn sm" onClick={syncNow} disabled={asking || !vendor.keyConfigured}>
+          {t('trkVendorSyncNow')}
+        </button>
+      </>}
     </div>
   );
 }
@@ -1096,6 +1114,7 @@ function SubredditRow({ sub, webhook, locale, onChanged, onDelete, onError }: {
   onError: (err: unknown) => void;
 }) {
   const { t } = useT();
+  const mayWork = useMayWork('tracker.view');
   const refused = webhook && sub.vendor_status === 'refused';
   const erroring = sub.enabled && (webhook ? refused : sub.consecutive_errors > 0);
   const status = !sub.enabled ? null
@@ -1124,17 +1143,17 @@ function SubredditRow({ sub, webhook, locale, onChanged, onDelete, onError }: {
       </td>
       <td className={sub.claimed_by ? 'mono' : 'fp-muted'}>{sub.claimed_by ?? '—'}</td>
       <td>
-        <Toggle checked={sub.enabled} onChange={enabled => {
+        {!mayWork ? (sub.enabled ? t('trkSubOn') : t('trkSubOff')) : <Toggle checked={sub.enabled} onChange={enabled => {
           trackerApi.updateSubreddit(sub.name, { enabled })
             .then(updated => onChanged(prev => (prev ?? []).map(s => s.name === updated.name ? updated : s)))
             .catch(onError);
-        }} />
+        }} />}
       </td>
-      <td>
+      {mayWork && <td>
         <button className="btn ghost icon sm" title={t('trkDeleteSub')} onClick={() => onDelete(sub)}>
           <Icon name="trash" size={13} />
         </button>
-      </td>
+      </td>}
     </tr>
   );
 }

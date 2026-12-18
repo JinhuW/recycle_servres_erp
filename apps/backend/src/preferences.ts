@@ -29,7 +29,9 @@ const isPercent: Validator = (v) =>
 const SCHEMA: Record<string, Validator> = {
   'language':                 isOneOf('en', 'zh'),
   'tweaks.density':           isOneOf('comfortable', 'compact'),
-  'tweaks.rolePreview':       isOneOf('actual', 'as_purchaser'),
+  // A role id. Not checked against the roles: one deleted later reads as no
+  // preview, so one that never existed may too.
+  'tweaks.previewRole':       isShortString,
   'inventory.cols.manager':   isStringArray,
   'inventory.cols.purchaser': isStringArray,
   'analysis.collapsed':       isStringArray,
@@ -55,6 +57,10 @@ const SCHEMA: Record<string, Validator> = {
   'onboarding.done':          isBoolean,
 };
 
+// Sent by a tab still open on an older bundle: taken without complaint, so the
+// other keys in its batch still save, and never stored.
+const IGNORED = new Set(['tweaks.rolePreview']);
+
 export type PreferencePatchResult =
   | { ok: true; cleaned: Record<string, unknown> }
   | { ok: false; status: 400; error: string };
@@ -71,6 +77,7 @@ export function validatePreferencePatch(body: unknown): PreferencePatchResult {
   // "validator" and persist the key.
   const cleaned: Record<string, unknown> = Object.create(null);
   for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
+    if (IGNORED.has(key)) continue;
     const validator = Object.hasOwn(SCHEMA, key) ? SCHEMA[key] : undefined;
     if (!validator) {
       return { ok: false, status: 400, error: `unknown preference: ${key}` };

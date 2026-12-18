@@ -153,13 +153,16 @@ export type AccountingReviewFacts = {
   // The record's own figure, in its own currency, and what the whole book has
   // against it. Null for an Other entry, or one whose record was deleted.
   record: { amount: number | null; currency: AccountingCurrency; recordedCny: number } | null;
+  // The reader can't view the record's area, so nothing is said of it, not
+  // even whether it still exists.
+  recordHidden?: boolean;
   // CNY per 1 USD in the FX ledger on the entry's date.
   ledgerRate: number | null;
   // Another live entry that looks like the same money.
   duplicateOf: string | null;
   // A sale whose sell order also has a live Mercury/PayPal deposit linked as
-  // its payment: that money is the Business Account's, on Payments. Optional
-  // for a backend older than the check.
+  // its payment: that money is the Business Account's, on Payments. Absent
+  // when the reader can't view Payments: not checked, which is not "no".
   businessReceived?: boolean;
 };
 
@@ -169,6 +172,8 @@ export type AccountingCheck =
   | { kind: 'noFigure'; tone: 'info' }
   | { kind: 'noRecord'; tone: 'info' }
   | { kind: 'recordGone'; tone: 'info' }
+  // A check left out because the reader can't view what it reads.
+  | { kind: 'notShown'; tone: 'info'; what: 'record' | 'payments' }
   | { kind: 'rate'; tone: 'warn'; rate: number; ledgerRate: number; pct: number }
   | { kind: 'duplicate'; tone: 'warn'; of: string }
   | { kind: 'businessReceived'; tone: 'warn' };
@@ -197,6 +202,7 @@ export function accountingChecks(
 ): AccountingCheck[] {
   const out: AccountingCheck[] = [];
   if (e.kind === 'other') out.push({ kind: 'noRecord', tone: 'info' });
+  else if (f.recordHidden) out.push({ kind: 'notShown', tone: 'info', what: 'record' });
   else if (!e.hasTarget || !f.record) out.push({ kind: 'recordGone', tone: 'info' });
   else {
     const r = f.record;
@@ -223,6 +229,7 @@ export function accountingChecks(
   if (f.duplicateOf) out.push({ kind: 'duplicate', tone: 'warn', of: f.duplicateOf });
   // Part of a sale can still reach a manager, so it is a warning, not a refusal.
   if (e.kind === 'sale' && f.businessReceived) out.push({ kind: 'businessReceived', tone: 'warn' });
+  if (e.kind === 'sale' && f.businessReceived === undefined) out.push({ kind: 'notShown', tone: 'info', what: 'payments' });
   return out;
 }
 

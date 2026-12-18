@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useT } from '../lib/i18n';
+import { useAuth } from '../lib/auth';
 import { useTweaks } from '../lib/tweaks';
 import { Icon } from './Icon';
+import { RolePreviewSelect } from './RolePreviewSelect';
 
 // Floating developer/admin affordance to toggle density and language.
 // Mirrors the design's TweaksPanelMount (app.jsx:312-350) but as a
@@ -10,6 +12,7 @@ export function TweaksPanel() {
   const [open, setOpen] = useState(false);
   const { t, lang, setLang } = useT();
   const { density, setDensity } = useTweaks();
+  const { user } = useAuth();
 
   return (
     <>
@@ -49,6 +52,13 @@ export function TweaksPanel() {
               { value: 'compact', label: t('compact') },
             ]}
           />
+
+          {user?.role === 'manager' && (
+            <div className="tweak-section">
+              <div className="tweak-label">{t('roleViewLabel')}</div>
+              <RolePreviewSelect />
+            </div>
+          )}
         </div>
       )}
     </>

@@ -5,7 +5,7 @@
 import type { LinePhoto } from './linePhotos';
 import type { PackageSource } from './packageSource';
 import type { TrackedPackage } from './packages';
-import type { RamScanCheck } from '@recycle-erp/shared';
+import type { AccessKey, RamScanCheck } from '@recycle-erp/shared';
 export type { LinePhoto };
 
 export type Role = 'manager' | 'purchaser' | 'ebay';
@@ -24,7 +24,16 @@ export type User = {
   preferences?: Record<string, unknown>;
   // A purchaser a manager gave the eBay desk to; false for the other roles.
   ebayAccess?: boolean;
+  // What they may write, and what they read: the same but for a manager
+  // previewing a role. Optional for a backend older than roles.
+  access?: AccessKey[];
+  viewAccess?: AccessKey[];
+  preview?: PreviewRole | null;
+  roleId?: string;
+  roleName?: string;
 };
+
+export type PreviewRole = { id: string; name: string };
 
 export type Warehouse = {
   id: string;

@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { currentReportDate, shiftDate, type WechatDayPush } from '@recycle-erp/shared';
+import { builtInAccess, currentReportDate, shiftDate, type WechatDayPush } from '@recycle-erp/shared';
 import { createOAuthClient } from '../src/oauth/clients';
-import { generateSigningKey, restrictScopesToRole, signAccessToken } from '../src/oauth/tokens';
+import { generateSigningKey, restrictScopes, signAccessToken } from '../src/oauth/tokens';
 import type { OAuthScope } from '../src/types';
 import { api } from './helpers/app';
 import { ALEX } from './helpers/auth';
@@ -103,8 +103,8 @@ describe('MCP WeChat tools', () => {
   });
 
   it('keeps wechat:read for managers only', () => {
-    expect(restrictScopesToRole(['market:read', 'wechat:read'], 'manager')).toContain('wechat:read');
-    expect(restrictScopesToRole(['market:read', 'wechat:read'], 'purchaser')).toEqual(['market:read']);
+    expect(restrictScopes(['market:read', 'wechat:read'], { role: 'manager', access: builtInAccess('manager') })).toContain('wechat:read');
+    expect(restrictScopes(['market:read', 'wechat:read'], { role: 'purchaser', access: builtInAccess('purchaser') })).toEqual(['market:read']);
   });
 
   it('lists report days newest first', async () => {

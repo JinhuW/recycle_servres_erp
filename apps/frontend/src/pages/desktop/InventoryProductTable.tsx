@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react';
 import { Icon } from '../../components/Icon';
 import { ImageLightbox } from '../../components/ImageLightbox';
-import { RouteLink } from '../../components/RouteLink';
+import { RecordLink } from '../../components/RecordLink';
 import { SortTh, type SortState } from '../../components/SortTh';
 import { poLinePath } from '../../lib/route';
 import { fmtUSD, fmtUSD0, fmtDateShort } from '../../lib/format';
@@ -51,7 +51,7 @@ export type ProductLot = {
   description?: string | null;
   item_type?: string | null;
   rpm?: number | null;
-  // The lot's eBay listings, ended ones left out. Managers only.
+  // The lot's eBay listings, ended ones left out. Absent without the eBay desk.
   ebay?: EbayLink[];
 };
 
@@ -102,14 +102,17 @@ type GroupedColVis = {
   partNumber: boolean;
   qty: boolean;
   warehouse: boolean;
-  unitCost: boolean;
   sellPrice: boolean;
   condition: boolean;
 };
 
 type Props = {
   groups: ProductGroup[];
-  isManager: boolean;
+  showCost: boolean;
+  /** Every lot is listed, not only the reader's own: they can be picked as a set. */
+  seesStock: boolean;
+  seesEbay: boolean;
+  mayWork: boolean;
   sort: SortState;
   onSort: (col: string) => void;
   cols: GroupedColVis;
@@ -133,11 +136,10 @@ const categoryChip = (c: string) =>
   c === 'RAM' ? 'info' : c === 'SSD' ? 'pos' : c === 'HDD' ? 'cool' : 'warn';
 
 export function InventoryProductTable({
-  groups, isManager, sort, onSort, cols, selected, selectAllState, onToggleAll,
+  groups, showCost, seesStock, seesEbay, mayWork, sort, onSort, cols, selected, selectAllState, onToggleAll,
   onToggleLot, onToggleGroup, onQuickView, onEditLot, onEbaySent,
 }: Props) {
   const { t, locale } = useT();
-  const showCost = isManager && cols.unitCost;
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [lightbox, setLightbox] = useState<string | null>(null);
   const toggleOpen = (key: string) => {
@@ -174,7 +176,7 @@ export function InventoryProductTable({
     + (cols.warehouse ? 1 : 0)
     + (showCost ? 1 : 0)
     + (cols.sellPrice ? 1 : 0)
-    + (isManager ? 1 : 0);
+    + (seesEbay ? 1 : 0);
 
   return (
     <>
@@ -182,7 +184,7 @@ export function InventoryProductTable({
       <thead>
         <tr>
           <th style={{ width: 56 }}>
-            {isManager && (
+            {seesStock && (
               <input
                 type="checkbox"
                 aria-label={t('invSelectAllFilterTip')}
@@ -204,7 +206,7 @@ export function InventoryProductTable({
           {showCost && sortableTh('cost', t('eoCost'), 'right')}
           {cols.sellPrice && sortableTh('sell', t('mktLegendSell'), 'right')}
           {sortableTh('collected', t('iptLastCollected'))}
-          {isManager && <th style={{ minWidth: 220 }}>{t('ebColEbay')}</th>}
+          {seesEbay && <th style={{ minWidth: 220 }}>{t('ebColEbay')}</th>}
         </tr>
       </thead>
       <tbody>
@@ -311,12 +313,12 @@ export function InventoryProductTable({
                     </>
                   ) : <span className="muted">—</span>}
                 </td>
-                {isManager && (
+                {seesEbay && (
                   <td>
                     <div className="eb-cell">
                       <EbayChips links={g.lines.some(l => l.ebay) ? g.lines.flatMap(l => l.ebay ?? []) : undefined} />
                       {/* One sellable lot: send it from here. Several: from each lot's row. */}
-                      {sellableLots.length === 1 && sendButton(g, sellableLots[0])}
+                      {mayWork && sellableLots.length === 1 && sendButton(g, sellableLots[0])}
                     </div>
                   </td>
                 )}
@@ -347,7 +349,7 @@ export function InventoryProductTable({
                           {cols.warehouse && <th>{t('warehouse')}</th>}
                           {cols.qty && <th className="num">{t('qty')}</th>}
                           <th>{t('status')}</th>
-                          {isManager && <th>{t('ebColEbay')}</th>}
+                          {seesEbay && <th>{t('ebColEbay')}</th>}
                           <th className="col-actions" style={{ width: 90 }}>{t('actions')}</th>
                         </tr>
                       </thead>
@@ -363,7 +365,7 @@ export function InventoryProductTable({
                                   aria-label={t('iptSelectLot')}
                                   checked={lotSelected}
                                   disabled={!lotSellable}
-                                  title={lotSellable ? t('iptAddToSellOrder') : t('iptCannotSell', { status: l.status })}
+                                  title={lotSellable ? t(mayWork ? 'iptAddToSellOrder' : 'iptSelectLot') : t('iptCannotSell', { status: l.status })}
                                   onChange={() => onToggleLot(l.id)}
                                 />
                               </td>
@@ -382,9 +384,9 @@ export function InventoryProductTable({
                                     />
                                   )}
                                   <span style={{ whiteSpace: 'nowrap' }}>
-                                    <RouteLink to={poLinePath(l.order_id, l.po_line_no)} className="rec-link">
+                                    <RecordLink to={poLinePath(l.order_id, l.po_line_no)} opens={!seesStock || undefined}>
                                       {l.order_id}
-                                    </RouteLink>
+                                    </RecordLink>
                                     {l.po_line_no != null && (
                                       <span
                                         className="muted"
@@ -443,11 +445,11 @@ export function InventoryProductTable({
                                 <td className="num mono" style={{ fontWeight: 600 }}>{l.qty}</td>
                               )}
                               <td><span className={'chip dot ' + statusTone(l.status)}>{l.status}</span></td>
-                              {isManager && (
+                              {seesEbay && (
                                 <td>
                                   <div className="eb-cell">
                                     <EbayChips links={l.ebay} />
-                                    {lotSellable && sendButton(g, l)}
+                                    {mayWork && lotSellable && sendButton(g, l)}
                                   </div>
                                 </td>
                               )}
@@ -462,10 +464,10 @@ export function InventoryProductTable({
                                   </button>
                                   <button
                                     className="btn icon sm"
-                                    title={t('edit')}
+                                    title={mayWork ? t('edit') : t('invOpenDetails')}
                                     onClick={() => onEditLot(l.id)}
                                   >
-                                    <Icon name="edit" size={12} />
+                                    <Icon name={mayWork ? 'edit' : 'arrow'} size={12} />
                                   </button>
                                 </div>
                               </td>

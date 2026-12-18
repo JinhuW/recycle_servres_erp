@@ -19,12 +19,12 @@ const entry = (over: object = {}) => ({
 const data = (b: CommissionBankPayment[], entries: object[] = []) =>
   ({ bank: b, bankNet: -360, book: { entries, net: -2500 } }) as unknown as CommissionPaymentsData;
 
-const render = (d: CommissionPaymentsData | null, { loading = false, editable = true } = {}) => renderToString(
+const render = (d: CommissionPaymentsData | null, { loading = false, editable = true, hidden = false } = {}) => renderToString(
   <CommissionPaymentFields
     orderId="PO-1" editable={editable} onLinked={() => {}} rmbFlow={<div>rmb-flow</div>}
     paidBy={{ paidBy: { kind: 'company', linked: true } } as never}
     shots={{ atts: [], uploading: false, add: () => {}, remove: () => {} }}
-    payments={{ data: d, loading } as CommissionPayments}
+    payments={{ data: d, loading, hidden } as CommissionPayments}
   />);
 
 describe('liveCommissionPayments', () => {
@@ -70,6 +70,13 @@ describe('the commission payment', () => {
     const html = render(null, { loading: true });
     expect(html).toContain('cpPaymentsLoading');
     expect(html).not.toContain('cpSearchTransactions');
+  });
+  it('says so, and offers no second payment, when a preview hides them', () => {
+    const html = render(null, { hidden: true });
+    expect(html).toContain('cpHiddenInPreview');
+    expect(html).not.toContain('cpPaymentSource');
+    expect(html).not.toContain('cpSearchTransactions');
+    expect(html).not.toContain('cpAddAnother');
   });
   it('offers a reader nothing to add', () => {
     expect(render(data([bank()]), { editable: false })).not.toContain('cpAddAnother');

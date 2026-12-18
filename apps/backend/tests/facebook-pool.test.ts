@@ -448,7 +448,7 @@ describe('facebook account pool', () => {
 
     // A manager previewing as a purchaser reads like one.
     const db = getTestDb();
-    await db`UPDATE users SET preferences = jsonb_build_object('tweaks.rolePreview', 'as_purchaser') WHERE email = ${ALEX}`;
+    await db`UPDATE users SET preferences = jsonb_build_object('tweaks.previewRole', 'purchaser') WHERE email = ${ALEX}`;
     const preview = await api<Snapshot>('GET', BASE, { token: (await loginAs(ALEX)).token });
     expect(preview.body.accounts.every((a) => a.password === '')).toBe(true);
     expect(preview.body.activity).toEqual([]);

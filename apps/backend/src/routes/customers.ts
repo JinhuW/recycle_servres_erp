@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { requireAccess } from '../lib/access';
 import { isEmail } from '../lib/email';
 import { getDb } from '../db';
 import { committedSellStatuses } from '../lib/sellCommitment';
@@ -35,8 +36,8 @@ function validateCustomerFields(b: Record<string, unknown>): string | null {
   return null;
 }
 
-customers.get('/', async (c) => {
-  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+// What each customer bought and owes is sales, so it goes by that tab's key.
+customers.get('/', requireAccess('sellorders.view'), async (c) => {
   const sql = getDb(c.env);
   const search = c.req.query('q')?.toLowerCase().trim();
   const status = c.req.query('status') ?? 'all';                  // active|inactive|all

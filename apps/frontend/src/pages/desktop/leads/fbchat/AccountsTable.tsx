@@ -21,11 +21,13 @@ type TableProps = {
   onRename: (account: FbChatAccountRow, label: string) => Promise<boolean>;
   onPause: (account: FbChatAccountRow, paused: boolean) => void;
   onDisconnect: (target: AccountDisconnect) => void;
+  /** The accounts without their Chromes, which only a manager is sent, and nothing to change. */
+  readOnly?: boolean;
 };
 
 const COLUMNS = 6;
 
-export function AccountsTable({ accounts, waiting, latestVersion, busy, onRename, onPause, onDisconnect }: TableProps) {
+export function AccountsTable({ accounts, waiting, latestVersion, busy, onRename, onPause, onDisconnect, readOnly = false }: TableProps) {
   const { t, locale } = useT();
   const [open, setOpen] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<number | null>(null);
@@ -34,7 +36,7 @@ export function AccountsTable({ accounts, waiting, latestVersion, busy, onRename
     <section className="fbca-sec">
       <header>
         <h3>{t('fbca_accounts')}</h3>
-        <p>{t('fbca_accountsSub')}</p>
+        <p>{t(readOnly ? 'fbca_accountsSubView' : 'fbca_accountsSub')}</p>
       </header>
       <div className="card">
         {accounts.length === 0 && waiting.length === 0
@@ -120,6 +122,7 @@ export function AccountsTable({ accounts, waiting, latestVersion, busy, onRename
                           onRename={() => setRenaming(a.id)}
                           onPause={onPause}
                           onDisconnect={onDisconnect}
+                          readOnly={readOnly}
                         />
                       )}
                     </Fragment>
@@ -149,13 +152,14 @@ export function AccountsTable({ accounts, waiting, latestVersion, busy, onRename
 }
 
 /** The opened row: what the server knows about the account's Chrome, and what a manager can do to it. */
-export function AccountDetail({ account: a, busy, onRename, onPause, onDisconnect }: {
+export function AccountDetail({ account: a, busy, onRename, onPause, onDisconnect, readOnly = false }: {
   account: FbChatAccountRow;
   busy: boolean;
   /** Turns the name in the row above into a field. */
   onRename: () => void;
   onPause: TableProps['onPause'];
   onDisconnect: TableProps['onDisconnect'];
+  readOnly?: boolean;
 }) {
   const { t, locale } = useT();
   const device = a.device;
@@ -166,16 +170,20 @@ export function AccountDetail({ account: a, busy, onRename, onPause, onDisconnec
         <div className="fbca-detail-grid">
           <dl className="fbca-kv">
             <dt>{t('fbca_detailUser')}</dt><dd>{a.fb_uid}</dd>
-            <dt>{t('fbca_detailChrome')}</dt>
-            <dd>
-              {!device
-                ? t('fbca_chromeNone')
-                : device.status !== 'approved'
-                  ? t('fbca_chromeGone', { chrome })
-                  : device.ext_version
-                    ? t('fbca_chromeVersion', { chrome, version: device.ext_version })
-                    : chrome}
-            </dd>
+            {!readOnly && (
+              <>
+                <dt>{t('fbca_detailChrome')}</dt>
+                <dd>
+                  {!device
+                    ? t('fbca_chromeNone')
+                    : device.status !== 'approved'
+                      ? t('fbca_chromeGone', { chrome })
+                      : device.ext_version
+                        ? t('fbca_chromeVersion', { chrome, version: device.ext_version })
+                        : chrome}
+                </dd>
+              </>
+            )}
             <dt>{t('fbca_detailSeen')}</dt><dd>{relTime(a.last_seen_at, locale)}</dd>
             {/* decided_at is the time of the last decision: on a disconnected Chrome that is the disconnect. */}
             {device?.status === 'approved' && device.decided_at && (
@@ -189,21 +197,23 @@ export function AccountDetail({ account: a, busy, onRename, onPause, onDisconnec
               </>
             )}
           </dl>
-          <div className="fbca-btns">
-            <button className="btn sm" disabled={busy} onClick={onRename}>{t('fbca_rename')}</button>
-            <button className="btn sm" disabled={busy} onClick={() => onPause(a, !a.paused)}>
-              {a.paused ? t('fbca_resume') : t('fbca_pause')}
-            </button>
-            {device?.status === 'approved' && (
-              <button
-                className="btn sm fbca-danger"
-                disabled={busy}
-                onClick={() => onDisconnect({ deviceId: device.id, chrome, account: fbChatAccountName(a) })}
-              >
-                {t('fbca_disconnect')}
+          {!readOnly && (
+            <div className="fbca-btns">
+              <button className="btn sm" disabled={busy} onClick={onRename}>{t('fbca_rename')}</button>
+              <button className="btn sm" disabled={busy} onClick={() => onPause(a, !a.paused)}>
+                {a.paused ? t('fbca_resume') : t('fbca_pause')}
               </button>
-            )}
-          </div>
+              {device?.status === 'approved' && (
+                <button
+                  className="btn sm fbca-danger"
+                  disabled={busy}
+                  onClick={() => onDisconnect({ deviceId: device.id, chrome, account: fbChatAccountName(a) })}
+                >
+                  {t('fbca_disconnect')}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </td>
     </tr>

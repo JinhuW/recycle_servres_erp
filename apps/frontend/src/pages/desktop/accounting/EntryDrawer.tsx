@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Modal } from '../../../components/Modal';
 import { Icon } from '../../../components/Icon';
+import { RecordLink } from '../../../components/RecordLink';
 import { RouteLink } from '../../../components/RouteLink';
 import { HistoryLine, Yuan, recordPath } from '../../../components/AccountingBits';
 import { AcctAttachments } from '../../../components/AcctAttachments';
+import { useHeld, useMayWork } from '../../../lib/access';
+import { mayFollow } from '../../../lib/desktopNav';
 import { useT } from '../../../lib/i18n';
 import { handleFetchError } from '../../../lib/errorToast';
 import { fmtMoney } from '../../../lib/format';
@@ -23,6 +26,8 @@ type Props = {
 // for, its history, and what can still be done to it.
 export function EntryDrawer({ id, onClose, onChanged, onToast }: Props) {
   const { t, locale } = useT();
+  const mayWork = useMayWork('rmb.view');
+  const held = useHeld();
   const [entry, setEntry] = useState<AcctEntryDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -91,12 +96,15 @@ export function EntryDrawer({ id, onClose, onChanged, onToast }: Props) {
                       {entry.target && entry.targetFacts ? (
                         <>
                           <TargetLine kind={entry.kind} target={entry.targetFacts} />
-                          {path && (
+                          {path && mayFollow(held, path) && (
                             <div style={{ marginTop: 4 }}>
                               <RouteLink to={path} className="rec-link">{t('acctOpenRecord', { id: entry.target.id })}</RouteLink>
                             </div>
                           )}
                         </>
+                      ) : entry.target && path ? (
+                        // Its figures are another tab's, which this reader doesn't have.
+                        <RecordLink to={path} className="mono rec-link">{entry.target.id}</RecordLink>
                       ) : <span style={{ color: 'var(--fg-subtle)' }}>{t('acctRecordDeleted')}</span>}
                     </dd>
                   </>
@@ -110,10 +118,10 @@ export function EntryDrawer({ id, onClose, onChanged, onToast }: Props) {
                 {entry.note && (<><dt>{t('acctFieldNote')}</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{entry.note}</dd></>)}
               </dl>
 
-              {(!entry.voided || entry.attachments.length > 0) && (
+              {((mayWork && !entry.voided) || entry.attachments.length > 0) && (
                 <>
                   <div className="so-section-head" style={{ marginTop: 22 }}><Icon name="paperclip" size={14} /> {t('acctScreenshots')}</div>
-                  <AcctAttachments key={entry.id} entryId={entry.id} initial={entry.attachments} readOnly={!!entry.voided} onChanged={() => { load(); onChanged(); }} />
+                  <AcctAttachments key={entry.id} entryId={entry.id} initial={entry.attachments} readOnly={!mayWork || !!entry.voided} onChanged={() => { load(); onChanged(); }} />
                 </>
               )}
 
@@ -135,7 +143,7 @@ export function EntryDrawer({ id, onClose, onChanged, onToast }: Props) {
             </>
           )}
         </div>
-        {entry && (
+        {entry && mayWork && (
           <div className="modal-foot">
             {entry.voided ? (
               <button type="button" className="btn" disabled={busy}

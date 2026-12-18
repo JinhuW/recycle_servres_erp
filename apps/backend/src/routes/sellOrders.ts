@@ -5,6 +5,7 @@ import { isRealPhotoUrl, ramShortCode } from '@recycle-erp/shared';
 import { getDb, type SqlLike } from '../db';
 import { uploadAttachment, deleteAttachment, StorageUnavailableError } from '../r2';
 import { notify } from '../lib/notify';
+import { canRead, requireAccess } from '../lib/access';
 import { getUploadLimits } from '../lib/settings';
 import { allLimited } from '../lib/concurrency';
 import { log } from '../lib/log';
@@ -87,8 +88,9 @@ async function metaStatusAndOrder(
 }
 
 // Who took the customer's money: the managers on the order's live Sale receipts
-// in the RMB Flow, first receipt first. NULL until one is recorded.
-const paymentReceiverSql = (sql: SqlClient) => sql`(
+// in the RMB Flow, first receipt first. NULL until one is recorded, and for
+// anyone who can't view the RMB Flow.
+const paymentReceiverSql = (sql: SqlClient, u: User) => !canRead(u, 'rmb.view') ? sql`NULL::text` : sql`(
   SELECT string_agg(r.name, ', ' ORDER BY r.first_on, r.first_at, r.name)
   FROM (
     SELECT u.name, MIN(e.occurred_on) AS first_on, MIN(e.created_at) AS first_at
@@ -99,9 +101,7 @@ const paymentReceiverSql = (sql: SqlClient) => sql`(
   ) r
 )`;
 
-sellOrders.get('/', async (c) => {
-  const u = c.var.user;
-  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+sellOrders.get('/', requireAccess('sellorders.view'), async (c) => {
   const sql = getDb(c.env);
   const status = c.req.query('status');                 // Draft|Shipped|Awaiting payment|Done
   const statusFrag = status ? sql`so.status = ${status}` : sql`TRUE`;
@@ -128,7 +128,7 @@ sellOrders.get('/', async (c) => {
       ${cursorTsSelect(sql, sql`so.created_at`)} AS cursor_ts,
       (so.adjusted_at IS NOT NULL) AS adjusted,
       c.id AS customer_id, c.name AS customer_name, c.short_name AS customer_short, c.region AS customer_region,
-      ${paymentReceiverSql(sql)} AS payment_receiver_name,
+      ${paymentReceiverSql(sql, c.var.user)} AS payment_receiver_name,
       -- Products, by #; a line not numbered yet counts on its own.
       COUNT(DISTINCT COALESCE(sol.product_no::text, sol.id::text))::int AS line_count,
       COALESCE(SUM(sol.qty), 0)::int                    AS qty,
@@ -178,8 +178,7 @@ sellOrders.get('/', async (c) => {
 // The inbox's status tiles. They were summed in the browser from the first
 // page of the list, so past 50 orders every tile undercounted. Same archive
 // rule as the list; USD, like the list's totals.
-sellOrders.get('/stats', async (c) => {
-  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+sellOrders.get('/stats', requireAccess('sellorders.view'), async (c) => {
   const sql = getDb(c.env);
   const includeArchived = c.req.query('includeArchived') === 'true';
   const rows = await sql<{ status: string; count: number; revenue: number }[]>`
@@ -193,7 +192,7 @@ sellOrders.get('/stats', async (c) => {
   return c.json({ byStatus: Object.fromEntries(rows.map((r) => [r.status, { count: r.count, revenue: r.revenue }])) });
 });
 
-// Excel export of the sell-order list. Manager-only (every route here is).
+// Excel export of the sell-order list.
 // Reuses the same status / includeArchived filters as the JSON list but drops
 // the keyset page cap so the file is the full filtered set. Registered before
 // '/:id' so the literal path wins over the param route.
@@ -209,9 +208,7 @@ const SO_EXPORT_COLS: XlsxColumn[] = [
   { header: 'Notes',    key: 'notes',    width: 40 },
 ];
 
-sellOrders.get('/export', async (c) => {
-  const u = c.var.user;
-  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+sellOrders.get('/export', requireAccess('sellorders.view'), async (c) => {
   const sql = getDb(c.env);
   const status = c.req.query('status');
   const includeArchived = c.req.query('includeArchived') === 'true';
@@ -250,10 +247,8 @@ sellOrders.get('/export', async (c) => {
 // Sellable inventory for the desktop "add inventory to an order" picker. Returns
 // the same set as the search_sellable_inventory MCP tool (status Reviewing/Done,
 // not on an open sell order) — registered before /:id so it isn't captured as an
-// order id.
-sellOrders.get('/sellable', async (c) => {
-  const u = c.var.user;
-  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+// order id. It lists the stock, so it takes that tab's key as well.
+sellOrders.get('/sellable', requireAccess('sellorders.view'), requireAccess('inventory.view'), async (c) => {
   const sql = getDb(c.env);
   // One past the page so the picker can say the list is cut off rather than
   // silently ending at 200 — it has no cursor to fetch the rest with.
@@ -269,9 +264,7 @@ sellOrders.get('/sellable', async (c) => {
   });
 });
 
-sellOrders.get('/:id', async (c) => {
-  const u = c.var.user;
-  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
   const id = c.req.param('id');
   const sql = getDb(c.env);
 
@@ -290,7 +283,7 @@ sellOrders.get('/:id', async (c) => {
     SELECT so.id, so.status, so.notes, so.created_at, so.updated_at, so.archived_at, so.close_reason_id,
            so.done_at, so.next_product_no,
            so.currency_code, so.fx_rate_to_usd::float AS fx_rate_to_usd, so.fx_source,
-           so.created_by, ${paymentReceiverSql(sql)} AS payment_receiver_name,
+           so.created_by, ${paymentReceiverSql(sql, c.var.user)} AS payment_receiver_name,
            so.pre_adjust_native_total::float AS pre_adjust_native_total,
            so.adjusted_at, so.adjusted_by, au.name AS adjusted_by_name,
            c.id AS customer_id, c.name AS customer_name, c.short_name AS customer_short, c.region AS customer_region
@@ -546,9 +539,7 @@ async function loadSellOrderSheetData(sql: SqlClient, id: string) {
 // (RAM/SSD/HDD/Other tabs), with a clickable item-photo URL and a blank Unit
 // Price column. The vendor fills it and the manager round-trips it through
 // POST /:id/price-import/preview — the parser reads every tab.
-sellOrders.get('/:id/price-template', async (c) => {
-  const u = c.var.user;
-  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+sellOrders.get('/:id/price-template', requireAccess('sellorders.view'), async (c) => {
   const data = await loadSellOrderSheetData(getDb(c.env), c.req.param('id'));
   if (!data) return c.json({ error: 'Not found' }, 404);
 
@@ -558,14 +549,11 @@ sellOrders.get('/:id/price-template', async (c) => {
 
 // The picking side of the same order: per-warehouse checklist tabs, price-free
 // and never sent to a vendor — which is why it is its own download and not a
-// tab on the bid sheet (user-requested 2026-09-07). Same manager-only guard:
-// warehouse staff get the file from a manager.
+// tab on the bid sheet (user-requested 2026-09-07).
 //
 // ?groupBy=po cuts the same checklist one tab per PO per warehouse;
 // ?warehouse=<short> (or 'Unassigned') narrows either shape to one warehouse.
-sellOrders.get('/:id/packing-list', async (c) => {
-  const u = c.var.user;
-  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+sellOrders.get('/:id/packing-list', requireAccess('sellorders.view'), async (c) => {
   const data = await loadSellOrderSheetData(getDb(c.env), c.req.param('id'));
   if (!data) return c.json({ error: 'Not found' }, 404);
 
@@ -1666,11 +1654,8 @@ async function setSignoff(c: SOCtx, signing: boolean) {
 sellOrders.post('/:id/signoff', (c) => setSignoff(c, true));
 sellOrders.delete('/:id/signoff', (c) => setSignoff(c, false));
 
-// ── Audit timeline for a single sell order. Manager-only (sell-orders is
-// manager-only throughout the route file).
-sellOrders.get('/:id/events', async (c) => {
-  const u = c.var.user;
-  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+// ── Audit timeline for a single sell order.
+sellOrders.get('/:id/events', requireAccess('sellorders.view'), async (c) => {
   const id = c.req.param('id');
   const sql = getDb(c.env);
 

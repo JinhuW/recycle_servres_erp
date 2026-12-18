@@ -1,20 +1,43 @@
+import { useState } from 'react';
 import { useAuth } from '../lib/auth';
-import { useTweaks } from '../lib/tweaks';
 import { useT } from '../lib/i18n';
+import { useSwitchPreview } from '../lib/rolePreview';
+import { roleName } from '../lib/roles';
 import { Icon } from './Icon';
 
-// Shown when a manager has the rolePreview tweak set to "as_purchaser".
-// Mirrors the design's _previewing banner (app.jsx:279-284).
+// Shown above every page, on the desktop and the phone, while a manager
+// previews a role.
 export function RolePreviewBanner() {
   const { user } = useAuth();
-  const { rolePreview } = useTweaks();
   const { t } = useT();
-  if (!user || user.role !== 'manager' || rolePreview !== 'as_purchaser') return null;
-  const firstName = user.name.split(' ')[0];
+  if (!user?.preview) return null;
   return (
     <div className="role-preview-banner">
       <Icon name="eye" size={13} />
-      <span>{t('previewingAsPurchaser', { name: firstName })}</span>
+      <span>
+        {t('previewingAsRole', { role: roleName(t, user.preview) })}
+        <span className="role-preview-more"> {t('previewingMore')}</span>
+      </span>
+      <LeavePreview />
     </div>
+  );
+}
+
+// Says itself when it fails: it also stands where no shell shows dialogs.
+export function LeavePreview() {
+  const { t } = useT();
+  const switchTo = useSwitchPreview();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const leave = () => {
+    setBusy(true);
+    setFailed(false);
+    switchTo(null).catch(() => setFailed(true)).finally(() => setBusy(false));
+  };
+  return (
+    <span className="role-preview-leave">
+      {failed && <span role="alert">{t('previewLeaveFailed')}</span>}
+      <button type="button" className="btn sm" onClick={leave} disabled={busy}>{t('previewLeave')}</button>
+    </span>
   );
 }

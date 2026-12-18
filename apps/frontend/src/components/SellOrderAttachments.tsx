@@ -22,9 +22,10 @@ const ACCEPT = [
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ].join(',');
 
-export function SellOrderAttachments({ orderId, initial, onChanged }: {
+export function SellOrderAttachments({ orderId, initial, readOnly = false, onChanged }: {
   orderId: string;
   initial: SellAttachment[];
+  readOnly?: boolean;
   // After an upload or a removal lands, so the History card re-reads.
   onChanged?: () => void;
 }) {
@@ -75,6 +76,7 @@ export function SellOrderAttachments({ orderId, initial, onChanged }: {
   const subFor = (a: SellAttachment) =>
     [fmtBytes(a.size), a.uploadedBy, fmtDateShort(a.uploadedAt, locale)].filter(Boolean).join(' · ');
 
+  if (readOnly && items.length === 0) return null;
   return (
     <div className="card so-page-card">
       <div className="so-section-head">
@@ -84,17 +86,19 @@ export function SellOrderAttachments({ orderId, initial, onChanged }: {
       {items.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
           {items.map(a => (
-            <AttachmentChip key={a.id} a={a} sub={subFor(a)} onRemove={() => void remove(a)} />
+            <AttachmentChip key={a.id} a={a} sub={subFor(a)} onRemove={readOnly ? undefined : () => void remove(a)} />
           ))}
         </div>
       )}
-      <AttachmentDropzone
-        compact
-        accept={ACCEPT}
-        uploading={uploading}
-        boxHint={t('soAttachmentsBoxHint')}
-        onFiles={files => void addFiles(files)}
-      />
+      {!readOnly && (
+        <AttachmentDropzone
+          compact
+          accept={ACCEPT}
+          uploading={uploading}
+          boxHint={t('soAttachmentsBoxHint')}
+          onFiles={files => void addFiles(files)}
+        />
+      )}
       {error && (
         <div style={{ marginTop: 8, fontSize: 12, color: 'var(--neg, #c0392b)' }}>{error}</div>
       )}

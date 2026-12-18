@@ -42,6 +42,9 @@ export class ApiError extends Error {
   // The decoded response body, for the few endpoints whose 4xx carries more
   // than a message — a `code` and the records the caller has to decide about.
   body?: unknown;
+  // This call was refused because the member's access was edited, and the edit
+  // closed the page they were on: the app has moved them off it.
+  pageLost = false;
 
   constructor(public status: number, message: string, meta?: ApiErrorMeta, body?: unknown) {
     super(message);
@@ -118,6 +121,70 @@ async function tryRefresh(requestedAt: number): Promise<boolean> {
   return refreshing;
 }
 
+// A refusal is how an open tab learns its member's role was edited, so one
+// asks what they hold now; so does coming back to the window, which is how an
+// access given to them shows. The answer is AuthProvider's to apply: it owns
+// the user, and imports this module. Every call of a lost page refuses at
+// once, and some refusals are ordinary, hence the spacing.
+const REREAD_GAP_MS = 10_000;
+
+export type AccessAnswer = {
+  /** Whether it takes away something they hold. */
+  takesAway: boolean;
+  /** Takes it up, and says whether that closes the page they are on. */
+  apply: () => boolean;
+};
+let askAccess: (() => Promise<AccessAnswer>) | null = null;
+let askedAt = -Infinity;
+let asking: Promise<void> | null = null;
+let answer: AccessAnswer | null = null;
+let pageLostAt = -Infinity;
+
+/** `ask` re-reads /api/me and answers with what it would change. */
+export function onAccessCheck(ask: () => Promise<AccessAnswer>): () => void {
+  askAccess = ask;
+  return () => { if (askAccess === ask) { askAccess = null; answer = null; } };
+}
+
+async function readAccess(): Promise<void> {
+  if (!asking && askAccess && Date.now() - askedAt >= REREAD_GAP_MS) {
+    askedAt = Date.now();
+    asking = askAccess()
+      // One that can't be read changes nothing; the next call tells them why.
+      .then(a => { answer = a; }, () => {})
+      .finally(() => { asking = null; });
+  }
+  await asking;
+}
+
+function applyAnswer(): void {
+  if (answer?.apply()) pageLostAt = Date.now();
+  answer = null;
+}
+
+/**
+ * Takes up an access given meanwhile. One taken away waits for a refused call:
+ * nothing has gone wrong yet, and moving them off a page unasked would drop
+ * whatever they had typed there.
+ */
+export async function checkAccess(): Promise<void> {
+  await readAccess();
+  if (answer && !answer.takesAway) applyAnswer();
+}
+
+// The thrown error for a refused call, once it is known whether the access
+// behind it has changed. Only the bare refusal counts: one that gives its own
+// reason is about the record, and has to be read.
+async function refusal(err: ApiError, requestedAt: number): Promise<ApiError> {
+  const code = (err.body as { error?: unknown } | null | undefined)?.error;
+  if (err.status !== 403 || code !== 'Forbidden' || err.path === '/api/me') return err;
+  await readAccess();
+  applyAnswer();
+  // A call already under way when the change was noticed was refused by it too.
+  err.pageLost = requestedAt <= pageLostAt;
+  return err;
+}
+
 // A 401 from login means "wrong password" and from refresh means "no session"
 // — neither is an expired access cookie. Running the refresh-and-retry path on
 // them fires a pointless refresh POST and an `auth:unauthorized` that wipes the
@@ -128,7 +195,9 @@ function isSessionEndpoint(path: string): boolean {
 
 // `rawType` sends a Blob as the body itself, for endpoints that take one file
 // with its own Content-Type rather than a form.
-type BodyOpts = { isForm?: boolean; rawType?: string };
+// `quiet` leaves a 401 to the caller: a check nobody asked for must not be what
+// signs them out.
+type BodyOpts = { isForm?: boolean; rawType?: string; quiet?: boolean };
 
 async function doFetch(method: string, path: string, opts: BodyOpts, body?: unknown): Promise<Response> {
   apiCalls++;
@@ -167,7 +236,7 @@ async function request<T>(
     if (refreshed) {
       res = await doFetch(method, path, opts, body);
     }
-    if (res.status === 401 && typeof window !== 'undefined') {
+    if (res.status === 401 && !opts.quiet && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('auth:unauthorized'));
     }
   }
@@ -176,7 +245,8 @@ async function request<T>(
   const json = text ? safeJson(text) : null;
 
   if (!res.ok) {
-    throw new ApiError(res.status, responseReason(json), { path, method, requestId: reqId(res) }, json);
+    throw await refusal(
+      new ApiError(res.status, responseReason(json), { path, method, requestId: reqId(res) }, json), requestedAt);
   }
   return json as T;
 }
@@ -232,9 +302,9 @@ async function download(path: string, fallbackName: string, body?: unknown): Pro
   }
   if (!res.ok) {
     const text = await res.text();
-    throw new ApiError(res.status, responseReason(text ? safeJson(text) : null), {
-      path, method, requestId: reqId(res),
-    });
+    const json = text ? safeJson(text) : null;
+    throw await refusal(
+      new ApiError(res.status, responseReason(json), { path, method, requestId: reqId(res) }, json), requestedAt);
   }
   const blob = await res.blob();
   const name = filenameFromContentDisposition(res.headers.get('Content-Disposition'));
@@ -250,6 +320,7 @@ async function download(path: string, fallbackName: string, body?: unknown): Pro
 
 export const api = {
   get:    <T,>(path: string)              => request<T>('GET', path),
+  getQuiet: <T,>(path: string)            => request<T>('GET', path, undefined, { quiet: true }),
   post:   <T,>(path: string, body: unknown) => request<T>('POST', path, body),
   put:    <T,>(path: string, body: unknown) => request<T>('PUT', path, body),
   patch:  <T,>(path: string, body: unknown) => request<T>('PATCH', path, body),

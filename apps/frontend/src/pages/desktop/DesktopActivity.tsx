@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ACTIVITY_ACTIONS, ACTIVITY_AREAS, type ActivityAction, type ActivityArea,
 } from '@recycle-erp/shared';
+import type { AccessKey } from '@recycle-erp/shared';
 import { Icon, type IconName } from '../../components/Icon';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
+import { useHeld } from '../../lib/access';
+import { mayFollow } from '../../lib/desktopNav';
 import { ListSkeleton } from '../../components/Skeleton';
 import { api } from '../../lib/api';
 import { handleFetchError } from '../../lib/errorToast';
@@ -208,16 +212,34 @@ const AREA_ICON: Record<ActivityArea, IconName> = {
   po: 'file', so: 'tag', inv: 'inventory', price: 'trending', acct: 'cash', ebay: 'tag',
 };
 
-// The Accounting page's Log button lands here filtered to its book.
-const areaFromUrl = (): 'all' | ActivityArea => {
-  const a = readHashQuery().get('area');
-  return a && (ACTIVITY_AREAS as readonly string[]).includes(a) ? (a as ActivityArea) : 'all';
+// The tab whose records an area's history is: the API refuses an area by name
+// to someone without it.
+const AREA_KEY: Record<ActivityArea, AccessKey> = {
+  po: 'orders.view', so: 'sellorders.view', inv: 'inventory.view',
+  price: 'market.view', acct: 'rmb.view', ebay: 'ebay.view',
 };
+
+// The Accounting page's Log button lands here filtered to its book.
+const areaFromUrl = (held: readonly AccessKey[]): 'all' | ActivityArea => {
+  const a = readHashQuery().get('area');
+  return a && (ACTIVITY_AREAS as readonly string[]).includes(a) && held.includes(AREA_KEY[a as ActivityArea])
+    ? (a as ActivityArea) : 'all';
+};
+
+/**
+ * The record an event opens, for whoever can open it. Without settings.manage
+ * the server keeps the PO area to the viewer's own POs, which open for them.
+ */
+export function activityLinkFor(held: readonly AccessKey[], area: ActivityArea, targetRef: string | null): string | null {
+  const href = activityRecordHref(area, targetRef);
+  return href && mayFollow(held, href.slice(1), area === 'po') ? href : null;
+}
 
 export function DesktopActivity() {
   const { t, locale } = useT();
+  const held = useHeld();
 
-  const [area, setArea] = useState<'all' | ActivityArea>(areaFromUrl);
+  const [area, setArea] = useState<'all' | ActivityArea>(() => areaFromUrl(held));
   // The area travels in the address, so a copied link opens the same view.
   useEffect(() => {
     const q = readHashQuery();
@@ -321,6 +343,7 @@ export function DesktopActivity() {
         <div>
           <h1 className="page-title">{t('acTitle')}</h1>
           <div className="page-sub">{t('acSub')}</div>
+          <ViewOnlyNote access="activity.view" />
         </div>
         <span className="chip info">
           <Icon name="lock" size={10} /> {t('acImmutable')}
@@ -329,7 +352,7 @@ export function DesktopActivity() {
 
       <div className="ac-deck">
         <div className="ac-areas" role="group" aria-label={t('acFilterByArea')}>
-          {AREAS.map(a => (
+          {AREAS.filter(a => a.id === 'all' || held.includes(AREA_KEY[a.id])).map(a => (
             <button
               key={a.id}
               type="button"
@@ -419,7 +442,7 @@ export function DesktopActivity() {
                   const who = (e.area === 'acct' ? eventAgent(e as Pick<AcctEvent, 'kind' | 'detail'>, t) : null)
                     ?? e.actor?.name ?? t('acUnattributed');
                   const isOpen = open.has(e.id);
-                  const recordHref = activityRecordHref(e.area, e.targetRef);
+                  const recordHref = activityLinkFor(held, e.area, e.targetRef);
                   const time = new Date(e.createdAt)
                     .toLocaleTimeString(locale, { hour12: false });
                   return (

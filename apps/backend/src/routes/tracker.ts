@@ -2,16 +2,17 @@ import { Hono } from 'hono';
 import type { ContentfulStatusCode, StatusCode } from 'hono/utils/http-status';
 import { authMiddleware } from '../auth';
 import { getDb } from '../db';
+import { readsOpenTo } from '../lib/access';
 import { log } from '../lib/log';
-import { requireManager } from '../lib/role';
 import { seal, unseal } from '../lib/sealed';
 import { pushSecretToTracker, testRedditapisKey, trackerSecretsKey } from '../lib/trackerSecrets';
 import type { Env, User } from '../types';
 
 // ─── Reddit tracker proxy ─────────────────────────────────────────────────────
-// Manager-only pass-through to the `trackers/reddit` admin API, so its bearer
-// token never reaches the browser. Explicit allowlist rather than a catch-all:
-// the tracker also exposes generic settings and requeue endpoints this UI has
+// Pass-through to the `trackers/reddit` admin API, so its bearer token never
+// reaches the browser. tracker.view opens the reads the page is made of; the
+// settings, the keys and every write are a manager's. Explicit allowlist
+// rather than a catch-all: the tracker also exposes generic settings and requeue endpoints this UI has
 // no business calling. Prompt trials get their own narrow routes
 // (/prompt-candidate) for exactly that reason, and the four settings the
 // Evaluate stage edits (the live model, the stall-alert threshold, the
@@ -22,9 +23,11 @@ import type { Env, User } from '../types';
 
 const TIMEOUT_MS = 10_000;
 
+const PAGE_READS = /^\/api\/tracker\/(workers|rules|subreddits|matches|stats|prompt-stats|analytics|seen)$/;
+
 const tracker = new Hono<{ Bindings: Env; Variables: { user: User } }>()
   .use('*', authMiddleware)
-  .use('*', requireManager);
+  .use('*', readsOpenTo('tracker.view', PAGE_READS));
 
 // The tracker refusing *our* token (a stale TRACKER_API_TOKEN) must never
 // reach the browser as a 401/403: the SPA reads a 401 from any /api route as

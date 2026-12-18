@@ -1,4 +1,6 @@
 import { Icon, type IconName } from '../../../../components/Icon';
+import { ViewOnlyNote } from '../../../../components/ViewOnlyNote';
+import { useMayWork } from '../../../../lib/access';
 import { useFbChatSummary } from '../../../../lib/fbChat';
 import { useT } from '../../../../lib/i18n';
 import {
@@ -30,15 +32,17 @@ export function FbChatsPage({ showToast }: FbChatTabProps) {
   const route = matchFbChatRoute(path) ?? { tab: 'chats' as const, threadId: null };
   const tab = route.tab;
   const summary = useFbChatSummary(true);
+  const mayWork = useMayWork('leads_facebook.view');
 
   return (
     <>
       <div className="page-head"><div>
         <div className="page-sub">{t('nav_leads')} / {t('nav_leads_facebook')}</div>
         <h1 className="page-title">{t('fbc_title')}</h1>
+        <ViewOnlyNote access="leads_facebook.view" />
       </div></div>
       <nav className="tabs fbc-tabs" aria-label={t('fbc_views')}>
-        {FB_CHAT_TABS.map(id => {
+        {FB_CHAT_TABS.filter(id => mayWork || id !== 'settings').map(id => {
           const href = fbChatTabPath(id);
           return (
             <a key={id} className={`tab ${tab === id ? 'active' : ''}`} href={hrefFor(href)} onClick={onLinkClick(href)} aria-current={tab === id ? 'page' : undefined}>
@@ -53,13 +57,14 @@ export function FbChatsPage({ showToast }: FbChatTabProps) {
           );
         })}
       </nav>
-      <p className="fbc-lede">{t(LEDE[tab])}</p>
+      {/* Each says what a manager does there. */}
+      {mayWork && <p className="fbc-lede">{t(LEDE[tab])}</p>}
       {/* Chats fills the window and scrolls inside its own columns; the other
           two are ordinary pages that scroll as a whole. */}
       <div className={`fbc-body ${tab === 'chats' ? 'fbc-fill' : 'fbc-scroll'}`}>
         {tab === 'chats' && <ChatsTab threadId={route.threadId} showToast={showToast} />}
         {tab === 'accounts' && <AccountsTab showToast={showToast} />}
-        {tab === 'settings' && <SettingsTab showToast={showToast} />}
+        {tab === 'settings' && mayWork && <SettingsTab showToast={showToast} />}
       </div>
     </>
   );

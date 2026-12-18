@@ -60,8 +60,11 @@ function watchAttention(onChange: () => void) {
   };
 }
 
-export function useLeadsAttention(): number {
-  return useSyncExternalStore(watchAttention, () => attention);
+const watchNothing = () => () => {};
+
+export function useLeadsAttention(enabled: boolean): number {
+  const n = useSyncExternalStore(enabled ? watchAttention : watchNothing, () => attention);
+  return enabled ? n : 0;
 }
 
 export const leadsChanged = () => window.dispatchEvent(new Event(LEADS_CHANGED));

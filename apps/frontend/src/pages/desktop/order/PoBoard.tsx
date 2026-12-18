@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '../../../components/Icon';
 import { useManagerTakeover } from '../../../components/ManagerTakeoverDialog';
+import { useCan } from '../../../lib/access';
 import { actionsApi } from '../../../lib/actions';
 import { useBoardDrag } from '../../../lib/boardDrag';
 import { readStageMoved } from '../../../lib/boxCheck';
@@ -37,10 +38,12 @@ export function PoBoard({ orders, withDone, onMoved }: Props) {
   const takeover = useManagerTakeover();
   const { enter: enterReview, prompt: reviewPrompt } = useReviewModeEntry({ onStale: onMoved });
   const [actionCounts, setActionCounts] = useState<Record<string, number>>({});
+  const hasActions = useCan()('actions.view');
   useEffect(() => {
+    if (!hasActions) return;
     // The counts are a hint on the card; a board without them still works.
     actionsApi.counts('po').then(r => setActionCounts(r.counts), () => {});
-  }, []);
+  }, [hasActions]);
 
   const byId = new Map(orders.map(o => [o.id, o]));
   const viewer = user ? { id: user.id, role: user.role } : null;

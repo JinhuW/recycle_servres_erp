@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { PhHeader } from '../components/PhHeader';
+import { useCan } from '../lib/access';
 import { useT } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
-import { useTweaks, type RolePreview } from '../lib/tweaks';
+import { RolePreviewSelect } from '../components/RolePreviewSelect';
 import { api } from '../lib/api';
 import { handleFetchError } from '../lib/errorToast';
 import { fmtUSD0 } from '../lib/format';
@@ -19,13 +20,14 @@ type Props = {
   onOpenNotifications: () => void;
   onOpenAbout: () => void;
   onOpenSecurity: () => void;
-  onOpenGuide: () => void;
+  /** Absent for someone the tour has nothing to teach. */
+  onOpenGuide?: () => void;
 };
 
 export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOpenSecurity, onOpenGuide }: Props) {
   const { t, lang, locale } = useT();
   const { user, logout, setDefaultWarehouse } = useAuth();
-  const { rolePreview, setRolePreview } = useTweaks();
+  const can = useCan();
   const [stats, setStats] = useState<Stats | null>(null);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -71,26 +73,18 @@ export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOp
         </select>
       ),
     },
-    { id: 'guide', icon: 'book', label: t('onbGuidePhone'), sub: t('onbGuidePhoneSub'), onClick: onOpenGuide },
+    ...(onOpenGuide
+      ? [{ id: 'guide', icon: 'book' as const, label: t('onbGuidePhone'), sub: t('onbGuidePhoneSub'), onClick: onOpenGuide }]
+      : []),
     { id: 'about', icon: 'info', label: t('about'),         sub: t('aboutSub'),         onClick: onOpenAbout },
   ];
   // Managers only: the RolePicker gate shows on login, but a restored session
-  // never re-asks — without this row a mobile manager who once picked
-  // Purchaser has no way back until their next fresh login.
+  // never re-asks — without this row a mobile manager who once picked another
+  // role has no way back until their next fresh login.
   if (user.role === 'manager') {
     items.splice(items.length - 1, 0, {
       id: 'role', icon: 'shield', label: t('roleViewLabel'), sub: t('roleViewSub'),
-      trailing: (
-        <select
-          className="select"
-          value={rolePreview}
-          onChange={e => setRolePreview(e.target.value as RolePreview)}
-          style={{ maxWidth: 130, fontSize: 12, padding: '6px 8px' }}
-        >
-          <option value="actual">{t('role_admin')}</option>
-          <option value="as_purchaser">{t('role_purchaser')}</option>
-        </select>
-      ),
+      trailing: <RolePreviewSelect style={{ maxWidth: 130, fontSize: 12, padding: '6px 8px' }} />,
     });
   }
 
@@ -104,23 +98,25 @@ export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOp
           <div style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{user.email}</div>
         </div>
 
-        <div className="ph-section-h"><span>{t('lifetimeStats')}</span></div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-          {!stats ? (
-            Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="ph-kpi" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <Skeleton width={60} height={10} />
-                <Skeleton width={70} height={18} radius={5} />
-              </div>
-            ))
-          ) : (
-            <>
-              <div className="ph-kpi"><div className="ph-kpi-label">{t('orders')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{stats.count}</div></div>
-              <div className="ph-kpi"><div className="ph-kpi-label">{t('profit')}</div><div className="ph-kpi-value" style={{ fontSize: 18, color: 'var(--pos)' }}>{fmtUSD0(stats.profit, locale)}</div></div>
-              <div className="ph-kpi"><div className="ph-kpi-label">{t('earned')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{fmtUSD0(stats.commission, locale)}</div></div>
-            </>
-          )}
-        </div>
+        {can('orders.view') && <>
+          <div className="ph-section-h"><span>{t('lifetimeStats')}</span></div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+            {!stats ? (
+              Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="ph-kpi" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <Skeleton width={60} height={10} />
+                  <Skeleton width={70} height={18} radius={5} />
+                </div>
+              ))
+            ) : (
+              <>
+                <div className="ph-kpi"><div className="ph-kpi-label">{t('orders')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{stats.count}</div></div>
+                <div className="ph-kpi"><div className="ph-kpi-label">{t('profit')}</div><div className="ph-kpi-value" style={{ fontSize: 18, color: 'var(--pos)' }}>{fmtUSD0(stats.profit, locale)}</div></div>
+                <div className="ph-kpi"><div className="ph-kpi-label">{t('earned')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{fmtUSD0(stats.commission, locale)}</div></div>
+              </>
+            )}
+          </div>
+        </>}
 
         <div className="ph-section-h"><span>{t('settings')}</span></div>
         <div className="ph-card" style={{ padding: '4px 0' }}>

@@ -55,13 +55,15 @@ export function managerTiles(m: ManagerHome): AttentionTile[] {
 // return to the tab and every couple of minutes while it is shown.
 const REFRESH_MS = 120_000;
 
-export function useHomeData(): HomeData | null {
+/** `enabled` is false for someone Home has nothing to show from it. */
+export function useHomeData(enabled = true): HomeData | null {
   const user = useEffectiveUser();
   const [data, setData] = useState<HomeData | null>(null);
   // The role-preview tweak flips the effective role; Home re-scopes with it,
   // as the backend's effectiveRole does.
   const effRole = user?.role;
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     const load = () => {
       api.get<HomeData>('/api/home')
@@ -77,7 +79,7 @@ export function useHomeData(): HomeData | null {
       document.removeEventListener('visibilitychange', onVisible);
       window.clearInterval(timer);
     };
-  }, [effRole]);
+  }, [effRole, enabled]);
   // A stale payload of the other role would render the wrong layout.
   return data && data.role === effRole ? data : null;
 }

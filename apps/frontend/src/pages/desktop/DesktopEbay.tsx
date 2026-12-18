@@ -7,7 +7,7 @@ import {
   type EbayCounts, type EbayEndReason, type EbayEvent, type EbayListing, type EbayListingDetail,
   type EbayListingStatus, type EbaySaleWithListing,
 } from '../../lib/api';
-import { useAuth } from '../../lib/auth';
+import { useEffectiveUser } from '../../lib/tweaks';
 import {
   EBAY_TABS, ebayTabCount, firstTabWithWork, saleDrawsFrom, shelfBar, shortItemId, stockShortfall, tabForStatus,
   type EbayTab,
@@ -54,7 +54,7 @@ function StatusChip({ status }: { status: EbayListingStatus }) {
 /** The eBay desk: the eBay operator's whole app, and a manager's view of it. */
 export function DesktopEbay({ onToast }: { onToast: Toast }) {
   const { t, locale } = useT();
-  const { user } = useAuth();
+  const user = useEffectiveUser();
   const isManager = user?.role === 'manager';
   const { path } = useRoute();
   const selId = matchEbayListing(path);

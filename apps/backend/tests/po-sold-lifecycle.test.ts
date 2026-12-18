@@ -232,7 +232,7 @@ describe('purchasers are never told', () => {
     for (const l of (await getOrder(alex.token, id)).lines) await sellDone(alex.token, l.id, l.qty);
     expect((await getOrder(alex.token, id)).sold).toBe(true);
 
-    const pref = await api('PATCH', '/api/me/preferences', { token: alex.token, body: { 'tweaks.rolePreview': 'as_purchaser' } });
+    const pref = await api('PATCH', '/api/me/preferences', { token: alex.token, body: { 'tweaks.previewRole': 'purchaser' } });
     expect(pref.status).toBe(200);
     expect('sold' in await getOrder(alex.token, id)).toBe(false);
     expect(await listIds(alex.token, '?status=Sold')).toEqual([]);

@@ -234,7 +234,7 @@ describe('realized profit on POs', () => {
     expect((await detail(own.id, mgr)).realized).not.toBeNull();
 
     expect((await api('PATCH', '/api/me/preferences', {
-      token: mgr, body: { 'tweaks.rolePreview': 'as_purchaser' },
+      token: mgr, body: { 'tweaks.previewRole': 'purchaser' },
     })).status).toBe(200);
     expect(await detail(own.id, mgr)).not.toHaveProperty('realized');
     expect(await listed(own.id, mgr)).not.toHaveProperty('realized');

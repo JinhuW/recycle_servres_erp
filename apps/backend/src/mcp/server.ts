@@ -18,8 +18,8 @@ import {
 import { BRIDGED_TOOLS, readerFor } from './tools/bridged';
 import { SQL_TOOL_DEFS, callErpSqlQuery, callGetErpSchema } from './tools/sql';
 import { loadBridgeUser } from './bridge';
-import { restrictScopesToRole } from '../oauth/tokens';
-import type { OAuthCtx, OAuthScope, Env } from '../types';
+import { restrictScopes } from '../oauth/tokens';
+import type { OAuthCtx, OAuthScope, Env, User } from '../types';
 import { mcpToolCallsTotal } from '../metrics';
 
 const mcpLog = log.child({ module: 'mcp' });
@@ -102,15 +102,15 @@ export type ToolDoc = {
   params: { name: string; type: string; required: boolean; description: string; values?: string[] }[];
 };
 
-// What Settings ▸ Connectors lists for a role: the scopes that role's consent
-// can grant (restrictScopesToRole, the same ceiling /oauth/authorize applies)
+// What Settings ▸ Connectors lists for someone: the scopes their consent can
+// grant (restrictScopes, the same ceiling /oauth/authorize applies)
 // and the tools each one opens, from the registry tools/list serves. A scope
 // with no tool (the service-client ones) is left out.
-export function mcpToolCatalog(role: string): { scope: OAuthScope; tools: ToolDoc[] }[] {
+export function mcpToolCatalog(who: Pick<User, 'role' | 'access'>): { scope: OAuthScope; tools: ToolDoc[] }[] {
   const byScope = new Map<OAuthScope, ToolDoc[]>();
   for (const def of ALL_TOOLS as any[]) {
     const scope = TOOL_SCOPES[def.name];
-    if (restrictScopesToRole([scope], role).length === 0) continue;
+    if (restrictScopes([scope], who).length === 0) continue;
     const props: Record<string, any> = def.inputSchema?.properties ?? {};
     const required: string[] = def.inputSchema?.required ?? [];
     const doc: ToolDoc = {

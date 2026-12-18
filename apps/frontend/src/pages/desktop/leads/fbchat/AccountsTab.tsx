@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FbChatAccountRow, FbChatDeviceApproval, FbChatDeviceRow } from '@recycle-erp/shared';
 import { Modal } from '../../../../components/Modal';
+import { useMayWork } from '../../../../lib/access';
 import { ApiError } from '../../../../lib/api';
 import { handleFetchError } from '../../../../lib/errorToast';
 import {
@@ -29,8 +30,12 @@ export function fbChatWaitingDevices(devices: FbChatDeviceRow[], accounts: FbCha
 
 export function AccountsTab({ showToast }: FbChatTabProps) {
   const { t } = useT();
+  const mayWork = useMayWork('leads_facebook.view');
   const accounts = usePolled(fbChatApi.accounts, FB_CHAT_POLL_MS.accounts);
-  const devices = usePolled(fbChatApi.devices, FB_CHAT_POLL_MS.devices);
+  // The Chromes and their requests are a manager's read.
+  const devices = usePolled(
+    () => (mayWork ? fbChatApi.devices() : Promise.resolve({ devices: [] })), FB_CHAT_POLL_MS.devices, [mayWork],
+  );
   const [requestBusy, setRequestBusy] = useState<string | null>(null);
   const [accountBusy, setAccountBusy] = useState<number | null>(null);
   const [disconnect, setDisconnect] = useState<AccountDisconnect | null>(null);
@@ -122,13 +127,15 @@ export function AccountsTab({ showToast }: FbChatTabProps) {
 
   return (
     <div className="fbca">
-      <AccountRequests
-        requests={all.filter(d => d.status === 'pending')}
-        nextNo={accounts.data.next_no}
-        busy={requestBusy}
-        onApprove={approve}
-        onDeny={deny}
-      />
+      {mayWork && (
+        <AccountRequests
+          requests={all.filter(d => d.status === 'pending')}
+          nextNo={accounts.data.next_no}
+          busy={requestBusy}
+          onApprove={approve}
+          onDeny={deny}
+        />
+      )}
       <AccountsTable
         accounts={rows}
         waiting={fbChatWaitingDevices(all, rows)}
@@ -137,6 +144,7 @@ export function AccountsTab({ showToast }: FbChatTabProps) {
         onRename={rename}
         onPause={pause}
         onDisconnect={setDisconnect}
+        readOnly={!mayWork}
       />
       {disconnect && (
         <Modal onClose={closeDisconnect} shellStyle={{ maxWidth: 460 }}>

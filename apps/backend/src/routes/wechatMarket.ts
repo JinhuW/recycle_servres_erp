@@ -15,8 +15,8 @@ import {
 } from '@recycle-erp/shared';
 import { authMiddleware } from '../auth';
 import { getDb } from '../db';
+import { readsOpenTo } from '../lib/access';
 import { log } from '../lib/log';
-import { requireManager } from '../lib/role';
 import { isReportDate, isUuid, parseDayPush, parsePointsPush, parseRerunFinish, PushError } from '../lib/wechatMarket';
 import {
   EVIDENCE_LIMIT, HISTORY_DAYS_MAX, listDays, readActivity, readDay, readHistory, readPoints,
@@ -29,9 +29,10 @@ import type { Env, OAuthCtx, User } from '../types';
 // memtrade (an outside tool on the office Mac) reads the team's WeChat trading
 // groups and builds a daily memory-module report. It pushes each day here with
 // a wechat:write service token: the day first, which replaces whatever was
-// stored for it, then the evidence points in batches. Managers read it on
+// stored for it, then the evidence points in batches. It is read on
 // Monitors ▸ WeChat. Self-applies its auth (oauthAdmin pattern): Bearer on
-// /push/*, the session cookie and a manager gate on everything else.
+// /push/*, the session cookie on everything else, wechat.view for a read and a
+// manager for the rest.
 
 type Vars = { user: User; oauthCtx: OAuthCtx };
 
@@ -41,11 +42,12 @@ const isPush = (path: string) => path.startsWith(PUSH_PREFIX);
 // The sub-app's context is a superset of each guard's; they only read and set
 // their own variable.
 const asVars = (mw: unknown) => mw as MiddlewareHandler<{ Bindings: Env; Variables: Vars }>;
+const viewGuard = asVars(readsOpenTo('wechat.view'));
 const pushGuard = asVars(bearerGuard({ scopes: ['wechat:write'] }));
 
 const wechat = new Hono<{ Bindings: Env; Variables: Vars }>()
   .use('*', (c, next) => (isPush(c.req.path) ? pushGuard(c, next) : asVars(authMiddleware)(c, next)))
-  .use('*', (c, next) => (isPush(c.req.path) ? next() : asVars(requireManager)(c, next)));
+  .use('*', (c, next) => (isPush(c.req.path) ? next() : viewGuard(c, next)));
 
 function badDate(date: string) {
   return isReportDate(date) ? null : { error: 'invalid_date', detail: 'expected YYYY-MM-DD' };

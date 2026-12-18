@@ -9,6 +9,7 @@ import {
 import {
   CloseSellOrderDialog, ReopenSellOrderDialog,
 } from '../../components/CloseSellOrderDialog';
+import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { statusTone } from '../../lib/status';
 import { forEachKeysetPage } from '../../lib/keysetPages';
@@ -21,6 +22,8 @@ import {
   afterSalesCasePath, afterSalesNewPath, hrefFor, onLinkClick, takeHashParam,
 } from '../../lib/route';
 import { RouteLink } from '../../components/RouteLink';
+import { RecordLink } from '../../components/RecordLink';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { shareOrCopy } from '../../lib/shareOrCopy';
 import { fmtUSD, fmtUSD0, fmtMoney, fmtOrderTotal0, fmtDate, fmtDateShort, CURRENCY_SYMBOL, canonicalPartNumber } from '../../lib/format';
 import { fetchRateToUsd, type FxInfo } from '../../lib/fxRate';
@@ -356,6 +359,11 @@ type SellOrdersProps = {
 
 export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersProps = {}) {
   const { t, locale } = useT();
+  const mayWork = useMayWork('sellorders.view');
+  const mayOpenCase = useMayWork('aftersales.view');
+  // The receiver is read off the RMB book's receipts.
+  const showReceiver = useCan()('rmb.view');
+  const cols = showReceiver ? 10 : 9;
   const [orders, setOrders] = useState<SellOrderSummary[]>([]);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | SellStatusId>('all');
@@ -482,13 +490,14 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
       <div className="page-head">
         <div>
           <h1 className="page-title">{t('sellOrders')}</h1>
-          <div className="page-sub">{t('sellOrdersSub')}</div>
+          {mayWork && <div className="page-sub">{t('sellOrdersSub')}</div>}
+          <ViewOnlyNote access="sellorders.view" />
         </div>
         <div className="page-actions">
           <button className="btn" onClick={runExport} disabled={exporting}>
             <Icon name="download" size={14} /> {exporting ? `${t('export')}…` : t('export')}
           </button>
-          {onNewFromInventory && (
+          {mayWork && onNewFromInventory && (
             <button className="btn accent" onClick={onNewFromInventory}>
               <Icon name="plus" size={14} /> {t('sodNewFromInventory')}
             </button>
@@ -570,14 +579,14 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
 
         <div className="table-scroll">
           {!loadedOnce ? (
-            <TableSkeleton rows={8} cols={10} />
+            <TableSkeleton rows={8} cols={cols} />
           ) : (
           <table className="table">
             <thead>
               <tr>
                 <th>{t('soColOrder')}</th>
                 <th>{t('fieldCustomer')}</th>
-                <th>{t('paymentReceiverLabel')}</th>
+                {showReceiver && <th>{t('paymentReceiverLabel')}</th>}
                 <th>{t('soColCreated')}</th>
                 <th>{t('soColUpdated')}</th>
                 <th className="num">{t('lines')}</th>
@@ -630,9 +639,11 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{o.customer.region}</div>
                   </td>
-                  <td className={o.paymentReceiverName ? undefined : 'muted'}>
-                    {o.paymentReceiverName ?? '—'}
-                  </td>
+                  {showReceiver && (
+                    <td className={o.paymentReceiverName ? undefined : 'muted'}>
+                      {o.paymentReceiverName ?? '—'}
+                    </td>
+                  )}
                   <td className="muted">{fmtDateShort(o.createdAt, locale)}</td>
                   <td className="muted">{fmtDateShort(o.updatedAt, locale)}</td>
                   <td className="num mono">{o.lineCount}</td>
@@ -655,7 +666,7 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
                       <RouteLink to={'/sell-orders/' + o.id} className="btn icon sm" title={t('soViewTooltip')}>
                         <Icon name="eye" size={12} />
                       </RouteLink>
-                      {CASEABLE_SELL_STATUSES.has(o.status) && (
+                      {mayOpenCase && CASEABLE_SELL_STATUSES.has(o.status) && (
                         <RouteLink to={afterSalesNewPath(o.id)} className="btn icon sm" title={t('soAfterSalesOpen')} aria-label={t('soAfterSalesOpen')}>
                           <Icon name="refresh" size={12} />
                         </RouteLink>
@@ -666,7 +677,7 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
               ))}
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={10} style={{ padding: 40, textAlign: 'center', color: 'var(--fg-subtle)' }}>
+                  <td colSpan={cols} style={{ padding: 40, textAlign: 'center', color: 'var(--fg-subtle)' }}>
                     No orders match these filters.
                   </td>
                 </tr>
@@ -991,7 +1002,7 @@ function LineItemCell({ line, lineNo, sub, showPo, showLineNo }: {
         <span className="mono">{line.partNumber ?? '—'}</span>
         {line.condition && (<><span>·</span><span>{line.condition}</span></>)}
         {po && (<><span>·</span>
-          <RouteLink to={poLinePath(po, n)} className="mono rec-link">{from}</RouteLink>
+          <RecordLink to={poLinePath(po, n)} className="mono rec-link">{from}</RecordLink>
         </>)}
       </div>
     </td>
@@ -1145,7 +1156,7 @@ function LineGroupHead({ group, by }: {
           <Icon name="history" size={12} />
           {group.poId === null
             ? <span>{t('sodNoPo')}</span>
-            : <RouteLink to={'/purchase-orders/' + group.poId} className="mono rec-link">{group.poId}</RouteLink>}
+            : <RecordLink to={'/purchase-orders/' + group.poId} className="mono rec-link">{group.poId}</RecordLink>}
         </>
       ) : (
         <>
@@ -1194,7 +1205,11 @@ function SellOrderDetail({ id, onToast }: {
   const recActions = useRecordActions('so', id, { label: id });
   const { t, locale } = useT();
   const { user } = useAuth();
-  const isManager = user?.role === 'manager';
+  const mayWork = useMayWork('sellorders.view');
+  const mayOpenCase = useMayWork('aftersales.view');
+  const can = useCan();
+  const showReceiver = can('rmb.view');
+  const showCases = can('aftersales.view');
   // Lots Inventory's "Add to sell order" left for this order to append. That
   // path only wants a line save out of the page, so the lifecycle exits
   // (Archive / Discard / Unarchive) are hidden while it is in play. Held in
@@ -1314,44 +1329,47 @@ function SellOrderDetail({ id, onToast }: {
 
   // Only feeds the confirm: a failed read means no confirm, not a broken editor.
   useEffect(() => {
+    if (!mayWork) return;
     let alive = true;
     api.get<{ lines: { lineId: string; packedAt: string | null }[] }>(`/api/sell-orders/${id}/pack`)
       .then(r => { if (alive) setPackedIds(new Set(r.lines.filter(l => l.packedAt).map(l => l.lineId))); })
       .catch(() => { if (alive) setPackedIds(new Set()); });
     return () => { alive = false; };
-  }, [id, refreshKey]);
+  }, [id, refreshKey, mayWork]);
 
   // Keep an FX snapshot for whatever currency the draft is in, so totals can
   // show a USD-equivalent and saves re-price against a fresh rate.
   const draftCurrency = draft?.currency ?? 'USD';
   useEffect(() => {
-    if (draftCurrency === 'USD') { setFx(null); return; }
+    if (draftCurrency === 'USD' || !mayWork) { setFx(null); return; }
     let alive = true;
     fetchRateToUsd(draftCurrency)
       .then(info => { if (alive) setFx(info); })
       .catch(handleFetchError);
     return () => { alive = false; };
-  }, [draftCurrency]);
+  }, [draftCurrency, mayWork]);
 
   // Customer list — the editor re-picks the customer.
   useEffect(() => {
+    if (!mayWork) return;
     let alive = true;
     api.get<{ items: Customer[] }>('/api/customers')
       .then(r => { if (alive) setCustomers(r.items); })
       .catch(handleFetchError);
     return () => { alive = false; };
-  }, []);
+  }, [mayWork]);
 
   // After-sales cases on this order. Read whenever the page opens: a case
   // made from the button comes back here through the browser's Back.
   const [asCases, setAsCases] = useState<AfterSalesOrderCase[]>([]);
   useEffect(() => {
+    if (!showCases) return;
     let alive = true;
     afterSalesForOrder(id)
       .then(r => { if (alive) setAsCases(r.cases); })
       .catch(handleFetchError);
     return () => { alive = false; };
-  }, [id]);
+  }, [id, showCases]);
   const asEligible = !!order && CASEABLE_SELL_STATUSES.has(order.status);
 
   // "locked" = no structural edits or status moves allowed. Done is the
@@ -1359,7 +1377,8 @@ function SellOrderDetail({ id, onToast }: {
   // are all frozen until the order is Reopened). Both the list-page edit
   // pencil and the in-page status stepper / line inputs respect this guard.
   const locked = !!order && (order.status === 'Done' || order.status === 'Closed');
-  const editable = !locked;
+  // Someone who can only view reads any order the way a locked one reads.
+  const editable = mayWork && !locked;
 
   const customerChanged = !!order && !!draft && draft.customerId !== order.customer.id;
   const currencyChanged = !!order && !!draft && draft.currency !== order.currency;
@@ -1392,6 +1411,7 @@ function SellOrderDetail({ id, onToast }: {
   // reached via the Discard button (CloseSellOrderDialog needs a reason the
   // stepper can't supply), so it's omitted here — the status still exists in
   // the backend, the list filter, and the stat cards.
+  const Step = mayWork ? 'button' : 'span';
   const stepperStatuses = sellOrderStatuses.filter(o => o.id !== 'Closed');
 
   // draft.lines hold native prices. rateToUsd is null for CNY until fx loads.
@@ -1760,6 +1780,7 @@ function SellOrderDetail({ id, onToast }: {
               <div className="page-sub">
                 {t('soColCreated')} {fmtDate(order.createdAt, locale)} · {t('soColUpdated')} {fmtDate(order.updatedAt, locale)} · {order.customer.region}
               </div>
+              <ViewOnlyNote access="sellorders.view" />
             </>
           ) : (
             <div style={{ minWidth: 280 }}>
@@ -1778,7 +1799,7 @@ function SellOrderDetail({ id, onToast }: {
                 (the backend 409s those). Settled orders are locked, so these
                 two sit outside the editor's `editable` gate — gating on it
                 made both unreachable. */}
-            {!prefill && (order.status === 'Done' || order.status === 'Closed')
+            {mayWork && !prefill && (order.status === 'Done' || order.status === 'Closed')
               && order.archivedAt === null && (
               <button
                 className="btn"
@@ -1789,7 +1810,7 @@ function SellOrderDetail({ id, onToast }: {
                 <Icon name="box" size={14} /> {t('archive')}
               </button>
             )}
-            {!prefill && order.archivedAt !== null && (
+            {mayWork && !prefill && order.archivedAt !== null && (
               <button
                 className="btn"
                 disabled={unarchiving}
@@ -1811,7 +1832,7 @@ function SellOrderDetail({ id, onToast }: {
                 else). Orders with no creator (MCP-created) stay reopenable by
                 any manager. A Done one is any manager's to reopen, but an
                 archived one is unarchived first (the backend 409s it). */}
-            {((order.status === 'Closed'
+            {mayWork && ((order.status === 'Closed'
                 && (order.createdBy === null || order.createdBy === user?.id))
               || (order.status === 'Done' && order.archivedAt === null)) && (
               <button
@@ -1822,21 +1843,20 @@ function SellOrderDetail({ id, onToast }: {
                 <Icon name="edit" size={14} /> {t('sodReopen')}
               </button>
             )}
-            {!prefill && asEligible && (
+            {mayOpenCase && !prefill && asEligible && (
               <button className="btn" onClick={() => navigate(afterSalesNewPath(order.id))}>
                 <Icon name="refresh" size={14} /> {t('soAfterSales')}
               </button>
             )}
-            {!prefill && (
+            {mayWork && !prefill && (
               <button className="btn" onClick={() => navigate(sellOrderPackPath(order.id))} title={t('pkOpenTip')}>
                 <Icon name="package" size={14} /> {t('pkOpen')}
               </button>
             )}
             {/* Close as off-ramp: everywhere except Done (terminal),
                 Closed (locked — Reopen instead) and a reopened sale, which
-                only goes back to Done (the backend 409s it). Manager-only
-                surface is enforced at the page level so no extra role check. */}
-            {!prefill && !locked && !order.doneAt && (
+                only goes back to Done (the backend 409s it). */}
+            {!prefill && editable && !order.doneAt && (
               <button
                 className="btn"
                 onClick={() => setShowCloseDialog(true)}
@@ -1875,9 +1895,10 @@ function SellOrderDetail({ id, onToast }: {
                     </div>
                   </div>
                 )}
-                {/* A Done order keeps the stepper as a read-only record; Closed
-                    is not a step, and its banner above already says so. */}
-                {(editable || order.status === 'Done') && (
+                {/* A Done order keeps the stepper as a read-only record, as any
+                    order does for someone who can only view; Closed is not a
+                    step, and its banner above already says so. */}
+                {order.status !== 'Closed' && (
                   <div style={{ marginBottom: 18 }}>
                     <div style={{
                       display: 'flex', alignItems: 'center', gap: 8,
@@ -1902,12 +1923,12 @@ function SellOrderDetail({ id, onToast }: {
                         const blocked = editable && s === 'Done' && !active && doneBlockedReason !== null;
                         return (
                           <Fragment key={s}>
-                            <button
-                              type="button"
-                              disabled={blocked || !editable}
+                            <Step
+                              type={mayWork ? 'button' : undefined}
+                              disabled={mayWork ? blocked || !editable : undefined}
                               className={'so-step' + (active ? ' active' : '') + (reached ? ' reached' : '')
                                 + (blocked ? ' locked' : '')}
-                              onClick={() => {
+                              onClick={!mayWork ? undefined : () => {
                                 // Re-open the dialog even on the current status so the
                                 // user can come back and add more notes / attachments.
                                 if (dialog) setPending(s);
@@ -1934,7 +1955,7 @@ function SellOrderDetail({ id, onToast }: {
                                   </span>
                                 )}
                               </span>
-                            </button>
+                            </Step>
                             {i < stepperStatuses.length - 1 && (
                               <span className={'so-step-bar' + (i < currentIdx ? ' reached' : '')} />
                             )}
@@ -1984,10 +2005,12 @@ function SellOrderDetail({ id, onToast }: {
                         <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{t('currency.label')}</span>
                         <span className="mono">{order.currency}</span>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{ fontSize: 12, color: 'var(--fg-subtle)', whiteSpace: 'nowrap' }}>{t('paymentReceiverLabel')}</span>
-                        <span>{order.paymentReceiverName ?? t('paymentReceiverNone')}</span>
-                      </div>
+                      {showReceiver && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span style={{ fontSize: 12, color: 'var(--fg-subtle)', whiteSpace: 'nowrap' }}>{t('paymentReceiverLabel')}</span>
+                          <span>{order.paymentReceiverName ?? t('paymentReceiverNone')}</span>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <>
@@ -2183,13 +2206,13 @@ function SellOrderDetail({ id, onToast }: {
                                     min={minQty}
                                     // A manager may go past the lot's free units: that asks to
                                     // add found stock, so the spinner must not stop at the cap.
-                                    max={isManager && l.inventoryId !== null ? undefined : cap}
+                                    max={mayWork && l.inventoryId !== null ? undefined : cap}
                                     value={l.qty}
                                     disabled={unavailable && !l.saved}
                                     onChange={e => {
                                       const want = Number(e.target.value) || 0;
                                       setLine(idx, { qty: Math.max(minQty, Math.min(cap, want)) });
-                                      if (isManager && l.inventoryId !== null && want > cap && want <= MAX_LINE_QTY) {
+                                      if (mayWork && l.inventoryId !== null && want > cap && want <= MAX_LINE_QTY) {
                                         // Units already found for this product, free on
                                         // its found lot here, are used before asking.
                                         const over = want - cap;
@@ -2283,7 +2306,7 @@ function SellOrderDetail({ id, onToast }: {
                   style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}
                 >
                   <span>{t('soOrderSummary')}</span>
-                  {!locked && !adjusting && (
+                  {editable && !adjusting && (
                     <button
                       className="btn ghost sm"
                       style={{ padding: '2px 8px', fontSize: 11, color: 'var(--fg-muted)' }}
@@ -2444,22 +2467,26 @@ function SellOrderDetail({ id, onToast }: {
 
               {/* What the bank received for this order, linked on the Payments
                   page. Renders nothing until something is linked. */}
-              <PoPaymentsLedger scope={{ sellOrderId: order.id }} locale={locale} className="card so-page-card" />
+              {can('payments.view') && (
+                <PoPaymentsLedger scope={{ sellOrderId: order.id }} locale={locale} className="card so-page-card" />
+              )}
 
               {/* The managers' RMB book for this order: receipts, and its cases'
                   refunds. Its receipts name the payment receiver. */}
-              <AccountingCard
-                scope={{ sellOrderId: order.id }}
-                className="card so-page-card"
-                onRecorded={refreshReceiver}
-              />
+              {showReceiver && (
+                <AccountingCard
+                  scope={{ sellOrderId: order.id }}
+                  className="card so-page-card"
+                  onRecorded={refreshReceiver}
+                />
+              )}
 
               <ActionsPanel {...recActions.panel} className="so-page-card" />
               {recActions.overlay}
 
               {/* After-sales cases — a sold order can take a new one, an older
                   order shows what it already has. */}
-              {(asEligible || asCases.length > 0) && (
+              {showCases && (asEligible || asCases.length > 0) && (
                 <div className="card so-page-card">
                   <div className="so-section-head"><Icon name="refresh" size={14} /> {t('soAfterSalesCases')}</div>
                   {asCases.length === 0 ? (
@@ -2490,28 +2517,35 @@ function SellOrderDetail({ id, onToast }: {
 
               {/* Internal notes — the editor folds them into the form's Save;
                   a locked order saves them on their own. */}
-              <div className="card so-page-card">
-                <div className="so-section-head"><Icon name="edit" size={14} /> {t('ieInternalNotes')}</div>
-                <textarea
-                  className="input"
-                  rows={3}
-                  value={editable ? draft.notes : notesDraft}
-                  disabled={!editable && notesSaving}
-                  onChange={e => (editable ? setDraft({ ...draft, notes: e.target.value }) : setNotesDraft(e.target.value))}
-                  placeholder={t('soTrackingPlaceholder')}
-                  style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 }}
-                />
-                {!editable && notesDraft !== savedNotes && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
-                    <button className="btn sm" disabled={notesSaving} onClick={() => setNotesDraft(savedNotes)}>
-                      {t('cancel')}
-                    </button>
-                    <button className="btn sm accent" disabled={notesSaving} onClick={saveNotes}>
-                      <Icon name="check" size={12} /> {t('save')}
-                    </button>
-                  </div>
-                )}
-              </div>
+              {mayWork ? (
+                <div className="card so-page-card">
+                  <div className="so-section-head"><Icon name="edit" size={14} /> {t('ieInternalNotes')}</div>
+                  <textarea
+                    className="input"
+                    rows={3}
+                    value={editable ? draft.notes : notesDraft}
+                    disabled={!editable && notesSaving}
+                    onChange={e => (editable ? setDraft({ ...draft, notes: e.target.value }) : setNotesDraft(e.target.value))}
+                    placeholder={t('soTrackingPlaceholder')}
+                    style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5 }}
+                  />
+                  {!editable && notesDraft !== savedNotes && (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+                      <button className="btn sm" disabled={notesSaving} onClick={() => setNotesDraft(savedNotes)}>
+                        {t('cancel')}
+                      </button>
+                      <button className="btn sm accent" disabled={notesSaving} onClick={saveNotes}>
+                        <Icon name="check" size={12} /> {t('save')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : order.notes?.trim() && (
+                <div className="card so-page-card">
+                  <div className="so-section-head"><Icon name="note" size={14} /> {t('ieInternalNotes')}</div>
+                  <div className="note-text">{order.notes.trim()}</div>
+                </div>
+              )}
               {/* The order's own files — the sale record, the invoice sent.
                   Live-saved, so a drop mid-edit survives Cancel. */}
               {order.attachments && (
@@ -2519,6 +2553,7 @@ function SellOrderDetail({ id, onToast }: {
                   key={order.id}
                   orderId={order.id}
                   initial={order.attachments}
+                  readOnly={!mayWork}
                   onChanged={() => setHistoryKey(k => k + 1)}
                 />
               )}

@@ -35,7 +35,7 @@ import { lookupChips } from '../../lib/useChipFill';
 import { useMarketLookup } from '../../lib/useMarketLookup';
 import { groupLines, shouldGroup, pricedTotals, lineSpecLabel } from '../../lib/lineGroups';
 import { CostTape } from '../../components/CostTape';
-import { useAuth } from '../../lib/auth';
+import { useEffectiveUser } from '../../lib/tweaks';
 import { cascadePatch, synthesizePartNumber, serialIssue } from '@recycle-erp/shared';
 import { lineRequirements, missingFieldNames } from '../../lib/lineRequirements';
 import { SerialCheckDialog, type SerialLineIssue } from '../../components/SerialCheckDialog';
@@ -103,7 +103,7 @@ function OrderForm({
   onDone: (toast?: { msg: string; kind?: 'success' | 'error' }) => void;
 }) {
   const { t, lang, locale } = useT();
-  const { user } = useAuth();
+  const user = useEffectiveUser();
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   useEffect(() => {
     loadWarehouses()

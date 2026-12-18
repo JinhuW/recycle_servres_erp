@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Icon, type IconName } from './Icon';
 import { useT } from '../lib/i18n';
+import { useHeld } from '../lib/access';
 import { useAuth } from '../lib/auth';
 import { usePreference } from '../lib/preferences';
 import { useEscapeKey } from '../lib/useEscapeKey';
@@ -65,9 +66,12 @@ function arrowStyle(p: Placement): CSSProperties | null {
 export function Walkthrough({ shell, onStartOrder }: Props) {
   const { t, lang, setLang } = useT();
   const { user } = useAuth();
+  const held = useHeld();
   const [, setDone] = usePreference('onboarding.done', false);
-  const steps = useMemo(() => tourSteps(shell), [shell]);
-  const [index, setIndex] = useState(0);
+  const steps = useMemo(() => tourSteps(shell, held), [shell, held]);
+  const [reached, setIndex] = useState(0);
+  // An access taken away mid-tour takes its steps with it.
+  const index = Math.min(reached, steps.length - 1);
   const step = steps[index];
   const last = index === steps.length - 1;
   const box = useAnchorBox(step.anchor);

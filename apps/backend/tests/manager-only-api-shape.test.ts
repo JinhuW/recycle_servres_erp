@@ -45,8 +45,8 @@ async function createReviewing(pur: string, mgr: string): Promise<{ id: string; 
   return po;
 }
 
-async function setPreview(token: string, mode: 'as_purchaser' | 'actual'): Promise<void> {
-  const r = await api('PATCH', '/api/me/preferences', { token, body: { 'tweaks.rolePreview': mode } });
+async function setPreview(token: string, role: 'purchaser' | null): Promise<void> {
+  const r = await api('PATCH', '/api/me/preferences', { token, body: { 'tweaks.previewRole': role } });
   expect(r.status).toBe(200);
 }
 
@@ -74,7 +74,7 @@ describe('GET /api/orders — linkedPaid', () => {
 
     // Preview scopes the list to the manager's own POs, so read one of those.
     const own = await createSubmitted(mgr);
-    await setPreview(mgr, 'as_purchaser');
+    await setPreview(mgr, 'purchaser');
     expect(await rowFor(mgr, own.id)).not.toHaveProperty('linkedPaid');
   });
 });
@@ -98,7 +98,7 @@ describe('GET /api/orders/:id — linkedPaid', () => {
     expect(asManager.linkedPaid).toBeNull();   // nothing linked yet
 
     const own = await createSubmitted(mgr);
-    await setPreview(mgr, 'as_purchaser');
+    await setPreview(mgr, 'purchaser');
     expect(await read(mgr, own.id)).not.toHaveProperty('linkedPaid');
   });
 });
@@ -123,7 +123,7 @@ describe('GET /api/orders/:id — pendingRevert', () => {
     const own = await createSubmitted(mgr);
     const getOwn = () => api<Detail>('GET', `/api/orders/${own.id}`, { token: mgr });
     expect((await getOwn()).body.order.pendingRevert).toEqual([]);
-    await setPreview(mgr, 'as_purchaser');
+    await setPreview(mgr, 'purchaser');
     expect((await getOwn()).body.order).not.toHaveProperty('pendingRevert');
   });
 });
@@ -162,7 +162,7 @@ describe('GET /api/orders/:id/events — archived.removedSellOrderLines', () => 
       token: mgr, body: { removeFromSellOrders: true },
     })).status).toBe(200);
     expect(await archivedFor(mgr, own.id)).toHaveProperty('removedSellOrderLines', 1);
-    await setPreview(mgr, 'as_purchaser');
+    await setPreview(mgr, 'purchaser');
     const inPreview = await archivedFor(mgr, own.id);
     expect(inPreview).not.toHaveProperty('removedSellOrderLines');
     expect(inPreview).toHaveProperty('lines', 2);
@@ -201,7 +201,7 @@ describe('PATCH /api/orders/:id — sell-order conflict body', () => {
     expect(asManager.body.sellOrderIds).toEqual([soId]);
     expect(asManager.body.error).toContain(soId);
 
-    await setPreview(mgr, 'as_purchaser');
+    await setPreview(mgr, 'purchaser');
     const inPreview = await remove();
     expect(inPreview.status).toBe(409);
     expect(inPreview.body.offendingLineIds).toEqual([lineIds[0]]);
@@ -256,7 +256,7 @@ describe('GET /api/dashboard — leaderboard money', () => {
     const { token } = await loginAs(ALEX);
     for (const row of await rows(token)) for (const k of MONEY) expect(row).toHaveProperty(k);
 
-    await setPreview(token, 'as_purchaser');
+    await setPreview(token, 'purchaser');
     // A manager has no row of their own — the board lists purchasers.
     for (const row of await rows(token)) for (const k of MONEY) expect(row).not.toHaveProperty(k);
   });
@@ -287,7 +287,7 @@ describe('GET /api/warehouses — manager contact', () => {
     expect(asPurchaser).not.toHaveProperty('managerPhone');
     expect(asPurchaser.manager).toBeTruthy();   // the name stays
 
-    await setPreview(mgr.token, 'as_purchaser');
+    await setPreview(mgr.token, 'purchaser');
     const inPreview = await hk(mgr.token);
     expect(inPreview).not.toHaveProperty('managerEmail');
     expect(inPreview).not.toHaveProperty('managerPhone');
@@ -297,7 +297,7 @@ describe('GET /api/warehouses — manager contact', () => {
 describe('GET /api/inventory/:id/sell-orders', () => {
   beforeEach(async () => { await resetDb(); });
 
-  it('403s a purchaser — the line owner included — and answers a manager, previewing or not', async () => {
+  it('403s a purchaser — the line owner included — and a manager previewing one, and answers a manager', async () => {
     const { token: pur } = await loginAs(MARCUS);
     const { token: mgr } = await loginAs(ALEX);
     const { lineIds } = await createReviewing(pur, mgr);
@@ -311,10 +311,8 @@ describe('GET /api/inventory/:id/sell-orders', () => {
     expect(asManager.status).toBe(200);
     expect(asManager.body.items.map(i => i.id)).toEqual([soId]);
 
-    // Whole-endpoint 403s gate on the real role: the preview is a viewing
-    // convenience, and the page this feeds is already bounced in preview.
-    await setPreview(mgr, 'as_purchaser');
-    expect((await list(mgr)).status).toBe(200);
+    await setPreview(mgr, 'purchaser');
+    expect((await list(mgr)).status).toBe(403);
   });
 });
 
@@ -337,7 +335,7 @@ describe('PATCH /api/orders/:id and /handoff — paymentsLinked', () => {
     expect(asManager.body.paymentsLinked).toBe(0);
 
     const own = await createSubmitted(mgr);
-    await setPreview(mgr, 'as_purchaser');
+    await setPreview(mgr, 'purchaser');
     const inPreview = await save(mgr, own.id);
     expect(inPreview.status).toBe(200);
     expect(inPreview.body).not.toHaveProperty('paymentsLinked');
@@ -363,13 +361,13 @@ describe('POST /api/orders/:id/advance — sell-order conflict body', () => {
     expect(asManager.body.sellOrderIds).toEqual([soId]);
     expect(asManager.body.error).toContain(soId);
 
-    await setPreview(mgr, 'as_purchaser');
+    await setPreview(mgr, 'purchaser');
     const inPreview = await back();
     expect(inPreview.status).toBe(409);
     expect(inPreview.body.offendingLineIds).toEqual([lineIds[0]]);
     expect(inPreview.body).not.toHaveProperty('sellOrderIds');
     expect(inPreview.body.error).not.toContain(soId);
-    await setPreview(mgr, 'actual');
+    await setPreview(mgr, null);
   });
 });
 
@@ -385,11 +383,11 @@ describe('PATCH /api/warehouses/:id — manager contact', () => {
     expect(asManager.status).toBe(200);
     expect(asManager.body.managerEmail).toBe(mgr.user.email);
 
-    await setPreview(mgr.token, 'as_purchaser');
+    await setPreview(mgr.token, 'purchaser');
     const inPreview = await link();
     expect(inPreview.status).toBe(200);
     expect(inPreview.body).not.toHaveProperty('managerEmail');
     expect(inPreview.body).not.toHaveProperty('managerPhone');
-    await setPreview(mgr.token, 'actual');
+    await setPreview(mgr.token, null);
   });
 });

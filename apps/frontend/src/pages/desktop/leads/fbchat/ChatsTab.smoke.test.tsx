@@ -10,6 +10,8 @@ vi.mock('../../../../lib/fbChat', async () => {
   const never = () => new Promise(() => undefined);
   return { ...actual, fbChatApi: Object.fromEntries(Object.keys(actual.fbChatApi).map(k => [k, vi.fn(never)])) };
 });
+// Drawn as a manager sees it; a viewer's is covered with the other view-only pages.
+vi.mock('../../../../lib/access', async (real) => ({ ...await real<typeof import('../../../../lib/access')>(), useMayWork: () => true }));
 vi.mock('../../../../lib/errorToast', () => ({ handleFetchError: vi.fn() }));
 
 const { ChatsTab } = await import('./ChatsTab');
