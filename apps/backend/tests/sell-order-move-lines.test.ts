@@ -101,6 +101,8 @@ describe('moving sell order lines', () => {
 
     const out = (await eventsOf(from)).find(e => e.kind === 'lines_moved')!;
     expect(out.detail).toMatchObject({ direction: 'out', otherOrderId: r.body.orderId, units: 3 });
+    expect((out.detail as { lines: unknown[] }).lines).toContainEqual(
+      expect.objectContaining({ qty: 1, unitPrice: 10, newUnitPrice: 10, currency: 'USD', newCurrency: 'USD' }));
     const inn = (await eventsOf(r.body.orderId)).find(e => e.kind === 'lines_moved')!;
     expect(inn.detail).toMatchObject({ direction: 'in', otherOrderId: from, units: 3 });
   });
@@ -215,6 +217,24 @@ describe('moving sell order lines', () => {
     expect((await tick({ counted: 1, packed: true, seenQty: 1 })).status).toBe(409);
     expect(lineOf(await detail(to), a.id)!.qty).toBe(3);
     expect((await tick({ counted: 3, packed: true, seenQty: 3 })).status).toBe(200);
+  });
+
+  it('records the price a move changed, and Activity files the move under Moved', async () => {
+    const from = await order([{ inventoryId: a.id, qty: 2, unitPrice: 80 }, KIT]);
+    const r = await move(from, [[a.id, 2]], { customerId }, { unitPrice: 50 });
+    for (const id of [from, r.body.orderId]) {
+      const e = (await eventsOf(id)).find(x => x.kind === 'lines_moved')!;
+      expect((e.detail as { lines: unknown[] }).lines[0]).toMatchObject({ qty: 2, unitPrice: 80, newUnitPrice: 50 });
+    }
+    const act = await api<{ events: { kind: string; action: string }[] }>(
+      'GET', '/api/activity?action=moved&limit=200', { token: mgr });
+    expect(act.body.events.find(e => e.kind === 'lines_moved')?.action).toBe('moved');
+  });
+
+  it('refuses to leave an order with nothing but lines at 0', async () => {
+    const from = await order([{ inventoryId: a.id, qty: 1, unitPrice: 10 }, { inventoryId: b.id, qty: 1, unitPrice: 10 }]);
+    await getTestDb()`UPDATE sell_order_lines SET qty = 0 WHERE sell_order_id = ${from} AND inventory_id = ${b.id}`;
+    expect((await move(from, [[a.id, 1]], { customerId })).status).toBe(409);
   });
 
   it('refuses what it cannot move', async () => {

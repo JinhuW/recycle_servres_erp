@@ -152,6 +152,18 @@ describe('bank transactions: sell-order and commission links', () => {
     expect(await paid()).toBe(false);
   });
 
+  it('a reversed PayPal receipt stops counting though the Mercury deposit beside it still stands', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const so = await createSO(token);
+    const paid = async () => (await api<{ order: { paidToBusiness: boolean } }>(
+      'GET', `/api/sell-orders/${so}`, { token })).body.order.paidToBusiness;
+    expect((await link(token, await idOf('m-in'), { sellOrderId: so })).status).toBe(200);
+    expect(await paid()).toBe(true);
+    await getTestDb()`UPDATE bank_transactions SET settle_status = 'reversed' WHERE external_id = ${TXN_IN}`;
+    expect(await paid()).toBe(false);
+  });
+
   it('refuses two targets, a missing, archived or closed sell order', async () => {
     await seed();
     const { token } = await loginAs(ALEX);

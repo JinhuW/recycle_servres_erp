@@ -1762,7 +1762,9 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     soPayLinkExisting: 'Link existing',
     soPayLinkConfirm: 'Link {amount} from {party} to {id}?',
     soPaySearchBankHint: 'Only unlinked payments received in the Business Account are shown.',
-    soPaySearchRmbPh: 'Name, entry number or note',
+    soPayLinkConfirmNoPayer: 'Link {amount} received by {manager}, with no payer named, to {id}?',
+    soPayNoPayer: 'No payer named',
+    soPaySearchRmbPh: 'Payer, manager, entry number or note',
     soPaySearchRmbHint: 'Only receipts in the RMB Flow without an order are shown. Linking one clears its sign-off.',
     fieldPaymentReceiver: 'Payment receiver',
 
@@ -3705,6 +3707,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     sodTakeQtyRange: 'Enter a whole number from 1 to {n}.',
     sodMoveLeavesNone: 'A sell order needs at least one product. Move fewer units, or change the customer instead.',
     sodRemoveLeavesNone: 'A sell order needs at least one product. Remove fewer units, or close the order instead.',
+    sodMoveSignoff: 'Sign-offs on either order have to be given again.',
     sodMoveTo: 'Move to',
     sodMoveExisting: 'Existing order',
     sodMoveNew: 'New order',

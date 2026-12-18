@@ -15,11 +15,13 @@ import '../../../styles/accounting.css';
 // How a sell order was paid: the managers' RMB Flow receipts and the bank
 // payments linked to it. One order can have both, so the switch picks only
 // which kind to add; everything linked stays listed.
-export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, onChanged }: {
+export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version, onChanged }: {
   sellOrderId: string;
   /** False where the API refuses a bank link: a Closed or archived order. */
   takesBank: boolean;
   locale: string;
+  /** Changes when the page changed the order, whose total the ledger carries. */
+  version: string;
   onChanged: () => void;
 }) {
   const { t } = useT();
@@ -35,7 +37,7 @@ export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, onChanged
   const [bankGen, setBankGen] = useState(0);
   // Null until the read answers, and after a failed one: not known is not none.
   const [bankCount, setBankCount] = useState<number | null>(null);
-  const { ledger, reload } = useAccountingTarget(seesRmb ? { sellOrderId } : null);
+  const { ledger, reload } = useAccountingTarget(seesRmb ? { sellOrderId } : null, version);
   const onBankLoaded = useCallback((rows: readonly unknown[] | null) => setBankCount(rows?.length ?? null), []);
 
   if (!seesRmb && !seesBank) return null;

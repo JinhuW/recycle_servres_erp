@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { isRealPhotoUrl, ramShortCode } from '@recycle-erp/shared';
+import { countsFrag } from '../banktx/payments';
 import { getDb, type SqlLike } from '../db';
 import { uploadAttachment, deleteAttachment, StorageUnavailableError } from '../r2';
 import { notify } from '../lib/notify';
@@ -93,7 +94,7 @@ const paymentReceiverSql = (sql: SqlClient, u: User) => !canRead(u, 'rmb.view') 
 // stands, as a PO's live payment does. Payments' data, so only its readers.
 const paidToBusinessSql = (sql: SqlClient, u: User) => !canRead(u, 'payments.view') ? sql`FALSE` : sql`EXISTS (
   SELECT 1 FROM bank_transactions bt
-  WHERE bt.sell_order_id = so.id AND bt.link_kind = 'payment'
+  WHERE bt.sell_order_id = so.id AND bt.link_kind = 'payment' AND ${countsFrag(sql, 'bt')}
     AND bt.settle_status NOT IN ('failed', 'reversed')
 )`;
 

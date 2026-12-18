@@ -276,6 +276,9 @@ describe('accounting', () => {
     const alexLate = await listOf(alex.token, `managerId=${alex.user.id}&from=2026-10-03&to=2026-10-31`);
     expect(alexLate.rows.map(r => r.balance)).toEqual([1050]);
     expect((await api('GET', '/api/accounting/entries?managerId=business', { token: alex.token })).status).toBe(400);
+    // The receipt picker names a receipt with no payer by its manager.
+    const byManager = await listOf(alex.token, `q=${encodeURIComponent(sofia.user.name)}`);
+    expect(byManager.rows.map(r => r.manager.id)).toEqual([sofia.user.id]);
     const searched = await listOf(alex.token, 'q=acme');
     expect(searched.rows.map(r => r.balance)).toEqual([750]);
     // A window that starts late still carries what came before it.

@@ -5,7 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-728](./RS-728-fix-the-findings-of-the-v1-524-1-release-review.md) | in-progress | bug | P1 | Fix the findings of the v1.524.1 release review | 1.525.1 |
+| [RS-728](./RS-728-fix-the-findings-of-the-v1-524-1-release-review.md) | done | bug | P1 | Fix the findings of the v1.524.1 release review | 1.525.2 |
 | [RS-727](./RS-727-market-sold-prices-instead-of-ebay-asking-prices.md) | done | story | P2 | Market: sold prices instead of eBay asking prices | 1.525.0 |
 | [RS-726](./RS-726-sell-order-remove-or-move-a-group-of-products.md) | done | story | P2 | Sell order: remove or move a group of products | 1.524.0 |
 | [RS-725](./RS-725-sell-order-payment-section-links-an-rmb-flow-receipt.md) | done | story | P2 | Sell order Payment section links an RMB Flow receipt or a bank payment | 1.523.0 |
