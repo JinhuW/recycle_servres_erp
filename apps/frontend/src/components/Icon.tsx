@@ -10,7 +10,7 @@ export type IconName =
   | 'user' | 'shield' | 'logout' | 'check' | 'check2' | 'sparkles'
   | 'upload' | 'rotate' | 'trending' | 'dollar' | 'download'
   | 'filter' | 'search' | 'lock' | 'eye' | 'edit' | 'trash'
-  | 'plus' | 'x' | 'arrow' | 'arrowUp' | 'arrowDown'
+  | 'plus' | 'x' | 'more' | 'arrow' | 'arrowUp' | 'arrowDown'
   | 'chip' | 'drive' | 'box' | 'warehouse' | 'medal' | 'flag'
   | 'clock' | 'info' | 'alert' | 'flash' | 'hash' | 'scan'
   | 'settings' | 'bell' | 'tag' | 'trendDown' | 'minus'
@@ -67,6 +67,7 @@ const PATHS: Record<IconName, JSX.Element> = {
   plus: <><path d="M12 5v14M5 12h14"/></>,
   x:    <><path d="M18 6L6 18M6 6l12 12"/></>,
   arrow:     <><path d="M5 12h14M13 6l6 6-6 6"/></>,
+  more:      <><path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth={2.5}/></>,
   arrowUp:   <><path d="M7 17l10-10M7 7h10v10"/></>,
   arrowDown: <><path d="M7 7l10 10M17 7v10H7"/></>,
   chip:  <><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 8v8M15 8v8M8 9h8M8 15h8"/><path d="M2 10h2M2 14h2M20 10h2M20 14h2M10 2v2M14 2v2M10 20v2M14 20v2"/></>,

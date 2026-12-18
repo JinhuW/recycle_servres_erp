@@ -177,6 +177,13 @@ function summarise(e: Event, ctx: Ctx): Summary {
       note: typeof d.note === 'string' ? d.note : undefined,
     };
   }
+  if (e.kind === 'lines_moved') {
+    return {
+      plain: t(d.direction === 'in' ? 'historyMovedIn' : 'historyMovedOut', {
+        n: Number(d.units ?? 0), id: String(d.otherOrderId ?? ''),
+      }),
+    };
+  }
   if (e.kind === 'line_photo_added' || e.kind === 'line_photo_removed') {
     return {
       plain: t(e.kind === 'line_photo_added' ? 'acPhotoAdded' : 'acPhotoRemoved'),

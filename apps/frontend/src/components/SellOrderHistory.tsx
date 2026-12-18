@@ -31,6 +31,7 @@ const KIND_ICON: Record<SellOrderEvent['kind'], IconName> = {
   signed_off:          'check',
   signoff_withdrawn:   'rotate',
   stock_found:         'plus',
+  lines_moved:         'arrow',
 };
 
 type Tone = 'pos' | 'info' | 'warn' | 'muted';
@@ -52,6 +53,7 @@ const KIND_TONE: Record<SellOrderEvent['kind'], Tone> = {
   signed_off:          'pos',
   signoff_withdrawn:   'warn',
   stock_found:         'warn',
+  lines_moved:         'info',
 };
 
 // Tone palette mirrors the .chip rules in tokens.css so the bubbles read as
@@ -240,6 +242,16 @@ function summarize(event: SellOrderEvent, locale: string, t: TFn): React.ReactNo
     }
     case 'signed_off':        return <>{t('historySignedOff')}</>;
     case 'signoff_withdrawn': return <>{t('historySignoffWithdrawn')}</>;
+    case 'lines_moved': {
+      const other = String(d.otherOrderId ?? '');
+      const labels = [...new Set(((d.lines as { label?: string }[]) ?? []).map(l => l.label).filter(Boolean))].join(', ');
+      return (
+        <>
+          {linkedSentence(t(d.direction === 'in' ? 'historyMovedIn' : 'historyMovedOut', { n: String(d.units ?? '') }), other, '/sell-orders/' + other)}
+          {labels && <> · <b>{labels}</b></>}
+        </>
+      );
+    }
     case 'stock_found':
       return <>{t('historyStockFound', { n: String(d.qty ?? ''), lot: String(d.lot ?? '') })}{d.note ? <> · "{String(d.note)}"</> : null}</>;
   }
