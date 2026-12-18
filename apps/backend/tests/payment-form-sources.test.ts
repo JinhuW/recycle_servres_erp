@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetDb, getTestDb } from './helpers/db';
 import { api, multipart } from './helpers/app';
 import { loginAs, ALEX, MARCUS } from './helpers/auth';
+import { createSellOrderOn } from './helpers/fixtures';
+import { freeSellableLine } from './helpers/inventory';
 import { removeAiKeys, seedOpenRouterKey } from './helpers/aiKeys';
 
 describe('commission transaction search and receipt amounts', () => {
@@ -85,6 +87,23 @@ describe('commission transaction search and receipt amounts', () => {
       body: { kind: 'commission', targetId: other, onlyUnlinked: true } });
     expect(stale.status).toBe(409);
     expect((await getTestDb()`SELECT order_id FROM accounting_entries WHERE id = ${id}`)[0].order_id).toBe(orderId);
+  });
+
+  it('links a receipt booked without an order to a sell order, which then names its receiver', async () => {
+    const line = await freeSellableLine(alex.token, 1);
+    const so = await createSellOrderOn(alex.token, line.id, 'PN-1', 1, 90);
+    const id = await entry({ direction: 'in' });
+    const at = await api<{ entry: { review: { version: string } } }>('GET', `/api/accounting/entries/${id}`, { token: alex.token });
+    const link = () => api('PATCH', `/api/accounting/entries/${id}`, { token: alex.token, body: {
+      kind: 'sale', targetId: so, onlyUnlinked: true, expectedVersion: at.body.entry.review.version,
+    } });
+    expect((await link()).status).toBe(200);
+    const book = await api<{ entries: { id: string; kind: string; direction: string }[] }>(
+      'GET', `/api/accounting/by-sell-order/${so}`, { token: alex.token });
+    expect(book.body.entries).toMatchObject([{ id, kind: 'sale', direction: 'in' }]);
+    const order = await api<{ order: { paymentReceiverName: string } }>('GET', `/api/sell-orders/${so}`, { token: alex.token });
+    expect(order.body.order.paymentReceiverName).toBe(alex.user.name);
+    expect((await link()).status).toBe(409);
   });
 
   it('refuses a receipt whose amount changed after the transaction search', async () => {
