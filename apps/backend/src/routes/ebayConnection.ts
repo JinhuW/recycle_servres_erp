@@ -9,7 +9,11 @@ import {
 } from '../ebay/connection';
 import { consentUrl, EBAY_SCOPES, EbayOAuthError, exchangeCode, mintAppToken } from '../ebay/oauth';
 import { browseKeys, ebayAppKeysKey, productionConfig, removeBrowseKeys, storeBrowseKeys } from '../ebay/appKeys';
+import {
+  SoldApiError, soldPriceKey, soldPriceSealKey, soldUsage, storeSoldPriceKey, type SoldUsage,
+} from '../ebay/soldPrices';
 import { syncEbayOrders } from '../ebay/sync';
+import { requireAccess } from '../lib/access';
 import { log } from '../lib/log';
 import { requireManager } from '../lib/role';
 import { ebayKey, seal } from '../lib/sealed';
@@ -215,8 +219,8 @@ app.post('/sync', requireManager, async (c) => {
   }
 });
 
-// The app keyset behind the Market's eBay price (ebay/marketPrices.ts). Only
-// the client id and the secret's last four ever leave the server.
+// An eBay app keyset for the Browse API, kept for a later use: nothing searches
+// with it since the Market stopped showing asking prices. Only the client id and the secret's last four ever leave the server.
 async function priceKeysJson(env: Env) {
   const sql = getDb(env);
   const keys = await browseKeys(sql, env);
@@ -277,6 +281,67 @@ app.put('/price-keys', requireManager, async (c) => {
 app.delete('/price-keys', requireManager, async (c) => {
   await removeBrowseKeys(getDb(c.env));
   return c.json(await priceKeysJson(c.env));
+});
+
+// The CompSniper key behind the Market's eBay sold price (ebay/soldPrices.ts).
+// Only its last four ever leave the server.
+async function soldPriceKeyJson(env: Env, known?: SoldUsage) {
+  const sql = getDb(env);
+  const apiKey = await soldPriceKey(sql, env);
+  const [row] = await sql<{ updated_at: Date; updated_by_name: string | null }[]>`
+    SELECT k.updated_at, u.name AS updated_by_name
+    FROM sold_price_keys k LEFT JOIN users u ON u.id = k.updated_by WHERE k.id = 1`;
+  const [stats] = await sql<{ priced: number; no_match: number; skipped: number; unchecked: number; last: Date | null }[]>`
+    SELECT COUNT(*) FILTER (WHERE ebay_sold_price IS NOT NULL)::int AS priced,
+           COUNT(*) FILTER (WHERE ebay_sold_skip = 'no_match')::int AS no_match,
+           COUNT(*) FILTER (WHERE ebay_sold_skip IN ('empty', 'note'))::int AS skipped,
+           COUNT(*) FILTER (WHERE ebay_sold_checked_at IS NULL)::int AS unchecked,
+           MAX(ebay_sold_checked_at) AS last
+    FROM ref_prices`;
+  // The page still opens when CompSniper is down; it only loses the quota line.
+  const usage = known ?? (apiKey ? await soldUsage(apiKey).catch(() => null) : null);
+  return {
+    saved: apiKey !== null,
+    last4: apiKey?.slice(-4) ?? null,
+    // Blanked by the prod→dev copy, or a rotated FB_POOL_KEY.
+    storedUnreadable: !!row && apiKey === null,
+    keyAvailable: soldPriceSealKey(env) !== null,
+    updatedAt: row?.updated_at.toISOString() ?? null,
+    updatedBy: row?.updated_by_name ?? null,
+    usage,
+    stats: {
+      priced: stats.priced, noMatch: stats.no_match, skipped: stats.skipped, unchecked: stats.unchecked,
+      lastCheckedAt: stats.last?.toISOString() ?? null,
+    },
+  };
+}
+
+app.get('/sold-price-key', requireAccess('settings.manage'), async (c) => c.json(await soldPriceKeyJson(c.env)));
+
+// Tested by reading the account's quota, which costs no search.
+app.put('/sold-price-key', requireAccess('settings.manage'), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as null | { apiKey?: unknown };
+  const apiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
+  if (!/^[\x21-\x7e]{10,200}$/.test(apiKey)) return c.json({ error: 'Paste the CompSniper API key.' }, 400);
+  const sealKey = soldPriceSealKey(c.env);
+  if (!sealKey) return c.json({ error: 'FB_POOL_KEY is not set on this server, so the key cannot be sealed.' }, 503);
+  let usage: SoldUsage;
+  try {
+    usage = await soldUsage(apiKey);
+  } catch (e) {
+    if (e instanceof SoldApiError && (e.status === 401 || e.status === 403)) {
+      return c.json({ error: `CompSniper refused this key: ${e.message}` }, 400);
+    }
+    return c.json({ error: 'Could not reach CompSniper to test the key — try again.' }, 502);
+  }
+  await storeSoldPriceKey(getDb(c.env), sealKey, apiKey, c.var.user.id);
+  ebayLog.info('sold-price key saved', { userId: c.var.user.id, plan: usage.plan });
+  return c.json(await soldPriceKeyJson(c.env, usage));
+});
+
+app.delete('/sold-price-key', requireAccess('settings.manage'), async (c) => {
+  await getDb(c.env)`DELETE FROM sold_price_keys WHERE id = 1`;
+  return c.json(await soldPriceKeyJson(c.env));
 });
 
 export default app;

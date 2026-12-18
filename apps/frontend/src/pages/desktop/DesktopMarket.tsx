@@ -5,7 +5,7 @@ import { useSentinel } from '../../lib/useSentinel';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { handleFetchError } from '../../lib/errorToast';
-import { fmtUSD, fmtUSD0, relTime } from '../../lib/format';
+import { fmtCalendarDayShort, fmtUSD, fmtUSD0, relTime } from '../../lib/format';
 import { priceSources, categoryFilterOptions } from '../../lib/lookups';
 import type { RefPrice } from '../../lib/types';
 import { TableSkeleton } from '../../components/Skeleton';
@@ -68,13 +68,50 @@ function DemandPill({ level }: { level: 'high' | 'medium' | 'low' }) {
   return <span className={'chip ' + m.cls} style={{ fontSize: 10.5 }}><Icon name={m.icon} size={10} /> {m.label}</span>;
 }
 
+// The eBay sale of the last 30 days with the lowest price per unit, linked; or
+// why there is none.
+function EbaySoldCell({ sold }: { sold: RefPrice['ebaySold'] }) {
+  const { t, locale } = useT();
+  if (sold.price == null || !sold.url || !sold.soldOn) {
+    const why = sold.skip === 'empty' ? t('mktEbaySkipEmpty')
+      : sold.skip === 'note' ? t('mktEbaySkipNote')
+      : sold.skip === 'no_match' ? t('mktEbayNoSale')
+      : t('mktEbayNotChecked');
+    return (
+      <>
+        <div className="mono muted">—</div>
+        <div style={{ fontSize: 10.5, color: 'var(--fg-subtle)' }}>{why}</div>
+      </>
+    );
+  }
+  const when = fmtCalendarDayShort(sold.soldOn, locale);
+  return (
+    <>
+      <a
+        className="mono"
+        href={sold.url}
+        target="_blank"
+        rel="noreferrer noopener"
+        title={sold.title ?? undefined}
+        onClick={(ev) => ev.stopPropagation()}
+        style={{ fontWeight: 500, color: 'var(--accent-strong)' }}
+      >{fmtUSD(sold.price, locale)}</a>
+      <div style={{ fontSize: 10.5, color: 'var(--fg-subtle)' }}>
+        {sold.qty != null && sold.qty > 1
+          ? t('mktEbaySoldLot', { when, n: sold.qty, total: fmtUSD(sold.total, locale) })
+          : t('mktEbaySoldOn', { when })}
+      </div>
+    </>
+  );
+}
+
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 type Sort =
   | 'recent' | 'sell-high' | 'rising' | 'falling' | 'samples'
   | 'oldest' | 'label-asc' | 'label-desc' | 'part-asc' | 'part-desc'
   | 'lastsell-high' | 'lastsell-low' | 'maxbuy-high' | 'maxbuy-low'
-  | 'paid-high' | 'paid-low';
+  | 'paid-high' | 'paid-low' | 'ebaysold-high' | 'ebaysold-low';
 
 // The curated dropdown options; a header click can set any other Sort, and the
 // select then shows a synthetic "sorted by column" entry instead of going blank.
@@ -90,6 +127,7 @@ const COL_SORTS = {
   trend:   { asc: 'falling',      desc: 'rising',        first: 'desc' },
   maxbuy:  { asc: 'maxbuy-low',   desc: 'maxbuy-high',   first: 'desc' },
   paid:    { asc: 'paid-low',     desc: 'paid-high',     first: 'desc' },
+  ebay:    { asc: 'ebaysold-low', desc: 'ebaysold-high', first: 'desc' },
   updated: { asc: 'oldest',       desc: 'recent',        first: 'desc' },
 } as const satisfies Record<string, { asc: Sort; desc: Sort; first: 'asc' | 'desc' }>;
 type ColKey = keyof typeof COL_SORTS;
@@ -325,6 +363,7 @@ export function DesktopMarket() {
               <col style={{ width: 140 }} />
               <col style={{ width: 185 }} />
               <col style={{ width: 115 }} />
+              <col style={{ width: 125 }} />
               <col style={{ width: 120 }} />
               <col style={{ width: 90 }} />
               <col style={{ width: 35 }} />
@@ -336,6 +375,7 @@ export function DesktopMarket() {
                 {sortableTh('sell', t('mktColLastSell'), 'num', { color: 'var(--pos)' })}
                 {sortableTh('trend', t('mktCol12wTrend'))}
                 {sortableTh('maxbuy', t('mktColMaxBuy'), 'num', { color: 'var(--accent-strong)' })}
+                {sortableTh('ebay', t('mktColEbaySold'), 'num')}
                 {sortableTh('paid', t('lastPaid'), 'num')}
                 {sortableTh('updated', t('mktColUpdated'))}
                 <th></th>
@@ -457,6 +497,7 @@ export function DesktopMarket() {
                           </div>
                         )}
                       </td>
+                      <td className="num"><EbaySoldCell sold={r.ebaySold} /></td>
                       <td className="num">
                         <div className="mono" style={{ color: !hasTarget ? 'var(--fg-subtle)' : onTarget ? 'var(--fg)' : 'var(--neg)', fontWeight: 500 }}>
                           {fmtUSD(r.target, locale)}
@@ -478,7 +519,7 @@ export function DesktopMarket() {
                     </tr>
                     {isOpen && (
                       <tr style={{ background: 'var(--bg-soft)' }}>
-                        <td colSpan={8} style={{ padding: 18 }}>
+                        <td colSpan={9} style={{ padding: 18 }}>
                           <DetailExpand row={r} sellHistory={sellHistory} targetMargin={targetMargin} />
                         </td>
                       </tr>
@@ -488,14 +529,14 @@ export function DesktopMarket() {
               })}
               {hasMore && (
                 <tr ref={sentinelRef}>
-                  <td colSpan={8} style={{ padding: 16, textAlign: 'center', color: 'var(--fg-subtle)', fontSize: 12 }}>
+                  <td colSpan={9} style={{ padding: 16, textAlign: 'center', color: 'var(--fg-subtle)', fontSize: 12 }}>
                     {t('mktLoadingMore')}
                   </td>
                 </tr>
               )}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={8} style={{ padding: 32, textAlign: 'center', color: 'var(--fg-subtle)' }}>
+                  <td colSpan={9} style={{ padding: 32, textAlign: 'center', color: 'var(--fg-subtle)' }}>
                     {t('mktNoMatching')}
                   </td>
                 </tr>

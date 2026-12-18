@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { getDb } from '../db';
 import { getWorkspaceSetting } from '../lib/settings';
-import { formatRefPrice, marketValueSelect, maxBuyFor } from '../lib/market';
+import { formatRefPrice, marketValueSelect, maxBuyFor, soldPriceCol } from '../lib/market';
 import { applyMarketWrites } from '../lib/marketWrite';
 import { appendPriceEvent, appendPriceEvents } from '../lib/refPriceEvents';
 import { escapeLike } from '../lib/pagination';
@@ -48,6 +48,8 @@ market.get('/', async (c) => {
     // factor doesn't change the order, so sort on the basis directly.
     : sortParam === 'maxbuy-high' ? sql`COALESCE(rp.last_price, rp.avg_sell) DESC NULLS LAST`
     : sortParam === 'maxbuy-low'  ? sql`COALESCE(rp.last_price, rp.avg_sell) ASC NULLS LAST`
+    : sortParam === 'ebaysold-high' ? sql`${soldPriceCol(sql)} DESC NULLS LAST`
+    : sortParam === 'ebaysold-low'  ? sql`${soldPriceCol(sql)} ASC NULLS LAST`
     : sortParam === 'paid-high' ? sql`rp.target DESC NULLS LAST`
     : sortParam === 'paid-low'  ? sql`rp.target ASC NULLS LAST`
     : sortParam === 'oldest' ? sql`rp.updated_at ASC`
