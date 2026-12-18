@@ -2,12 +2,12 @@
 id: RS-725
 title: Sell order: remove or move a group of products
 type: story
-status: backlog
+status: done
 priority: P2
 created: 2026-12-18
 reporter: jinhu
 branch: JinhuW/sell-order-line-group
-pr:
+pr: 1401
 version: 1.523.0
 related: [RS-499]
 ---
