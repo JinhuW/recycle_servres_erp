@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-18
 reporter: jinhu
 branch: JinhuW/payment-section-rmb-flow
-pr:
+pr: 1400
 version: 1.523.0
 related: []
 ---
