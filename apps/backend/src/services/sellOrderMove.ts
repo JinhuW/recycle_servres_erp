@@ -107,8 +107,8 @@ export async function moveSellOrderLinesTx(
     throw new MoveRefusal(409, 'a sell order needs at least one product — leave something on this one');
   }
 
-  // Closing an eBay sale's order puts the whole sale back on its listing, so
-  // units of it on another order would be offered twice.
+  // The order of an eBay sale is the record of what that buyer bought, so a
+  // move can't hand its units to someone else.
   const lots = moved.flatMap(m => (m.line.inventory_id ? [m.line.inventory_id] : []));
   const [onEbay] = await tx<{ id: string }[]>`
     SELECT el.id FROM ebay_sales es JOIN ebay_listings el ON el.id = es.listing_id

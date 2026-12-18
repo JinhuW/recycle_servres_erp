@@ -99,7 +99,9 @@ export async function lotStock(sql: SqlLike, inventoryId: string): Promise<LotSt
  * listing's remainder again — a sold-out listing left with something to
  * offer is Listed once more (and, if it was published through the API, marked
  * for the order sync to check against eBay), and an Ended one stays Ended,
- * which hands the units back to the lot. Runs in the close's transaction,
+ * which hands the units back to the lot. Only units still on the order go back
+ * on the listing: any taken off it by an edit returned to the lot then, and may
+ * have been sold since. Runs in the close's transaction,
  * after the sell order's lock; the listing is locked here, as confirming a
  * sale locks it.
  */
@@ -112,20 +114,34 @@ export async function releaseEbaySalesTx(
     ORDER BY listing_id, id
   `;
   for (const s of sales) {
-    const [listing] = await tx<{ status: string; ebay_offer_id: string | null }[]>`
-      SELECT status, ebay_offer_id FROM ebay_listings WHERE id = ${s.listing_id} FOR UPDATE
+    const [listing] = await tx<{ status: string; ebay_offer_id: string | null; inventory_id: string | null }[]>`
+      SELECT status, ebay_offer_id, inventory_id FROM ebay_listings WHERE id = ${s.listing_id} FOR UPDATE
     `;
+    // A deleted lot has no stock to count against, so its sale goes back whole.
+    const [{ on_order: onOrder }] = await tx<{ on_order: number }[]>`
+      SELECT COALESCE(SUM(qty), 0)::int AS on_order FROM sell_order_lines
+      WHERE sell_order_id = ${sellOrderId} AND inventory_id = ${listing.inventory_id}
+    `;
+    const back = listing.inventory_id === null ? s.qty : Math.min(s.qty, onOrder);
     await tx`UPDATE ebay_sales SET status = 'Dismissed' WHERE id = ${s.id}`;
     await tx`
       INSERT INTO ebay_listing_events (listing_id, kind, note, detail, actor_id)
-      VALUES (${s.listing_id}, 'sale_dismissed', ${`sell order ${sellOrderId} closed`},
-              ${tx.json({ saleId: s.id, qty: s.qty, sellOrderId, closeReason: reason })}, ${actorId})
+      VALUES (${s.listing_id}, 'sale_dismissed', ${`sell order ${sellOrderId} closed`
+                + (back < s.qty ? ` with ${back} of ${s.qty} units still on it` : '')},
+              ${tx.json({ saleId: s.id, qty: s.qty, returnedQty: back, sellOrderId, closeReason: reason })}, ${actorId})
     `;
     // A sale eBay made past the listing's qty, once undone, leaves it with
     // nothing to offer: it stays Sold rather than hold units it never had.
-    const [{ remaining }] = await tx<{ remaining: number }[]>`
-      SELECT ${ebayRemainingSql(tx, tx`el`)} AS remaining FROM ebay_listings el WHERE el.id = ${s.listing_id}
+    const [{ undone }] = await tx<{ undone: number }[]>`
+      SELECT ${ebayRemainingSql(tx, tx`el`)} AS undone FROM ebay_listings el WHERE el.id = ${s.listing_id}
     `;
+    const remaining = Math.min(undone, Math.max(0, undone - s.qty) + back);
+    // A listing left with nothing holds nothing, so its qty stays as the record.
+    if (remaining > 0 && remaining < undone && listing.status !== 'Ended') {
+      await tx`
+        UPDATE ebay_listings SET qty = qty - ${undone - remaining}, updated_at = NOW() WHERE id = ${s.listing_id}
+      `;
+    }
     if (listing.status === 'Sold' && remaining > 0) {
       // Listed again, so the units stay held until eBay has been asked: an
       // item published through the API may have come down when it sold out
