@@ -63,7 +63,7 @@ export function OpenSellOrderList({ locale, onPick, selectedId, excludeId, autoF
         {rows === null ? (
           <div className="so-pick-empty">{t('invAddToSoLoading')}</div>
         ) : visible.length === 0 ? (
-          <div className="so-pick-empty">{t('invAddToSoEmpty')}</div>
+          <div className="so-pick-empty">{t(q.trim() ? 'sodNoMatches' : 'invAddToSoEmpty')}</div>
         ) : visible.map(o => (
           <button
             key={o.id}
