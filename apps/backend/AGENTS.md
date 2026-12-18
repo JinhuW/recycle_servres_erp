@@ -208,8 +208,8 @@ together with its other side (root AGENTS.md → *Contracts*).
   `wrapSized`, and keep `erp:sql` opt-in on the server (`optIn`) and off
   `client_credentials` clients.
 - **Settings ▸ Connectors lists the tools from the same registry**
-  (`GET /api/me/mcp-tools` → `mcpToolCatalog(role)`), filtered by
-  `restrictScopesToRole`.  A new tool or scope shows up there with no
+  (`GET /api/me/mcp-tools` → `mcpToolCatalog(user)`), filtered by
+  `restrictScopes`.  A new tool or scope shows up there with no
   frontend change.  A new scope's label still needs `lib/connectorScopes.ts`
   and both i18n files.
 - **The public origin in every OAuth document comes from `resolvePublicOrigin`**
@@ -225,10 +225,13 @@ together with its other side (root AGENTS.md → *Contracts*).
   and globally.  `registration_endpoint` is advertised only when it's on — an
   endpoint that 403s makes clients fail hard instead of falling back to a
   manual client ID.
-- Interactive consent is role-ceilinged (`restrictScopesToRole`): a **manager**
-  can grant any scope; every other role keeps only `market:read` — sell-order
-  reads included in the drop, not just `:write`.  Re-derived on every refresh
-  rotation.  Manager-minted service clients are exempt.
+- Interactive consent is ceilinged by what the person holds
+  (`restrictScopes`, `src/oauth/tokens.ts`): the built-in **Manager** can grant
+  any scope; anyone else keeps only `market:read`, and only while they hold
+  `market.view` — sell-order reads included in the drop, not just `:write`.
+  Re-derived from the live set on every refresh rotation, so losing a tab ends
+  the grant.  A preview never reaches consent.  Manager-minted service clients
+  are exempt.
 - Loopback redirect URIs match **ignoring the port** (RFC 8252 §7.3) so Claude
   Code's ephemeral port works.  That applies to the `/authorize` allowlist only —
   the token endpoint stays an exact match against the URI recorded on the code.

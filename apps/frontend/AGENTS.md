@@ -24,6 +24,14 @@ relative to the repo root.
   raw English in JSX.
 - User preferences (theme, list-view modes, etc.) flow through
   `lib/preferences.tsx`.  Add new keys there, not in component-local state.
+- **Ask for an access, not the role** (`lib/access.ts`).  `useCan()(key)`
+  says whether the viewer may open what `key` covers (in a preview, the
+  previewed role's set); `useMayWork(key)` says whether they may also change
+  things there, since most tabs are view only for anyone but a Manager.  A
+  new page names its access in `lib/desktopNav.ts` / `lib/phoneNav.ts`, and
+  a page or panel draws, and fetches, nothing the viewer doesn't hold: the
+  API refuses it once access limits are on.  Don't add `role === 'manager'`
+  checks.
 - Dialogs use `components/Modal.tsx`.  Escape is a stack (`lib/escapeStack.ts`)
   where only the top entry fires, so **never turn Escape off with
   `useEscapeKey(fn, !busy)` while a dialog is open** — the key would fall
