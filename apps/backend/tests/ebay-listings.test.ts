@@ -394,6 +394,74 @@ describe('eBay listings', () => {
     expect(await pickerQty(token, line.id)).toBe(line.qty - 1);
   });
 
+  describe('closing an eBay order some units were taken off', () => {
+    // A sale of `sold` units on a listing of `listed`, with `left` of them still
+    // on its order and the rest sold to someone else before the order closes.
+    async function closeWithLeft(listed: number, sold: number, left: number) {
+      const { token } = await loginAs(ALEX);
+      const { token: op } = await loginAs(EBAY);
+      const line = await freeSellableLine(token, 5);
+      const { body: { ids: [id] } } = await list(token, line.id, [{ qty: listed, listPrice: 30 }]);
+      await linkItem(op, id, '255012345701');
+      const { body: sale } = await markSold(op, id, sold);
+      const sellOrderLine = (qty: number) => ({
+        inventoryId: line.id, category: 'RAM', label: 'x', qty, unitPrice: 39, warehouseId: null, condition: null,
+      });
+      expect((await api('PATCH', `/api/sell-orders/${sale.sellOrderId}`, {
+        token, body: { lines: [sellOrderLine(left)] },
+      })).status).toBe(200);
+
+      const sql = getTestDb();
+      const [{ id: customerId }] = await sql<{ id: string }[]>`SELECT id FROM customers WHERE name <> 'eBay' LIMIT 1`;
+      const other = await api<{ id: string }>('POST', '/api/sell-orders', {
+        token, body: { customerId, lines: [sellOrderLine(sold - left)] },
+      });
+      expect(other.status).toBe(201);
+      await signOffAll(other.body.id);
+      const shipped = await api('POST', `/api/sell-orders/${other.body.id}/status`, {
+        token, body: { to: 'Shipped', note: 'x' },
+      });
+      expect(shipped.status).toBe(200);
+
+      expect((await api('POST', `/api/sell-orders/${sale.sellOrderId}/status`, {
+        token, body: { to: 'Closed', closeReasonId: 'customer_cancelled', note: 'buyer cancelled on eBay' },
+      })).status).toBe(200);
+      const { body: { listing } } = await api<{
+        listing: { status: string; qty: number; remaining: number; lot: { stock: { sellable: number; heldForEbay: number } } };
+      }>('GET', `/api/ebay/listings/${id}`, { token });
+      const [event] = await sql<{ note: string; detail: { qty: number; returnedQty: number } }[]>`
+        SELECT note, detail FROM ebay_listing_events WHERE listing_id = ${id} AND kind = 'sale_dismissed'`;
+      return { token, op, line, sale, listing, event };
+    }
+
+    it('puts back only the units still on it', async () => {
+      const { line, listing, event } = await closeWithLeft(3, 3, 1);
+      expect(listing).toMatchObject({ status: 'Listed', qty: 1, remaining: 1 });
+      expect(listing.lot.stock).toMatchObject({ heldForEbay: 1, sellable: line.qty - 3 });
+      expect(event.detail).toMatchObject({ qty: 3, returnedQty: 1 });
+      expect(event.note).toContain('1 of 3');
+    });
+
+    it('leaves a sold-out listing Sold when none are left', async () => {
+      const { line, listing } = await closeWithLeft(2, 2, 0);
+      expect(listing).toMatchObject({ status: 'Sold', qty: 2 });
+      expect(listing.lot.stock).toMatchObject({ heldForEbay: 0, sellable: line.qty - 2 });
+    });
+
+    it('a listing with units still for sale grows only by what came back', async () => {
+      const { line, listing } = await closeWithLeft(4, 2, 1);
+      expect(listing).toMatchObject({ status: 'Listed', qty: 3, remaining: 3 });
+      expect(listing.lot.stock).toMatchObject({ heldForEbay: 3, sellable: line.qty - 4 });
+    });
+
+    it('the sale can still be restored and confirmed while the lot has the units', async () => {
+      const { op, line, sale, token } = await closeWithLeft(2, 2, 1);
+      expect((await api('POST', `/api/ebay/sales/${sale.saleId}/restore`, { token: op })).status).toBe(200);
+      expect((await api('POST', `/api/ebay/sales/${sale.saleId}/confirm`, { token: op })).status).toBe(200);
+      expect(await pickerQty(token, line.id)).toBe(line.qty - 3);
+    });
+  });
+
   it('a linked item # is unique across listings', async () => {
     const { token } = await loginAs(ALEX);
     const line = await freeSellableLine(token, 2);
