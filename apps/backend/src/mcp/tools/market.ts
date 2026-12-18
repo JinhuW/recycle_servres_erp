@@ -20,8 +20,9 @@ export const TOOL_DEFS = [
       'price, the basis for buying decisions) with lastPriceAt and lastPriceSource; avgSell / low / high / target ' +
       '(historical sell statistics); trend (change in avgSell at the last scraper push, as a fraction: 0.05 = +5%); maxBuy (recommended maximum purchase price = ' +
       'basis x (1 - target margin), where basis is lastPrice or, if unset, avgSell); samples and source (how the ' +
-      'stats were derived); internalSales (the team\'s own last-30-day average sell price and sample count); and ' +
-      'recentPrices (up to 12 recent price events). All money values are in the workspace base currency (USD). ' +
+      'stats were derived); internalSales (the team\'s own last-30-day average sell price and sample count); ' +
+      'ebaySold (the lowest eBay sale of the last 30 days per single unit, before shipping, with its date and link; ' +
+      'for reference, never part of maxBuy); and recentPrices (up to 12 recent price events). All money values are in the workspace base currency (USD). ' +
       'Requires the market:read scope.',
     inputSchema: {
       type: 'object',

@@ -2,13 +2,13 @@
 id: RS-727
 title: Market: sold prices instead of eBay asking prices
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-18
 reporter: jinhu
-branch: feat/hide-ebay-asking-price
+branch: feat/ebay-sold-prices
 pr:
-version: 1.524.1
+version: 1.525.0
 related: [RS-684, RS-722]
 ---
 
@@ -27,13 +27,17 @@ The Market page's eBay column (RS-684, RS-722) came from eBay's Browse API,
 which only has active listings. eBay limits its sold-price API (Marketplace
 Insights) to approved partners.
 
+Compared on 20 of the team's parts, CompSniper had the lower sold price on 10,
+SoldComps.io on 2, and they tied on 7. The owner chose CompSniper, and chose to
+show the true lowest sale even when it looks far too cheap.
+
 ## Acceptance criteria
 
 - [x] No page, API answer or MCP tool shows an eBay asking price, and the
   background lookups have stopped (v1.524.1).
-- [ ] Each part shows its lowest sold price of the last 30 days, per single
+- [x] Each part shows its lowest sold price of the last 30 days, per single
   unit, linked to the sale.
-- [ ] A sold lot counts at its price divided by its quantity, and is left out
+- [x] A sold lot counts at its price divided by its quantity, and is left out
   when the quantity is unclear.
 
 ## Out of scope

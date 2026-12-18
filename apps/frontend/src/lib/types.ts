@@ -469,6 +469,16 @@ export type RefPrice = {
   lastPriceAt: string | null;
   lastPriceSource: string | null;
   recentPrices: { ts: string; price: number }[];
+  ebaySold: {
+    price: number | null;
+    total: number | null;
+    qty: number | null;
+    soldOn: string | null;
+    url: string | null;
+    title: string | null;
+    checkedAt: string | null;
+    skip: 'empty' | 'note' | 'no_match' | null;
+  };
 };
 
 export type Notification = {

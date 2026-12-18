@@ -62,6 +62,7 @@ export const GATE_RULES: readonly GateRule[] = [
   { path: '/api/ebay', any: ['ebay.view'] },
   { path: '/api/ebay/connection', any: ['settings.manage'] },
   { path: '/api/ebay/price-keys', any: ['settings.manage'] },
+  { path: '/api/ebay/sold-price-key', any: ['settings.manage'] },
   { path: '/api/ebay/oauth', any: ['settings.manage'] },
   // A browser landing from eBay: it checks the session and the role itself, so
   // that a refusal goes back to the page instead of reading as signed out.

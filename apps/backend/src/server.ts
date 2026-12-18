@@ -16,6 +16,7 @@ import { onShutdown } from './lib/shutdown';
 import { startPackageTrackingLoop } from './shipping/track';
 import { startBankSyncLoop } from './banktx/sync';
 import { startEbaySyncLoop } from './ebay/sync';
+import { startSoldPriceLoop } from './ebay/soldPrices';
 import { startWebSubmissionPurgeLoop } from './lib/webSubmissionPurge';
 import { attachVncBridge, closeVncBridges } from './vncBridge';
 import { startMailInboxLoop } from './mail/inbox';
@@ -55,6 +56,7 @@ const loops = [
   startPackageTrackingLoop(getDb(env), env),
   startBankSyncLoop(env),
   startEbaySyncLoop(env),
+  startSoldPriceLoop(env),
   startWebSubmissionPurgeLoop(getDb(env), env),
   startMailInboxLoop(getDb(env), env),
   startPoAiReviewLoop(getDb(env), env),
