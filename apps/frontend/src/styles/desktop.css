@@ -1224,6 +1224,8 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center;
 }
 .so-fold-meta > span, .so-fold-meta > a { white-space: nowrap; }
+/* Part numbers run to 30-odd characters. */
+.so-fold-meta > .so-line-pn { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 /* A dozen POs on one line would push the row's last columns under the side panel. */
 .so-fold-meta > .so-fold-pos { white-space: normal; flex-basis: 100%; }
 .so-fold-pos > span { white-space: nowrap; }
@@ -1288,6 +1290,7 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   font-size: var(--text-sm); font-variant-numeric: tabular-nums;
 }
 .so-take-lots li > :not(:first-child) { text-align: right; }
+.so-take-lots li .so-take-cond { display: block; color: var(--fg-muted); }
 .so-take-stay { color: var(--fg-muted); }
 .so-take-note { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--warn-strong); }
 /* As tall as the order list makes it, so switching doesn't resize the dialog and

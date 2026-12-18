@@ -2130,7 +2130,14 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
       both orders' negotiated totals and outdates their sign-offs.
     - The line beside the Move button names the order or customer the units go
       to. Enter in a search or customer box doesn't submit (v1.525.1).
-    - An order keeps at least one product, so neither action can empty it.
+    - An order keeps at least one product, so neither action can empty it. From
+      v1.525.2 a move also can't leave only lines at 0.
+    - From v1.525.2, units of an eBay sale can't be moved off the order it
+      raised; History shows the old and new price when the move changed it;
+      and the dialog shows each lot's condition when they differ.
+  - **A price edit reaches every line of the product** while they share one
+    price. Once they differ, as after a move at another price, it changes only
+    the edited line (v1.525.2). A lot on two lines counts its stock once.
   - **A RAM line's title carries its short code** (v1.404.0), next to the
     item name; a line with no code still says *Short code: Not recorded*
     under it.
@@ -2330,6 +2337,8 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     person is no longer active (v1.310.2); its suggested amount is what the
     order itself still lacks. *Link existing* searches the received entries that
     name no order; linking one makes it a Sale here and clears its sign-off.
+    A receipt with no payer reads *No payer named*, and the search also finds
+    the manager who took it (v1.525.2).
   - **Business Account**: a search over unlinked, settled payments received,
     and a confirm. Not offered on a Closed or archived order. Refunds are linked
     on the Payments page, and links are removed there.

@@ -69,6 +69,7 @@ export const ACTIVITY_KIND_MAP: Record<
     archived:            'archived',
     unarchived:          'archived',
     stock_found:         'added',
+    lines_moved:         'moved',
   },
   inv: {
     created:     'created',

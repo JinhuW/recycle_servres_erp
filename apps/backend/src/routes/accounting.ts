@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import type postgres from 'postgres';
+import { countsFrag } from '../banktx/payments';
 import { actAsTx, getDb, type SqlLike } from '../db';
 import { nextHumanId } from '../lib/id-seq';
 import { cnyPerUsdOnFrag, getLatestRateToUsd } from '../lib/fx';
@@ -538,7 +539,7 @@ accounting.get('/entries', async (c) => {
     q('voided') === '1' ? null : sql`e.voided_at IS NULL`,
     search ? sql`(e.id ILIKE ${like} OR e.counterparty ILIKE ${like} OR e.reference ILIKE ${like}
                   OR e.note ILIKE ${like} OR e.order_id ILIKE ${like} OR e.sell_order_id ILIKE ${like}
-                  OR e.after_sales_id ILIKE ${like})` : null,
+                  OR e.after_sales_id ILIKE ${like} OR m.name ILIKE ${like})` : null,
     cursor ? sql`(e.occurred_on, e.created_at, e.id)
                  < (${cursor.day}::date, ${cursorTsParam(sql, cursor.ts)}, ${cursor.id})` : null,
   ].filter((f): f is NonNullable<typeof f> => f !== null);
@@ -1344,7 +1345,7 @@ function reviewFactCols(sql: SqlLike) {
       ORDER BY abs(d.occurred_on - e.occurred_on), d.id LIMIT 1) AS duplicate_of,
     (e.kind = 'sale' AND EXISTS (
       SELECT 1 FROM bank_transactions bt
-      WHERE bt.sell_order_id = e.sell_order_id AND bt.link_kind = 'payment'
+      WHERE bt.sell_order_id = e.sell_order_id AND bt.link_kind = 'payment' AND ${countsFrag(sql, 'bt')}
         AND bt.settle_status <> 'failed' AND bt.settle_status <> 'reversed')) AS business_received,
     ${clearedEditsCol(sql)} AS edits
   `;

@@ -3,8 +3,9 @@ import { api } from './api';
 import { acctLedgerPath, type AcctLedger, type AcctScope } from './accounting';
 
 // One record's side of the book, for the cards on the PO, sell-order and
-// after-sales pages. `scope` null renders nothing (a non-manager's page).
-export function useAccountingTarget(scope: AcctScope | null) {
+// after-sales pages. `scope` null renders nothing (a non-manager's page). A new
+// `version` reads it again: the record's total changed on the page around it.
+export function useAccountingTarget(scope: AcctScope | null, version?: string) {
   const path = scope ? acctLedgerPath(scope) : null;
   const [ledger, setLedger] = useState<AcctLedger | null>(null);
   const [gen, setGen] = useState(0);
@@ -17,7 +18,7 @@ export function useAccountingTarget(scope: AcctScope | null) {
       // not throw a dialog over an order being edited.
       .catch(() => {});
     return () => { alive = false; };
-  }, [path, gen]);
+  }, [path, gen, version]);
   const reload = useCallback(() => setGen(g => g + 1), []);
   return { ledger, reload };
 }

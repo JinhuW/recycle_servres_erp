@@ -138,6 +138,10 @@ function withdrawnPrices(d: Record<string, unknown>, t: TFn, locale: string): Re
   </span></>;
 }
 
+type MovedLine = {
+  label?: string; unitPrice?: number; newUnitPrice?: number; currency?: string; newCurrency?: string;
+};
+
 function summarize(event: SellOrderEvent, locale: string, t: TFn): React.ReactNode {
   const d = event.detail as Record<string, unknown>;
   switch (event.kind) {
@@ -244,11 +248,17 @@ function summarize(event: SellOrderEvent, locale: string, t: TFn): React.ReactNo
     case 'signoff_withdrawn': return <>{t('historySignoffWithdrawn')}</>;
     case 'lines_moved': {
       const other = String(d.otherOrderId ?? '');
-      const labels = [...new Set(((d.lines as { label?: string }[]) ?? []).map(l => l.label).filter(Boolean))].join(', ');
+      const moved = (d.lines as MovedLine[] | undefined) ?? [];
+      const labels = [...new Set(moved.map(l => l.label).filter(Boolean))].join(', ');
+      // Events from before prices were recorded have none.
+      const repriced = [...new Set(moved.flatMap(l => (l.unitPrice !== undefined && l.newUnitPrice !== undefined
+        && (l.unitPrice !== l.newUnitPrice || l.currency !== l.newCurrency)
+        ? [`${fmtMoney(l.unitPrice, l.currency ?? 'USD', locale)} → ${fmtMoney(l.newUnitPrice, l.newCurrency ?? 'USD', locale)}`] : [])))];
       return (
         <>
           {linkedSentence(t(d.direction === 'in' ? 'historyMovedIn' : 'historyMovedOut', { n: String(d.units ?? '') }), other, '/sell-orders/' + other)}
           {labels && <> · <b>{labels}</b></>}
+          {repriced.length > 0 && <> · {t('fieldUnitPrice')}: {repriced.join(', ')}</>}
         </>
       );
     }

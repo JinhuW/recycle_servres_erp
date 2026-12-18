@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { ApiError, api } from '../lib/api';
 import { showSuccessToast, showWarnToast } from '../lib/errorToast';
-import { fmtMoney } from '../lib/format';
+import { fmtDate, fmtMoney } from '../lib/format';
 import { useT } from '../lib/i18n';
 import { TxnLinkPicker, type TxnPage } from './TxnLinkPicker';
 
@@ -70,7 +70,7 @@ export function BankTxnLinkPicker({ orderId, kind, onLinked, sole = false, ...re
       link={link}
       describe={e => ({
         party: party(e), id: e.id, figure: figure(e),
-        detail: `${e.postedAt.slice(0, 10)} · ${e.paypalTxnId ?? e.description ?? e.source}`,
+        detail: `${fmtDate(e.postedAt, locale)} · ${e.paypalTxnId ?? e.description ?? e.source}`,
       })}
       confirm={e => t(CONFIRM[kind], { amount: figure(e), party: party(e), id: orderId })}
       placeholder={t('cpSearchBusinessPh')}

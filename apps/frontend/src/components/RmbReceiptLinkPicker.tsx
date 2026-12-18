@@ -17,7 +17,7 @@ export function RmbReceiptLinkPicker({ sellOrderId, onLinked }: { sellOrderId: s
     // customer paying; one loses its record when that record is deleted.
     return { ...r, rows: r.rows.filter(e => e.kind === 'other' || e.kind === 'sale') };
   }, []);
-  const party = (e: AcctRow) => e.counterparty ?? e.manager.name;
+  const party = (e: AcctRow) => e.counterparty ?? t('soPayNoPayer');
   const figure = (e: AcctRow) => fmtMoney(e.amount, e.currency, locale);
 
   return (
@@ -35,7 +35,9 @@ export function RmbReceiptLinkPicker({ sellOrderId, onLinked }: { sellOrderId: s
         detail: [fmtBookDay(e.occurredOn, locale, true), e.manager.name, t('acctMethod_' + e.method), e.note]
           .filter(Boolean).join(' · '),
       })}
-      confirm={e => t('soPayLinkConfirm', { amount: figure(e), party: party(e), id: sellOrderId })}
+      confirm={e => (e.counterparty
+        ? t('soPayLinkConfirm', { amount: figure(e), party: e.counterparty, id: sellOrderId })
+        : t('soPayLinkConfirmNoPayer', { amount: figure(e), manager: e.manager.name, id: sellOrderId }))}
       placeholder={t('soPaySearchRmbPh')}
       hint={t('soPaySearchRmbHint')}
     />
