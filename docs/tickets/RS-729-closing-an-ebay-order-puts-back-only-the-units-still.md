@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-18
 reporter: jinhu
 branch: fix/ebay-close-returns-left
-pr:
+pr: 1410
 version: 1.525.3
 related: [RS-728]
 ---
