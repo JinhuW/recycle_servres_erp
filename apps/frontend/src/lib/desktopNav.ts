@@ -170,13 +170,14 @@ export function mayOpen(held: readonly AccessKey[], view: DesktopViewId): boolea
 /**
  * Whether a link to another record opens for them. A purchase order is open
  * only to its purchaser and to a Manager, and a link does not know whose it
- * is, so it is offered to whoever opens every one of them.
+ * is, so it is offered to whoever opens every one of them, or with `own`,
+ * where the server has already kept the rows to the viewer's own.
  */
-export function mayFollow(held: readonly AccessKey[], to: string): boolean {
+export function mayFollow(held: readonly AccessKey[], to: string, own = false): boolean {
   const path = to.split('?')[0]!;
   const view = knownDesktopView(path);
   if (!view || !mayOpen(held, view)) return false;
-  return !path.startsWith('/purchase-orders/') || held.includes('settings.manage');
+  return own || !path.startsWith('/purchase-orders/') || held.includes('settings.manage');
 }
 
 /**

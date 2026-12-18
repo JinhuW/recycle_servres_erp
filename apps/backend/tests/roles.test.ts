@@ -246,13 +246,25 @@ describe('a member\'s role', () => {
     expect((await manage('PATCH', `/api/members/${await idOf(SOFIA)}`, { roleId: 7 })).status).toBe(400);
   });
 
-  it('the old { role } moves a member off a custom role, and leaves one who isn\'t moving alone', async () => {
+  it('the old { role } moves a member only to a different type; a custom role reads as purchaser and stays', async () => {
     const id = await makeRole('Accountant', ['payments.view']);
     await assign(MARCUS, id);
+    await setExtras(MARCUS, ['rmb.view']);
     const path = `/api/members/${await idOf(MARCUS)}`;
-    // As an older tab saves another field: no role in the body.
+    const { cv } = await userRow(MARCUS);
+    const before = await events();
+    // As the pre-release Members screen saves: it knows only the three types,
+    // shows a custom role as Purchaser, and sends that back with the edit.
+    expect((await manage('PATCH', path, { phone: '555-0100', role: 'purchaser' })).status).toBe(200);
+    expect(await userRow(MARCUS)).toMatchObject({ role: 'purchaser', role_id: id, cv });
+    expect(await extrasOf(MARCUS)).toEqual(['rmb.view']);
+    expect(await events()).toEqual(before);
     expect((await manage('PATCH', path, { title: 'Books' })).status).toBe(200);
     expect((await userRow(MARCUS)).role_id).toBe(id);
+    // A different type is a move, as it always was.
+    expect((await manage('PATCH', path, { role: 'ebay' })).status).toBe(200);
+    expect(await userRow(MARCUS)).toMatchObject({ role: 'ebay', role_id: 'ebay' });
+    expect(await extrasOf(MARCUS)).toEqual([]);
     expect((await manage('PATCH', path, { role: 'purchaser' })).status).toBe(200);
     expect(await userRow(MARCUS)).toMatchObject({ role: 'purchaser', role_id: 'purchaser' });
     // roleId is the one that counts when both are sent.

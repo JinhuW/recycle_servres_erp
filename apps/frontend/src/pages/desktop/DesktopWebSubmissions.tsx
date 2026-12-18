@@ -6,7 +6,7 @@ import { DESKTOP_VIEW_TO_PATH, matchWebsiteLead, navigate, useRoute, websiteLead
 import { Icon } from '../../components/Icon';
 import { RecordLink } from '../../components/RecordLink';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
-import { useMayWork } from '../../lib/access';
+import { useCan, useMayWork } from '../../lib/access';
 import { SubmissionThread, type MailMode } from './DesktopWebSubmissionThread';
 import { ActionsPanel, useRecordActions } from './actions/ActionsPanel';
 
@@ -291,6 +291,8 @@ function Field({ label, value }: { label: string; value: ReactNode }) {
 function SubmissionDetail({ id, onToast }: Props & { id: string }) {
   const { t } = useT();
   const mayWork = useMayWork('leads_website.view');
+  // Settings opens for everyone, but its Customers section needs settings.manage.
+  const can = useCan();
   const recActions = useRecordActions('ws', id, { label: id });
   const [s, setS] = useState<WebSubmission | null>(null);
   const [missing, setMissing] = useState(false);
@@ -433,7 +435,7 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
             <Field label={t('webSubPhone')} value={s.phone ? <a href={`tel:${s.phone}`}>{s.phone}</a> : null} />
             {s.customer && (
               <Field label={t('webSubCustomer')}
-                     value={<RecordLink to="/settings?section=customers" className="">{s.customer.name}</RecordLink>} />
+                     value={<RecordLink to="/settings?section=customers" className="" opens={can('settings.manage')}>{s.customer.name}</RecordLink>} />
             )}
             {!s.customer && s.customerMatch && (
               <Field label={t('webSubEmailMatch')}

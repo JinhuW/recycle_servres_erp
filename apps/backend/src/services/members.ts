@@ -74,9 +74,18 @@ export interface UpdateMemberInput {
   phone?: string;
   title?: string;
   roleId?: string;
+  // The type an older screen sends; see `targetRoleId`.
+  legacyRole?: MemberRole;
   ebayAccess?: boolean;
   active?: boolean;
   password?: string;
+}
+
+// A custom role is stored as 'purchaser', and an older screen shows and sends
+// it as such: only a different type is a move.
+function targetRoleId(input: UpdateMemberInput, member: MemberHeld): string | undefined {
+  if (input.roleId !== undefined) return input.roleId;
+  return input.legacyRole !== undefined && input.legacyRole !== member.role ? input.legacyRole : undefined;
 }
 
 function initialsFor(name: string): string {
@@ -191,8 +200,9 @@ export async function updateMember(
   await sql.begin(async (tx) => {
     await beginAccessWriteTx(tx, actorId);
     const member = await memberTx(tx, id);
-    const moving = input.roleId !== undefined && input.roleId !== member.roleRow.id;
-    const role = moving ? await assignableRoleTx(tx, input.roleId!) : member.roleRow;
+    const roleId = targetRoleId(input, member);
+    const moving = roleId !== undefined && roleId !== member.roleRow.id;
+    const role = moving ? await assignableRoleTx(tx, roleId) : member.roleRow;
     if (moving || input.active === false) await assertNotLastManagerTx(tx, member);
     const kept = moving ? [] : member.extras;
     const extras = withEbayDesk(kept, input.ebayAccess, role);

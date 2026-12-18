@@ -27,8 +27,9 @@ const VALID_ROLES: MemberRole[] = ['manager', 'purchaser', 'ebay'];
 
 const TEXT_FIELDS = ['name', 'team', 'phone', 'title'] as const;
 
-// Screens from before roles were editable send the built-in role as `role`.
-// It means that role and no other, so it moves a member off a custom one.
+// Screens from before roles were editable send the type as `role`, and show a
+// custom role as the purchaser it reads as. So `role` moves a member only to a
+// different type; the same type sent back is not a move off a custom role.
 type RoleInput = { role?: MemberRole; roleId?: string };
 
 // Shared field validation for create/update. Returns an error string for the
@@ -155,7 +156,8 @@ members.patch('/:id', async (c) => {
   // Everything else that can refuse this (the last manager, a role that can't
   // be given) is decided in the transaction, under the lock that keeps it true.
   return answerRefusal(c, async () => {
-    await updateMember(getDb(c.env), id, { ...body, roleId: body.roleId ?? body.role }, c.var.user.id);
+    const { role, ...rest } = body;
+    await updateMember(getDb(c.env), id, { ...rest, legacyRole: role }, c.var.user.id);
     return c.json({ ok: true });
   });
 });

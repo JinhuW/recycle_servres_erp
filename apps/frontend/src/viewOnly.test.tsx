@@ -46,7 +46,7 @@ const { DesktopInventory } = await import('./pages/desktop/DesktopInventory');
 const { DesktopInventoryEdit } = await import('./pages/desktop/DesktopInventoryEdit');
 const { Inventory } = await import('./pages/Inventory');
 const { DesktopInventoryData } = await import('./pages/desktop/DesktopInventoryData');
-const { DesktopActivity } = await import('./pages/desktop/DesktopActivity');
+const { DesktopActivity, activityLinkFor } = await import('./pages/desktop/DesktopActivity');
 const { DesktopWebSubmissions } = await import('./pages/desktop/DesktopWebSubmissions');
 const { FbChatsPage } = await import('./pages/desktop/leads/fbchat/FbChatsPage');
 const { DesktopTracker } = await import('./pages/desktop/DesktopTracker');
@@ -466,6 +466,16 @@ it('offers the Activity areas and records its reader holds', async () => {
   expect(has(books.controls, 'Accounting')).toBe(true);
 });
 
+it('links an Activity PO row for a role the server has limited to its own POs, and only where the PO page opens', () => {
+  const at = (held: readonly AccessKey[]) =>
+    [activityLinkFor(held, 'po', 'PO-9'), activityLinkFor(held, 'inv', 'l1'), activityLinkFor(held, 'so', 'SO-1')];
+  expect(at(['activity.view', 'orders.view'])).toEqual(['#/purchase-orders/PO-9', null, null]);
+  expect(at(['activity.view', 'orders.view', 'inventory.view'])).toEqual(['#/purchase-orders/PO-9', '#/inventory/l1', null]);
+  expect(at(builtInAccess('manager'))).toEqual(['#/purchase-orders/PO-9', '#/inventory/l1', '#/sell-orders/SO-1']);
+  // Without the PO page the row stays text, whatever the feed holds.
+  expect(at(['activity.view'])).toEqual([null, null, null]);
+});
+
 const lead = {
   id: 'WS-1', site: 'ram4cash', kind: 'sell_lot', status: 'contacted', name: 'Dana', company: null, email: 'dana@example.com', phone: null, notes: null,
   source: null, payload: { email: 'dana@example.com', notes: null, source: 'web', handoff: 'ship', pickup_location: null, lines: [{ category: 'RAM', qty: 8, fields: { part_number: 'M393' } }] },
@@ -489,6 +499,19 @@ checks({
   name: 'A website lead', key: 'leads_website.view', path: '/leads/website/WS-1', page: Leads, reads: leadReads, more: { '/api/actions/by-record': { items: [] } },
   writes: ['Reply', 'Open PO-9', 'select', 'textarea', 'Save', 'Send'], keeps: ['website leads'],
   says: ['Called twice', 'Still selling', 'PO-9', 'Contacted'], unsaid: ['first reply goes to'],
+});
+
+it('links a lead\'s customer to Settings only for someone who can open that section', async () => {
+  const linked = { ...lead, customer: { id: 'c1', name: 'Dana Co' } };
+  const reads = { ...leadReads, '/api/web-submissions/WS-1': { submission: linked }, '/api/actions/by-record': { items: [] } };
+  const at = async (user: User) => {
+    const page = await open(user, '/leads/website/WS-1', Leads, reads);
+    expect(page.text).toContain('Dana Co');
+    return links(page.html).filter(h => h.includes('section=customers'));
+  };
+  expect(await at(custom('leads_website.view'))).toEqual([]);
+  expect(await at(custom('leads_website.view', 'settings.manage'))).toEqual(['#/settings?section=customers']);
+  expect(await at(manager)).toEqual(['#/settings?section=customers']);
 });
 
 const chat = {

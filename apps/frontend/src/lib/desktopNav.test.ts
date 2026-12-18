@@ -261,4 +261,9 @@ describe('mayFollow', () => {
     expect(mayFollow(ALL_ACCESS, '/purchase-orders/PO-1?line=2')).toBe(true);
     expect(mayFollow(ALL_ACCESS, '/purchase-orders/PO-1')).toBe(true);
   });
+
+  it('opens one the caller knows is the viewer\'s own, still only with the PO page', () => {
+    expect(mayFollow(['orders.view'], '/purchase-orders/PO-1', true)).toBe(true);
+    expect(mayFollow(['activity.view'], '/purchase-orders/PO-1', true)).toBe(false);
+  });
 });

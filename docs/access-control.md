@@ -153,7 +153,10 @@ A manager can see the app as any role, to check what its members see.
 - Later: on the desktop, the gear button at the bottom right (Tweaks) ▸
   **Role**; on the phone, **Profile ▸ Role**.
 - A banner says "Previewing as <role>." with **Leave preview**.
-- What they see and read follows the role. What they save is still saved as
+- What they see and read follows the role. The reads already converted to
+  accesses (sell orders, activity, payments and the rest) answer only what
+  the role reads even while limits only log; once limits are on, every other
+  read outside the role is refused too. What they save is still saved as
   themselves, the manager: a PO they move to Done during a preview is really
   Done.
 - While previewing, the role lists offer Manager, the built-in roles and the

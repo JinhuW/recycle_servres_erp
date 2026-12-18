@@ -51,6 +51,9 @@ Also in this release:
   Their password keeps working.
 - Connectors follow the same tabs: losing Market value ends the connectors a
   non-manager approved.
+- A Members screen from before this release, still open in an installed
+  app, keeps a member's custom role and extras when it saves them: it shows a
+  custom role as Purchaser, and sending Purchaser back is no longer a move.
 - Known limit: receipts and attachments are public file links, so a link
   saved earlier still opens after its tab is taken away.
 

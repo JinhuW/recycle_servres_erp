@@ -226,6 +226,15 @@ const areaFromUrl = (held: readonly AccessKey[]): 'all' | ActivityArea => {
     ? (a as ActivityArea) : 'all';
 };
 
+/**
+ * The record an event opens, for whoever can open it. Without settings.manage
+ * the server keeps the PO area to the viewer's own POs, which open for them.
+ */
+export function activityLinkFor(held: readonly AccessKey[], area: ActivityArea, targetRef: string | null): string | null {
+  const href = activityRecordHref(area, targetRef);
+  return href && mayFollow(held, href.slice(1), area === 'po') ? href : null;
+}
+
 export function DesktopActivity() {
   const { t, locale } = useT();
   const held = useHeld();
@@ -433,8 +442,7 @@ export function DesktopActivity() {
                   const who = (e.area === 'acct' ? eventAgent(e as Pick<AcctEvent, 'kind' | 'detail'>, t) : null)
                     ?? e.actor?.name ?? t('acUnattributed');
                   const isOpen = open.has(e.id);
-                  const href = activityRecordHref(e.area, e.targetRef);
-                  const recordHref = href && mayFollow(held, href.slice(1)) ? href : null;
+                  const recordHref = activityLinkFor(held, e.area, e.targetRef);
                   const time = new Date(e.createdAt)
                     .toLocaleTimeString(locale, { hour12: false });
                   return (

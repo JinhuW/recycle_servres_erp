@@ -90,8 +90,11 @@ been placed through it.
   sign-in a manager picks Manager or any other role; later, Tweaks (the gear
   at the bottom right) ▸ Role on the desktop, Profile ▸ Role on the phone. A
   banner says "Previewing as <role>." with **Leave preview**. Reads follow the
-  previewed role's tabs (once limits are on, the rest is refused); writes are
-  still the manager's own, so a PO moved to Done in a preview is really Done.
+  previewed role's tabs: the reads already converted to accesses (sell orders,
+  activity, payments and the rest) answer only what the role reads even while
+  limits only log, and once limits are on every other read outside the role
+  is refused too. Writes are still the manager's own, so a PO moved to Done
+  in a preview is really Done.
   Inside a preview the role lists offer Manager, the built-in roles and the
   current one. Connectors never carry a preview.
 - **Sign out everywhere** (v1.522.0): Settings ▸ Members ▸ edit ▸
