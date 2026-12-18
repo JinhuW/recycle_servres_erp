@@ -1607,7 +1607,7 @@ Part of an inventory lot offered on eBay (migration 0254), numbered EB-n. A mana
 
 #### `ebay_sales`
 
-One sale against a listing; a listing can sell in parts. A Detected row comes from the eBay sync and waits for the operator; Confirmed means it became a sell order to the customer named eBay, at Awaiting payment; Dismissed means it wasn't this listing's, or its sell order was Closed (the buyer cancelled or returned it), which gives its units back to the listing.
+One sale against a listing; a listing can sell in parts. A Detected row comes from the eBay sync and waits for the operator; Confirmed means it became a sell order to the customer named eBay, at Awaiting payment; Dismissed means it wasn't this listing's, or its sell order was Closed (the buyer cancelled or returned it), which gives the units still on that order back to the listing (`ebay_listings.qty` drops by any that were taken off it, unless the listing is then left with nothing to offer or has Ended).
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |

@@ -2805,7 +2805,9 @@ shown.
   offer (from v1.501.2 a late sale on a sold-out listing comes from the lot
   without growing the listing, so undoing it leaves the listing Sold); a published one is then
   checked against eBay by the next sync and ended if eBay no longer sells it
-  (v1.490.0). A closed eBay-sale order can't be reopened: restore the sale on
+  (v1.490.0). Only units still on the order go back on the listing; any taken
+  off it by an edit are already in the lot's stock (v1.525.3). A closed
+  eBay-sale order can't be reopened: restore the sale on
   the desk and confirm it again, which raises a new sell order (v1.491.4).
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
   opens the item on eBay), with an All / On eBay / Not on eBay filter. A PO
