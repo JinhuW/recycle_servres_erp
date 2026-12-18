@@ -1756,6 +1756,14 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     // Payment receiver
     paymentReceiverLabel: 'Payment receiver',
     paymentReceiverNone: 'No receipt yet',
+    soPayTitle: 'Payment',
+    soPayEmpty: 'No payment linked to this order yet.',
+    soPayEmptyBank: 'No bank payment linked to this order yet.',
+    soPayLinkExisting: 'Link existing',
+    soPayLinkConfirm: 'Link {amount} from {party} to {id}?',
+    soPaySearchBankHint: 'Only unlinked payments received in the Business Account are shown.',
+    soPaySearchRmbPh: 'Name, entry number or note',
+    soPaySearchRmbHint: 'Only receipts in the RMB Flow without an order are shown. Linking one clears its sign-off.',
     fieldPaymentReceiver: 'Payment receiver',
 
     // Manager filing a PO for a purchaser

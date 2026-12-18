@@ -200,6 +200,11 @@
   padding-top: 6px; border-top: 1px dashed var(--border); font-weight: 600;
 }
 .acct-card-ref { font-size: 11.5px; color: var(--fg-subtle); font-weight: 400; margin-top: 4px; }
+.so-pay { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.so-pay > .seg { justify-self: start; max-width: 100%; }
+.so-pay > .acct-card-empty, .so-pay > .acct-card-ref { margin-top: 0; }
+.so-pay-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.so-pay-part { border-top: 1px solid var(--border); padding-top: 12px; }
 .acct-card-empty { font-size: 12.5px; color: var(--fg-subtle); margin-top: 6px; }
 
 /* ── Review: the reviewer's tick ──
@@ -429,6 +434,9 @@
 .commission-search-row { display: flex; align-items: center; gap: 12px; width: 100%; }
 .commission-search-info { min-width: 0; flex: 1; text-align: left; }
 .commission-search-info > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The sell order's side column is narrow: the figure keeps its room. */
+.so-pay .commission-search-info > .acct-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.so-pay .commission-link-label { display: none; }
 .commission-link-label { color: var(--accent-strong); font-size: 12px; }
 .commission-paid-list { display: grid; gap: 8px; }
 .commission-paid {
