@@ -558,8 +558,7 @@ it('opens a Facebook account for a viewer with nothing to change and no Chrome i
 });
 
 const live = { model: 'gpt-x', systemPrompt: 'Judge the post', promptVersionId: 1 };
-const old = new Date(Date.now() - 86_400_000).toISOString();
-const worker = { workerId: 'w-1', role: 'worker', startedAt: old, lastHeartbeatAt: old, secondsSinceHeartbeat: 86_400, loops: {} };
+const worker = { workerId: 'w-1', role: 'worker', startedAt: day, lastHeartbeatAt: day, secondsSinceHeartbeat: 86_400, loops: {} };
 const sub = { name: 'homelabsales', enabled: true, poll_interval_seconds: 90, next_poll_at: null, last_polled_at: null, last_status: null, consecutive_errors: 0, claimed_by: null };
 const trackerReads = {
   '/api/tracker/rules': { rules: [] }, '/api/tracker/subreddits': { subreddits: [sub] },
