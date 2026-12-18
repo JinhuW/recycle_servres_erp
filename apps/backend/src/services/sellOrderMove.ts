@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type postgres from 'postgres';
 import { convertToUsd, type FxLookup, type SupportedCurrency } from '../lib/fx';
 import { retractUnpricedBids } from '../lib/sellOrderMarket';
-import { prunePackRows } from '../routes/sellOrderPack';
+import { clearLotPacks, prunePackRows } from '../routes/sellOrderPack';
 import { writeSellOrderEvent } from './sellOrderAudit';
 import {
   createSellOrderDraftTx, insertSellOrderLine, validateSellLines, type DraftLineInput,
@@ -111,6 +111,7 @@ export async function moveSellOrderLinesTx(
   // against the order its units are moving to. In place, so every line that
   // stays keeps its row, # and price.
   await healSellProductNos(tx, sourceId);
+  await clearLotPacks(tx, target ? [sourceId, target.id] : [sourceId], sourceId, taken.map(t => t.line.id));
   if (cleared.length) await tx`DELETE FROM sell_order_lines WHERE id = ANY(${cleared}::uuid[])`;
   for (const { line, qty } of moved) {
     if (qty < line.qty) await tx`UPDATE sell_order_lines SET qty = qty - ${qty} WHERE id = ${line.id}`;

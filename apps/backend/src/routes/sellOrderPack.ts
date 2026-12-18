@@ -44,6 +44,18 @@ export async function prunePackRows(sql: SqlLike, orderId: string) {
         SELECT 1 FROM (${keyedLines(sql, orderId)}) k WHERE k.line_key = p.line_key)`;
 }
 
+// Drop every tick of the lots these lines hold, on the orders given. A move
+// changes what a lot's lines are, so an occurrence number may now name another
+// line than the one that was ticked. Run while the lines still exist.
+export async function clearLotPacks(sql: SqlLike, orderIds: string[], sourceOrderId: string, lineIds: string[]) {
+  await sql`
+    DELETE FROM sell_order_packs p
+    WHERE p.sell_order_id = ANY(${orderIds}::text[])
+      AND split_part(p.line_key, '#', 1) IN (
+        SELECT split_part(k.line_key, '#', 1) FROM (${keyedLines(sql, sourceOrderId)}) k
+        WHERE k.id = ANY(${lineIds}::uuid[]))`;
+}
+
 type PackRow = {
   line_id: string; qty: number; serial_number: string | null;
   line_qty: number | null; counted: number | null; packed_at: Date | null;
@@ -138,7 +150,7 @@ packRoutes.put('/:id/pack/:lineId', async (c) => {
   const id = c.req.param('id');
   const lineId = c.req.param('lineId');
   if (!UUID_RE.test(lineId)) return c.json({ error: 'Not found' }, 404);
-  const body = (await c.req.json().catch(() => null)) as { counted?: unknown; packed?: unknown } | null;
+  const body = (await c.req.json().catch(() => null)) as { counted?: unknown; packed?: unknown; seenQty?: unknown } | null;
 
   type Outcome = { code: 400 | 404 | 409; msg: string } | { code: 200 };
   // The order row before its lines, as the editor's save and status moves lock.
@@ -168,6 +180,12 @@ packRoutes.put('/:id/pack/:lineId', async (c) => {
     const takesCounts = proposalSellStatuses().includes(order.status);
     const lowered = takesCounts && line.was_packed_at !== null
       && line.was_counted === line.qty && line.was_qty !== null && line.was_qty > line.qty;
+    // Units put on the line since the page read it are ones the packer never
+    // saw; a count taken without them would cut them off the order. Absent
+    // from a page older than this check.
+    if (body.seenQty !== undefined && body.seenQty !== line.qty && !(lowered && body.seenQty === line.was_qty)) {
+      return { code: 409, msg: 'The quantity of this line changed since you opened the page — check it and tick it again' };
+    }
     const restoring = lowered && !packed;
     const qty = restoring ? line.was_qty! : line.qty;
     if (qty === 0) return { code: 409, msg: 'This lot is at 0 — there is nothing of it to pack' };

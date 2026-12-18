@@ -179,6 +179,44 @@ describe('moving sell order lines', () => {
     }
   });
 
+  it("clears every pack tick of a lot it changes, so no line inherits another's", async () => {
+    const pack = (id: string, lineId: string, counted: number) =>
+      api('PUT', `/api/sell-orders/${id}/pack/${lineId}`, { token: mgr, body: { counted, packed: true } });
+    const ticked = async (id: string) =>
+      (await api<{ lines: { packedAt: string | null }[] }>('GET', `/api/sell-orders/${id}/pack`, { token: mgr }))
+        .body.lines.filter(l => l.packedAt).length;
+    // One lot on two lines, and only the one that leaves is ticked.
+    const from = await order([
+      { inventoryId: a.id, qty: 1, unitPrice: 10 }, { inventoryId: a.id, qty: 1, unitPrice: 14 }, KIT,
+    ]);
+    const to = await order([{ inventoryId: a.id, qty: 1, unitPrice: 10 }, KIT]);
+    const d = await detail(from);
+    const ten = d.lines.find(l => l.nativeUnitPrice === 10)!;
+    expect((await pack(from, ten.id, 1)).status).toBe(200);
+    const held = await detail(to);
+    for (const l of held.lines) expect((await pack(to, l.id, l.qty)).status).toBe(200);
+
+    const r = await api('POST', `/api/sell-orders/${from}/move-lines`, {
+      token: mgr, body: { lines: [{ id: ten.id, qty: 1 }], linesVersion: d.linesVersion, to: { orderId: to } },
+    });
+    expect(r.status).toBe(200);
+    expect(await ticked(from)).toBe(0);
+    // The rail kit on the target didn't move, so it keeps its tick.
+    expect(await ticked(to)).toBe(1);
+  });
+
+  it('refuses a tick from a pack page that has not seen the units moved onto its line', async () => {
+    const from = await order([{ inventoryId: a.id, qty: 2, unitPrice: 10 }, KIT]);
+    const to = await order([{ inventoryId: a.id, qty: 1, unitPrice: 10 }, KIT]);
+    const line = lineOf(await detail(to), a.id)!;
+    expect((await move(from, [[a.id, 2]], { orderId: to })).status).toBe(200);
+    const tick = (body: Record<string, unknown>) =>
+      api('PUT', `/api/sell-orders/${to}/pack/${line.id}`, { token: mgr, body });
+    expect((await tick({ counted: 1, packed: true, seenQty: 1 })).status).toBe(409);
+    expect(lineOf(await detail(to), a.id)!.qty).toBe(3);
+    expect((await tick({ counted: 3, packed: true, seenQty: 3 })).status).toBe(200);
+  });
+
   it('refuses what it cannot move', async () => {
     const from = await order([{ inventoryId: a.id, qty: 2, unitPrice: 10 }, KIT]);
     const to = await order([KIT]);
