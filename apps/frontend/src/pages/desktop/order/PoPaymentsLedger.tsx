@@ -71,7 +71,7 @@ export function PoPaymentsLedger({ scope, locale, className, onLoaded }: {
           {t('payLedgerOpen')}
         </RouteLink>
       </div>
-      <div style={{ marginTop: 10, display: 'grid', gap: 6, fontSize: 12.5 }}>
+      <div style={{ marginTop: 10, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 6, fontSize: 12.5 }}>
         {ledger.payments.map(p => (
           <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
             <span className={'chip dot ' + (p.linkKind === 'refund' ? 'cool' : 'pos')} style={{ fontSize: 10.5 }}>
@@ -101,7 +101,7 @@ export function PoPaymentsLedger({ scope, locale, className, onLoaded }: {
               to={openPath(p.id)}
               className="muted rec-link"
               title={t('payLedgerOpen')}
-              style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
             >
               {fmtDateShort(p.postedAt, locale)}
               {' '}

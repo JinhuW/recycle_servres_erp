@@ -126,6 +126,32 @@ describe('bank transactions: sell-order and commission links', () => {
     expect(after.every((l) => l.sell_order_id === null && l.linked_at === null && l.no_auto_link === true)).toBe(true);
   });
 
+  it('the sell order reads as paid to the Business Account while a payment on it stands', async () => {
+    await seed();
+    const { token } = await loginAs(ALEX);
+    const so = await createSO(token);
+    const paid = async () => {
+      const got = await api<{ order: { paidToBusiness: boolean } }>('GET', `/api/sell-orders/${so}`, { token });
+      const list = await api<{ rows: { id: string; paidToBusiness: boolean }[] }>('GET', '/api/sell-orders', { token });
+      expect(list.body.rows.find((r) => r.id === so)?.paidToBusiness).toBe(got.body.order.paidToBusiness);
+      return got.body.order.paidToBusiness;
+    };
+    expect(await paid()).toBe(false);
+
+    // Our refund to the buyer is not the buyer paying.
+    await link(token, await idOf('m-refund-out'), { sellOrderId: so, onlyUnlinked: true });
+    expect(await paid()).toBe(false);
+
+    const id = await idOf('p-lone');
+    expect((await link(token, id, { sellOrderId: so, onlyUnlinked: true })).body.linkKind).toBe('payment');
+    expect(await paid()).toBe(true);
+    const other = await createSO(token);
+    expect((await link(token, id, { sellOrderId: other, onlyUnlinked: true })).status).toBe(409);
+
+    await getTestDb()`UPDATE bank_transactions SET settle_status = 'reversed' WHERE sell_order_id = ${so}`;
+    expect(await paid()).toBe(false);
+  });
+
   it('refuses two targets, a missing, archived or closed sell order', async () => {
     await seed();
     const { token } = await loginAs(ALEX);

@@ -89,6 +89,14 @@ const paymentReceiverSql = (sql: SqlClient, u: User) => !canRead(u, 'rmb.view') 
   ) r
 )`;
 
+// Whether the customer paid the Business Account: a linked payment that still
+// stands, as a PO's live payment does. Payments' data, so only its readers.
+const paidToBusinessSql = (sql: SqlClient, u: User) => !canRead(u, 'payments.view') ? sql`FALSE` : sql`EXISTS (
+  SELECT 1 FROM bank_transactions bt
+  WHERE bt.sell_order_id = so.id AND bt.link_kind = 'payment'
+    AND bt.settle_status NOT IN ('failed', 'reversed')
+)`;
+
 sellOrders.get('/', requireAccess('sellorders.view'), async (c) => {
   const sql = getDb(c.env);
   const status = c.req.query('status');                 // Draft|Shipped|Awaiting payment|Done
@@ -117,6 +125,7 @@ sellOrders.get('/', requireAccess('sellorders.view'), async (c) => {
       (so.adjusted_at IS NOT NULL) AS adjusted,
       c.id AS customer_id, c.name AS customer_name, c.short_name AS customer_short, c.region AS customer_region,
       ${paymentReceiverSql(sql, c.var.user)} AS payment_receiver_name,
+           ${paidToBusinessSql(sql, c.var.user)} AS paid_to_business,
       -- Products, by #; a line not numbered yet counts on its own.
       COUNT(DISTINCT COALESCE(sol.product_no::text, sol.id::text))::int AS line_count,
       COALESCE(SUM(sol.qty), 0)::int                    AS qty,
@@ -145,6 +154,7 @@ sellOrders.get('/', requireAccess('sellorders.view'), async (c) => {
     currency: r.currency_code,
     customer: { id: r.customer_id, name: r.customer_name, short: r.customer_short, region: r.customer_region ?? '' },
     paymentReceiverName: (r.payment_receiver_name as string | null) ?? null,
+    paidToBusiness: r.paid_to_business as boolean,
     lineCount: r.line_count, qty: r.qty,
     // subtotal/total are USD — sol.unit_price is always the USD value, so the
     // inbox sorts apples-to-apples regardless of each order's source currency.
@@ -263,7 +273,7 @@ sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
     customer_id: string; customer_name: string; customer_short: string;
     customer_region: string;
     created_by: string | null;
-    payment_receiver_name: string | null;
+    payment_receiver_name: string | null; paid_to_business: boolean;
     pre_adjust_native_total: number | null; adjusted_at: string | null;
     adjusted_by: string | null; adjusted_by_name: string | null;
     next_product_no: number;
@@ -272,6 +282,7 @@ sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
            so.done_at, so.next_product_no,
            so.currency_code, so.fx_rate_to_usd::float AS fx_rate_to_usd, so.fx_source,
            so.created_by, ${paymentReceiverSql(sql, c.var.user)} AS payment_receiver_name,
+           ${paidToBusinessSql(sql, c.var.user)} AS paid_to_business,
            so.pre_adjust_native_total::float AS pre_adjust_native_total,
            so.adjusted_at, so.adjusted_by, au.name AS adjusted_by_name,
            c.id AS customer_id, c.name AS customer_name, c.short_name AS customer_short, c.region AS customer_region
@@ -424,6 +435,7 @@ sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
       doneAt: head.done_at,
       createdBy: head.created_by,
       paymentReceiverName: head.payment_receiver_name,
+      paidToBusiness: head.paid_to_business,
       currency: head.currency_code,
       fxRateToUsd: head.fx_rate_to_usd,
       fxSource: head.fx_source,

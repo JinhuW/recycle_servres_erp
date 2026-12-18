@@ -2111,8 +2111,8 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     shows the price range. The chevron opens the row onto its lots, each with
     its own qty, price and ✕. A fold that holds a lot just added opens by
     itself.
-  - **Each product row has a ⋯ menu: move it or remove it** (v1.523.0,
-    RS-725). It is on a folded row and on a product with one lot; a lot inside
+  - **Each product row has a ⋯ menu: move it or remove it** (v1.524.0,
+    RS-726). It is on a folded row and on a product with one lot; a lot inside
     an open fold keeps its ✕. Both actions ask for a number of units and choose
     the lots by PO number, showing them in the dialog. *Move to another sell
     order* takes the oldest PO's units first; *Remove from this order* takes
@@ -2312,20 +2312,26 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     back to Done: it can't be Closed, and its page offers no Discard
     (v1.312.1). Taking its goods back is an after-sales return.
 - Creator-only reopen (v1.15.0).
-- **The payment receiver is read from the RMB Flow** (v1.520.0): the manager on
-  the order's live Sale receipts, every one of them when several took the
-  money, first receipt first. The order page and the list's receiver column
-  show it; nobody picks it. An order with no receipt reads *No receipt yet*.
-- **The detail view lists the bank payments linked to the order**
-  (v1.257.0), in the side column: each row a link back to the
-  Payments page pinned to this order, with the net received. Nothing shows
-  until a manager links a payment there.
-- **The managers' RMB receipts sit under them** (v1.310.0): an *Accounting*
-  card with the order's Sale entries and its cases' refunds, the net received
-  against the order total, and *Record receipt*, which starts on the manager
-  of the order's latest receipt (v1.520.0), else on the manager recording it,
-  as when that person is no longer active (v1.310.2). Its suggested amount is what the order itself still lacks,
-  so a case's refund no longer reads as owed. See [RMB Flow](#rmb-flow).
+- **The payment receiver is read from what was paid** (v1.520.0): the manager on
+  the order's live Sale receipts in the RMB Flow, every one of them when several
+  took the money, first receipt first, then *Business Account* when a linked
+  bank payment stands (v1.523.0). The order page and the list's receiver column
+  show it; nobody picks it. An order with neither reads *No receipt yet*.
+- **One Payment card shows how the order was paid** (v1.523.0), in the side
+  column: the bank payments linked to it and its RMB Flow entries (Sale entries
+  and its cases' refunds), each with its own net received, and the order total.
+  An order can have both kinds, several of each. Each row links to its payment
+  or entry. A manager adds one through a **RMB Flow | Business Account** switch:
+  - **RMB Flow**: *Record receipt*, which starts on the manager of the order's
+    latest receipt (v1.520.0), else on the manager recording it, as when that
+    person is no longer active (v1.310.2); its suggested amount is what the
+    order itself still lacks. *Link existing* searches the received entries that
+    name no order; linking one makes it a Sale here and clears its sign-off.
+  - **Business Account**: a search over unlinked, settled payments received,
+    and a confirm. Not offered on a Closed or archived order. Refunds are linked
+    on the Payments page, and links are removed there.
+  - Others see the sides their tabs open, with nothing to link. Linking never
+    changes the order's status. See [RMB Flow](#rmb-flow).
 - **The desktop list flags an order with internal notes** (v1.239.0): a note
   icon beside the customer on each row whose note isn't blank.  Hovering or
   tabbing to it shows the note in a card (line breaks kept, clamped at 14
@@ -3442,7 +3448,7 @@ is who paid, below).
     away and back keeps the person who paid (v1.398.1).
     Purchasers, the create pages and the hand-off keep the single Paid by
     select;
-  - the **sell order**, beside the bank payments (Sale entries plus its cases'
+  - the **sell order**, inside its Payment card (v1.523.0; Sale entries plus its cases'
     refunds, net received, the order total in its own currency); a receipt
     starts on the manager of the order's latest one, and on a CNY order with the
     amount still owed;

@@ -211,7 +211,12 @@ checks({
 });
 
 describe("another tab's data on a sell order", () => {
+  const entry = {
+    id: 'AC-1', kind: 'sale', direction: 'in', amount: 70, amountCny: 70, currency: 'CNY', method: 'alipay',
+    occurredOn: '2026-12-01', manager: { id: 'u9', name: 'Sofia' },
+  };
   const blocks = { ...soReads({ ...soDetail, status: 'Done', paymentReceiverName: 'Sofia' }), ...soMore,
+    '/api/accounting/by-sell-order': { ...ledger, entries: [entry], net: 70 },
     '/api/bank-transactions/by-sell-order': { payments: [{ id: 'p', source: 'mercury', postedAt: day, amount: 20, counterparty: 'ACME PAY', linkKind: 'payment', linkAuto: false }], net: 20 } };
   it('is shown, and asked for, only with that tab', async () => {
     const one = async (...keys: AccessKey[]) => open(custom('sellorders.view', ...keys), '/sell-orders/SO-1', SellOrders, blocks);
@@ -224,6 +229,8 @@ describe("another tab's data on a sell order", () => {
     const rmb = await one('rmb.view');
     expect(rmb.text).toContain('Sofia');
     expect(rmb.text).toContain('RMB Flow');
+    expect(rmb.text).not.toContain('Business Account');
+    for (const p of [pay, rmb]) expect(has(p.controls, 'Link existing')).toBe(false);
     expect(has(rmb.controls, 'Record')).toBe(false);
     expect(asked(rmb, '/api/bank-transactions')).toBe(false);
     const after = await one('aftersales.view');
@@ -231,6 +238,24 @@ describe("another tab's data on a sell order", () => {
     const cards = await one('actions.view');
     expect(asked(cards, '/api/actions/by-record')).toBe(true);
     expect(has(cards.controls, 'New')).toBe(false);
+  });
+  it('puts both kinds of payment on one card, and says none only when both are known', async () => {
+    const at = (answers: Answers) => open(manager, '/sell-orders/SO-1', SellOrders, answers);
+    const both = await at({ ...blocks, ...soReads({ ...soDetail, paymentReceiverName: 'Sofia', paidToBusiness: true }) });
+    expect(both.text).toContain('ACME PAY');
+    expect(both.text).toContain('Sofia · Alipay');
+    expect(both.text).toContain('Sofia, Business Account');
+    expect(both.text).not.toContain('No payment linked');
+    for (const c of ['RMB Flow', 'Business Account', 'Record receipt', 'Link existing']) expect(has(both.controls, c), c).toBe(true);
+
+    const none = await at({ ...soReads(soDetail), ...soMore });
+    expect(none.text).toContain('No payment linked to this order yet.');
+    const { '/api/bank-transactions/by-sell-order': _, ...unread } = soMore;
+    expect((await at({ ...soReads(soDetail), ...unread })).text).not.toContain('No payment linked');
+
+    const closed = await at({ ...soReads({ ...soDetail, status: 'Closed' }), ...soMore });
+    expect(has(closed.controls, 'Business Account')).toBe(false);
+    expect(has(closed.controls, 'Record receipt')).toBe(true);
   });
   it('links only to what the reader can open', async () => {
     const so = links((await open(custom('sellorders.view', 'orders.view'), '/sell-orders/SO-1', SellOrders, blocks)).html);
@@ -558,7 +583,9 @@ it('opens a Facebook account for a viewer with nothing to change and no Chrome i
 });
 
 const live = { model: 'gpt-x', systemPrompt: 'Judge the post', promptVersionId: 1 };
-const worker = { workerId: 'w-1', role: 'worker', startedAt: day, lastHeartbeatAt: day, secondsSinceHeartbeat: 86_400, loops: {} };
+// A day before the clock settle() draws pages at; the real clock runs past it.
+const old = '2026-12-16T12:00:00Z';
+const worker = { workerId: 'w-1', role: 'worker', startedAt: old, lastHeartbeatAt: old, secondsSinceHeartbeat: 86_400, loops: {} };
 const sub = { name: 'homelabsales', enabled: true, poll_interval_seconds: 90, next_poll_at: null, last_polled_at: null, last_status: null, consecutive_errors: 0, claimed_by: null };
 const trackerReads = {
   '/api/tracker/rules': { rules: [] }, '/api/tracker/subreddits': { subreddits: [sub] },

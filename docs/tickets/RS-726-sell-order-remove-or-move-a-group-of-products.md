@@ -1,5 +1,5 @@
 ---
-id: RS-725
+id: RS-726
 title: Sell order: remove or move a group of products
 type: story
 status: done
@@ -8,7 +8,7 @@ created: 2026-12-18
 reporter: jinhu
 branch: JinhuW/sell-order-line-group
 pr: 1401
-version: 1.523.0
+version: 1.524.0
 related: [RS-499]
 ---
 

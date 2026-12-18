@@ -456,6 +456,17 @@ describe('sell orders, payments and the RMB Flow', () => {
     expect((await read(token, `/api/sell-orders/${so}`)).order.paymentReceiverName).toBeTruthy();
   });
 
+  it('a sell order says the Business Account was paid only with payments.view', async () => {
+    const token = await marcus('sellorders.view', 'rmb.view');
+    const says = async () => [
+      ((await read(token, '/api/sell-orders')).rows as Any[]).find((r) => r.id === so).paidToBusiness,
+      (await read(token, `/api/sell-orders/${so}`)).order.paidToBusiness,
+    ];
+    expect(await says()).toEqual([false, false]);
+    await hold('sellorders.view', 'payments.view');
+    expect(await says()).toEqual([true, true]);
+  });
+
   it('the stock picker of a sell order needs the stock too', async () => {
     const token = await marcus('sellorders.view');
     expect((await api('GET', '/api/sell-orders/sellable', { token })).status).toBe(403);
