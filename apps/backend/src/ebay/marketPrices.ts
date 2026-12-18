@@ -1,3 +1,7 @@
+// Not running: the owner wants sold prices on the Market page, and eBay's
+// Browse API only has asking prices. Nothing starts this pass or shows what it
+// stored. Its claiming and its title rules are what a sold-price source needs.
+//
 // The Market page's eBay price: for each part, the lowest price among the Buy
 // It Now listings put up on eBay US in the last 30 days whose title names the
 // part number. It is an asking price on a listing still up, not a sale (eBay's
@@ -19,7 +23,6 @@ import { appTokenProvider, type FetchFn } from './oauth';
 
 const elog = log.child({ module: 'ebay-prices' });
 
-const RUN_INTERVAL_MS = 10 * 60 * 1000;
 /** Rows looked at per run: 144 runs a day × 25 ≈ 3,600 rows, at most 2 calls each. */
 const BATCH = 25;
 /** A price older than this is looked up again. */
@@ -182,30 +185,3 @@ export async function refreshEbayPrices(
   return run;
 }
 
-export function startEbayPriceLoop(env: Env): { stop: () => void } {
-  if (!env.DATABASE_URL) return { stop: () => {} };
-  let stopped = false;
-  let running = false;
-  const tick = async () => {
-    if (stopped || running) return;
-    running = true;
-    try {
-      const run = await refreshEbayPrices(env);
-      if (run.skipped) return;
-      if (run.stoppedBy) elog.warn('eBay price run stopped early', { ...run });
-      else if (run.checked) elog.info('eBay price run', { ...run });
-    } catch (err) {
-      elog.warn('eBay price run failed', err instanceof Error ? err : { error: String(err) });
-    } finally {
-      running = false;
-    }
-  };
-  const handle = setInterval(tick, RUN_INTERVAL_MS);
-  handle.unref?.();
-  return {
-    stop: () => {
-      stopped = true;
-      clearInterval(handle);
-    },
-  };
-}
