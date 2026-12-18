@@ -1,7 +1,8 @@
-// The Market page's eBay price: for each part, the price of the newest
-// Buy It Now listing on eBay US whose title names the part number. It is an
-// asking price, not a sale (eBay's sold-item data is a restricted API), and it
-// is shown beside the team's prices, never fed into max buy.
+// The Market page's eBay price: for each part, the lowest price among the Buy
+// It Now listings put up on eBay US in the last 30 days whose title names the
+// part number. It is an asking price on a listing still up, not a sale (eBay's
+// sold-item data is a restricted API), and it is shown beside the team's
+// prices, never fed into max buy.
 //
 // A loop works through the rows that were never checked or were checked
 // longest ago, a batch at a time, so a day's runs stay well inside the Browse
@@ -23,37 +24,47 @@ const RUN_INTERVAL_MS = 10 * 60 * 1000;
 const BATCH = 25;
 /** A price older than this is looked up again. */
 const RECHECK_HOURS = 24;
-const SEARCH_LIMIT = 50;
+/** Only listings put up this recently count. */
+const WINDOW_DAYS = 30;
+/** The most one call returns: cheapest first, the top results are often accessories. */
+const SEARCH_LIMIT = 200;
+/** eBay's "For parts or not working". Cheapest-first would pick these nearly every time. */
+const FOR_PARTS_CONDITION = '7000';
 
 export type EbayPriceFind =
   | { found: true; price: number; url: string | null; title: string; listedAt: Date | null }
   | { found: false; skip: EbayPartSkip | 'no_match' };
 
-function pickNewest(items: BrowseItemSummary[], query: string): BrowseItemSummary | null {
+function pickCheapest(items: BrowseItemSummary[], query: string, since: Date): BrowseItemSummary | null {
   const hits = items.filter((it) =>
     it.price?.currency === 'USD' &&
     Number(it.price.value) > 0 &&
+    it.conditionId !== FOR_PARTS_CONDITION &&
+    // eBay ignores a filter it can't read instead of refusing the search.
+    !!it.itemCreationDate && Date.parse(it.itemCreationDate) >= since.getTime() &&
     ebayTitleMatches(it.title, query) &&
     // A listing for several units prices them together.
     !ebayTitleIsMultiUnit(it.title),
   );
   if (!hits.length) return null;
-  const at = (it: BrowseItemSummary) => (it.itemCreationDate ? Date.parse(it.itemCreationDate) : 0);
-  return hits.reduce((a, b) => (at(b) > at(a) ? b : a));
+  // eBay sorts by price plus shipping; the column shows the price alone.
+  return hits.reduce((a, b) => (Number(b.price!.value) < Number(a.price!.value) ? b : a));
 }
 
 /** Looks one part number up on eBay. */
 export async function findEbayPrice(client: EbayClient, partNumber: string | null): Promise<EbayPriceFind> {
   const plan = ebayPartQuery(partNumber);
   if (!plan.ok) return { found: false, skip: plan.reason };
+  const since = new Date(Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const sinceIso = since.toISOString().replace(/\.\d{3}Z$/, 'Z');
   for (const q of plan.queries) {
     const page = await client.searchItems({
       q,
-      filter: 'buyingOptions:{FIXED_PRICE},priceCurrency:USD',
-      sort: 'newlyListed',
+      filter: `buyingOptions:{FIXED_PRICE},priceCurrency:USD,itemStartDate:[${sinceIso}..]`,
+      sort: 'price',
       limit: SEARCH_LIMIT,
     });
-    const item = pickNewest(page.itemSummaries ?? [], q);
+    const item = pickCheapest(page.itemSummaries ?? [], q, since);
     if (item) {
       return {
         found: true,

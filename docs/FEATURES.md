@@ -3492,9 +3492,12 @@ over MCP.
   as sources in its confidence note. It says "no cost data" and "no feed
   connected" instead, and counts only the team's own sales.
 - A line can be priced while the buy can still change (v1.54.0).
-- **eBay price** (v1.507.0). A column beside Max buy shows the price of the
-  newest Buy It Now listing on eBay US whose title names the part number,
-  linked to the listing, with when it was listed; it sorts like the other
+- **eBay 30-day low** (v1.507.0; the lowest price rather than the newest
+  listing from v1.521.0, RS-722). A column beside Max buy shows the lowest price
+  among Buy It Now listings put up on eBay US in the last 30 days, and still
+  up, whose title names the part number, linked to the listing, with when it
+  was listed. Shipping is not included, and listings sold for parts or not
+  working don't count; it sorts like the other
   columns, and the phone card lists it when there is one. It is an asking
   price, not a sale, and never moves max buy. A background pass looks each part
   up about once a day (25 parts every 10 minutes). Lot and multi-unit listings,

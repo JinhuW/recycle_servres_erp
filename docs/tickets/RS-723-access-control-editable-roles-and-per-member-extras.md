@@ -1,5 +1,5 @@
 ---
-id: RS-722
+id: RS-723
 title: "Access control: editable roles and per-member extras (release 1)"
 type: story
 status: in-progress
