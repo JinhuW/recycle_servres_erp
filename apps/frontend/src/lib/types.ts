@@ -363,7 +363,8 @@ export type SellOrderEventKind =
   | 'reopened'
   | 'signed_off'
   | 'signoff_withdrawn'
-  | 'stock_found';
+  | 'stock_found'
+  | 'lines_moved';
 
 // Done needs a current sign-off from every manager marked `required` (every
 // active one). `stale`: signed, but the order changed since.
@@ -468,14 +469,6 @@ export type RefPrice = {
   lastPriceAt: string | null;
   lastPriceSource: string | null;
   recentPrices: { ts: string; price: number }[];
-  ebay: {
-    price: number | null;
-    url: string | null;
-    title: string | null;
-    listedAt: string | null;
-    checkedAt: string | null;
-    skip: 'empty' | 'note' | 'no_match' | null;
-  };
 };
 
 export type Notification = {

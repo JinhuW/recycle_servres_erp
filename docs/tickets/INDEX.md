@@ -5,6 +5,9 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-727](./RS-727-market-sold-prices-instead-of-ebay-asking-prices.md) | in-progress | story | P2 | Market: sold prices instead of eBay asking prices | 1.524.1 |
+| [RS-726](./RS-726-sell-order-remove-or-move-a-group-of-products.md) | done | story | P2 | Sell order: remove or move a group of products | 1.524.0 |
+| [RS-725](./RS-725-sell-order-payment-section-links-an-rmb-flow-receipt.md) | done | story | P2 | Sell order Payment section links an RMB Flow receipt or a bank payment | 1.523.0 |
 | [RS-724](./RS-724-access-control-finish-before-limits-go-on-release-1.md) | backlog | task | P2 | Access control: finish before limits go on (release 1 follow-ups) | — |
 | [RS-723](./RS-723-access-control-editable-roles-and-per-member-extras.md) | done | story | P2 | Access control: editable roles and per-member extras (release 1) | 1.522.0 |
 | [RS-722](./RS-722-market-ebay-price-lowest-listing-of-the-past-30-days.md) | in-review | story | P2 | Market eBay price: lowest listing of the past 30 days | 1.521.0 |

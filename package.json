@@ -1,6 +1,6 @@
 {
   "name": "recycle-erp",
-  "version": "1.522.0",
+  "version": "1.524.1",
   "private": true,
   "packageManager": "pnpm@11.0.9",
   "engines": {

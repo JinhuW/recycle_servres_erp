@@ -8,7 +8,7 @@ import { useT } from '../../../lib/i18n';
 import { showSuccessToast } from '../../../lib/errorToast';
 import { fmtMoney } from '../../../lib/format';
 import { accountingEntryPath, paymentsForOrderPath } from '../../../lib/route';
-import { fmtBookDay, owedOnSale, signedCny, type AcctScope } from '../../../lib/accounting';
+import { fmtBookDay, owedOnSale, signedCny, type AcctLedger, type AcctScope } from '../../../lib/accounting';
 import { useAccountingTarget } from '../../../lib/useAccountingTarget';
 import type { SavedEntry } from '../../../lib/useAccountingEntryForm';
 import type { EntryPreset } from '../../../lib/accountingForm';
@@ -25,6 +25,56 @@ const EMPTY_KEY: Record<Exclude<AccountingKind, 'other'>, string> = {
 export const scopeKind = (s: AcctScope): Exclude<AccountingKind, 'other'> =>
   'orderId' in s ? s.kind : 'sellOrderId' in s ? 'sale' : 'after_sales';
 
+type CardKind = Exclude<AccountingKind, 'other'>;
+
+/** What a new entry on the record starts as. */
+export function recordPreset({ target, entries }: AcctLedger, kind: CardKind): EntryPreset {
+  // Money a CNY order still has to bring in is the obvious amount to book.
+  const owed = target.currency === 'CNY' && target.amount != null && kind === 'sale'
+    ? owedOnSale(target.amount, entries) : 0;
+  // The next receipt usually goes to whoever took the last one.
+  const lastReceiver = kind === 'sale'
+    ? entries.find(e => e.kind === 'sale' && e.direction === 'in')?.manager.id : undefined;
+  return { kind, target, managerId: lastReceiver, ...(owed > 0 ? { amount: owed } : {}) };
+}
+
+/** The record's entries, each a link to itself, and what they come to. */
+export function LedgerRows({ ledger, kind }: { ledger: AcctLedger; kind: CardKind }) {
+  const { t, locale } = useT();
+  return (
+    <div className="acct-card-rows">
+      {ledger.entries.map(e => (
+        <RouteLink key={e.id} to={accountingEntryPath(e.id)} className="acct-card-row">
+          <span className="acct-card-day">{fmtBookDay(e.occurredOn, locale)}</span>
+          <span className="acct-card-what">
+            {[kind === 'sale' && e.kind !== 'sale' ? t('acctKind_' + e.kind) : null, e.manager.name, t('acctMethod_' + e.method)]
+              .filter(Boolean).join(' · ')}
+          </span>
+          <Yuan value={signedCny(e)} locale={locale} signed className={e.direction === 'in' ? 'acct-in' : undefined} />
+        </RouteLink>
+      ))}
+      <div className="acct-card-net">
+        <span>{t(NET_KEY[kind])}</span>
+        <Yuan value={ledger.net} locale={locale} />
+      </div>
+    </div>
+  );
+}
+
+/** The record's own figure, for weighing the entries against. */
+export function LedgerFigure({ ledger: { target, fx }, kind }: { ledger: AcctLedger; kind: CardKind }) {
+  const { t, locale } = useT();
+  if (target.amount == null) return null;
+  return (
+    <div className="acct-card-ref">
+      {t(FIGURE_KEY[kind])} {fmtMoney(target.amount, target.currency, locale)}
+      {target.currency === 'USD' && target.amountCny != null && (
+        <> ≈ <Yuan value={target.amountCny} locale={locale} /> · {t('acctRateNote', { rate: fx.rate.toFixed(4) })}</>
+      )}
+    </div>
+  );
+}
+
 // A record's side of the managers' RMB book, on the record's own page: what
 // has been booked against it, what that comes to, and a Record button with
 // the record already chosen. The host shows it to whoever sees the book.
@@ -35,7 +85,7 @@ export function AccountingCard({ scope, className, onRecorded, recordLabel, reco
   recordLabel?: string;
   recordHint?: string;
 }) {
-  const { t, locale } = useT();
+  const { t } = useT();
   const { ledger, reload } = useAccountingTarget(scope);
   const [recording, setRecording] = useState(false);
   const mayWork = useMayWork('rmb.view');
@@ -44,15 +94,6 @@ export function AccountingCard({ scope, className, onRecorded, recordLabel, reco
   if (!ledger) return null;
 
   const { target } = ledger;
-  // Money a CNY order still has to bring in is the obvious amount to book.
-  const owed = target.currency === 'CNY' && target.amount != null && kind === 'sale'
-    ? owedOnSale(target.amount, ledger.entries) : 0;
-  // The next receipt usually goes to whoever took the last one.
-  const lastReceiver = kind === 'sale'
-    ? ledger.entries.find(e => e.kind === 'sale' && e.direction === 'in')?.manager.id : undefined;
-  const preset: EntryPreset = {
-    kind, target, managerId: lastReceiver, ...(owed > 0 ? { amount: owed } : {}),
-  };
   const action = t(recordLabel ?? recordActionKey(kind, KIND_DEFAULT_DIRECTION[kind]));
 
   return (
@@ -73,34 +114,12 @@ export function AccountingCard({ scope, className, onRecorded, recordLabel, reco
       {ledger.entries.length === 0 ? (
         <div className="acct-card-empty">{t(EMPTY_KEY[kind])}</div>
       ) : (
-        <div className="acct-card-rows">
-          {ledger.entries.map(e => (
-            <RouteLink key={e.id} to={accountingEntryPath(e.id)} className="acct-card-row">
-              <span className="acct-card-day">{fmtBookDay(e.occurredOn, locale)}</span>
-              <span className="acct-card-what">
-                {[kind === 'sale' && e.kind !== 'sale' ? t('acctKind_' + e.kind) : null, e.manager.name, t('acctMethod_' + e.method)]
-                  .filter(Boolean).join(' · ')}
-              </span>
-              <Yuan value={signedCny(e)} locale={locale} signed className={e.direction === 'in' ? 'acct-in' : undefined} />
-            </RouteLink>
-          ))}
-          <div className="acct-card-net">
-            <span>{t(NET_KEY[kind])}</span>
-            <Yuan value={ledger.net} locale={locale} />
-          </div>
-        </div>
+        <LedgerRows ledger={ledger} kind={kind} />
       )}
-      {target.amount != null && (
-        <div className="acct-card-ref">
-          {t(FIGURE_KEY[kind])} {fmtMoney(target.amount, target.currency, locale)}
-          {target.currency === 'USD' && target.amountCny != null && (
-            <> ≈ <Yuan value={target.amountCny} locale={locale} /> · {t('acctRateNote', { rate: ledger.fx.rate.toFixed(4) })}</>
-          )}
-        </div>
-      )}
+      <LedgerFigure ledger={ledger} kind={kind} />
       {recording && (
         <EntryDialog
-          preset={preset}
+          preset={recordPreset(ledger, kind)}
           onClose={() => setRecording(false)}
           onSaved={r => {
             setRecording(false);

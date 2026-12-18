@@ -18,6 +18,8 @@ export type SellOrderEventKind =
   // Units found on the shelf beyond what the lot held, added to stock at $0
   // for this order.
   | 'stock_found'
+  // Units moved to or from another sell order; written on both.
+  | 'lines_moved'
   | 'meta_changed'
   | 'price_adjusted'
   | 'status_meta_changed'

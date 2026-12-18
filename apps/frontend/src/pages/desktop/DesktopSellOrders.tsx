@@ -15,7 +15,7 @@ import { statusTone } from '../../lib/status';
 import { forEachKeysetPage } from '../../lib/keysetPages';
 import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
 import { api, afterSalesForOrder, type AfterSalesOrderCase, ApiError, archiveSellOrder, unarchiveSellOrder } from '../../lib/api';
-import { handleFetchError, showErrorDialog } from '../../lib/errorToast';
+import { handleFetchError, showErrorDialog, showSuccessToast } from '../../lib/errorToast';
 import { foundQty } from '../../lib/foundStock';
 import {
   useRoute, navigate, match, matchSellOrderPack, sellOrderPackPath, poLinePath,
@@ -34,6 +34,7 @@ import { usePersisted } from '../../lib/listMemory';
 import { TableSkeleton, FormSkeleton } from '../../components/Skeleton';
 import { SellOrderHistory } from '../../components/SellOrderHistory';
 import { CustomerPicker, type Customer } from './DesktopSellOrderDraft';
+import { SellOrderRowMenu, SellOrderTakeDialog, type TakeMode } from './SellOrderTakeDialog';
 import { useAuth } from '../../lib/auth';
 import { AddInventoryPicker, type SellableItem } from '../../components/AddInventoryPicker';
 import { AttachmentChip } from '../../components/AttachmentChip';
@@ -48,8 +49,7 @@ import { peekSellOrderPrefill, clearSellOrderPrefill } from '../../lib/sellOrder
 import { missingSigners, signoffSig } from '../../lib/sellOrderSignoff';
 import type { SellOrderSignoff } from '../../lib/types';
 import { SellOrderSignoffCard } from './SellOrderSignoff';
-import { PoPaymentsLedger } from './order/PoPaymentsLedger';
-import { AccountingCard } from './accounting/AccountingCard';
+import { SellOrderPaymentCard } from './order/SellOrderPaymentCard';
 import { productCount } from '../../lib/productNo';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import { useScanFilterText } from '../../lib/useScanFilter';
@@ -92,6 +92,8 @@ type SellOrderSummary = {
   currency: Currency;
   customer: { id: string; name: string; short: string; region: string };
   paymentReceiverName: string | null;
+  // Absent from a backend older than this bundle.
+  paidToBusiness?: boolean;
   lineCount: number;
   qty: number;
   subtotal: number;
@@ -317,6 +319,8 @@ type SellOrderDetailType = {
   doneAt?: string | null;
   createdBy: string | null;
   paymentReceiverName: string | null;
+  // Absent from a backend older than this bundle.
+  paidToBusiness?: boolean;
   currency: Currency;
   fxRateToUsd: number;
   fxSource: string;
@@ -343,6 +347,13 @@ type SellOrderDetailType = {
 
 // Driven by sell_order_statuses; ids match sell_orders.status CHECK constraint.
 type SellStatusId = SellOrderSummary['status'];
+// Who holds the customer's money: the managers who took it in RMB, then the
+// Business Account when a linked bank payment stands.
+const receiverLabel = (
+  o: { paymentReceiverName: string | null; paidToBusiness?: boolean }, t: (k: string) => string,
+): string | null =>
+  [o.paymentReceiverName, o.paidToBusiness && t('payBusiness')].filter(Boolean).join(', ') || null;
+
 const toneFor  = (s: string) => sellOrderStatuses.find(o => o.id === s)?.tone  ?? 'muted';
 const shortFor = sellOrderStatusShort;
 
@@ -361,8 +372,9 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
   const { t, locale } = useT();
   const mayWork = useMayWork('sellorders.view');
   const mayOpenCase = useMayWork('aftersales.view');
-  // The receiver is read off the RMB book's receipts.
-  const showReceiver = useCan()('rmb.view');
+  // The receiver is read off the RMB receipts and the linked bank payments.
+  const can = useCan();
+  const showReceiver = can('rmb.view') || can('payments.view');
   const cols = showReceiver ? 10 : 9;
   const [orders, setOrders] = useState<SellOrderSummary[]>([]);
   const [loadedOnce, setLoadedOnce] = useState(false);
@@ -640,8 +652,8 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
                     <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{o.customer.region}</div>
                   </td>
                   {showReceiver && (
-                    <td className={o.paymentReceiverName ? undefined : 'muted'}>
-                      {o.paymentReceiverName ?? '—'}
+                    <td className={receiverLabel(o, t) ? undefined : 'muted'}>
+                      {receiverLabel(o, t) ?? '—'}
                     </td>
                   )}
                   <td className="muted">{fmtDateShort(o.createdAt, locale)}</td>
@@ -997,7 +1009,7 @@ function LineItemCell({ line, lineNo, sub, showPo, showLineNo }: {
       {lineHasSpecChips(chipLine, true)
         ? <LineSpecChips line={chipLine} withType />
         : sub && <div style={{ fontSize: 11.5, color: 'var(--fg-muted)', marginTop: 3 }}>{sub}</div>}
-      <div style={{ fontSize: 11, color: 'var(--fg-subtle)', display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
+      <div className="so-fold-meta">
         {line.category === 'RAM' && !line.shortCode && <span>{t('ramShortCode')}: {t('ramShortCodeUnknown')}</span>}
         <span className="mono">{line.partNumber ?? '—'}</span>
         {line.condition && (<><span>·</span><span>{line.condition}</span></>)}
@@ -1046,6 +1058,8 @@ function FoldItemCell({ lines, nos, open, onToggle, showPo }: {
   const codes = [...new Set(lines.map(l => l.shortCode).filter((c): c is string => !!c))];
   const parts = [...new Map(lines.filter(l => l.partNumber).map(l => [canonicalPartNumber(l.partNumber), l.partNumber!])).values()];
   const pos = showPo ? [...new Set(lines.map(l => l.sourceOrderId).filter((p): p is string => !!p))] : [];
+  // Split so the list wraps between POs, never inside one.
+  const [fromBefore, fromAfter] = t('sodFromPO').split('{po}');
   const conditions = [...new Set(lines.map(l => l.condition).filter((c): c is string => !!c))];
   return (
     <td>
@@ -1081,7 +1095,11 @@ function FoldItemCell({ lines, nos, open, onToggle, showPo }: {
           {parts.length > 1 && <>, {t('sodFoldParts', { n: parts.length })}</>}
         </span>
         {conditions.length > 0 && (<><span>·</span><span>{conditions.join(' / ')}</span></>)}
-        {pos.length > 0 && (<><span>·</span><span className="mono">{t('sodFromPO', { po: pos.join(', ') })}</span></>)}
+        {pos.length > 0 && (<span className="mono so-fold-pos">
+          {fromBefore}
+          {pos.map((po, i) => <Fragment key={po}>{i > 0 && ' '}<span>{po}{i < pos.length - 1 && ','}</span></Fragment>)}
+          {fromAfter}
+        </span>)}
       </div>
     </td>
   );
@@ -1092,15 +1110,17 @@ type FoldRowLine = { line: ItemCellLine; warehouse: string | null; no: number | 
 // A folded series' row: its lots' qty and total summed, and its unit price —
 // one value, editable for all its lots at once, or the range they span, which
 // is edited lot by lot once it is open.
-function FoldRow({ rows, open, onToggle, lineGroup, currency, locale, onPrice }: {
+function FoldRow({ rows, open, onToggle, lineGroup, currency, locale, onPrice, onTake, moveBlocked }: {
   rows: readonly FoldRowLine[];
   open: boolean;
   onToggle: () => void;
   lineGroup: SellOrderLineGroupBy;
   currency: Currency;
   locale: string;
-  // Set in the editor.
+  // Set in the editor, as are the two below.
   onPrice?: (price: number) => void;
+  onTake?: (mode: TakeMode) => void;
+  moveBlocked?: string | null;
 }) {
   const { t } = useT();
   const prices = [...new Set(rows.map(r => r.price))].sort((a, b) => a - b);
@@ -1139,7 +1159,11 @@ function FoldRow({ rows, open, onToggle, lineGroup, currency, locale, onPrice }:
         )}
       </td>
       <td className="num mono" style={{ fontWeight: 500 }}>{fmtMoney(total, currency, locale)}</td>
-      {onPrice && <td></td>}
+      {onPrice && (
+        <td className="so-line-actions">
+          {onTake && <SellOrderRowMenu onTake={onTake} moveBlocked={moveBlocked ?? null} />}
+        </td>
+      )}
     </tr>
   );
 }
@@ -1208,7 +1232,7 @@ function SellOrderDetail({ id, onToast }: {
   const mayWork = useMayWork('sellorders.view');
   const mayOpenCase = useMayWork('aftersales.view');
   const can = useCan();
-  const showReceiver = can('rmb.view');
+  const showReceiver = can('rmb.view') || can('payments.view');
   const showCases = can('aftersales.view');
   // Lots Inventory's "Add to sell order" left for this order to append. That
   // path only wants a line save out of the page, so the lifecycle exits
@@ -1500,7 +1524,9 @@ function SellOrderDetail({ id, onToast }: {
   // Only the order's field: a reload would replace the draft being edited.
   const refreshReceiver = () => {
     api.get<{ order: SellOrderDetailType }>(`/api/sell-orders/${id}`)
-      .then(r => setOrder(o => o && o.id === r.order.id ? { ...o, paymentReceiverName: r.order.paymentReceiverName } : o))
+      .then(r => setOrder(o => o && o.id === r.order.id ? {
+        ...o, paymentReceiverName: r.order.paymentReceiverName, paidToBusiness: r.order.paidToBusiness,
+      } : o))
       .catch(handleFetchError);
   };
 
@@ -1583,6 +1609,30 @@ function SellOrderDetail({ id, onToast }: {
     if (l.id && packedIds.has(l.id)) setConfirmRemove(l);
     else removeLine(l._cid);
   };
+
+  // A product's row menu. Held by client id: the dialog reads the lines live.
+  const [taking, setTaking] = useState<{ mode: TakeMode; cids: ReadonlySet<string> } | null>(null);
+  const askTake = (mode: TakeMode, lines: readonly EditLine[]) => {
+    // Nothing to count on lines all held at 0, so they go as one ✕ would.
+    if (lines.every(l => l.qty === 0) && draft && lines.length < draft.lines.length) {
+      takeOff(new Map(lines.map(l => [l._cid, 0])));
+    } else {
+      setTaking({ mode, cids: new Set(lines.map(l => l._cid)) });
+    }
+  };
+  // The server moves what is saved, so a move can't carry an edit along.
+  const moveBlockedFor = (lines: readonly EditLine[]) => dirty ? t('sodMoveSaveFirst')
+    : lines.every(l => l.qty === 0) ? t('sodMoveNothing') : null;
+  // A line giving up all it has leaves the order, as the ✕ takes it.
+  const takeOff = (take: ReadonlyMap<string, number>) =>
+    setDraft(d => d && {
+      ...d,
+      lines: d.lines.flatMap(l => {
+        const n = take.get(l._cid);
+        return n === undefined ? [l] : n >= l.qty ? [] : [{ ...l, qty: l.qty - n }];
+      }),
+    });
+  const takingLines = taking && draft ? draft.lines.filter(l => taking.cids.has(l._cid)) : [];
 
   // A filter left in the search box would hide the lines just added, and a
   // line lands in its warehouse's or PO's group, often below the fold — so
@@ -2008,7 +2058,7 @@ function SellOrderDetail({ id, onToast }: {
                       {showReceiver && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <span style={{ fontSize: 12, color: 'var(--fg-subtle)', whiteSpace: 'nowrap' }}>{t('paymentReceiverLabel')}</span>
-                          <span>{order.paymentReceiverName ?? t('paymentReceiverNone')}</span>
+                          <span>{receiverLabel(order, t) ?? (can('rmb.view') ? t('paymentReceiverNone') : '—')}</span>
                         </div>
                       )}
                     </div>
@@ -2036,7 +2086,7 @@ function SellOrderDetail({ id, onToast }: {
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <span style={{ fontSize: 12, color: 'var(--fg-subtle)', whiteSpace: 'nowrap' }}>{t('paymentReceiverLabel')}</span>
-                          <span style={{ fontSize: 13 }}>{order.paymentReceiverName ?? t('paymentReceiverNone')}</span>
+                          <span style={{ fontSize: 13 }}>{receiverLabel(order, t) ?? (can('rmb.view') ? t('paymentReceiverNone') : '—')}</span>
                         </div>
                       </div>
                       {currencyChanged && (
@@ -2167,7 +2217,7 @@ function SellOrderDetail({ id, onToast }: {
                             <th className="num" style={{ width: 130 }}>{t('qty')}</th>
                             <th className="num" style={{ width: 130 }}>{t('fieldUnitPrice')}</th>
                             <th className="num" style={{ width: 120 }}>{t('sodLineTotal')}</th>
-                            <th style={{ width: 36 }}></th>
+                            <th className="so-line-actions"></th>
                           </tr>
                         </thead>
                         <tbody>
@@ -2183,6 +2233,8 @@ function SellOrderDetail({ id, onToast }: {
                                   currency={draft.currency}
                                   locale={locale}
                                   onPrice={p => { for (const k of new Set(fold.members.map(m => productKey(m.line)))) setPrice(k, p); }}
+                                  onTake={mode => askTake(mode, fold.members.map(m => m.line))}
+                                  moveBlocked={moveBlockedFor(fold.members.map(m => m.line))}
                                 />
                               );
                             }
@@ -2248,15 +2300,19 @@ function SellOrderDetail({ id, onToast }: {
                                 />
                               </td>
                               <td className="num mono" style={{ fontWeight: 500 }}>{fmtMoney(l.qty * l.unitPrice, draft.currency, locale)}</td>
-                              <td>
-                                <button
-                                  className="btn icon sm"
-                                  title={t('soRemoveLineTooltip')}
-                                  disabled={draft.lines.length === 1}
-                                  onClick={() => askRemoveLine(l)}
-                                >
-                                  <Icon name="x" size={12} />
-                                </button>
+                              <td className="so-line-actions">
+                                {member ? (
+                                  <button
+                                    className="btn icon sm"
+                                    title={t('soRemoveLineTooltip')}
+                                    disabled={draft.lines.length === 1}
+                                    onClick={() => askRemoveLine(l)}
+                                  >
+                                    <Icon name="x" size={12} />
+                                  </button>
+                                ) : (
+                                  <SellOrderRowMenu onTake={mode => askTake(mode, [l])} moveBlocked={moveBlockedFor([l])} />
+                                )}
                               </td>
                             </tr>
                             );
@@ -2465,21 +2521,12 @@ function SellOrderDetail({ id, onToast }: {
                 </div>
               )}
 
-              {/* What the bank received for this order, linked on the Payments
-                  page. Renders nothing until something is linked. */}
-              {can('payments.view') && (
-                <PoPaymentsLedger scope={{ sellOrderId: order.id }} locale={locale} className="card so-page-card" />
-              )}
-
-              {/* The managers' RMB book for this order: receipts, and its cases'
-                  refunds. Its receipts name the payment receiver. */}
-              {showReceiver && (
-                <AccountingCard
-                  scope={{ sellOrderId: order.id }}
-                  className="card so-page-card"
-                  onRecorded={refreshReceiver}
-                />
-              )}
+              <SellOrderPaymentCard
+                sellOrderId={order.id}
+                takesBank={order.status !== 'Closed' && order.archivedAt === null}
+                locale={locale}
+                onChanged={refreshReceiver}
+              />
 
               <ActionsPanel {...recActions.panel} className="so-page-card" />
               {recActions.overlay}
@@ -2640,6 +2687,33 @@ function SellOrderDetail({ id, onToast }: {
           locale={locale}
           onClose={() => setAdding(false)}
           onAdd={addLines}
+        />
+      )}
+      {taking && takingLines.length > 0 && order && draft && (
+        <SellOrderTakeDialog
+          mode={taking.mode}
+          name={[takingLines[0]!.label, ...new Set(takingLines.map(l => l.shortCode).filter(Boolean))].join(' ')}
+          lines={takingLines}
+          wholeOrder={takingLines.length === draft.lines.length}
+          packedIds={packedIds}
+          orderId={order.id}
+          linesVersion={linesBase.current}
+          currency={draft.currency}
+          customerId={draft.customerId}
+          customers={customers.length ? customers : [{
+            id: order.customer.id, name: order.customer.name,
+            short_name: order.customer.short, region: order.customer.region,
+          }]}
+          onCustomerCreated={c => setCustomers(prev => [...prev, c])}
+          locale={locale}
+          onClose={() => setTaking(null)}
+          onRemove={take => { takeOff(take); setTaking(null); }}
+          onMoved={(to, n) => {
+            setTaking(null);
+            showSuccessToast(t(n === 1 ? 'sodMovedToastOne' : 'sodMovedToast', { n, id: to }));
+            refreshOrder();
+            setHistoryKey(k => k + 1);
+          }}
         />
       )}
       {foundAsk && (

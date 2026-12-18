@@ -1223,8 +1223,89 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   font-size: var(--text-2xs); color: var(--fg-subtle); margin-top: 4px;
   display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center;
 }
-.so-fold-meta > span { white-space: nowrap; }
+.so-fold-meta > span, .so-fold-meta > a { white-space: nowrap; }
+/* A dozen POs on one line would push the row's last columns under the side panel. */
+.so-fold-meta > .so-fold-pos { white-space: normal; flex-basis: 100%; }
+.so-fold-pos > span { white-space: nowrap; }
 .so-fold-member td:first-child { padding-left: 34px; box-shadow: inset 3px 0 0 var(--border); }
+.so-line-table .so-line-actions { width: 48px; padding-left: 0; text-align: right; }
+/* Fixed: placed by useFixedPopover. */
+.popmenu.so-row-menu { position: fixed; right: auto; bottom: auto; }
+.popmenu-item:disabled { opacity: 0.5; cursor: default; }
+.popmenu-item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* The open sell orders to pick from: Inventory's dialog, and a move's target. */
+.so-pick-search { position: relative; }
+.so-pick-search > svg {
+  position: absolute; left: var(--space-3); top: 50%; transform: translateY(-50%); color: var(--fg-subtle);
+}
+.so-pick-search .input { padding-left: var(--space-8); }
+.so-pick-list { overflow-y: auto; }
+.so-pick-empty { padding: var(--space-6); text-align: center; font-size: var(--text-sm); color: var(--fg-subtle); }
+.so-pick-row {
+  display: flex; align-items: center; gap: var(--space-3);
+  width: 100%; padding: var(--space-2) var(--space-3);
+  border: none; border-radius: var(--radius-sm); background: transparent;
+  font: inherit; font-size: var(--text-sm); color: var(--fg); text-align: left; cursor: pointer;
+}
+.so-pick-row:hover { background: var(--bg-soft); }
+.so-pick-row[aria-pressed="true"] { background: var(--accent-soft); }
+.so-pick-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.so-pick-id { flex: none; min-width: 72px; font-weight: var(--weight-semibold); }
+.so-pick-who { flex: 1; min-width: 0; display: grid; }
+.so-pick-name { font-weight: var(--weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.so-pick-meta { font-size: var(--text-xs); color: var(--fg-subtle); }
+.so-pick-dialog .so-pick-search { margin: var(--space-4) var(--space-6); }
+.so-pick-dialog .so-pick-list { flex: 1; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border); }
+
+/* Taking units of a product off a sell order. */
+.modal-shell.so-take { width: calc(100vw - 80px); max-width: 560px; }
+.so-take .help { margin: 0; }
+.so-take-qty { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.so-take-qty label { font-weight: var(--weight-medium); margin-right: var(--space-1); }
+.so-take-qty .input { width: 92px; text-align: right; }
+.so-take-of { color: var(--fg-muted); font-variant-numeric: tabular-nums; margin-right: var(--space-1); }
+.so-take-lots { display: grid; gap: var(--space-2); }
+.so-take-strip { display: flex; gap: 2px; height: 20px; }
+.so-take-strip > span {
+  flex: 1 1 0; min-width: 3px; overflow: hidden;
+  background: var(--border); border-radius: 2px;
+}
+.so-take-strip > span:first-child { border-radius: var(--radius-xs) 2px 2px var(--radius-xs); }
+.so-take-strip > span:last-child { border-radius: 2px var(--radius-xs) var(--radius-xs) 2px; }
+.so-take-strip i {
+  display: block; height: 100%; background: var(--accent);
+  transform-origin: left; transition: transform var(--dur) var(--ease);
+}
+.so-take-strip.remove i { background: var(--neg); transform-origin: right; }
+@media (prefers-reduced-motion: reduce) { .so-take-strip i { transition: none; } }
+.so-take-lots ul {
+  display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none;
+  max-height: 168px; overflow-y: auto; /* seven lots */
+}
+.so-take-lots li {
+  display: grid; grid-template-columns: 1.2fr 1fr 1fr 1fr; gap: var(--space-3);
+  font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+}
+.so-take-lots li > :not(:first-child) { text-align: right; }
+.so-take-stay { color: var(--fg-muted); }
+.so-take-note { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--warn-strong); }
+/* As tall as the order list makes it, so switching doesn't resize the dialog and
+   the customer menu has room to open. */
+.so-take-to {
+  display: grid; align-content: start; gap: var(--space-2); min-height: 344px;
+  padding-top: var(--space-4); border-top: 1px solid var(--border);
+}
+.so-take-to-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.so-take-to .so-pick-list { max-height: 240px; border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-1); }
+.so-take-price { display: grid; gap: var(--space-1); font-size: var(--text-sm); }
+.so-take-price label { font-weight: var(--weight-medium); }
+.so-take-price .input { max-width: 220px; }
+.so-take-foot { align-items: center; }
+.so-take-foot .help { flex: 1; }
+.so-take-foot .btn { flex: none; }
+.btn.so-take-remove { color: var(--neg-strong); }
+
 .so-mini-input {
   width: 92px;
   padding: 6px 8px;

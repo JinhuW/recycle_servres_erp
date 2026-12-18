@@ -145,6 +145,10 @@ account. Rotating `EBAY_KEY` makes the stored token unreadable: reconnect.
 
 ### Market eBay price keys
 
+**Off since v1.524.1.** Nothing runs these lookups and there is no card for the
+keys: the owner wants sold prices, which this API doesn't have. What follows is
+how it worked.
+
 The Market page's eBay price (`ebay/marketPrices.ts`) searches eBay's Browse
 API with an application token, which needs only the app's **production**
 Client ID and Client Secret — no RuName, no seller consent. A manager pastes

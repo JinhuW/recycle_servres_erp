@@ -2111,10 +2111,27 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     shows the price range. The chevron opens the row onto its lots, each with
     its own qty, price and ✕. A fold that holds a lot just added opens by
     itself.
+  - **Each product row has a ⋯ menu: move it or remove it** (v1.524.0,
+    RS-726). It is on a folded row and on a product with one lot; a lot inside
+    an open fold keeps its ✕. Both actions ask for a number of units and choose
+    the lots by PO number, showing them in the dialog. *Move to another sell
+    order* takes the oldest PO's units first; *Remove from this order* takes
+    the newest, so the order keeps its oldest stock. Only lots in that row are
+    used, so a row under one warehouse moves that warehouse's units.
+    - A move goes to a Draft, Packing, Shipped or Awaiting payment order, or to
+      a new Draft for any customer in this order's currency. It applies at once
+      to both orders or to neither, so it is off while the page has unsaved
+      edits. A removal is an edit and waits for Save.
+    - Units keep their prices unless one unit price is entered. An order in
+      another currency gets them converted at its own rate. A lot already there
+      at the same price grows; at another price it gets its own line.
+    - Either way the pack ticks of lots that leave are cleared. A move also
+      clears both orders' negotiated totals and outdates their sign-offs.
+    - An order keeps at least one product, so neither action can empty it.
   - **A RAM line's title carries its short code** (v1.404.0), next to the
     item name; a line with no code still says *Short code: Not recorded*
     under it.
-  - **Removing a packed line asks first** (v1.387.0). Its ✕ opens *Remove a
+  - **Removing a packed line asks first** (v1.387.0). A lot's ✕ opens *Remove a
     packed item?*, naming the part, because the save drops the line's Pack
     mode tick for good. A line not yet packed, or one added in this edit,
     goes at once. The editor learns which lines are packed from
@@ -2295,20 +2312,26 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     back to Done: it can't be Closed, and its page offers no Discard
     (v1.312.1). Taking its goods back is an after-sales return.
 - Creator-only reopen (v1.15.0).
-- **The payment receiver is read from the RMB Flow** (v1.520.0): the manager on
-  the order's live Sale receipts, every one of them when several took the
-  money, first receipt first. The order page and the list's receiver column
-  show it; nobody picks it. An order with no receipt reads *No receipt yet*.
-- **The detail view lists the bank payments linked to the order**
-  (v1.257.0), in the side column: each row a link back to the
-  Payments page pinned to this order, with the net received. Nothing shows
-  until a manager links a payment there.
-- **The managers' RMB receipts sit under them** (v1.310.0): an *Accounting*
-  card with the order's Sale entries and its cases' refunds, the net received
-  against the order total, and *Record receipt*, which starts on the manager
-  of the order's latest receipt (v1.520.0), else on the manager recording it,
-  as when that person is no longer active (v1.310.2). Its suggested amount is what the order itself still lacks,
-  so a case's refund no longer reads as owed. See [RMB Flow](#rmb-flow).
+- **The payment receiver is read from what was paid** (v1.520.0): the manager on
+  the order's live Sale receipts in the RMB Flow, every one of them when several
+  took the money, first receipt first, then *Business Account* when a linked
+  bank payment stands (v1.523.0). The order page and the list's receiver column
+  show it; nobody picks it. An order with neither reads *No receipt yet*.
+- **One Payment card shows how the order was paid** (v1.523.0), in the side
+  column: the bank payments linked to it and its RMB Flow entries (Sale entries
+  and its cases' refunds), each with its own net received, and the order total.
+  An order can have both kinds, several of each. Each row links to its payment
+  or entry. A manager adds one through a **RMB Flow | Business Account** switch:
+  - **RMB Flow**: *Record receipt*, which starts on the manager of the order's
+    latest receipt (v1.520.0), else on the manager recording it, as when that
+    person is no longer active (v1.310.2); its suggested amount is what the
+    order itself still lacks. *Link existing* searches the received entries that
+    name no order; linking one makes it a Sale here and clears its sign-off.
+  - **Business Account**: a search over unlinked, settled payments received,
+    and a confirm. Not offered on a Closed or archived order. Refunds are linked
+    on the Payments page, and links are removed there.
+  - Others see the sides their tabs open, with nothing to link. Linking never
+    changes the order's status. See [RMB Flow](#rmb-flow).
 - **The desktop list flags an order with internal notes** (v1.239.0): a note
   icon beside the customer on each row whose note isn't blank.  Hovering or
   tabbing to it shows the note in a card (line breaks kept, clamped at 14
@@ -3425,7 +3448,7 @@ is who paid, below).
     away and back keeps the person who paid (v1.398.1).
     Purchasers, the create pages and the hand-off keep the single Paid by
     select;
-  - the **sell order**, beside the bank payments (Sale entries plus its cases'
+  - the **sell order**, inside its Payment card (v1.523.0; Sale entries plus its cases'
     refunds, net received, the order total in its own currency); a receipt
     starts on the manager of the order's latest one, and on a CNY order with the
     amount still owed;
@@ -3549,25 +3572,9 @@ over MCP.
   as sources in its confidence note. It says "no cost data" and "no feed
   connected" instead, and counts only the team's own sales.
 - A line can be priced while the buy can still change (v1.54.0).
-- **eBay 30-day low** (v1.507.0; the lowest price rather than the newest
-  listing from v1.521.0, RS-722). A column beside Max buy shows the lowest price
-  among Buy It Now listings put up on eBay US in the last 30 days, and still
-  up, whose title names the part number, linked to the listing, with when it
-  was listed. Shipping is not included, and listings sold for parts or not
-  working don't count; it sorts like the other
-  columns, and the phone card lists it when there is one. It is an asking
-  price, not a sale, and never moves max buy. A background pass looks each part
-  up about once a day (25 parts every 10 minutes). Lot and multi-unit listings,
-  and titles naming another part, don't count. From v1.511.8 (RS-696) a model
-  number ending in digits (i7-9700, Gold 6130) must appear as a whole word
-  with no revision after it (v4, Ti), and whole-machine listings don't count;
-  a search eBay refuses no longer stops the pass. A part number with a trailing
-  revision (`HMA81GU6CJR8N-XN N0 AD`) is also searched by its first word. A
-  blank part number, or one that reads as a note — a `MIXED_*` lot, `n/a`,
-  `None`, a row number, a code with no digit, CJK text, brackets, `&`, more
-  than three words — is passed over without a call, and the cell says so. A
-  manager's ↻ on the row looks the part up now. It needs the eBay app keys on
-  Settings ▸ eBay; without them the column stays empty.
+- **No eBay price** from v1.524.1 (RS-727). From v1.507.0 a column showed an eBay
+  asking price. It was removed because the owner wants sold prices, which eBay's
+  search doesn't return. The keys saved for it stay in the database, unused.
 - **Phone Market value cards** headline the sell price that Max buy is
   computed from (the last price, else the average sell), labelled and shown
   to the cent. When an average sell price exists and differs, the expanded
