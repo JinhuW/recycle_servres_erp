@@ -5,11 +5,13 @@ import { forEachKeysetPage } from '../../lib/keysetPages';
 import { api } from '../../lib/api';
 import { handleFetchError } from '../../lib/errorToast';
 import { fmtDate, fmtDateShort, fmtSigned } from '../../lib/format';
+import { useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { usePersisted } from '../../lib/listMemory';
 import { useDebouncedValue } from '../../lib/useDebouncedValue';
 import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
 import { RouteLink } from '../../components/RouteLink';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 
 // The records that explain internal money movement — a Mercury→PayPal
 // transfer, a card-funding chain — and the note that says why. A row expands in
@@ -62,6 +64,7 @@ const SOURCE_LABEL: Record<Member['source'], string> = {
 
 export function DesktopInternalTxns({ onToast }: { onToast: (msg: string) => void }) {
   const { t, locale } = useT();
+  const mayWork = useMayWork('payments.view');
 
   const [q, setQ] = usePersisted('desktop.internaltx.q', '');
   // Only the typed text waits; mutations reload at once, and reqId still
@@ -105,16 +108,19 @@ export function DesktopInternalTxns({ onToast }: { onToast: (msg: string) => voi
         <div>
           <h1 className="page-title">{t('payIntTitle')}</h1>
           <div className="page-sub">{t('payIntSub')}</div>
+          <ViewOnlyNote access="payments.view" />
         </div>
         <div className="page-actions" style={{ alignItems: 'center', gap: 10 }}>
           <RouteLink to="/payments" className="btn ghost">
             <Icon name="chevronRight" size={13} style={{ transform: 'rotate(180deg)' }} />
             {t('payIntBack')}
           </RouteLink>
-          <button type="button" className="btn primary" onClick={create} disabled={creating}>
-            <Icon name="plus" size={13} />
-            {t('payIntNew')}
-          </button>
+          {mayWork && (
+            <button type="button" className="btn primary" onClick={create} disabled={creating}>
+              <Icon name="plus" size={13} />
+              {t('payIntNew')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -140,7 +146,7 @@ export function DesktopInternalTxns({ onToast }: { onToast: (msg: string) => voi
         ) : feed.rows.length === 0 ? (
           <div style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--fg-subtle)' }}>
             <div>{t('payIntEmpty')}</div>
-            <div style={{ fontSize: 12.5, marginTop: 6 }}>{t('payIntEmptySub')}</div>
+            {mayWork && <div style={{ fontSize: 12.5, marginTop: 6 }}>{t('payIntEmptySub')}</div>}
           </div>
         ) : (
           <div className="table-scroll">
@@ -239,6 +245,7 @@ function RecordDetailPanel({ id, locale, onChanged, onToast }: {
   onToast: (msg: string) => void;
 }) {
   const { t } = useT();
+  const mayWork = useMayWork('payments.view');
   const [rec, setRec] = useState<RecordDetail | null>(null);
   const [title, setTitle] = useState('');
   const [note, setNote] = useState('');
@@ -306,25 +313,31 @@ function RecordDetailPanel({ id, locale, onChanged, onToast }: {
   return (
     <div style={{ display: 'grid', gap: 10, fontSize: 12.5 }}>
       <div style={{ display: 'grid', gap: 6, maxWidth: 620 }}>
-        <input
-          className="input"
-          value={title}
-          placeholder={t('payIntNamePh')}
-          onChange={e => { setTitle(e.target.value); setDirty(true); }}
-          style={{ height: 32, fontSize: 13 }}
-        />
-        <textarea
-          className="input"
-          value={note}
-          placeholder={t('payIntNotePh')}
-          rows={3}
-          onChange={e => { setNote(e.target.value); setDirty(true); }}
-          style={{ fontSize: 12.5, resize: 'vertical' }}
-        />
+        {mayWork ? (
+          <>
+            <input
+              className="input"
+              value={title}
+              placeholder={t('payIntNamePh')}
+              onChange={e => { setTitle(e.target.value); setDirty(true); }}
+              style={{ height: 32, fontSize: 13 }}
+            />
+            <textarea
+              className="input"
+              value={note}
+              placeholder={t('payIntNotePh')}
+              rows={3}
+              onChange={e => { setNote(e.target.value); setDirty(true); }}
+              style={{ fontSize: 12.5, resize: 'vertical' }}
+            />
+          </>
+        ) : rec.note && <div className="note-text">{rec.note}</div>}
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <button type="button" className="btn sm primary" onClick={save} disabled={!dirty || saving}>
-            {t('payIntSaveNote')}
-          </button>
+          {mayWork && (
+            <button type="button" className="btn sm primary" onClick={save} disabled={!dirty || saving}>
+              {t('payIntSaveNote')}
+            </button>
+          )}
           <span className="muted">
             {fmtDate(rec.createdAt, locale)}
             {rec.createdByName ? ` · ${t('payIntCreatedBy', { name: rec.createdByName })}` : ''}
@@ -344,21 +357,25 @@ function RecordDetailPanel({ id, locale, onChanged, onToast }: {
             <span className="mono">{fmtSigned(m.amount, locale)}</span>
             <span>{m.counterparty ?? '—'}</span>
             {m.description && <span className="muted">{m.description}</span>}
-            <button type="button" className="btn sm ghost" onClick={() => removeMember(m.id)}>
-              {t('payIntRemoveMember')}
-            </button>
+            {mayWork && (
+              <button type="button" className="btn sm ghost" onClick={() => removeMember(m.id)}>
+                {t('payIntRemoveMember')}
+              </button>
+            )}
           </div>
         ))}
       </div>
 
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button type="button" className="btn sm ghost" onClick={() => setAdding(a => !a)}>
-          {t('payIntAddTxn')}
-        </button>
-        <button type="button" className="btn sm ghost" onClick={destroy}>
-          {t('payIntDelete')}
-        </button>
-      </div>
+      {mayWork && (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button type="button" className="btn sm ghost" onClick={() => setAdding(a => !a)}>
+            {t('payIntAddTxn')}
+          </button>
+          <button type="button" className="btn sm ghost" onClick={destroy}>
+            {t('payIntDelete')}
+          </button>
+        </div>
+      )}
       {adding && <TxnSearch onPick={addMember} onClose={() => setAdding(false)} locale={locale} />}
     </div>
   );

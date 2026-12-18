@@ -2,12 +2,12 @@ import { Hono } from 'hono';
 import { ebayItemUrl, normalizeEbayOrderId, parseEbayListingRef } from '@recycle-erp/shared';
 import type postgres from 'postgres';
 import { getDb, type SqlLike } from '../db';
+import { requireAccess } from '../lib/access';
 import { allLimited } from '../lib/concurrency';
 import { nextHumanId } from '../lib/id-seq';
 import { getLatestRateToUsd } from '../lib/fx';
 import { inventoryLabel, inventorySpec } from '../lib/inventoryLabel';
 import { linePhotos, type LinePhoto } from '../lib/linePhotos';
-import { requireEbayDesk } from '../lib/role';
 import { committedClaimsByLine, ebayRemainingSql, isSellableLineStatus } from '../lib/sellCommitment';
 import {
   clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, UUID_RE,
@@ -32,7 +32,9 @@ import type { Env, User } from '../types';
 // path as for any other sale. Listing JSON never carries cost, supplier or
 // purchaser: the operator's role exists to keep those out of reach.
 const ebay = new Hono<{ Bindings: Env; Variables: { user: User } }>()
-  .use('*', requireEbayDesk);
+  // A purchaser given the desk works it as the operator does; the
+  // manager-only actions inside still check `role`.
+  .use('*', requireAccess('ebay.view'));
 
 type ListingStatus = 'Queued' | 'Listed' | 'Sold' | 'Ended';
 const LISTING_STATUSES: readonly ListingStatus[] = ['Queued', 'Listed', 'Sold', 'Ended'];

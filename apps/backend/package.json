@@ -8,6 +8,7 @@
     "start": "tsx src/server.ts",
     "db:migrate": "node ./scripts/migrate.mjs",
     "db:seed": "node ./scripts/seed.mjs",
+    "db:seed:access": "tsx ./scripts/seed-access-test-users.mjs",
     "db:reset": "node ./scripts/migrate.mjs --reset && node ./scripts/seed.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

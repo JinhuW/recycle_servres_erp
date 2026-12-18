@@ -27,7 +27,9 @@ import type { SellOrderLineGroupBy } from './sellOrderLineGroups';
 
 export type PrefMap = {
   'tweaks.density': 'comfortable' | 'compact';
-  'tweaks.rolePreview': 'actual' | 'as_purchaser';
+  // The role a manager previews, by id. Read it as `User.preview`, which the
+  // server has checked; change it through lib/rolePreview.ts.
+  'tweaks.previewRole': string;
   'inventory.cols.manager': string[];
   'inventory.cols.purchaser': string[];
   'analysis.collapsed': string[];
@@ -107,7 +109,11 @@ function writeCache(bag: PrefBag): void {
 type Ctx = {
   prefs: PrefBag;
   setPref: <K extends PrefKey>(key: K, value: PrefMap[K]) => void;
+  savePref: SavePreference;
 };
+
+/** Saves now instead of optimistically, null to unset; rejects when it doesn't land. */
+export type SavePreference = <K extends PrefKey>(key: K, value: PrefMap[K] | null) => Promise<void>;
 
 const PreferencesCtx = createContext<Ctx | null>(null);
 
@@ -185,7 +191,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, signedOut]);
 
-  const flush = useCallback(async () => {
+  const sendPending = useCallback(async () => {
     timerRef.current = null;
     const batch = pendingRef.current;
     pendingRef.current = {};
@@ -195,13 +201,25 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     rollbackRef.current = {};
     rollbackAbsentRef.current = new Set();
     if (Object.keys(batch).length === 0) return;
+    await saverRef.current!.save(batch, rollback);
+  }, []);
+
+  const flush = useCallback(async () => {
     try {
-      await saverRef.current!.save(batch, rollback);
+      await sendPending();
     } catch (err) {
       // eslint-disable-next-line no-console
       console.warn('Preference save failed; rolled back.', err);
     }
-  }, []);
+  }, [sendPending]);
+
+  // Takes whatever is still waiting for its debounce along: the caller may be
+  // about to leave the page.
+  const savePref = useCallback<SavePreference>((key, value) => {
+    pendingRef.current = { ...pendingRef.current, [key]: value };
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    return sendPending();
+  }, [sendPending]);
 
   const setPref = useCallback(<K extends PrefKey>(key: K, value: PrefMap[K]) => {
     setPrefs((cur) => {
@@ -228,7 +246,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     }
   }, [flush]);
 
-  const value = useMemo<Ctx>(() => ({ prefs, setPref }), [prefs, setPref]);
+  const value = useMemo<Ctx>(() => ({ prefs, setPref, savePref }), [prefs, setPref, savePref]);
   return <PreferencesCtx.Provider value={value}>{children}</PreferencesCtx.Provider>;
 }
 
@@ -238,6 +256,10 @@ function usePrefsCtx(): Ctx {
   const v = useContext(PreferencesCtx);
   if (!v) throw new Error('usePreference must be used inside <PreferencesProvider>');
   return v;
+}
+
+export function useSavePreference(): SavePreference {
+  return usePrefsCtx().savePref;
 }
 
 export function usePreference<K extends PrefKey>(

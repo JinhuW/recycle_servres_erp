@@ -4,7 +4,8 @@ import { useT } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
 import { useEffectiveUser } from '../lib/tweaks';
 import { shownNav, type ShownLeaf } from '../lib/desktopNav';
-import { roleLabelKey } from '../lib/roles';
+import { userRoleName } from '../lib/roles';
+import { useCan, useHeld } from '../lib/access';
 import { useAcctReviewCount } from '../lib/accounting';
 import { useLeadsAttention } from '../lib/redditLeads';
 import { refreshActionsCount, useMyActionsCount } from '../lib/actions';
@@ -86,13 +87,16 @@ export function Sidebar({ view, folded, onToggleFold }: Props) {
   const { t } = useT();
   const { logout } = useAuth();
   const user = useEffectiveUser();
-  // The Accounting entries and questions waiting on this manager.
-  const reviewCount = useAcctReviewCount(user?.role === 'manager');
-  const leadsCount = useLeadsAttention();
-  const actionsCount = useMyActionsCount();
-  useEffect(() => { refreshActionsCount(); }, [view]);
-  const webSubCount = useWebSubNewCount(user?.role === 'manager');
-  const fbChatUnread = useFbChatSummary(user?.role === 'manager').unread;
+  const held = useHeld();
+  const can = useCan();
+  // The Accounting entries and questions waiting on the viewer.
+  const reviewCount = useAcctReviewCount(can('rmb.view'));
+  const leadsCount = useLeadsAttention(can('leads_reddit.view'));
+  const hasActions = can('actions.view');
+  const actionsCount = useMyActionsCount(hasActions);
+  useEffect(() => { if (hasActions) refreshActionsCount(); }, [view, hasActions]);
+  const webSubCount = useWebSubNewCount(can('leads_website.view'));
+  const fbChatUnread = useFbChatSummary(can('leads_facebook.view')).unread;
   const counts: Partial<Record<string, number>> = {
     accounting: reviewCount, actions: actionsCount, leadsReddit: leadsCount, websubmissions: webSubCount, leadsFacebook: fbChatUnread,
   };
@@ -119,7 +123,7 @@ export function Sidebar({ view, folded, onToggleFold }: Props) {
         </button>
       </div>
 
-      {shownNav(user.role, view, !!user.ebayAccess).map(group => (
+      {shownNav(held, view).map(group => (
         <div key={group.tKey} className="nav-group">
           <div className="nav-section">{t(group.tKey)}</div>
           {group.items.map(item => {
@@ -162,7 +166,7 @@ export function Sidebar({ view, folded, onToggleFold }: Props) {
         <div className="avatar">{user.initials}</div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="avatar-name">{user.name}</div>
-          <div className="avatar-role">{t(roleLabelKey(user.role))}</div>
+          <div className="avatar-role">{userRoleName(t, user)}</div>
         </div>
         <button className="btn icon sm" onClick={logout} title={t('signOut')}>
           <Icon name="logout" size={14} />

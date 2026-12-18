@@ -7,6 +7,7 @@ import { Icon } from './Icon';
 import { PhSheet } from './PhSheet';
 import { actionsApi, actionsChanged, linkPath, LINK_TYPE_KEY, PRIORITY_KEY, STATUS_KEY } from '../lib/actions';
 import { handleFetchError } from '../lib/errorToast';
+import { useCan } from '../lib/access';
 import { useT } from '../lib/i18n';
 import { poStageName } from '../lib/orderPresentation';
 import { navigate } from '../lib/route';
@@ -83,6 +84,7 @@ export function PhActionsSection({ scope, title }: { scope: Scope; title?: strin
 
 export function PhActionSheet({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const { t, locale } = useT();
+  const can = useCan();
   const members = useBoardMembers();
   const [item, setItem] = useState<ActionItem | null>(null);
   const [events, setEvents] = useState<ActionEvent[]>([]);
@@ -96,7 +98,7 @@ export function PhActionSheet({ id, onClose, onChanged }: { id: string; onClose:
     setBusy(true);
     try { await req; actionsChanged(); await load(); onChanged(); } catch (err) { handleFetchError(err); } finally { setBusy(false); }
   };
-  const path = item?.link?.canOpen && item.link.type === 'po' ? linkPath(item.link) : null;
+  const path = item?.link?.canOpen && item.link.type === 'po' && can('orders.view') ? linkPath(item.link) : null;
   const notes = events.filter(e => e.kind === 'note').reverse();
 
   return (

@@ -92,12 +92,12 @@ describe('PATCH /api/members/:id — lockout guards', () => {
       api('DELETE', `/api/members/${sofia.user.id}`, { token: alex.token }),
       api('PATCH', `/api/members/${alex.user.id}`, { token: sofia.token, body: { role: 'purchaser' } }),
     ]);
-    // The loser is refused either as the last-manager 400 or, when the
-    // deactivation lands first, as the 401 a deactivated manager's own
-    // request gets — her credentials ended with her account.
+    // The loser stopped being a manager by the winner's write: refused with a
+    // 403 under the lock, or with the 401 a deactivated manager's own request
+    // gets when the deactivation lands before it is checked at all.
     const statuses = results.map((r) => r.status).sort();
     expect(statuses[0]).toBe(200);
-    expect([400, 401]).toContain(statuses[1]);
+    expect([401, 403]).toContain(statuses[1]);
     const [{ n }] = await getTestDb()<{ n: number }[]>`
       SELECT COUNT(*)::int AS n FROM users WHERE role = 'manager' AND active`;
     expect(n).toBe(1);

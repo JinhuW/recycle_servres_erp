@@ -6,6 +6,7 @@ import { api } from '../../lib/api';
 import { disputeLadder } from '../../lib/disputeLadder';
 import { handleFetchError } from '../../lib/errorToast';
 import { fmtDate, fmtDateShort, fmtMoney, fmtSigned, fmtUSD, relTime } from '../../lib/format';
+import { useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import type { Translate } from '../../lib/orderPresentation';
 import { usePersisted } from '../../lib/listMemory';
@@ -15,13 +16,15 @@ import { useDebouncedValue } from '../../lib/useDebouncedValue';
 import { useSentinel } from '../../lib/useSentinel';
 import { useMembers } from '../../lib/useManagers';
 import { RouteLink } from '../../components/RouteLink';
+import { RecordLink } from '../../components/RecordLink';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { shareOrCopy } from '../../lib/shareOrCopy';
 import { formatPaymentNo, formatTxnNo, PAYMENT_NOTE_MAX } from '@recycle-erp/shared';
 import { PaymentIgnoreRules } from './PaymentIgnoreRules';
 import { useFixedPopover } from './popoverPlacement';
 import '../../styles/accounting.css';
 
-// Manager-only reconciliation of Mercury/PayPal transactions against POs.
+// Reconciliation of Mercury/PayPal transactions against POs.
 // The list serves logical payments: a PayPal charge and its Mercury
 // settlement arrive as one row (source 'paired') with both legs inside. The
 // page's job is draining the unlinked queue, so that filter is the default.
@@ -358,6 +361,7 @@ const REASON_TKEY: Record<Suggestion['reason'], string | null> = {
 
 export function DesktopPayments({ onToast }: { onToast: (msg: string) => void }) {
   const { t, locale } = useT();
+  const mayWork = useMayWork('payments.view');
 
   const [status, setStatus] = usePersisted<StatusFilter>('desktop.payments.status', 'unlinked');
   const [source, setSource] = usePersisted('desktop.payments.source', 'all');
@@ -611,7 +615,8 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
         <div>
           <div className="page-sub">{t('nav_accounting')} / {t('nav_payments')}</div>
           <h1 className="page-title">{t('payTitle')}</h1>
-          <div className="page-sub">{t('paySub')}</div>
+          {mayWork && <div className="page-sub">{t('paySub')}</div>}
+          <ViewOnlyNote access="payments.view" />
         </div>
         <div className="page-actions" style={{ alignItems: 'center', gap: 10 }}>
           <RouteLink to="/payments/internal" className="btn ghost">
@@ -644,10 +649,12 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
               })}
             </span>
           ))}
-          <button type="button" className="btn primary" onClick={syncNow} disabled={syncing}>
-            <Icon name="rotate" size={13} />
-            {syncing ? t('paySyncing') : t('paySyncNow')}
-          </button>
+          {mayWork && (
+            <button type="button" className="btn primary" onClick={syncNow} disabled={syncing}>
+              <Icon name="rotate" size={13} />
+              {syncing ? t('paySyncing') : t('paySyncNow')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -826,7 +833,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
                   <SortTh col="status" sort={sort} onSort={onSort}>{t('payColStatus')}</SortTh>
                   {/* The rail's contents name themselves; a visible heading
                       over two buttons is a label nobody reads. */}
-                  <th className="pay-actions" aria-label={t('payColActions')} />
+                  {mayWork && <th className="pay-actions" aria-label={t('payColActions')} />}
                 </tr>
               </thead>
               <tbody>
@@ -837,6 +844,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
                     open={isOpen(row)}
                     onOpen={() => openRow(row)}
                     locale={locale}
+                    mayWork={mayWork}
                     act={act}
                     onToast={onToast}
                   />
@@ -859,6 +867,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
           seed={drawer.seed}
           version={drawerVersion}
           locale={locale}
+          mayWork={mayWork}
           act={act}
           onToast={onToast}
           members={members}
@@ -867,7 +876,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
         />
       )}
       {rulesOpen && (
-        <PaymentIgnoreRules onClose={() => setRulesOpen(false)} onChanged={afterMutation} onToast={onToast} />
+        <PaymentIgnoreRules readOnly={!mayWork} onClose={() => setRulesOpen(false)} onChanged={afterMutation} onToast={onToast} />
       )}
     </>
   );
@@ -890,11 +899,12 @@ async function linkPayment(
 
 type Act = (path: string, body?: unknown) => Promise<ActResult | null>;
 
-function PaymentTr({ row, open, onOpen, locale, act, onToast }: {
+function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
   row: PaymentRow;
   open: boolean;
   onOpen: () => void;
   locale: string;
+  mayWork: boolean;
   act: Act;
   onToast: (msg: string) => void;
 }) {
@@ -1023,9 +1033,9 @@ function PaymentTr({ row, open, onOpen, locale, act, onToast }: {
           <span className="pay-link-in">
             {row.sellOrderId ? (
               <>
-                <RouteLink to={`/sell-orders/${row.sellOrderId}`} className="ship-po-pill">
+                <RecordLink to={`/sell-orders/${row.sellOrderId}`} className="ship-po-pill">
                   {row.sellOrderId}
-                </RouteLink>
+                </RecordLink>
                 {row.sellOrderTotal != null && (
                   <span className="mono muted" style={{ fontSize: 12 }}>
                     {fmtUSD(row.sellOrderTotal, locale)}
@@ -1037,9 +1047,9 @@ function PaymentTr({ row, open, onOpen, locale, act, onToast }: {
               </>
             ) : row.orderId ? (
               <>
-                <RouteLink to={`/purchase-orders/${row.orderId}`} className="ship-po-pill">
+                <RecordLink to={`/purchase-orders/${row.orderId}`} className="ship-po-pill">
                   {row.orderId}
-                </RouteLink>
+                </RecordLink>
                 {/* What the PO cost, beside what was paid for it — the row is
                     otherwise unreadable against its own amount. A commission
                     is not that cost, so it shows the chip alone. */}
@@ -1103,59 +1113,61 @@ function PaymentTr({ row, open, onOpen, locale, act, onToast }: {
         {/* The rail. The primary action renders last so it lands flush right on
             every row shape — right-alignment pins only the right-most item, and
             rows carry two, three or no secondary buttons. */}
-        <td className="pay-actions">
-          <span className="pay-rail" onClick={stopClick}>
-            {isLinkedRow(row) || dead ? null : row.ignored ? (
-              <button type="button" className="btn sm ghost" onClick={() => void act(`${row.id}/unignore`)}>
-                {t('payUnignore')}
-              </button>
-            ) : grouping ? (
-              <>
-                <span className="pay-sec">
-                  <button type="button" className="btn sm ghost" onClick={() => setPairDismissed(true)}>
-                    {t('payNotSame')}
-                  </button>
-                  <button type="button" className="btn sm ghost" onClick={() => void act(`${row.id}/ignore`)}>
-                    {t('payIgnore')}
-                  </button>
-                </span>
-                <button type="button" className="btn sm primary" onClick={() => void group(grouping.id)}>
-                  {t('payGroup')}
+        {mayWork && (
+          <td className="pay-actions">
+            <span className="pay-rail" onClick={stopClick}>
+              {isLinkedRow(row) || dead ? null : row.ignored ? (
+                <button type="button" className="btn sm ghost" onClick={() => void act(`${row.id}/unignore`)}>
+                  {t('payUnignore')}
                 </button>
-              </>
-            ) : (
-              <>
-                <span className="pay-sec">
-                  <button type="button" className="btn sm ghost" onClick={() => void act(`${row.id}/ignore`)}>
-                    {t('payIgnore')}
+              ) : grouping ? (
+                <>
+                  <span className="pay-sec">
+                    <button type="button" className="btn sm ghost" onClick={() => setPairDismissed(true)}>
+                      {t('payNotSame')}
+                    </button>
+                    <button type="button" className="btn sm ghost" onClick={() => void act(`${row.id}/ignore`)}>
+                      {t('payIgnore')}
+                    </button>
+                  </span>
+                  <button type="button" className="btn sm primary" onClick={() => void group(grouping.id)}>
+                    {t('payGroup')}
                   </button>
-                </span>
-                {/* POST /:id/link refuses a transfer — the PayPal leg of the
-                    same payment is what links — so the button could only
-                    fail. Not a transfer, in the expansion, is the way back. */}
-                {row.category !== 'transfer' && (
-                  <button
-                    ref={linkBtnRef}
-                    type="button" className={likely ? 'btn sm primary' : 'btn sm'}
-                    onClick={() => setPicking(p => !p)}
-                  >
-                    {t('payLink')}
-                  </button>
-                )}
-              </>
+                </>
+              ) : (
+                <>
+                  <span className="pay-sec">
+                    <button type="button" className="btn sm ghost" onClick={() => void act(`${row.id}/ignore`)}>
+                      {t('payIgnore')}
+                    </button>
+                  </span>
+                  {/* POST /:id/link refuses a transfer — the PayPal leg of the
+                      same payment is what links — so the button could only
+                      fail. Not a transfer, in the expansion, is the way back. */}
+                  {row.category !== 'transfer' && (
+                    <button
+                      ref={linkBtnRef}
+                      type="button" className={likely ? 'btn sm primary' : 'btn sm'}
+                      onClick={() => setPicking(p => !p)}
+                    >
+                      {t('payLink')}
+                    </button>
+                  )}
+                </>
+              )}
+            </span>
+            {picking && !isLinkedRow(row) && row.category !== 'transfer' && (
+              <LinkPicker
+                txnId={row.id}
+                amount={row.amount}
+                anchor={linkBtnRef}
+                onPick={link}
+                onClose={() => setPicking(false)}
+                locale={locale}
+              />
             )}
-          </span>
-          {picking && !isLinkedRow(row) && row.category !== 'transfer' && (
-            <LinkPicker
-              txnId={row.id}
-              amount={row.amount}
-              anchor={linkBtnRef}
-              onPick={link}
-              onClose={() => setPicking(false)}
-              locale={locale}
-            />
-          )}
-        </td>
+          </td>
+        )}
       </tr>
     </>
   );
@@ -1165,11 +1177,12 @@ function PaymentTr({ row, open, onOpen, locale, act, onToast }: {
 // it came to, what it is linked to, every transaction it holds, and what can
 // still be done to it. It reads its own payment by PAY number rather than
 // trusting the list's row, which a link or an ignore can filter away.
-function PaymentDrawer({ paymentNo, seed, version, locale, act, onToast, members, refresh, onClose }: {
+function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast, members, refresh, onClose }: {
   paymentNo: number | null;
   seed: PaymentRow;
   version: number;
   locale: string;
+  mayWork: boolean;
   act: Act;
   onToast: (msg: string) => void;
   members: Member[];
@@ -1284,12 +1297,12 @@ function PaymentDrawer({ paymentNo, seed, version, locale, act, onToast, members
           <dd style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             {row.sellOrderId ? (
               <>
-                <RouteLink to={`/sell-orders/${row.sellOrderId}`} className="ship-po-pill">{row.sellOrderId}</RouteLink>
+                <RecordLink to={`/sell-orders/${row.sellOrderId}`} className="ship-po-pill">{row.sellOrderId}</RecordLink>
                 {row.sellOrderTotal != null && <span className="mono muted">{fmtUSD(row.sellOrderTotal, locale)}</span>}
               </>
             ) : row.orderId ? (
               <>
-                <RouteLink to={`/purchase-orders/${row.orderId}`} className="ship-po-pill">{row.orderId}</RouteLink>
+                <RecordLink to={`/purchase-orders/${row.orderId}`} className="ship-po-pill">{row.orderId}</RecordLink>
                 {row.orderCost != null && row.linkKind !== 'commission' && (
                   <span className="mono muted">{fmtUSD(row.orderCost, locale)}</span>
                 )}
@@ -1313,152 +1326,160 @@ function PaymentDrawer({ paymentNo, seed, version, locale, act, onToast, members
           )}
         </dl>
 
-        <div className="pay-detail-group">
-          {canLink && (
-            <span style={{ display: 'inline-flex' }}>
-              <button
-                ref={linkBtnRef} type="button" className="btn sm primary"
-                aria-expanded={pickingLink} onClick={() => setPickingLink(p => !p)}
-              >
-                {t('payLink')}
-                <Icon name="chevronDown" size={12} className="caret" />
-              </button>
-              {pickingLink && (
-                <LinkPicker
-                  txnId={row.id} amount={row.amount} anchor={linkBtnRef} align="left"
-                  onPick={link} onClose={() => setPickingLink(false)} locale={locale}
-                />
-              )}
-            </span>
-          )}
-          {linked && (
-            <button
-              type="button" className="btn sm"
-              onClick={() => { void act(`${row.id}/unlink`).then(ok => { if (ok) onToast(t('payUnlinkedToast')); }); }}
-            >
-              {t('payUnlink')}
-            </button>
-          )}
-          {row.legs.some(l => l.paired) ? (
-            <button type="button" className="btn sm" onClick={() => void act(`${row.id}/unpair`)}>
-              {t('payUnpair')}
-            </button>
-          ) : !row.ignored && row.category === 'external' && !dead && (
-            <span style={{ display: 'inline-flex' }}>
-              <button
-                ref={pairBtnRef} type="button" className="btn sm"
-                aria-expanded={pickingPair} onClick={() => setPickingPair(p => !p)}
-              >
-                {t('payGroupWith')}
-                <Icon name="chevronDown" size={12} className="caret" />
-              </button>
-              {pickingPair && (
-                <PairPicker
-                  txnId={row.id} anchor={pairBtnRef} locale={locale}
-                  onPick={id => { void group(id); setPickingPair(false); }}
-                  onClose={() => setPickingPair(false)}
-                />
-              )}
-            </span>
-          )}
-          {!linked && !row.internalTxn && !dead && (
-            row.category === 'transfer' ? (
+        {mayWork && (
+          <div className="pay-detail-group">
+            {canLink && (
+              <span style={{ display: 'inline-flex' }}>
+                <button
+                  ref={linkBtnRef} type="button" className="btn sm primary"
+                  aria-expanded={pickingLink} onClick={() => setPickingLink(p => !p)}
+                >
+                  {t('payLink')}
+                  <Icon name="chevronDown" size={12} className="caret" />
+                </button>
+                {pickingLink && (
+                  <LinkPicker
+                    txnId={row.id} amount={row.amount} anchor={linkBtnRef} align="left"
+                    onPick={link} onClose={() => setPickingLink(false)} locale={locale}
+                  />
+                )}
+              </span>
+            )}
+            {linked && (
               <button
                 type="button" className="btn sm"
-                onClick={() => void act(`${row.id}/unmark-transfer`).then(r => {
-                  if (r?.ruleRemoved && row.counterparty) {
-                    onToast(t('payTransferRuleRemovedToast', { name: row.counterparty }));
-                  }
-                })}
+                onClick={() => { void act(`${row.id}/unlink`).then(ok => { if (ok) onToast(t('payUnlinkedToast')); }); }}
               >
-                {t('payNotTransfer')}
+                {t('payUnlink')}
               </button>
-            ) : !row.ignored && (
+            )}
+            {row.legs.some(l => l.paired) ? (
+              <button type="button" className="btn sm" onClick={() => void act(`${row.id}/unpair`)}>
+                {t('payUnpair')}
+              </button>
+            ) : !row.ignored && row.category === 'external' && !dead && (
+              <span style={{ display: 'inline-flex' }}>
+                <button
+                  ref={pairBtnRef} type="button" className="btn sm"
+                  aria-expanded={pickingPair} onClick={() => setPickingPair(p => !p)}
+                >
+                  {t('payGroupWith')}
+                  <Icon name="chevronDown" size={12} className="caret" />
+                </button>
+                {pickingPair && (
+                  <PairPicker
+                    txnId={row.id} anchor={pairBtnRef} locale={locale}
+                    onPick={id => { void group(id); setPickingPair(false); }}
+                    onClose={() => setPickingPair(false)}
+                  />
+                )}
+              </span>
+            )}
+            {!linked && !row.internalTxn && !dead && (
+              row.category === 'transfer' ? (
+                <button
+                  type="button" className="btn sm"
+                  onClick={() => void act(`${row.id}/unmark-transfer`).then(r => {
+                    if (r?.ruleRemoved && row.counterparty) {
+                      onToast(t('payTransferRuleRemovedToast', { name: row.counterparty }));
+                    }
+                  })}
+                >
+                  {t('payNotTransfer')}
+                </button>
+              ) : !row.ignored && (
+                <button
+                  type="button" className="btn sm"
+                  onClick={() => void act(`${row.id}/mark-transfer`).then(r => {
+                    if (r?.ruleCounterparty) {
+                      onToast(t('payTransferRuleToast', { name: r.ruleCounterparty, n: r.alsoMarked ?? 0 }));
+                    }
+                  })}
+                >
+                  {t('payMarkTransfer')}
+                </button>
+              )
+            )}
+            {!linked && !dead && (
               <button
-                type="button" className="btn sm"
-                onClick={() => void act(`${row.id}/mark-transfer`).then(r => {
-                  if (r?.ruleCounterparty) {
-                    onToast(t('payTransferRuleToast', { name: r.ruleCounterparty, n: r.alsoMarked ?? 0 }));
-                  }
-                })}
+                type="button" className="btn sm ghost"
+                onClick={() => void act(`${row.id}/${row.ignored ? 'unignore' : 'ignore'}`)}
               >
-                {t('payMarkTransfer')}
+                {t(row.ignored ? 'payUnignore' : 'payIgnore')}
               </button>
-            )
-          )}
-          {!linked && !dead && (
-            <button
-              type="button" className="btn sm ghost"
-              onClick={() => void act(`${row.id}/${row.ignored ? 'unignore' : 'ignore'}`)}
-            >
-              {t(row.ignored ? 'payUnignore' : 'payIgnore')}
-            </button>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
-        <div className="pay-detail-group">
-          {row.internalTxn ? (
-            <>
-              <RouteLink to="/payments/internal" className="btn sm">{t('payIntOpen')}</RouteLink>
-              <button
-                type="button" className="btn sm"
-                onClick={() => {
-                  api.delete(`/api/internal-transactions/${row.internalTxn!.id}/members/${row.id}`)
-                    .then(() => { onToast(t('payIntRemovedToast')); refresh(); })
-                    .catch(handleFetchError);
-                }}
-              >
-                {t('payIntRemove')}
-              </button>
-            </>
-          ) : !linked && !dead && (
-            <span ref={recordAnchorRef} style={{ display: 'inline-flex' }}>
-              <button
-                type="button" className="btn sm"
-                aria-expanded={pickingRecord} onClick={() => setPickingRecord(p => !p)}
-              >
-                {t('payIntAdd')}
-                <Icon name="chevronDown" size={12} className="caret" />
-              </button>
-              {pickingRecord && (
-                <RecordPicker
-                  txnId={row.id} anchor={recordAnchorRef}
-                  onDone={(msg) => { setPickingRecord(false); onToast(msg); refresh(); }}
-                  onClose={() => setPickingRecord(false)}
-                />
-              )}
-            </span>
-          )}
-          {!linked && !dead && (
-            row.assignee ? (
-              <button
-                type="button" className="btn sm"
-                onClick={() => void act(`${row.id}/unassign`).then(ok => { if (ok) onToast(t('payUnassignedToast')); })}
-              >
-                {t('payUnassign')}
-              </button>
-            ) : (
-              <select
-                className="select" value=""
-                onChange={e => {
-                  const m = members.find(x => x.id === e.target.value);
-                  if (!m) return;
-                  void act(`${row.id}/assign`, { userId: m.id })
-                    .then(ok => { if (ok) onToast(t('payAssignedToast', { name: m.name })); });
-                }}
-                style={{ ...FILTER_SELECT, minWidth: 150, height: 27, fontSize: 12 }}
-              >
-                <option value="">{t('payAssignTo')}</option>
-                {members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-              </select>
-            )
-          )}
-        </div>
+        {mayWork ? (
+          <div className="pay-detail-group">
+            {row.internalTxn ? (
+              <>
+                <RouteLink to="/payments/internal" className="btn sm">{t('payIntOpen')}</RouteLink>
+                <button
+                  type="button" className="btn sm"
+                  onClick={() => {
+                    api.delete(`/api/internal-transactions/${row.internalTxn!.id}/members/${row.id}`)
+                      .then(() => { onToast(t('payIntRemovedToast')); refresh(); })
+                      .catch(handleFetchError);
+                  }}
+                >
+                  {t('payIntRemove')}
+                </button>
+              </>
+            ) : !linked && !dead && (
+              <span ref={recordAnchorRef} style={{ display: 'inline-flex' }}>
+                <button
+                  type="button" className="btn sm"
+                  aria-expanded={pickingRecord} onClick={() => setPickingRecord(p => !p)}
+                >
+                  {t('payIntAdd')}
+                  <Icon name="chevronDown" size={12} className="caret" />
+                </button>
+                {pickingRecord && (
+                  <RecordPicker
+                    txnId={row.id} anchor={recordAnchorRef}
+                    onDone={(msg) => { setPickingRecord(false); onToast(msg); refresh(); }}
+                    onClose={() => setPickingRecord(false)}
+                  />
+                )}
+              </span>
+            )}
+            {!linked && !dead && (
+              row.assignee ? (
+                <button
+                  type="button" className="btn sm"
+                  onClick={() => void act(`${row.id}/unassign`).then(ok => { if (ok) onToast(t('payUnassignedToast')); })}
+                >
+                  {t('payUnassign')}
+                </button>
+              ) : (
+                <select
+                  className="select" value=""
+                  onChange={e => {
+                    const m = members.find(x => x.id === e.target.value);
+                    if (!m) return;
+                    void act(`${row.id}/assign`, { userId: m.id })
+                      .then(ok => { if (ok) onToast(t('payAssignedToast', { name: m.name })); });
+                  }}
+                  style={{ ...FILTER_SELECT, minWidth: 150, height: 27, fontSize: 12 }}
+                >
+                  <option value="">{t('payAssignTo')}</option>
+                  {members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </select>
+              )
+            )}
+          </div>
+        ) : row.internalTxn && (
+          <div className="pay-detail-group">
+            <RouteLink to="/payments/internal" className="btn sm">{t('payIntOpen')}</RouteLink>
+          </div>
+        )}
 
         <section className="pay-drawer-section">
           <div className="pay-drawer-head">
             <span>{t('payDrawerTxns', { n: row.legs.length })}</span>
-            {row.paymentNo != null && !dead && (
+            {mayWork && row.paymentNo != null && !dead && (
               <span style={{ display: 'inline-flex', marginLeft: 'auto' }}>
                 <button
                   ref={addTxnRef} type="button" className="btn sm"
@@ -1518,13 +1539,15 @@ function PaymentDrawer({ paymentNo, seed, version, locale, act, onToast, members
                   >
                     {t(leg.passthrough ? 'payPassthrough' : 'payCounts')}
                   </span>
-                  <button
-                    type="button" className="btn sm ghost"
-                    onClick={() => void act(`${leg.id}/passthrough`, { passthrough: !leg.passthrough })}
-                  >
-                    {t(leg.passthrough ? 'payMarkCounts' : 'payMarkPassthrough')}
-                  </button>
-                  {leg.passthroughManual != null && (
+                  {mayWork && (
+                    <button
+                      type="button" className="btn sm ghost"
+                      onClick={() => void act(`${leg.id}/passthrough`, { passthrough: !leg.passthrough })}
+                    >
+                      {t(leg.passthrough ? 'payMarkCounts' : 'payMarkPassthrough')}
+                    </button>
+                  )}
+                  {mayWork && leg.passthroughManual != null && (
                     <button
                       type="button" className="btn sm ghost"
                       onClick={() => void act(`${leg.id}/passthrough`, { passthrough: null })}
@@ -1532,7 +1555,7 @@ function PaymentDrawer({ paymentNo, seed, version, locale, act, onToast, members
                       {t('payPassthroughReset')}
                     </button>
                   )}
-                  {row.legs.length > 1 && !pairOnly && (
+                  {mayWork && row.legs.length > 1 && !pairOnly && (
                     <button
                       type="button" className="btn sm ghost" style={{ marginLeft: 'auto' }}
                       onClick={() => void act(`${leg.id}/leave`).then(r => {
@@ -1553,7 +1576,12 @@ function PaymentDrawer({ paymentNo, seed, version, locale, act, onToast, members
           <DisputeDetail key={d.disputeId} dispute={d} locale={locale} />
         ))}
 
-        <NoteEditor row={row} locale={locale} act={act} onToast={onToast} />
+        {mayWork ? <NoteEditor row={row} locale={locale} act={act} onToast={onToast} /> : row.note?.text && (
+          <div className="note-text">
+            {row.note.text}
+            <div className="muted">{t('payNoteBy', { name: row.note.byName ?? '—', when: fmtDate(row.note.at, locale) })}</div>
+          </div>
+        )}
       </div>
     </Modal>
   );

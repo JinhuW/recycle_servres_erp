@@ -3,6 +3,8 @@ import { Icon, type IconName } from '../components/Icon';
 import { RouteLink } from '../components/RouteLink';
 import { PhActionsSection } from '../components/PhActions';
 import { PhoneListSkeleton } from '../components/Skeleton';
+import type { AccessKey } from '@recycle-erp/shared';
+import { useCan, useHeld } from '../lib/access';
 import { usePhScrolled } from '../lib/usePhScrolled';
 import { useT } from '../lib/i18n';
 import { useEffectiveUser } from '../lib/tweaks';
@@ -11,6 +13,11 @@ import { LIFECYCLE_STATUS, statusTone, WORKFLOW_STAGES } from '../lib/status';
 import { NEED_SHORT_KEY, SERVER_BLOCKER_KEY } from '../lib/poReadiness';
 import { ageTone, daysSince, useHomeData } from '../lib/home';
 import type { ManagerHome, PurchaserHome } from '../lib/types';
+
+// What puts something on this screen. Without any, it says why it is empty.
+const PHONE_KEYS: readonly AccessKey[] = [
+  'orders.view', 'clients.view', 'actions.view', 'analysis.view', 'market.view', 'inventory.view', 'rmb.view',
+];
 
 type Props = {
   goSubmit: () => void;
@@ -24,11 +31,14 @@ type Props = {
 export function Home({ goSubmit, onOpenNotifications, unreadCount }: Props) {
   const { t } = useT();
   const user = useEffectiveUser();
-  const data = useHomeData();
+  const held = useHeld();
+  const can = useCan();
+  const isManager = user?.role === 'manager';
+  const hasWork = isManager || can('orders.view') || can('clients.view');
+  const data = useHomeData(hasWork);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrolled = usePhScrolled(scrollRef);
   if (!user) return null;
-  const isManager = user.role === 'manager';
 
   return (
     <>
@@ -50,33 +60,38 @@ export function Home({ goSubmit, onOpenNotifications, unreadCount }: Props) {
         <div style={{ marginTop: 4 }}>
           <h1 style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.025em', margin: 0 }}>{t('homeNeedsYou')}</h1>
           <div style={{ fontSize: 12.5, color: 'var(--fg-subtle)', marginTop: 4 }}>
-            {t(isManager ? 'homeSubManager' : 'homeSubPurchaser')}
+            {t(isManager ? 'homeSubManager' : can('orders.view') ? 'homeSubPurchaser' : 'homeSubRole')}
           </div>
         </div>
 
-        <button className="ph-scan-cta" onClick={goSubmit}>
+        {can('orders.view') && <button className="ph-scan-cta" onClick={goSubmit}>
           <div className="ph-scan-cta-icon"><Icon name="camera" size={18} /></div>
           <div style={{ flex: 1 }}>
             <div style={{ fontWeight: 600 }}>{t('scanWithAI')}</div>
             <div style={{ fontSize: 11, opacity: 0.7, marginTop: 2 }}>{t('scanWithAISub')}</div>
           </div>
           <Icon name="chevronRight" size={16} />
-        </button>
+        </button>}
 
-        {!data ? <div style={{ marginTop: 16 }}><PhoneListSkeleton rows={5} /></div>
+        {!hasWork ? null
+          : !data ? <div style={{ marginTop: 16 }}><PhoneListSkeleton rows={5} /></div>
           : data.role === 'manager' ? <ManagerRows m={data.manager} />
           : <PurchaserRows p={data.purchaser} />}
 
-        <PhActionsSection scope={{ mine: true }} />
+        {can('actions.view') && <PhActionsSection scope={{ mine: true }} />}
 
-        <div className="ph-section-h"><span>{t('nav_analysis')}</span></div>
-        <LinkRow to="/analysis" icon="analytics"
-                 title={t(isManager ? 'homeSeeTeamNumbers' : 'homeSeeYourNumbers')} sub={t('homeOpenNumbers')} />
-        {!isManager && <LinkRow to="/market" icon="tag" title={t('homeMarketLink')} />}
-        {/* Inventory and RMB Flow have no tab on the manager's bar; Home is
-            their way in. */}
-        {isManager && <LinkRow to="/inventory" icon="inventory" title={t('homeInventoryLink')} />}
-        {isManager && <LinkRow to="/accounting" icon="cash" title={t('homeAccountingLink')} />}
+        {can('analysis.view') && <>
+          <div className="ph-section-h"><span>{t('nav_analysis')}</span></div>
+          <LinkRow to="/analysis" icon="analytics"
+                   title={t(isManager ? 'homeSeeTeamNumbers' : 'homeSeeYourNumbers')} sub={t('homeOpenNumbers')} />
+        </>}
+        {!isManager && can('market.view') && <LinkRow to="/market" icon="tag" title={t('homeMarketLink')} />}
+        {/* These may have no tab on the bar; Home is the way in. */}
+        {can('inventory.view') && <LinkRow to="/inventory" icon="inventory" title={t('homeInventoryLink')} />}
+        {can('rmb.view') && <LinkRow to="/accounting" icon="cash" title={t('homeAccountingLink')} />}
+        {!PHONE_KEYS.some(can) && (
+          <p className="home-none">{t(held.length === 0 ? 'homeNoPages' : 'homeOnComputer')}</p>
+        )}
       </div>
     </>
   );
@@ -84,51 +99,54 @@ export function Home({ goSubmit, onOpenNotifications, unreadCount }: Props) {
 
 function PurchaserRows({ p }: { p: PurchaserHome }) {
   const { t, locale } = useT();
+  const can = useCan();
   const pkgSub = [
     p.packages.moving > 0 ? t('shipMobMovingN', { n: p.packages.moving }) : null,
     p.packages.needs > 0 ? t('shipMobNeedsN', { n: p.packages.needs }) : null,
   ].filter(Boolean).join(' · ');
   return (
     <>
-      <div className="ph-home-stages">
-        {WORKFLOW_STAGES.map(s => {
-          const n = p.stages[s.id as keyof PurchaserHome['stages']];
+      {can('orders.view') && <>
+        <div className="ph-home-stages">
+          {WORKFLOW_STAGES.map(s => {
+            const n = p.stages[s.id as keyof PurchaserHome['stages']];
+            return (
+              <RouteLink key={s.id} to="/purchase-orders" className={'ph-home-stage' + (n ? '' : ' empty')}>
+                <span className="mono">{n}</span>
+                <span>{s.label}</span>
+              </RouteLink>
+            );
+          })}
+        </div>
+
+        <div className="ph-section-h"><span>{t('homeOpenPos')}</span></div>
+        {p.openPos.items.length === 0 && <Clear text={t('homeNoOpenPos')} />}
+        {p.openPos.items.map(o => {
+          const label = LIFECYCLE_STATUS[o.lifecycle] ?? o.lifecycle;
           return (
-            <RouteLink key={s.id} to="/purchase-orders" className={'ph-home-stage' + (n ? '' : ' empty')}>
-              <span className="mono">{n}</span>
-              <span>{s.label}</span>
+            <RouteLink key={o.id} to={'/purchase-orders/' + o.id} className="ph-row">
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span className="mono" style={{ fontSize: 13, fontWeight: 600 }}>{o.id}</span>
+                  <span className={'chip dot ' + statusTone(label)} style={{ fontSize: 10 }}>{label}</span>
+                </div>
+                <div className="ph-home-next">{nextStep(o, t, locale)}</div>
+              </div>
+              <Age since={o.since} />
             </RouteLink>
           );
         })}
-      </div>
 
-      <div className="ph-section-h"><span>{t('homeOpenPos')}</span></div>
-      {p.openPos.items.length === 0 && <Clear text={t('homeNoOpenPos')} />}
-      {p.openPos.items.map(o => {
-        const label = LIFECYCLE_STATUS[o.lifecycle] ?? o.lifecycle;
-        return (
-          <RouteLink key={o.id} to={'/purchase-orders/' + o.id} className="ph-row">
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span className="mono" style={{ fontSize: 13, fontWeight: 600 }}>{o.id}</span>
-                <span className={'chip dot ' + statusTone(label)} style={{ fontSize: 10 }}>{label}</span>
-              </div>
-              <div className="ph-home-next">{nextStep(o, t, locale)}</div>
-            </div>
-            <Age since={o.since} />
-          </RouteLink>
-        );
-      })}
-
-      {(p.packages.moving + p.packages.needs > 0) && (
-        <LinkRow to="/shipping" icon="truck" title={t('homeYourPackages')} sub={pkgSub}
-                 badge={p.packages.needs || undefined} />
-      )}
-      {p.commission.owedCount > 0 && (
-        <Row icon="dollar" title={t('homeCommissionOwed', { n: p.commission.owedCount })}
-             value={fmtUSD0(p.commission.owed, locale)} />
-      )}
-      {p.followUps.due > 0 && (
+        {(p.packages.moving + p.packages.needs > 0) && (
+          <LinkRow to="/shipping" icon="truck" title={t('homeYourPackages')} sub={pkgSub}
+                   badge={p.packages.needs || undefined} />
+        )}
+        {p.commission.owedCount > 0 && (
+          <Row icon="dollar" title={t('homeCommissionOwed', { n: p.commission.owedCount })}
+               value={fmtUSD0(p.commission.owed, locale)} />
+        )}
+      </>}
+      {can('clients.view') && p.followUps.due > 0 && (
         <Row icon="book" title={t('homeFollowUps')}
              sub={t('homeFollowUpsSub', { due: p.followUps.due, soon: p.followUps.soon })} />
       )}

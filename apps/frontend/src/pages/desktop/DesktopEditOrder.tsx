@@ -3,6 +3,7 @@ import { LineHeldChips, lineHeldTitle } from '../../components/LineHeldChips';
 import type { ReactNode } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
 import { Modal } from '../../components/Modal';
+import { useCan } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { useAuth } from '../../lib/auth';
 import { useEffectiveUser } from '../../lib/tweaks';
@@ -345,11 +346,14 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // a copied link all land on the same section. A copied link wins; otherwise
   // the stage suggests the tab its facts live under — the box while In
   // Transit, the commission once it is owed — and the user may pick another.
-  const [tab, setTabState] = useState<TabId>(() => {
+  const hasActions = useCan()('actions.view');
+  const tabs = hasActions ? TAB_IDS : TAB_IDS.filter(id => id !== 'actions');
+  const [pickedTab, setTabState] = useState<TabId>(() => {
     const q = readHashQuery().get('tab');
-    return TAB_IDS.includes(q as TabId)
+    return tabs.includes(q as TabId)
       ? (q as TabId) : STAGE_TAB[status] ?? 'delivery';
   });
+  const tab = tabs.includes(pickedTab) ? pickedTab : 'delivery';
   const setTab = (next: TabId) => {
     setTabState(next);
     const q = readHashQuery();
@@ -468,7 +472,10 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
     () => members.filter(m => m.role === 'manager').map(m => ({ id: m.id, name: m.name })),
     [members],
   );
-  const commissionPayments = useCommissionPayments(order.id, !isPurchaser);
+  const canView = useCan();
+  const commissionPayments = useCommissionPayments(order.id, !isPurchaser, {
+    previewing: !!user?.preview, readable: canView('rmb.view') && canView('payments.view'),
+  });
   const commissionPaidBy = useCommissionPaidBy({
     orderId: order.id,
     paidBy: order.commissionPaidBy ?? null,
@@ -1842,6 +1849,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
 
       {/* ── Five tabs, one fact each. ── */}
       <OrderTabs
+        tabs={tabs}
         tab={tab}
         onTab={setTab}
         counts={{ notes: submissionAtts.length || undefined, actions: recActions.open || undefined, activity: events.loaded ? events.events.length : undefined }}
@@ -1913,9 +1921,6 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                     : <AccountingCard key={order.paidBy?.id ?? ''} scope={{ orderId: order.id, kind: 'purchase' }} />,
                 } : undefined}
               />
-              {/* The ledger follows the real role, as its API does: a manager
-                  previewing as a purchaser still sees the bank payments. */}
-              {!isManager && user?.role === 'manager' && <PoPaymentsLedger scope={{ orderId: order.id, kind: 'cost' }} locale={locale} />}
             </div>
           ),
           commission: (
@@ -2315,6 +2320,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
           attachments={commissionShots}
           apiBase="/api/orders"
           variant="purchase"
+          notice={commissionPayments.hidden && t('cpHiddenInPreview')}
           onCancel={() => setDoneDialogOpen(false)}
           onConfirm={({ note }) => {
             setDoneNote(note);

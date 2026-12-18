@@ -99,6 +99,13 @@ export const marketWritesTotal = new Counter({
   registers: [registry],
 });
 
+export const accessGateRefusalsTotal = new Counter({
+  name: 'access_gate_refusals_total',
+  help: 'Signed-in calls the access gate refused (enforce) or would have (log).',
+  labelNames: ['mode'] as const,
+  registers: [registry],
+});
+
 // Hono middleware: times every request and records the result.
 // Must run after request-id/CORS but before route handlers so the matched
 // route pattern is available when next() returns.

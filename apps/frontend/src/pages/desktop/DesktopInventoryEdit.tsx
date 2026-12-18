@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
-import { RouteLink, linkedSentence } from '../../components/RouteLink';
+import { RouteLink } from '../../components/RouteLink';
+import { RecordLink, linkedSentence } from '../../components/RecordLink';
 import { useT } from '../../lib/i18n';
 import type { Translate } from '../../lib/orderPresentation';
 import { foundQty } from '../../lib/foundStock';
@@ -31,7 +32,8 @@ import { FormSkeleton } from '../../components/Skeleton';
 import { ActionsPanel, useRecordActions } from './actions/ActionsPanel';
 import { ebayListingPath } from '../../lib/route';
 import { Modal } from '../../components/Modal';
-import { useAuth } from '../../lib/auth';
+import { useCan, useMayWork } from '../../lib/access';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { SendToEbayDialog } from './ebay/ListingRows';
 
 type DetailRow = {
@@ -149,7 +151,14 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
   // to an open sell order, render an inline workflow banner that names the
   // blocking orders. Cleared at the start of each save attempt.
   const [blocked, setBlocked] = useState<{ orders: LinkedSellOrder[]; fields: string[] } | null>(null);
-  const { user } = useAuth();
+  const can = useCan();
+  // Without the whole stock in view the lot is the reader's own, and stays
+  // theirs to edit as far as the route lets them.
+  const seesStock = can('inventory.view');
+  const mayManage = useMayWork('inventory.view');
+  const mayWork = mayManage || !seesStock;
+  const seesSales = seesStock && can('sellorders.view');
+  const seesEbay = seesStock && can('ebay.view');
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -209,10 +218,16 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
   const [ebayReload, setEbayReload] = useState(0);
   const [sendingToEbay, setSendingToEbay] = useState(false);
   useEffect(() => {
+    if (!seesEbay) return;
     let alive = true;
     lotEbayListings(itemId)
       .then(r => { if (alive) setEbayListings(r.items); })
       .catch(handleFetchError);
+    return () => { alive = false; };
+  }, [itemId, ebayReload, seesEbay]);
+  useEffect(() => {
+    if (!mayWork) return;
+    let alive = true;
     api.post<{ items: { qty: number; committed_qty?: number }[] }>('/api/inventory/rows', { ids: [itemId] })
       .then(r => {
         if (!alive) return;
@@ -222,10 +237,11 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
       })
       .catch(handleFetchError);
     return () => { alive = false; };
-  }, [itemId, ebayReload]);
+  }, [itemId, ebayReload, mayWork]);
 
   // Sell orders that drew from this inventory line.
   useEffect(() => {
+    if (!seesSales) return;
     let alive = true;
     api.get<{ items: LinkedSellOrder[] }>(`/api/inventory/${itemId}/sell-orders`)
       .then(r => { if (alive) setLinkedSellOrders(r.items); })
@@ -234,7 +250,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
         handleFetchError(err);
       });
     return () => { alive = false; };
-  }, [itemId]);
+  }, [itemId, seesSales]);
 
   // Before the early return, so the hook order is stable. The page computed
   // `dirty` but never told the shared guard: a sidebar link, Back, a reload
@@ -343,7 +359,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
   };
 
   const TABS: { id: Tab; label: string; icon: IconName; count?: number }[] = [
-    { id: 'details', label: 'Details',            icon: 'edit' },
+    { id: 'details', label: 'Details',            icon: mayWork ? 'edit' : 'info' },
     { id: 'pricing', label: 'Pricing & quantity', icon: 'dollar' },
     { id: 'history', label: 'Activity log',       icon: 'history', count: events.length },
   ];
@@ -355,8 +371,12 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
         <button onClick={cancel} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--fg-subtle)', cursor: 'pointer', fontSize: 'inherit', fontFamily: 'inherit' }}>{t('inventoryTitle')}</button>
         <Icon name="chevronRight" size={12} />
         <span className="mono">{item.id.slice(0, 8)}</span>
-        <Icon name="chevronRight" size={12} />
-        <span style={{ color: 'var(--fg)' }}>{t('edit')}</span>
+        {mayWork && (
+          <>
+            <Icon name="chevronRight" size={12} />
+            <span style={{ color: 'var(--fg)' }}>{t('edit')}</span>
+          </>
+        )}
       </div>
 
       {/* Header */}
@@ -381,21 +401,26 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
               <span style={{ color: 'var(--border-strong)' }}>·</span>
               <span>{t('submittedBy')} {item.user_name.split(' ')[0]} · {fmtDate(item.created_at, locale)}</span>
             </div>
+            {!mayWork && <ViewOnlyNote access="inventory.view" />}
           </div>
         </div>
         <div className="page-actions">
-          <button
-            className="btn"
-            disabled={archived || !sellable}
-            title={sellable ? t('ebSendTip', { n: sellable }) : t('ebSendNoneTip')}
-            onClick={() => setSendingToEbay(true)}
-          >
-            <Icon name="package" size={13} /> {t('ebSendTitle')}
-          </button>
-          <button className="btn" onClick={cancel}>{t('cancel')}</button>
-          <button className="btn accent" disabled={!dirty || saving || archived} onClick={save}>
-            <Icon name="check" size={13} /> {saving ? '…' : t('save')}
-          </button>
+          {mayWork ? (
+            <>
+              <button
+                className="btn"
+                disabled={archived || !sellable}
+                title={sellable ? t('ebSendTip', { n: sellable }) : t('ebSendNoneTip')}
+                onClick={() => setSendingToEbay(true)}
+              >
+                <Icon name="package" size={13} /> {t('ebSendTitle')}
+              </button>
+              <button className="btn" onClick={cancel}>{t('cancel')}</button>
+              <button className="btn accent" disabled={!dirty || saving || archived} onClick={save}>
+                <Icon name="check" size={13} /> {saving ? '…' : t('save')}
+              </button>
+            </>
+          ) : <button className="btn" onClick={cancel}>{t('back')}</button>}
         </div>
       </div>
 
@@ -432,7 +457,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
             <Icon name="box" size={14} />
           </div>
           <div style={{ fontSize: 12.5, color: 'var(--fg-muted)', lineHeight: 1.45 }}>
-            <strong style={{ color: 'var(--fg)' }}>{t('ieArchivedTitle')}</strong> · {linkedSentence(t('ieArchivedBody'), item.order_id, '/purchase-orders/' + item.order_id)}
+            <strong style={{ color: 'var(--fg)' }}>{t('ieArchivedTitle')}</strong> · {linkedSentence(t(mayWork ? 'ieArchivedBody' : 'ieArchivedBodyView'), item.order_id, '/purchase-orders/' + item.order_id, undefined, !seesStock || undefined)}
           </div>
         </div>
       )}
@@ -455,10 +480,11 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
               set={set}
               stock={stock}
               currentWhId={currentWhId}
-              linkedSellOrders={linkedSellOrders}
+              linkedSellOrders={seesSales ? linkedSellOrders : null}
+              mayWork={mayWork}
             />
           )}
-          {tab === 'details' && <LotEbayCard listings={ebayListings} />}
+          {tab === 'details' && seesEbay && <LotEbayCard listings={ebayListings} />}
           {tab === 'pricing' && (
             <PricingPanel
               item={item}
@@ -469,6 +495,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
               margin={margin}
               lossy={lossy}
               refMatch={refMatch}
+              mayWork={mayWork}
             />
           )}
           {tab === 'history' && (
@@ -483,8 +510,9 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
           revenue={revenue}
           profit={profit}
           margin={margin}
+          mayWork={mayWork}
           actions={<>
-            {user?.role === 'manager' && (
+            {mayManage && (
               <FoundUnitsCard item={item} onAdded={() => { setReload(n => n + 1); onSaved(); }} />
             )}
             <ActionsPanel {...recActions.panel} />
@@ -529,7 +557,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
 
 // ─── Details ─────────────────────────────────────────────────────────────────
 function DetailsPanel({
-  item, draft, set, stock, currentWhId, linkedSellOrders,
+  item, draft, set, stock, currentWhId, linkedSellOrders, mayWork,
 }: {
   item: DetailRow;
   draft: Draft;
@@ -539,7 +567,9 @@ function DetailsPanel({
     onHandTotal: number; inTransitTotal: number;
   } | null;
   currentWhId: string | null;
-  linkedSellOrders: LinkedSellOrder[];
+  /** Null for a reader without the Sell orders tab. */
+  linkedSellOrders: LinkedSellOrder[] | null;
+  mayWork: boolean;
 }) {
   const { t, locale } = useT();
   const cat = item.category;
@@ -549,89 +579,95 @@ function DetailsPanel({
         <div className="card-head">
           <div>
             <div className="card-title">{t('ieSpecsTitle', { cat })}</div>
-            <div className="card-sub">
-              {t('ieSpecsSub')}
-            </div>
+            {mayWork && (
+              <div className="card-sub">
+                {t('ieSpecsSub')}
+              </div>
+            )}
           </div>
           <span className={'chip ' + (cat === 'RAM' ? 'info' : cat === 'SSD' ? 'pos' : cat === 'HDD' ? 'cool' : 'warn')}>{cat}</span>
         </div>
         <div className="card-body">
-          {cat === 'RAM' && (
-            <div className="grid-2">
-              <Spec label={t('brand')}       ><CatSelect value={draft.brand}          options={RAM_BRANDS}      onChange={v => set({ brand: v })} /></Spec>
-              <Spec label={t('capacity')}    ><CatSelect value={draft.capacity}       options={RAM_CAP}         onChange={v => set({ capacity: v })} /></Spec>
-              <Spec label={t('generation')}  ><CatSelect value={draft.generation}     options={RAM_GENERATIONS} onChange={v => set({ generation: v })} /></Spec>
-              <Spec label={t('type')}        ><CatSelect value={draft.type}           options={RAM_DEVICE_TYPES} onChange={v => set({ type: v })} /></Spec>
-              <Spec label={t('klass')}       ><CatSelect value={draft.classification} options={allowedOptions('RAM', 'classification', draft, RAM_CLASS)} onChange={v => set({ classification: v })} /></Spec>
-              <Spec label={t('rank')}        ><CatSelect value={draft.rank}           options={allowedOptions('RAM', 'rank', draft, RAM_RANK)} onChange={v => set({ rank: v })} /></Spec>
-              <Spec label={t('chipNumber')}>
-                <input className="input mono" value={draft.chipNumber}
-                  onChange={e => set({ chipNumber: e.target.value.toUpperCase() })}
-                  onBlur={e => set({ chipNumber: chipMarkingCanon(e.target.value, draft.brand) })} />
-              </Spec>
-              <Spec label={t('speedMhz')}    >
-                <input className="input" value={draft.speed} onChange={e => set({ speed: e.target.value })} />
-              </Spec>
-            </div>
-          )}
-          {cat === 'SSD' && (
-            <div className="grid-2">
-              <Spec label={t('brand')}        ><CatCombo  value={draft.brand}      options={SSD_BRANDS}    onChange={v => set({ brand: v })} /></Spec>
-              <Spec label={t('capacity')}     ><CatSelect value={draft.capacity}   options={SSD_CAP}       onChange={v => set({ capacity: v })} /></Spec>
-              <Spec label={t('interfaceLbl')} ><CatSelect value={draft.interface}  options={SSD_INTERFACE} onChange={v => set({ interface: v })} /></Spec>
-              <Spec label={t('formFactor')}   ><CatSelect value={draft.formFactor} options={allowedOptions('SSD', 'formFactor', draft, SSD_FORM)} onChange={v => set({ formFactor: v })} /></Spec>
-            </div>
-          )}
-          {cat === 'HDD' && (
-            <div className="grid-2">
-              <Spec label={t('brand')}        ><CatCombo  value={draft.brand}      options={HDD_BRANDS}    onChange={v => set({ brand: v })} /></Spec>
-              <Spec label={t('capacity')}     ><CatCombo  value={draft.capacity}   options={HDD_CAP}       onChange={v => set({ capacity: v })} /></Spec>
-              <Spec label={t('interfaceLbl')} ><CatSelect value={draft.interface}  options={HDD_INTERFACE} onChange={v => set({ interface: v })} /></Spec>
-              <Spec label={t('formFactor')}   ><CatSelect value={draft.formFactor} options={HDD_FORM}      onChange={v => set({ formFactor: v })} /></Spec>
-              <Spec label={t('rpm')}          ><CatSelect value={draft.rpm}        options={HDD_RPM}       onChange={v => set({ rpm: v })} /></Spec>
-            </div>
-          )}
-          {cat === 'Other' && (
-            <Spec label={t('description')}>
-              <input className="input" value={draft.description} onChange={e => set({ description: e.target.value })} />
-            </Spec>
-          )}
+          {mayWork ? (
+            <>
+              {cat === 'RAM' && (
+                <div className="grid-2">
+                  <Spec label={t('brand')}       ><CatSelect value={draft.brand}          options={RAM_BRANDS}      onChange={v => set({ brand: v })} /></Spec>
+                  <Spec label={t('capacity')}    ><CatSelect value={draft.capacity}       options={RAM_CAP}         onChange={v => set({ capacity: v })} /></Spec>
+                  <Spec label={t('generation')}  ><CatSelect value={draft.generation}     options={RAM_GENERATIONS} onChange={v => set({ generation: v })} /></Spec>
+                  <Spec label={t('type')}        ><CatSelect value={draft.type}           options={RAM_DEVICE_TYPES} onChange={v => set({ type: v })} /></Spec>
+                  <Spec label={t('klass')}       ><CatSelect value={draft.classification} options={allowedOptions('RAM', 'classification', draft, RAM_CLASS)} onChange={v => set({ classification: v })} /></Spec>
+                  <Spec label={t('rank')}        ><CatSelect value={draft.rank}           options={allowedOptions('RAM', 'rank', draft, RAM_RANK)} onChange={v => set({ rank: v })} /></Spec>
+                  <Spec label={t('chipNumber')}>
+                    <input className="input mono" value={draft.chipNumber}
+                      onChange={e => set({ chipNumber: e.target.value.toUpperCase() })}
+                      onBlur={e => set({ chipNumber: chipMarkingCanon(e.target.value, draft.brand) })} />
+                  </Spec>
+                  <Spec label={t('speedMhz')}    >
+                    <input className="input" value={draft.speed} onChange={e => set({ speed: e.target.value })} />
+                  </Spec>
+                </div>
+              )}
+              {cat === 'SSD' && (
+                <div className="grid-2">
+                  <Spec label={t('brand')}        ><CatCombo  value={draft.brand}      options={SSD_BRANDS}    onChange={v => set({ brand: v })} /></Spec>
+                  <Spec label={t('capacity')}     ><CatSelect value={draft.capacity}   options={SSD_CAP}       onChange={v => set({ capacity: v })} /></Spec>
+                  <Spec label={t('interfaceLbl')} ><CatSelect value={draft.interface}  options={SSD_INTERFACE} onChange={v => set({ interface: v })} /></Spec>
+                  <Spec label={t('formFactor')}   ><CatSelect value={draft.formFactor} options={allowedOptions('SSD', 'formFactor', draft, SSD_FORM)} onChange={v => set({ formFactor: v })} /></Spec>
+                </div>
+              )}
+              {cat === 'HDD' && (
+                <div className="grid-2">
+                  <Spec label={t('brand')}        ><CatCombo  value={draft.brand}      options={HDD_BRANDS}    onChange={v => set({ brand: v })} /></Spec>
+                  <Spec label={t('capacity')}     ><CatCombo  value={draft.capacity}   options={HDD_CAP}       onChange={v => set({ capacity: v })} /></Spec>
+                  <Spec label={t('interfaceLbl')} ><CatSelect value={draft.interface}  options={HDD_INTERFACE} onChange={v => set({ interface: v })} /></Spec>
+                  <Spec label={t('formFactor')}   ><CatSelect value={draft.formFactor} options={HDD_FORM}      onChange={v => set({ formFactor: v })} /></Spec>
+                  <Spec label={t('rpm')}          ><CatSelect value={draft.rpm}        options={HDD_RPM}       onChange={v => set({ rpm: v })} /></Spec>
+                </div>
+              )}
+              {cat === 'Other' && (
+                <Spec label={t('description')}>
+                  <input className="input" value={draft.description} onChange={e => set({ description: e.target.value })} />
+                </Spec>
+              )}
 
-          {cat === 'RAM' && <RamShortCode line={draft} />}
-          <div className="divider" />
+              {cat === 'RAM' && <RamShortCode line={draft} />}
+              <div className="divider" />
 
-          <div className="grid-2">
-            <div className="field">
-              <label className="label">{t('partNumber')}</label>
-              <PartNumberField
-                value={draft.partNumber}
-                onChange={v => set({ partNumber: v })}
-                placeholder="—"
-              />
-            </div>
-            <div className="field">
-              <label className="label">{t('condition')}</label>
-              <select
-                className="select"
-                value={draft.condition}
-                onChange={e => set({ condition: e.target.value })}
-              >
-                {CONDITIONS.map(c => <option key={c}>{c}</option>)}
-              </select>
-            </div>
-            {(cat === 'SSD' || cat === 'HDD') && (
-              <div className="field">
-                <label className="label">{t('healthPct')}</label>
-                <input
-                  type="number" min={0} max={100} step={0.1}
-                  className="input"
-                  value={draft.health}
-                  onChange={e => set({ health: e.target.value })}
-                  placeholder="—"
-                />
+              <div className="grid-2">
+                <div className="field">
+                  <label className="label">{t('partNumber')}</label>
+                  <PartNumberField
+                    value={draft.partNumber}
+                    onChange={v => set({ partNumber: v })}
+                    placeholder="—"
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">{t('condition')}</label>
+                  <select
+                    className="select"
+                    value={draft.condition}
+                    onChange={e => set({ condition: e.target.value })}
+                  >
+                    {CONDITIONS.map(c => <option key={c}>{c}</option>)}
+                  </select>
+                </div>
+                {(cat === 'SSD' || cat === 'HDD') && (
+                  <div className="field">
+                    <label className="label">{t('healthPct')}</label>
+                    <input
+                      type="number" min={0} max={100} step={0.1}
+                      className="input"
+                      value={draft.health}
+                      onChange={e => set({ health: e.target.value })}
+                      placeholder="—"
+                    />
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </>
+          ) : <SpecFacts item={item} />}
         </div>
       </div>
 
@@ -730,61 +766,65 @@ function DetailsPanel({
                 <Icon name="info" size={11} />
                 {t('ieCountsInclude')}
               </div>
-              <button className="btn sm" disabled title={t('ieRequestTransferTooltip')}>
-                <Icon name="arrow" size={12} /> {t('ieRequestTransfer')}
-              </button>
+              {mayWork && (
+                <button className="btn sm" disabled title={t('ieRequestTransferTooltip')}>
+                  <Icon name="arrow" size={12} /> {t('ieRequestTransfer')}
+                </button>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      <div className="card">
-        <div className="card-head">
-          <div>
-            <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {t('ieLinkedSellOrders')}
-              <span className="chip muted" style={{ fontSize: 10.5 }}>{linkedSellOrders.length}</span>
+      {linkedSellOrders && (
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {t('ieLinkedSellOrders')}
+                <span className="chip muted" style={{ fontSize: 10.5 }}>{linkedSellOrders.length}</span>
+              </div>
+              <div className="card-sub">{t('ieLinkedSellOrdersSub')}</div>
             </div>
-            <div className="card-sub">{t('ieLinkedSellOrdersSub')}</div>
           </div>
-        </div>
-        {linkedSellOrders.length === 0 ? (
-          <div className="card-body" style={{ padding: 24, textAlign: 'center', color: 'var(--fg-subtle)', fontSize: 13 }}>
-            {t('ieNoSellOrdersRef')}
-          </div>
-        ) : (
-          <div style={{ padding: '4px 6px 10px' }}>
-            <table className="table" style={{ width: '100%' }}>
-              <thead>
-                <tr>
-                  <th>{t('sellOrders')}</th>
-                  <th>{t('fieldCustomer')}</th>
-                  <th>{t('status')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('qty')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('fieldUnitPrice')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('date')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {linkedSellOrders.map(so => (
-                  <tr key={so.id}>
-                    <td><RouteLink to={'/sell-orders/' + so.id} className="mono rec-link" style={{ fontSize: 12.5 }}>{so.id}</RouteLink></td>
-                    <td style={{ fontSize: 13 }}>{so.customer_name ?? '—'}</td>
-                    <td>
-                      <span className={'chip ' + soTone(so.status)} style={{ fontSize: 10.5 }}>{so.status}</span>
-                    </td>
-                    <td className="mono" style={{ textAlign: 'right' }}>{so.qty}</td>
-                    <td className="mono" style={{ textAlign: 'right' }}>{fmtUSD(so.unit_price, locale)}</td>
-                    <td style={{ textAlign: 'right', fontSize: 12, color: 'var(--fg-muted)' }}>
-                      {relTime(so.created_at, locale)}
-                    </td>
+          {linkedSellOrders.length === 0 ? (
+            <div className="card-body" style={{ padding: 24, textAlign: 'center', color: 'var(--fg-subtle)', fontSize: 13 }}>
+              {t('ieNoSellOrdersRef')}
+            </div>
+          ) : (
+            <div style={{ padding: '4px 6px 10px' }}>
+              <table className="table" style={{ width: '100%' }}>
+                <thead>
+                  <tr>
+                    <th>{t('sellOrders')}</th>
+                    <th>{t('fieldCustomer')}</th>
+                    <th>{t('status')}</th>
+                    <th style={{ textAlign: 'right' }}>{t('qty')}</th>
+                    <th style={{ textAlign: 'right' }}>{t('fieldUnitPrice')}</th>
+                    <th style={{ textAlign: 'right' }}>{t('date')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+                </thead>
+                <tbody>
+                  {linkedSellOrders.map(so => (
+                    <tr key={so.id}>
+                      <td><RouteLink to={'/sell-orders/' + so.id} className="mono rec-link" style={{ fontSize: 12.5 }}>{so.id}</RouteLink></td>
+                      <td style={{ fontSize: 13 }}>{so.customer_name ?? '—'}</td>
+                      <td>
+                        <span className={'chip ' + soTone(so.status)} style={{ fontSize: 10.5 }}>{so.status}</span>
+                      </td>
+                      <td className="mono" style={{ textAlign: 'right' }}>{so.qty}</td>
+                      <td className="mono" style={{ textAlign: 'right' }}>{fmtUSD(so.unit_price, locale)}</td>
+                      <td style={{ textAlign: 'right', fontSize: 12, color: 'var(--fg-muted)' }}>
+                        {relTime(so.created_at, locale)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -894,9 +934,37 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+// The Specs card as facts, for a reader who can't correct them.
+function SpecFacts({ item }: { item: DetailRow }) {
+  const { t } = useT();
+  const cat = item.category;
+  const rows: [string, string | number | null][] =
+    cat === 'RAM' ? [
+      [t('brand'), item.brand], [t('capacity'), item.capacity], [t('generation'), item.generation], [t('type'), item.type],
+      [t('klass'), item.classification], [t('rank'), item.rank], [t('chipNumber'), item.chip_number], [t('speedMhz'), item.speed],
+    ]
+    : cat === 'Other' ? [[t('description'), item.description]]
+    : [
+      [t('brand'), item.brand], [t('capacity'), item.capacity], [t('interfaceLbl'), item.interface], [t('formFactor'), item.form_factor],
+      ...(cat === 'HDD' ? [[t('rpm'), item.rpm] as [string, number | null]] : []),
+    ];
+  return (
+    <>
+      <div className="grid-2">{rows.map(([label, value]) => <Row key={label} label={label} value={value || null} />)}</div>
+      {cat === 'RAM' && <RamShortCode line={item} />}
+      <div className="divider" />
+      <div className="grid-2">
+        <Row label={t('partNumber')} value={item.part_number || null} />
+        <Row label={t('condition')} value={item.condition} />
+        {(cat === 'SSD' || cat === 'HDD') && <Row label={t('healthPct')} value={item.health} />}
+      </div>
+    </>
+  );
+}
+
 // ─── Pricing & Quantity ──────────────────────────────────────────────────────
 function PricingPanel({
-  item, draft, set, revenue, profit, margin, lossy, refMatch,
+  item, draft, set, revenue, profit, margin, lossy, refMatch, mayWork,
 }: {
   item: DetailRow;
   draft: Draft;
@@ -906,8 +974,10 @@ function PricingPanel({
   margin: number;
   lossy: boolean;
   refMatch: RefMatch | null;
+  mayWork: boolean;
 }) {
   const { t, locale } = useT();
+  const ownPo = !useCan()('inventory.view') || undefined;
   // The route refuses qty and unit cost from Ready to Pay on (closed book);
   // every other field still saves. `=== true`: a backend without the flag
   // leaves the inputs open and the route stays the gate.
@@ -920,63 +990,74 @@ function PricingPanel({
         <div className="card-head">
           <div>
             <div className="card-title">{t('iePricingQty')}</div>
-            <div className="card-sub">
-              {item.line_held === true
-                ? t('ieGoodsHeldHint')
-                : goodsLocked
-                ? linkedSentence(t('ieGoodsLockedHint'), item.order_id, '/purchase-orders/' + item.order_id)
-                : t('iePricingQtySub')}
-            </div>
+            {mayWork && (
+              <div className="card-sub">
+                {item.line_held === true
+                  ? t('ieGoodsHeldHint')
+                  : goodsLocked
+                  ? linkedSentence(t('ieGoodsLockedHint'), item.order_id, '/purchase-orders/' + item.order_id, undefined, ownPo)
+                  : t('iePricingQtySub')}
+              </div>
+            )}
           </div>
           <span className={'chip dot ' + statusTone(draft.status)}>{draft.status}</span>
         </div>
         <div className="card-body">
-          <div className="grid-2">
-            <div className="field">
-              <label className="label">{t('quantity')}</label>
-              <input
-                className="input mono"
-                type="number"
-                min={0}
-                value={draft.qty}
-                disabled={goodsLocked}
-                style={lockedStyle}
-                onChange={e => set({ qty: e.target.value })}
-              />
+          {mayWork ? (
+            <div className="grid-2">
+              <div className="field">
+                <label className="label">{t('quantity')}</label>
+                <input
+                  className="input mono"
+                  type="number"
+                  min={0}
+                  value={draft.qty}
+                  disabled={goodsLocked}
+                  style={lockedStyle}
+                  onChange={e => set({ qty: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label className="label">{t('status')}</label>
+                <select className="select" value={draft.status} onChange={e => set({ status: e.target.value })}>
+                  {LINE_STATUSES.map(s => <option key={s}>{s}</option>)}
+                  {draft.status === 'Archived' && <option>Archived</option>}
+                </select>
+              </div>
+              <div className="field">
+                <label className="label">{t('unitCost')}</label>
+                <input
+                  className="input mono"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={draft.unitCost}
+                  disabled={goodsLocked}
+                  style={lockedStyle}
+                  onChange={e => set({ unitCost: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label className="label">{t('sellPrice')} <span style={{ color: 'var(--fg-subtle)', fontWeight: 400 }}>({t('unit')})</span></label>
+                <input
+                  className="input mono"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={draft.sellPrice}
+                  onChange={e => set({ sellPrice: e.target.value })}
+                  placeholder="—"
+                />
+              </div>
             </div>
-            <div className="field">
-              <label className="label">{t('status')}</label>
-              <select className="select" value={draft.status} onChange={e => set({ status: e.target.value })}>
-                {LINE_STATUSES.map(s => <option key={s}>{s}</option>)}
-                {draft.status === 'Archived' && <option>Archived</option>}
-              </select>
+          ) : (
+            <div className="grid-2">
+              <Row label={t('quantity')} value={item.qty} />
+              <Row label={t('status')} value={item.status} />
+              <Row label={t('unitCost')} value={fmtUSD(item.unit_cost, locale)} />
+              <Row label={t('sellPrice')} value={item.sell_price == null ? null : fmtUSD(item.sell_price, locale)} />
             </div>
-            <div className="field">
-              <label className="label">{t('unitCost')}</label>
-              <input
-                className="input mono"
-                type="number"
-                step="0.01"
-                min={0}
-                value={draft.unitCost}
-                disabled={goodsLocked}
-                style={lockedStyle}
-                onChange={e => set({ unitCost: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label className="label">{t('sellPrice')} <span style={{ color: 'var(--fg-subtle)', fontWeight: 400 }}>({t('unit')})</span></label>
-              <input
-                className="input mono"
-                type="number"
-                step="0.01"
-                min={0}
-                value={draft.sellPrice}
-                onChange={e => set({ sellPrice: e.target.value })}
-                placeholder="—"
-              />
-            </div>
-          </div>
+          )}
 
           {lossy && (
             <div style={{
@@ -1034,7 +1115,7 @@ function PricingPanel({
               <div style={{ fontSize: 11, color: 'var(--fg-subtle)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{t('ieSuggestedPrice')}</div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
                 <span className="mono" style={{ fontSize: 18, fontWeight: 600 }}>{fmtUSD(refMatch.avgSell, locale)}</span>
-                {refMatch.avgSell != null && (
+                {mayWork && refMatch.avgSell != null && (
                   <button
                     className="btn sm"
                     onClick={() => set({ sellPrice: refMatch.avgSell!.toFixed(2) })}
@@ -1058,12 +1139,18 @@ function PricingPanel({
         <div className="card-body">
           <div className="grid-2">
             <Row label={t('warehouse')} value={item.warehouse_short ? `${item.warehouse_short} · ${item.warehouse_region ?? ''}` : null} />
-            <Row label={t('ieOrder')}     value={<RouteLink to={'/purchase-orders/' + item.order_id} className="mono rec-link">{item.order_id}</RouteLink>} />
+            <Row label={t('ieOrder')}     value={<PoLink id={item.order_id} />} />
           </div>
         </div>
       </div>
     </>
   );
+}
+
+// A lot outside the reader's view of the stock is their own, and so is its order.
+function PoLink({ id }: { id: string }) {
+  const own = !useCan()('inventory.view');
+  return <RecordLink to={'/purchase-orders/' + id} className="mono rec-link" opens={own || undefined}>{id}</RecordLink>;
 }
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: 'pos' | 'neg' | 'muted' }) {
@@ -1201,13 +1288,14 @@ function FoundUnitsCard({ item, onAdded }: { item: DetailRow; onAdded: () => voi
 
 // ─── Right summary column ────────────────────────────────────────────────────
 function SummaryColumn({
-  item, draft, revenue, profit, margin, actions,
+  item, draft, revenue, profit, margin, mayWork, actions,
 }: {
   item: DetailRow;
   draft: Draft;
   revenue: number;
   profit: number;
   margin: number;
+  mayWork: boolean;
   actions: ReactNode;
 }) {
   const { t, locale } = useT();
@@ -1238,7 +1326,7 @@ function SummaryColumn({
           <div className="card-title">{t('submittedBy')}</div>
         </div>
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <SummaryRow label={t('ieOrder')} value={<RouteLink to={'/purchase-orders/' + item.order_id} className="mono rec-link">{item.order_id}</RouteLink>} />
+          <SummaryRow label={t('ieOrder')} value={<PoLink id={item.order_id} />} />
           <SummaryRow label={t('warehouse')} value={item.warehouse_short ?? '—'} />
           <SummaryRow label={t('submitter')} value={
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1252,30 +1340,32 @@ function SummaryColumn({
 
       {actions}
 
-      <div className="card danger-card">
-        <div className="card-head">
-          <div className="card-title" style={{ color: 'var(--neg)' }}>{t('ieDangerZone')}</div>
-        </div>
-        <div className="card-body">
-          <div className="danger-row">
-            <div>
-              <div style={{ fontWeight: 500, fontSize: 13 }}>{t('ieArchiveItem')}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
-                {t('ieArchiveItemSub')}
+      {mayWork && (
+        <div className="card danger-card">
+          <div className="card-head">
+            <div className="card-title" style={{ color: 'var(--neg)' }}>{t('ieDangerZone')}</div>
+          </div>
+          <div className="card-body">
+            <div className="danger-row">
+              <div>
+                <div style={{ fontWeight: 500, fontSize: 13 }}>{t('ieArchiveItem')}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
+                  {t('ieArchiveItemSub')}
+                </div>
               </div>
+              <button
+                className="btn"
+                style={{ color: 'var(--neg)', borderColor: 'color-mix(in oklch, var(--neg) 30%, var(--border))' }}
+                onClick={() => showErrorDialog(t('ieArchiveNotImpl'))}
+              >
+                {t('archive')}
+              </button>
             </div>
-            <button
-              className="btn"
-              style={{ color: 'var(--neg)', borderColor: 'color-mix(in oklch, var(--neg) 30%, var(--border))' }}
-              onClick={() => showErrorDialog(t('ieArchiveNotImpl'))}
-            >
-              {t('archive')}
-            </button>
           </div>
         </div>
-      </div>
+      )}
 
-      {sellable && (
+      {mayWork && sellable && (
         <div className="so-tip">
           <Icon name="info" size={13} />
           <div>

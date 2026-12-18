@@ -1,11 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { DESKTOP_NAV, desktopViewFor, roleMayOpen, shownNav, type NavLeaf, type ShownLeaf, type ShownParent } from './desktopNav';
+import { ALL_ACCESS, builtInAccess, type AccessKey } from '@recycle-erp/shared';
+import { DESKTOP_NAV, desktopViewFor, mayFollow, mayOpen, shownNav, type NavLeaf, type ShownLeaf, type ShownParent } from './desktopNav';
 import { I18N } from './i18n';
 import { DESKTOP_VIEW_TO_PATH, type DesktopViewId } from './route';
 import type { Role } from './types';
 
+const held = builtInAccess;
+const withEbay: readonly AccessKey[] = [...held('purchaser'), 'ebay.view'];
+const idsOf = (keys: readonly AccessKey[], view: DesktopViewId = 'home') => shownNav(keys, view)
+  .flatMap(g => g.items).flatMap(i => (i.kind === 'leaf' ? [i.leaf.id] : i.children.map(c => c.leaf.id)));
+
 function oversight(role: Role, view: DesktopViewId) {
-  return shownNav(role, view).find(g => g.tKey === 'nav_group_oversight');
+  return shownNav(held(role), view).find(g => g.tKey === 'nav_group_oversight');
 }
 
 function monitors(view: DesktopViewId): ShownParent | undefined {
@@ -14,7 +20,7 @@ function monitors(view: DesktopViewId): ShownParent | undefined {
 }
 
 function leaf(role: Role, view: DesktopViewId, id: DesktopViewId): ShownLeaf | undefined {
-  for (const g of shownNav(role, view)) {
+  for (const g of shownNav(held(role), view)) {
     for (const i of g.items) {
       const leaves = i.kind === 'parent' ? i.children : [i];
       const hit = leaves.find(l => l.leaf.id === id);
@@ -32,14 +38,14 @@ describe('shownNav', () => {
     for (const role of ['manager', 'purchaser'] as const) {
       expect(leaf(role, 'home', 'leadsReddit')?.active).toBe(false);
       expect(leaf(role, 'leadsReddit', 'leadsReddit')?.active).toBe(true);
-      const parent = shownNav(role, 'home').flatMap(g => g.items)
+      const parent = shownNav(held(role), 'home').flatMap(g => g.items)
         .find((i): i is ShownParent => i.kind === 'parent' && i.parent.tKey === 'nav_leads');
       expect(parent?.target).toBe('leadsReddit');
     }
   });
 
   it('puts Website under Leads for managers only, and Leads still opens on Reddit', () => {
-    const leads = (role: Role, view: DesktopViewId) => shownNav(role, view).flatMap(g => g.items)
+    const leads = (role: Role, view: DesktopViewId) => shownNav(held(role), view).flatMap(g => g.items)
       .find((i): i is ShownParent => i.kind === 'parent' && i.parent.tKey === 'nav_leads');
     expect(leads('manager', 'home')?.children.map(c => c.leaf.id)).toEqual(['leadsReddit', 'websubmissions', 'leadsFacebook']);
     expect(leads('manager', 'home')?.target).toBe('leadsReddit');
@@ -48,7 +54,7 @@ describe('shownNav', () => {
     expect(leads('manager', 'leadsFacebook')?.children.map(c => c.active)).toEqual([false, false, true]);
     expect(leads('purchaser', 'home')?.children.map(c => c.leaf.id)).toEqual(['leadsReddit']);
     // Only ever a child now, never its own top-level row.
-    expect(shownNav('manager', 'home').flatMap(g => g.items)
+    expect(shownNav(held('manager'), 'home').flatMap(g => g.items)
       .some(i => i.kind === 'leaf' && i.leaf.id === 'websubmissions')).toBe(false);
   });
 
@@ -92,7 +98,7 @@ describe('shownNav', () => {
 
   it('puts Home first and Analysis second for both roles', () => {
     for (const role of ['manager', 'purchaser'] as const) {
-      const first = shownNav(role, 'home')[0].items.slice(0, 2)
+      const first = shownNav(held(role), 'home')[0].items.slice(0, 2)
         .map(i => (i.kind === 'leaf' ? i.leaf.id : i.parent.tKey));
       expect(first).toEqual(['home', 'analysis']);
     }
@@ -137,37 +143,36 @@ const ALL_VIEWS = Object.keys(DESKTOP_VIEW_TO_PATH) as DesktopViewId[];
 
 describe('the eBay role', () => {
   it('sees the eBay page and nothing else in the sidebar', () => {
-    const groups = shownNav('ebay', 'ebay');
+    const groups = shownNav(held('ebay'), 'ebay');
     expect(groups.flatMap(g => g.items).map(i => (i.kind === 'leaf' ? i.leaf.id : i.parent.tKey))).toEqual(['ebay']);
     expect(leaf('ebay', 'ebay', 'ebay')?.active).toBe(true);
   });
 
   it('may open only the eBay page, and lands there from every other view', () => {
-    expect(ALL_VIEWS.filter(v => roleMayOpen('ebay', v))).toEqual(['ebay']);
-    for (const v of ALL_VIEWS) expect(desktopViewFor('ebay', v), v).toBe('ebay');
+    expect(ALL_VIEWS.filter(v => mayOpen(held('ebay'), v))).toEqual(['ebay']);
+    for (const v of ALL_VIEWS) expect(desktopViewFor(held('ebay'), v), v).toBe('ebay');
   });
 
   it('is a manager page too, but never a purchaser one', () => {
     expect(leaf('manager', 'home', 'ebay')).toBeDefined();
     expect(leaf('purchaser', 'home', 'ebay')).toBeUndefined();
-    expect(desktopViewFor('manager', 'ebay')).toBe('ebay');
-    expect(desktopViewFor('purchaser', 'ebay')).toBe('home');
+    expect(desktopViewFor(held('manager'), 'ebay')).toBe('ebay');
+    expect(desktopViewFor(held('purchaser'), 'ebay')).toBe('home');
   });
 
   it('opens to a purchaser given the eBay desk, on top of the purchaser pages', () => {
-    const ids = (ebayAccess: boolean) => shownNav('purchaser', 'home', ebayAccess)
-      .flatMap(g => g.items).flatMap(i => (i.kind === 'leaf' ? [i.leaf.id] : i.children.map(c => c.leaf.id)));
+    const ids = (ebayAccess: boolean) => idsOf(ebayAccess ? withEbay : held('purchaser'));
     expect(ids(false)).not.toContain('ebay');
     expect(ids(true)).toContain('ebay');
     expect(ids(true).filter(id => id !== 'ebay')).toEqual(ids(false));
-    expect(desktopViewFor('purchaser', 'ebay', true)).toBe('ebay');
-    expect(desktopViewFor('purchaser', 'inventory', true)).toBe('home');
-    expect(ALL_VIEWS.filter(v => roleMayOpen('ebay', v, true))).toEqual(['ebay']);
+    expect(desktopViewFor(withEbay, 'ebay')).toBe('ebay');
+    expect(desktopViewFor(withEbay, 'inventory')).toBe('home');
+    expect(ALL_VIEWS.filter(v => mayOpen(held('ebay'), v))).toEqual(['ebay']);
   });
 });
 
 describe('Inventory', () => {
-  const inv = (role: Role, view: DesktopViewId) => shownNav(role, view).flatMap(g => g.items)
+  const inv = (role: Role, view: DesktopViewId) => shownNav(held(role), view).flatMap(g => g.items)
     .find((i): i is ShownParent => i.kind === 'parent' && i.parent.tKey === 'nav_inventory');
 
   it('is a parent that leads to Stock, with Data beneath it', () => {
@@ -189,14 +194,76 @@ describe('Inventory', () => {
 
 describe('desktopViewFor', () => {
   it('lets a manager open every view', () => {
-    for (const v of ALL_VIEWS) expect(desktopViewFor('manager', v), v).toBe(v);
+    for (const v of ALL_VIEWS) expect(desktopViewFor(held('manager'), v), v).toBe(v);
   });
 
   it('sends a purchaser home from the manager pages', () => {
     const managerOnly = ['inventory', 'sellorders', 'aftersales', 'transfers', 'websubmissions', 'leadsFacebook',
       'activity', 'payments', 'internaltx', 'accounting', 'tracker', 'wechat', 'ebay', 'inventorydata'] as const;
-    for (const v of managerOnly) expect(desktopViewFor('purchaser', v), v).toBe('home');
+    for (const v of managerOnly) expect(desktopViewFor(held('purchaser'), v), v).toBe('home');
     const open = ALL_VIEWS.filter(v => !(managerOnly as readonly string[]).includes(v));
-    for (const v of open) expect(desktopViewFor('purchaser', v), v).toBe(v);
+    for (const v of open) expect(desktopViewFor(held('purchaser'), v), v).toBe(v);
+  });
+});
+
+describe('a role made of accesses', () => {
+  it('sees the pages it holds, and Home and Settings always', () => {
+    expect(idsOf(['payments.view'])).toEqual(['home', 'payments', 'settings']);
+    expect(idsOf([])).toEqual(['home', 'settings']);
+    expect(idsOf(['payments.view', 'ebay.view'])).toEqual(['home', 'ebay', 'payments', 'settings']);
+  });
+
+  it('sees only eBay when that is all it holds', () => {
+    expect(idsOf(['ebay.view'], 'ebay')).toEqual(['ebay']);
+    expect(ALL_VIEWS.filter(v => mayOpen(['ebay.view'], v))).toEqual(['ebay']);
+    expect(desktopViewFor(['ebay.view'], 'home')).toBe('ebay');
+  });
+
+  it('has no parent with nothing under it, and a parent opens the first child it holds', () => {
+    expect(shownNav(['payments.view'], 'home').flatMap(g => g.items).filter(i => i.kind === 'parent')
+      .map(i => (i.kind === 'parent' ? i.parent.tKey : ''))).toEqual(['nav_accounting']);
+    const rmb = shownNav(['rmb.view'], 'home').flatMap(g => g.items).find((i): i is ShownParent => i.kind === 'parent');
+    expect(rmb?.target).toBe('accounting');
+  });
+
+  it('opens the pages no entry lists by the access they belong to', () => {
+    expect(mayOpen(['payments.view'], 'internaltx')).toBe(true);
+    expect(mayOpen(['orders.view'], 'shipping')).toBe(true);
+    expect(mayOpen(ALL_ACCESS.filter(k => k !== 'payments.view'), 'internaltx')).toBe(false);
+    expect(mayOpen(ALL_ACCESS.filter(k => k !== 'orders.view'), 'shipping')).toBe(false);
+  });
+
+  it('lands on Home from every page it does not hold', () => {
+    for (const v of ALL_VIEWS) {
+      const open = ['home', 'settings', 'payments', 'internaltx'].includes(v);
+      expect(desktopViewFor(['payments.view'], v), v).toBe(open ? v : 'home');
+      expect(desktopViewFor([], v), v).toBe(v === 'settings' ? v : 'home');
+    }
+  });
+
+  it('names an access for every page, so none is open by omission', () => {
+    const open = allLeaves.filter(l => l.access === null).map(l => l.id);
+    expect(open).toEqual(['home', 'settings']);
+    expect(ALL_VIEWS.filter(v => mayOpen([], v))).toEqual(['home', 'settings']);
+  });
+});
+
+describe('mayFollow', () => {
+  it('is whether a link from another record opens for them', () => {
+    expect(mayFollow(['payments.view'], '/sell-orders/SO-1')).toBe(false);
+    expect(mayFollow(['payments.view', 'sellorders.view'], '/sell-orders/SO-1')).toBe(true);
+    expect(mayFollow(['payments.view'], '/payments?month=2026-12')).toBe(true);
+    expect(mayFollow(ALL_ACCESS, '/nowhere')).toBe(false);
+  });
+
+  it("keeps a purchase order for whoever opens everyone's", () => {
+    expect(mayFollow(['inventory.view', 'orders.view'], '/purchase-orders/PO-1?line=2')).toBe(false);
+    expect(mayFollow(ALL_ACCESS, '/purchase-orders/PO-1?line=2')).toBe(true);
+    expect(mayFollow(ALL_ACCESS, '/purchase-orders/PO-1')).toBe(true);
+  });
+
+  it('opens one the caller knows is the viewer\'s own, still only with the PO page', () => {
+    expect(mayFollow(['orders.view'], '/purchase-orders/PO-1', true)).toBe(true);
+    expect(mayFollow(['activity.view'], '/purchase-orders/PO-1', true)).toBe(false);
   });
 });

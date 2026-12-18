@@ -19,7 +19,7 @@ const listRoutes = new Hono<OrdersEnv>();
 listRoutes.get('/', async (c) => {
   const u = c.var.user;
   const sql = getDb(c.env);
-  // A manager in rolePreview=as_purchaser mode is scoped to their own POs,
+  // A manager previewing another role is scoped to their own POs,
   // matching what the FE shows so the two layers can't disagree.
   const role = effectiveRole(u);
   const isManager = role === 'manager';

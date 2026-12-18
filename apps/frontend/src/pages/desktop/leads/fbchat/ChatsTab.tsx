@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type {
   FbChatAccountRow, FbChatConfigPage, FbChatMessageRow, FbChatMessagesAnswer, FbChatThreadFilter,
 } from '@recycle-erp/shared';
+import { useMayWork } from '../../../../lib/access';
 import { ApiError } from '../../../../lib/api';
 import { handleFetchError } from '../../../../lib/errorToast';
 import {
@@ -37,8 +38,10 @@ export function ChatsTab({ threadId }: FbChatTabProps & { threadId: number | nul
     return () => window.clearTimeout(timer);
   }, [search]);
 
+  const mayWork = useMayWork('leads_facebook.view');
   const accounts = usePolled(fbChatApi.accounts, FB_CHAT_POLL_MS.accounts);
-  const config = usePolled(fbChatApi.config, CONFIG_POLL_MS);
+  // The settings are a manager's read; without them the composer, which they pace, isn't drawn either.
+  const config = usePolled(() => (mayWork ? fbChatApi.config() : Promise.resolve(null)), CONFIG_POLL_MS, [mayWork]);
   const threads = usePolled(
     () => fbChatApi.threads({ account: accountId ?? undefined, q: query || undefined, filter }),
     FB_CHAT_POLL_MS.threads, [accountId, query, filter],
@@ -90,7 +93,7 @@ export function ChatsTab({ threadId }: FbChatTabProps & { threadId: number | nul
         />
         {threadId === null
           ? <ChatPlaceholder>{t('fbcc_pick')}</ChatPlaceholder>
-          : <ChatOpen key={threadId} threadId={threadId} accounts={rows} config={config.data} onChanged={changed} />}
+          : <ChatOpen key={threadId} threadId={threadId} accounts={rows} config={config.data} onChanged={changed} mayWork={mayWork} />}
       </div>
     </>
   );
@@ -111,10 +114,12 @@ type ChatOpenProps = {
   accounts: FbChatAccountRow[];
   config: FbChatConfigPage | null;
   onChanged: () => void;
+  /** Reading it marks nothing, and nothing can be sent from it. */
+  mayWork: boolean;
 };
 
 /** One open chat. Mounted per chat id, so nothing here outlives the chat it belongs to. */
-function ChatOpen({ threadId, accounts, config, onChanged }: ChatOpenProps) {
+function ChatOpen({ threadId, accounts, config, onChanged, mayWork }: ChatOpenProps) {
   const { t } = useT();
   const listPath = fbChatTabPath('chats');
   // A chat that is gone is an answer, not a failure: the id came from a URL.
@@ -132,12 +137,12 @@ function ChatOpen({ threadId, accounts, config, onChanged }: ChatOpenProps) {
   // hidden tab reads nothing: nobody is looking.
   const marking = useRef(false);
   useEffect(() => {
-    if (!answer?.thread.unread || marking.current || document.visibilityState !== 'visible') return;
+    if (!mayWork || !answer?.thread.unread || marking.current || document.visibilityState !== 'visible') return;
     marking.current = true;
     fbChatApi.markRead(threadId)
       .then(onChanged, () => {})
       .finally(() => { marking.current = false; });
-  }, [answer, threadId, onChanged]);
+  }, [answer, threadId, onChanged, mayWork]);
 
   const [pending, setPending] = useState<ChatPendingReply[]>([]);
   const [accepted, setAccepted] = useState<FbChatMessageRow[]>([]);
@@ -212,7 +217,7 @@ function ChatOpen({ threadId, accounts, config, onChanged }: ChatOpenProps) {
 
   const { thread } = answer;
   // The server marks nothing unread without a message from the buyer.
-  const canMarkUnread = answer.messages.some(m => m.direction === 'in');
+  const canMarkUnread = mayWork && answer.messages.some(m => m.direction === 'in');
   return (
     <>
       <ChatConversation
@@ -221,7 +226,7 @@ function ChatOpen({ threadId, accounts, config, onChanged }: ChatOpenProps) {
         pacing={chatPacing(config, thread.account_id)}
         onSend={send} onUpload={uploadPhoto} onRetry={(id, force) => void retry(id, force)} retrying={retrying}
         onBack={() => navigate(listPath)} onMarkUnread={() => void markUnread()} canMarkUnread={canMarkUnread}
-        now={Date.now()}
+        now={Date.now()} readOnly={!mayWork}
       />
       <ChatDetails thread={thread} alsoMessaged={answer.also_messaged} onMarkUnread={() => void markUnread()} canMarkUnread={canMarkUnread} />
     </>

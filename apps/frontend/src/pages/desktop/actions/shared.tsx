@@ -1,6 +1,7 @@
 import { REPORTING_TZ, actionIsOverdue, todayIn, type ActionItem, type ActionLink } from '@recycle-erp/shared';
 import { Icon } from '../../../components/Icon';
-import { LINK_TYPE_KEY, PRIORITY_KEY, linkPath } from '../../../lib/actions';
+import { useCan } from '../../../lib/access';
+import { LINK_ACCESS, LINK_TYPE_KEY, PRIORITY_KEY, linkPath } from '../../../lib/actions';
 import { useT } from '../../../lib/i18n';
 import { poStageName } from '../../../lib/orderPresentation';
 import { hrefFor, onLinkClick } from '../../../lib/route';
@@ -53,6 +54,7 @@ export function linkStatusText(link: ActionLink, t: (k: string) => string): stri
  */
 export function LinkChip({ link, asLink = false }: { link: ActionLink; asLink?: boolean }) {
   const { t } = useT();
+  const can = useCan();
   const label = link.type === 'client' && !link.name ? t('actLink_client') : link.label;
   const status = linkStatusText(link, t);
   const body = (
@@ -64,7 +66,7 @@ export function LinkChip({ link, asLink = false }: { link: ActionLink; asLink?: 
       {link.deleted && <span className="act-link-status">{t('actLinkDeleted')}</span>}
     </>
   );
-  const path = asLink && link.canOpen ? linkPath(link) : null;
+  const path = asLink && link.canOpen && can(LINK_ACCESS[link.type]) ? linkPath(link) : null;
   if (path) {
     return <a className="act-link" href={hrefFor(path)} onClick={onLinkClick(path)}>{body}<Icon name="arrow" size={11} /></a>;
   }

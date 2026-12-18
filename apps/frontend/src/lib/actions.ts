@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import {
   ACTION_STATUSES,
   type ActionColumnOrder, type ActionEvent, type ActionItem, type ActionLink, type ActionLinkTarget,
-  type ActionLinkType, type ActionPriority, type ActionStatus,
+  type ActionLinkType, type ActionPriority, type ActionStatus, type AccessKey,
 } from '@recycle-erp/shared';
 import { api } from './api';
 
@@ -51,6 +51,12 @@ export const PRIORITY_KEY: Record<ActionPriority, string> = {
 };
 export const LINK_TYPE_KEY: Record<ActionLinkType, string> = {
   po: 'actLink_po', so: 'actLink_so', as: 'actLink_as', client: 'actLink_client', ws: 'actLink_ws', lot: 'actLink_lot',
+};
+
+/** What opens the page of each kind of record a card can point at. */
+export const LINK_ACCESS: Record<ActionLinkType, AccessKey> = {
+  po: 'orders.view', so: 'sellorders.view', as: 'aftersales.view',
+  client: 'clients.view', ws: 'leads_website.view', lot: 'inventory.view',
 };
 
 /** The record's page, for a link the viewer can open. */
@@ -242,8 +248,11 @@ function watchCount(onChange: () => void) {
   };
 }
 
-export function useMyActionsCount(): number {
-  return useSyncExternalStore(watchCount, () => mineCount);
+const watchNothing = () => () => {};
+
+export function useMyActionsCount(enabled: boolean): number {
+  const n = useSyncExternalStore(enabled ? watchCount : watchNothing, () => mineCount);
+  return enabled ? n : 0;
 }
 
 export const actionsChanged = () => window.dispatchEvent(new Event(ACTIONS_CHANGED));

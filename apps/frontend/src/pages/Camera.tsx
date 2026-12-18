@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
+import { RolePreviewBanner } from '../components/RolePreviewBanner';
 import { useT } from '../lib/i18n';
 import { api } from '../lib/api';
 import { compressForUpload, blobToDataUrl } from '../lib/image-compress';
@@ -192,6 +193,7 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
 
   return (
     <div className="phone-app">
+    <RolePreviewBanner />
     <div className="ph-cam-screen">
       <div className="ph-cam-top">
         <button

@@ -1,12 +1,14 @@
 import type { IconName } from '../components/Icon';
-import type { DesktopViewId } from './route';
-import type { Role } from './types';
+import { knownDesktopView, type DesktopViewId } from './route';
+import type { AccessKey } from '@recycle-erp/shared';
+import { isEbayOnly } from './access';
 
 export interface NavLeaf {
   id: DesktopViewId;
   tKey: string;
   icon: IconName;
-  roles: readonly Role[];
+  /** What opens it; null is everyone but a member with only the eBay desk. */
+  access: AccessKey | null;
   badge?: string;
   // Views reached through this entry's own tabs; they keep it lit.
   alsoActiveOn?: readonly DesktopViewId[];
@@ -31,14 +33,14 @@ export const DESKTOP_NAV: readonly NavGroup[] = [
   {
     tKey: 'workspace',
     items: [
-      { id: 'home',       tKey: 'nav_home',       icon: 'dashboard',  roles: ['manager', 'purchaser'] },
-      { id: 'analysis',   tKey: 'nav_analysis',   icon: 'analytics',  roles: ['manager', 'purchaser'] },
-      { id: 'actions',    tKey: 'nav_actions',    icon: 'check2',     roles: ['manager', 'purchaser'] },
-      { id: 'submit',     tKey: 'nav_submit',     icon: 'submit',     roles: ['manager', 'purchaser'], badge: '+' },
-      { id: 'history',    tKey: 'nav_history',    icon: 'history',    roles: ['manager', 'purchaser'] },
+      { id: 'home',       tKey: 'nav_home',       icon: 'dashboard',  access: null },
+      { id: 'analysis',   tKey: 'nav_analysis',   icon: 'analytics',  access: 'analysis.view' },
+      { id: 'actions',    tKey: 'nav_actions',    icon: 'check2',     access: 'actions.view' },
+      { id: 'submit',     tKey: 'nav_submit',     icon: 'submit',     access: 'orders.view', badge: '+' },
+      { id: 'history',    tKey: 'nav_history',    icon: 'history',    access: 'orders.view' },
       // Shipping is unlisted for now: tracking numbers are handed off from the
       // PO itself (the In Transit dialog). The routes still resolve by URL.
-      { id: 'clients',    tKey: 'nav_clients',    icon: 'book',       roles: ['manager', 'purchaser'] },
+      { id: 'clients',    tKey: 'nav_clients',    icon: 'book',       access: 'clients.view' },
       // Sellers to buy from, one child per source: found on Reddit, arriving
       // through the public website forms, or writing to a buyer account on
       // Facebook Marketplace.
@@ -46,53 +48,53 @@ export const DESKTOP_NAV: readonly NavGroup[] = [
         tKey: 'nav_leads',
         icon: 'target',
         children: [
-          { id: 'leadsReddit', tKey: 'nav_leads_reddit', icon: 'globe', roles: ['manager', 'purchaser'] },
-          { id: 'websubmissions', tKey: 'nav_websubmissions', icon: 'mail', roles: ['manager'] },
-          { id: 'leadsFacebook', tKey: 'nav_leads_facebook', icon: 'chats', roles: ['manager'] },
+          { id: 'leadsReddit', tKey: 'nav_leads_reddit', icon: 'globe', access: 'leads_reddit.view' },
+          { id: 'websubmissions', tKey: 'nav_websubmissions', icon: 'mail', access: 'leads_website.view' },
+          { id: 'leadsFacebook', tKey: 'nav_leads_facebook', icon: 'chats', access: 'leads_facebook.view' },
         ],
       },
-      { id: 'market',     tKey: 'nav_market',     icon: 'tag',        roles: ['manager', 'purchaser'] },
+      { id: 'market',     tKey: 'nav_market',     icon: 'tag',        access: 'market.view' },
       // The stock list, and what that stock cost.
       {
         tKey: 'nav_inventory',
         icon: 'inventory',
         children: [
-          { id: 'inventory',     tKey: 'nav_inventory_stock', icon: 'inventory', roles: ['manager'] },
-          { id: 'inventorydata', tKey: 'nav_inventory_data',  icon: 'analytics', roles: ['manager'] },
+          { id: 'inventory',     tKey: 'nav_inventory_stock', icon: 'inventory', access: 'inventory.view' },
+          { id: 'inventorydata', tKey: 'nav_inventory_data',  icon: 'analytics', access: 'inventory_data.view' },
         ],
       },
-      { id: 'sellorders', tKey: 'nav_sellorders', icon: 'tag',        roles: ['manager'] },
-      { id: 'aftersales', tKey: 'nav_aftersales', icon: 'refresh',    roles: ['manager'] },
-      // The eBay operator's whole app: this page and nothing else.
-      { id: 'ebay',       tKey: 'nav_ebay',       icon: 'package',    roles: ['manager', 'ebay'] },
-      { id: 'transfers',  tKey: 'nav_transfers',  icon: 'truck',      roles: ['manager'] },
+      { id: 'sellorders', tKey: 'nav_sellorders', icon: 'tag',        access: 'sellorders.view' },
+      { id: 'aftersales', tKey: 'nav_aftersales', icon: 'refresh',    access: 'aftersales.view' },
+      // For someone who holds nothing else, the whole app: no Home, no Settings.
+      { id: 'ebay',       tKey: 'nav_ebay',       icon: 'package',    access: 'ebay.view' },
+      { id: 'transfers',  tKey: 'nav_transfers',  icon: 'truck',      access: 'transfers.view' },
     ],
   },
   {
     tKey: 'nav_group_oversight',
     items: [
-      { id: 'activity',   tKey: 'nav_activity',   icon: 'clock',      roles: ['manager'] },
+      { id: 'activity',   tKey: 'nav_activity',   icon: 'clock',      access: 'activity.view' },
       // The company's money and the managers' RMB books, side by side.
       {
         tKey: 'nav_accounting',
         icon: 'cash',
         children: [
-          { id: 'payments',   tKey: 'nav_payments', icon: 'dollar', roles: ['manager'], alsoActiveOn: ['internaltx'] },
-          { id: 'accounting', tKey: 'nav_rmbFlow',  icon: 'cash',   roles: ['manager'] },
+          { id: 'payments',   tKey: 'nav_payments', icon: 'dollar', access: 'payments.view', alsoActiveOn: ['internaltx'] },
+          { id: 'accounting', tKey: 'nav_rmbFlow',  icon: 'cash',   access: 'rmb.view' },
         ],
       },
       {
         tKey: 'nav_monitors',
         icon: 'eye',
         children: [
-          { id: 'coordinator', tKey: 'nav_coordinator', icon: 'shield', roles: ['manager', 'purchaser'] },
-          { id: 'tracker',     tKey: 'nav_tracker',     icon: 'globe',  roles: ['manager'] },
-          { id: 'wechat',      tKey: 'nav_wechat',      icon: 'chats',  roles: ['manager'] },
+          { id: 'coordinator', tKey: 'nav_coordinator', icon: 'shield', access: 'fleet.view' },
+          { id: 'tracker',     tKey: 'nav_tracker',     icon: 'globe',  access: 'tracker.view' },
+          { id: 'wechat',      tKey: 'nav_wechat',      icon: 'chats',  access: 'wechat.view' },
         ],
       },
-      // Purchasers get Settings too (Account + Connectors — the MCP connect
-      // page); the admin sections are filtered inside DesktopSettings.
-      { id: 'settings',   tKey: 'nav_settings',   icon: 'settings',   roles: ['manager', 'purchaser'] },
+      // Everyone has Account and Connectors (the MCP connect page); the admin
+      // sections are filtered inside DesktopSettings.
+      { id: 'settings',   tKey: 'nav_settings',   icon: 'settings',   access: null },
     ],
   },
 ];
@@ -116,29 +118,27 @@ export interface ShownGroup {
   items: (ShownLeaf | ShownParent)[];
 }
 
-// A purchaser given the eBay desk on Settings → Members (`User.ebayAccess`)
-// opens it on top of everything a purchaser opens.
-function opensView(roles: readonly Role[], id: DesktopViewId, role: Role, ebayAccess: boolean): boolean {
-  return roles.includes(role) || (ebayAccess && role === 'purchaser' && id === 'ebay');
+function opens(access: AccessKey | null, held: readonly AccessKey[]): boolean {
+  return access === null ? !isEbayOnly(held) : held.includes(access);
 }
 
-function showLeaves(leaves: readonly NavLeaf[], role: Role, view: DesktopViewId, ebayAccess: boolean): ShownLeaf[] {
+function showLeaves(leaves: readonly NavLeaf[], held: readonly AccessKey[], view: DesktopViewId): ShownLeaf[] {
   return leaves
-    .filter(l => opensView(l.roles, l.id, role, ebayAccess))
+    .filter(l => opens(l.access, held))
     .map(l => ({ kind: 'leaf', leaf: l, active: l.id === view || !!l.alsoActiveOn?.includes(view) }));
 }
 
-/** The sidebar as one role sees it on one view. */
-export function shownNav(role: Role, view: DesktopViewId, ebayAccess = false): ShownGroup[] {
+/** The sidebar as someone holding `held` sees it on one view. */
+export function shownNav(held: readonly AccessKey[], view: DesktopViewId): ShownGroup[] {
   const groups: ShownGroup[] = [];
   for (const g of DESKTOP_NAV) {
     const items: (ShownLeaf | ShownParent)[] = [];
     for (const item of g.items) {
       if (!('children' in item)) {
-        items.push(...showLeaves([item], role, view, ebayAccess));
+        items.push(...showLeaves([item], held, view));
         continue;
       }
-      const children = showLeaves(item.children, role, view, ebayAccess);
+      const children = showLeaves(item.children, held, view);
       if (!children.length) continue;
       items.push({
         kind: 'parent',
@@ -153,29 +153,39 @@ export function shownNav(role: Role, view: DesktopViewId, ebayAccess = false): S
   return groups;
 }
 
-// Views no sidebar entry names, reached through a tab or a link: who may open
-// each. Everything else is open to exactly the roles its entry lists.
-const UNLISTED_VIEW_ROLES: Partial<Record<DesktopViewId, readonly Role[]>> = {
-  internaltx: ['manager'],
-  shipping: ['manager', 'purchaser'],
-};
+// What opens each view: its sidebar entry's access, or for the two reached
+// only through a tab or a link, the access of the page they belong to.
+const VIEW_ACCESS = new Map<DesktopViewId, AccessKey | null>([
+  ['internaltx', 'payments.view'],
+  ['shipping', 'orders.view'],
+  ...DESKTOP_NAV.flatMap(g => g.items.flatMap(i => ('children' in i ? [...i.children] : [i])))
+    .map((l): [DesktopViewId, AccessKey | null] => [l.id, l.access]),
+]);
 
-const LEAF_ROLES = new Map<DesktopViewId, readonly Role[]>(
-  DESKTOP_NAV.flatMap(g => g.items.flatMap(i => ('children' in i ? [...i.children] : [i])))
-    .map(l => [l.id, l.roles]),
-);
-
-export function roleMayOpen(role: Role, view: DesktopViewId, ebayAccess = false): boolean {
-  return opensView(LEAF_ROLES.get(view) ?? UNLISTED_VIEW_ROLES[view] ?? [], view, role, ebayAccess);
+export function mayOpen(held: readonly AccessKey[], view: DesktopViewId): boolean {
+  const access = VIEW_ACCESS.get(view);
+  return access !== undefined && opens(access, held);
 }
 
 /**
- * The view a role actually lands on when it asks for `view`: the view itself
- * when its role may open it, else the role's home. The eBay operator's home
- * is the eBay desk.
+ * Whether a link to another record opens for them. A purchase order is open
+ * only to its purchaser and to a Manager, and a link does not know whose it
+ * is, so it is offered to whoever opens every one of them, or with `own`,
+ * where the server has already kept the rows to the viewer's own.
  */
-export function desktopViewFor(role: Role, view: DesktopViewId, ebayAccess = false): DesktopViewId {
-  if (roleMayOpen(role, view, ebayAccess)) return view;
-  if (role === 'ebay') return 'ebay';
-  return 'home';
+export function mayFollow(held: readonly AccessKey[], to: string, own = false): boolean {
+  const path = to.split('?')[0]!;
+  const view = knownDesktopView(path);
+  if (!view || !mayOpen(held, view)) return false;
+  return own || !path.startsWith('/purchase-orders/') || held.includes('settings.manage');
+}
+
+/**
+ * The view someone actually lands on when they ask for `view`: the view itself
+ * when they may open it, else Home, or the eBay desk when that is all they
+ * hold.
+ */
+export function desktopViewFor(held: readonly AccessKey[], view: DesktopViewId): DesktopViewId {
+  if (mayOpen(held, view)) return view;
+  return isEbayOnly(held) ? 'ebay' : 'home';
 }

@@ -347,6 +347,9 @@ warehouses.delete('/:id', async (c) => {
     await tx`UPDATE order_lines      SET warehouse_id      = ${transferTo} WHERE warehouse_id      = ${id}`;
     await tx`UPDATE sell_order_lines SET warehouse_id      = ${transferTo} WHERE warehouse_id      = ${id}`;
     await tx`UPDATE transfer_orders  SET from_warehouse_id = ${transferTo} WHERE from_warehouse_id = ${id}`;
+    // Both the UPDATE below and the delete's SET NULL write these members' rows;
+    // taken in id order first, as a role edit takes them (services/roles.ts).
+    await tx`SELECT 1 FROM users WHERE default_warehouse_id = ${id} ORDER BY id FOR NO KEY UPDATE`;
     if (transferTo) {
       await tx`UPDATE transfer_orders SET to_warehouse_id  = ${transferTo} WHERE to_warehouse_id  = ${id}`;
       // ON DELETE SET NULL would leave these purchasers with no home, so new

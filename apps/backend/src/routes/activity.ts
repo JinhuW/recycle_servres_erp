@@ -1,9 +1,11 @@
 import { Hono } from 'hono';
 import {
   ACTIVITY_ACTIONS, ACTIVITY_AREAS, ACTIVITY_KIND_MAP, kindsForAction,
-  type ActivityAction, type ActivityArea,
+  type AccessKey, type ActivityAction, type ActivityArea,
 } from '@recycle-erp/shared';
 import { getDb } from '../db';
+import { canRead, requireAccess } from '../lib/access';
+import { visibleDetailSql, visiblePriceSourceSql } from '../lib/eventDetail';
 import { isIsoInstant } from '../lib/isoInstant';
 import { dayStart } from '../lib/reporting-window';
 import { restageSoldEvent, soldSettleEventSql } from '../services/orderSold';
@@ -19,6 +21,12 @@ import type { Env, User } from '../types';
 
 const activity = new Hono<{ Bindings: Env; Variables: { user: User } }>();
 
+// A ledger shows only to someone who can view the area it records.
+const AREA_KEY: Record<ActivityArea, AccessKey> = {
+  po: 'orders.view', so: 'sellorders.view', inv: 'inventory.view',
+  price: 'market.view', acct: 'rmb.view', ebay: 'ebay.view',
+};
+
 type FeedRow = {
   area: ActivityArea;
   id: string;
@@ -33,25 +41,22 @@ type FeedRow = {
   detail: Record<string, unknown>;
 };
 
-activity.get('/', async (c) => {
-  // Deliberately `user.role`, not effectiveRole(): a manager previewing the app
-  // as a purchaser is using a viewing convenience, and shouldn't lose the audit
-  // page in the process.
-  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
-
+activity.get('/', requireAccess('activity.view'), async (c) => {
+  const u = c.var.user;
   const sql = getDb(c.env);
 
   const areaRaw = c.req.query('area');
   const area = ACTIVITY_AREAS.includes(areaRaw as ActivityArea)
     ? (areaRaw as ActivityArea) : null;
   if (areaRaw && !area) return c.json({ error: 'unknown area' }, 400);
+  if (area && !canRead(u, AREA_KEY[area])) return c.json({ error: 'Forbidden' }, 403);
   // The areas the caller can draw, rows and counts both. A page sends the
   // list it was built with, so an area a later release adds never reaches a
   // tab still open on an older bundle; a name this server doesn't have yet
   // is skipped. Absent, every area; an area asked for by name is one.
   const areasRaw = c.req.query('areas');
-  const known = areasRaw === undefined ? [...ACTIVITY_AREAS]
-    : ACTIVITY_AREAS.filter(a => a === area || areasRaw.split(',').includes(a));
+  const known = ACTIVITY_AREAS.filter(a => canRead(u, AREA_KEY[a])
+    && (areasRaw === undefined || a === area || areasRaw.split(',').includes(a)));
 
   const actionRaw = c.req.query('action');
   const action = ACTIVITY_ACTIONS.includes(actionRaw as ActivityAction)
@@ -95,8 +100,15 @@ activity.get('/', async (c) => {
     return cols.slice(1).reduce((acc, col) => sql`${acc} OR ${like(col)}`, like(cols[0]));
   };
 
+  // orders.view is a member's own POs, and their history as the PO page gives
+  // it: no AI review runs. Everyone's is still a Manager's alone.
+  const poScope = canRead(u, 'settings.manage') ? sql`TRUE`
+    : sql`e.kind <> 'ai_review_done'
+          AND EXISTS (SELECT 1 FROM orders own WHERE own.id = e.order_id AND own.user_id = ${u.id})`;
+  const detail = visibleDetailSql(sql, u);
+
   const WHERE = {
-    po: sql`${sinceFrag} AND ${kindFrag('po')} AND ${actorFrag('actor_id')}
+    po: sql`${poScope} AND ${sinceFrag} AND ${kindFrag('po')} AND ${actorFrag('actor_id')}
             AND NOT ${soldSettleEventSql(sql, sql`e`)}
             AND (${searchFrag(['e.order_id', 'act.name'])})`,
     so: sql`${sinceFrag} AND ${kindFrag('so')} AND ${actorFrag('actor_id')}
@@ -144,17 +156,17 @@ activity.get('/', async (c) => {
   const BRANCH: Record<ActivityArea, ReturnType<typeof sql>> = {
     po: sql`SELECT 'po' AS area, e.id AS id, e.created_at, ${cursorTsSelect(sql, sql`e.created_at`)} AS cursor_ts,
               e.actor_id AS actor_id, act.name AS actor_name, act.initials AS actor_initials,
-              e.order_id AS target, e.order_id AS target_ref, e.kind, e.detail
+              e.order_id AS target, e.order_id AS target_ref, e.kind, ${detail} AS detail
             ${tail('po')}`,
     so: sql`SELECT 'so' AS area, e.id AS id, e.created_at, ${cursorTsSelect(sql, sql`e.created_at`)} AS cursor_ts,
               e.actor_id AS actor_id, act.name AS actor_name, act.initials AS actor_initials,
-              e.sell_order_id AS target, e.sell_order_id AS target_ref, e.kind, e.detail
+              e.sell_order_id AS target, e.sell_order_id AS target_ref, e.kind, ${detail} AS detail
             ${tail('so')}`,
     inv: sql`SELECT 'inv' AS area, e.id AS id, e.created_at, ${cursorTsSelect(sql, sql`e.created_at`)} AS cursor_ts,
               e.actor_id AS actor_id, act.name AS actor_name, act.initials AS actor_initials,
               COALESCE(NULLIF(l.part_number, ''), NULLIF(l.description, ''),
                        LEFT(l.id::text, 8)) AS target,
-              l.id::text AS target_ref, e.kind, e.detail
+              l.id::text AS target_ref, e.kind, ${detail} AS detail
             ${tail('inv')}`,
     // ref_price_events is the odd one out: its actor column is actor_user_id
     // (ON DELETE SET NULL, so unattributed rows are normal), and it has no kind
@@ -164,7 +176,7 @@ activity.get('/', async (c) => {
               e.actor_user_id AS actor_id, act.name AS actor_name, act.initials AS actor_initials,
               COALESCE(NULLIF(rp.part_number, ''), rp.label) AS target,
               e.ref_price_id AS target_ref, 'priced' AS kind,
-              jsonb_build_object('price', e.price, 'source', e.source, 'note', e.note) AS detail
+              jsonb_build_object('price', e.price, 'source', ${visiblePriceSourceSql(sql, u)}, 'note', e.note) AS detail
             ${tail('price')}`,
     // An entry's own event says what happened; the entry says what it is, so
     // a sign-off line can name the money it signed and the record it is for.
@@ -178,7 +190,7 @@ activity.get('/', async (c) => {
             ${tail('acct')}`,
     ebay: sql`SELECT 'ebay' AS area, e.id AS id, e.created_at, ${cursorTsSelect(sql, sql`e.created_at`)} AS cursor_ts,
               e.actor_id AS actor_id, act.name AS actor_name, act.initials AS actor_initials,
-              e.listing_id AS target, e.listing_id AS target_ref, e.kind, e.detail
+              e.listing_id AS target, e.listing_id AS target_ref, e.kind, ${detail} AS detail
             ${tail('ebay')}`,
   };
 

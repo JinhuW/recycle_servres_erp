@@ -56,6 +56,7 @@ import actionsRoutes from './routes/actions';
 import accountingRoutes from './routes/accounting';
 import inventoryRoutes from './routes/inventory';
 import membersRoutes from './routes/members';
+import rolesRoutes from './routes/roles';
 import lookupsRoutes from './routes/lookups';
 import categoriesRoutes from './routes/categories';
 import itemTypesRoutes from './routes/itemTypes';
@@ -444,6 +445,9 @@ app.use('/api/ebay/*', async (c, next) => {
   return (authMiddleware as unknown as (c: unknown, next: unknown) => Promise<void>)(c, next);
 });
 app.use('/api/members/*', authMiddleware);
+// Bare path too: the list lives at the prefix root.
+app.use('/api/roles', authMiddleware);
+app.use('/api/roles/*', authMiddleware);
 app.use('/api/lookups/*', authMiddleware);
 app.use('/api/categories/*', authMiddleware);
 app.use('/api/item-types', authMiddleware);
@@ -489,6 +493,7 @@ app.route('/api/ebay', ebayConnectionRoutes);
 // Manager and the eBay operator; the router gates the roles itself.
 app.route('/api/ebay', ebayRoutes);
 app.route('/api/members', membersRoutes);
+app.route('/api/roles', rolesRoutes);
 app.route('/api/lookups', lookupsRoutes);
 app.route('/api/categories', categoriesRoutes);
 app.route('/api/item-types', itemTypesRoutes);

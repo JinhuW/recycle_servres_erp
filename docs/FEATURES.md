@@ -36,30 +36,84 @@ behaviour, edit the bullet here in the same PR and cite the new version.
 
 ## Roles and access
 
-Three roles: **manager**, **purchaser** and **eBay** (v1.476.0). The
+**Roles are editable sets of tabs** (v1.522.0, RS-723). Every member has one
+role; a role is a named set of the 20 tab accesses, and a member can also hold
+**extras**, tabs given to them alone. The full description, with screenshots,
+is [access-control.md](access-control.md); the browser test guide is
+[qa/access-control-release-1.md](qa/access-control-release-1.md). The
 unauthenticated vendor bid portal was removed in v1.191.0; no bid had ever
 been placed through it.
 
-- **The eBay role** (v1.476.0) is for the person who works the eBay desk. It
-  sees only the eBay page: its sidebar has one item, every other address
-  lands on `/ebay`, and on the phone it gets a "use a computer" screen. The
-  API denies it by default in `authMiddleware` — everything but `/api/ebay/*`
-  and the few calls the app shell makes on boot answers 403, including routes
-  added later — and it gets no MCP scopes. Listing data never carries cost,
+- **Built-in roles** are Manager, Purchaser and eBay operator (the eBay role
+  came in v1.476.0). They can't be deleted, and Manager's set is locked to
+  every access. Purchaser and eBay start with exactly what they reached
+  before v1.522.0. A manager makes more roles on **Settings ▸ Roles**; a new
+  role starts with nothing, and a role someone holds (archived members
+  included) can't be deleted. Saving a role first names the members it
+  affects and what they gain and lose.
+- **What a tab gives a non-Manager.** Seven tabs give the tab as purchasers
+  have it (Analysis, Actions, Purchase orders, Clients, Leads ▸ Reddit, Market
+  value, Monitors ▸ Facebook) and eBay gives the operator's desk. The other
+  twelve give it **view only** in this release, costs included: the page says
+  "View only. Ask a manager to make changes." and its write buttons are gone.
+  Managing roles and members, the other workspace settings and Facebook
+  fleet control are not switches: only the built-in Manager role has them.
+- **Extras** are given on Settings ▸ Members ▸ edit ▸ **Access**; the list
+  shows "+N extra". Changing a member's role clears their extras, and the
+  Access tab says so before saving. A manager can't be given extras.
+- **The eBay operator** sees only the eBay page: its sidebar has one item,
+  every other address lands on `/ebay`, and on the phone it gets a "use a
+  computer" screen. It gets no MCP scopes. Listing data never carries cost,
   supplier, purchaser or PO money.
-- **A purchaser with the eBay desk** (v1.509.0, RS-686). A manager can turn
-  on *eBay desk* for a purchaser on Settings → Members (Role tab; the list
-  marks them "+ eBay"). They keep every purchaser page and get the eBay page
-  besides, with the eBay operator's rights there: Send to eBay, cancelling,
-  ending without eBay and the eBay connection stay manager-only. Turning it
-  off closes the desk on their next request. Only a purchaser can have it,
-  and moving a member to another role clears it.
+- **A purchaser with the eBay desk** (v1.509.0, RS-686) now holds the **eBay**
+  extra (the old "+ eBay" switch): every purchaser page plus the eBay page,
+  with the operator's rights there. Send to eBay, cancelling, ending without
+  eBay and the eBay connection stay manager-only. It is the only extra that
+  can be given while access limits are being tested.
+- **The API enforces each tab** (v1.522.0). One gate in `authMiddleware` maps
+  every API path to the accesses that open it, reading the member's role and
+  extras on every request, so a change counts from their next call. A member
+  with the app open loses a removed tab at their next click that needs it
+  (the app re-reads their access and moves them to Home, no error dialog) and
+  sees an added one when they come back to the window. **It ships in testing
+  mode**: the gate logs `access gate would refuse` and lets the call through,
+  and custom roles or extras other than the eBay desk can't be saved. A
+  manager turns refusing on with **Turn on access limits** on Settings ▸
+  Roles, planned after seven days of clean logs; limits can be turned off
+  again only while nothing custom is in use.
+- **Menus follow access.** The desktop sidebar and the phone tab bar show only
+  the tabs held, an address or record link to a tab not held lands on Home,
+  and Home shows only the parts of held tabs ("Your role doesn't open any
+  pages yet." with none). The role's own name shows in the sidebar, the top
+  bar and Settings ▸ Account.
+- **Preview as any role** (v1.522.0, replacing preview as purchaser). At
+  sign-in a manager picks Manager or any other role; later, Tweaks (the gear
+  at the bottom right) ▸ Role on the desktop, Profile ▸ Role on the phone. A
+  banner says "Previewing as <role>." with **Leave preview**. Reads follow the
+  previewed role's tabs: the reads already converted to accesses (sell orders,
+  activity, payments and the rest) answer only what the role reads even while
+  limits only log, and once limits are on every other read outside the role
+  is refused too. Writes are still the manager's own, so a PO moved to Done
+  in a preview is really Done.
+  Inside a preview the role lists offer Manager, the built-in roles and the
+  current one. Connectors never carry a preview.
+- **Sign out everywhere** (v1.522.0): Settings ▸ Members ▸ edit ▸
+  **Security**. It ends every browser and phone sign-in of that member and
+  every connector they approved; their password still works. A manager can
+  do it to themself.
+- **History.** Every role created, renamed, edited or deleted, member moved,
+  extra given or taken and sign-out everywhere is recorded with who and when,
+  shown under the role on Settings ▸ Roles and on the member's Access tab.
+- At least one active Manager always remains: demoting the last one is
+  refused.
+- **Connectors follow the same tabs.** A scope needs its tab; non-managers can
+  approve only `market:read`, and only with Market value. Losing a tab ends
+  the connectors that member approved. `erp:sql` needs the full Manager set.
+- **Not covered yet: file links.** Receipts and attachments are public file
+  addresses outside the API, so a link saved earlier keeps working after the
+  tab is lost. Working (not just viewing) in manager tabs, sign-off duties and
+  a costs switch come in later releases; see access-control.md.
 
-- Managers see everything. Purchasers see the buying side — Home, Analysis, submit,
-  history, shipping, clients, market, settings — and their own POs.
-- Desktop role gating is three-layered: the sidebar's `roles` list, a
-  `DesktopApp` view bounce, and in-page filters. Missing one leaves the view
-  invisible rather than forbidden.
 - **The API enforces every manager-only view, not just the UI.** A
   non-manager's JSON never carries a manager-only key — not even as `null`,
   since the name alone would advertise the feature. Whole-endpoint manager
@@ -87,12 +141,15 @@ been placed through it.
   and the bank-link count on a saved or handed-off
   PO (v1.177.3 — a purchaser who saves a matching PayPal id now sees a plain
   "Saved", not "its bank payment is now linked"). "Non-manager" is the
-  *effective* role, so a manager previewing as purchaser gets the purchaser
-  shape — including on the advance and warehouse write responses (v1.177.3).
-  Two deliberate exceptions: the 403s gate on the real role, since the
-  preview is a viewing convenience, and the inventory reads (`/api/inventory`,
-  `/products`, `/:id`, `/events/*`, `/export`) scope rows and strip cost on the
-  real role too, so a previewing manager keeps the whole inventory.
+  *effective* role, so a manager previewing another role gets the purchaser
+  shape (the eBay shape when previewing eBay) — including on the advance and
+  warehouse write responses (v1.177.3). Since v1.522.0 the preview also
+  reaches the access gate for reads: a previewing manager is judged by the
+  previewed role's tabs, while writes still use their own. The inventory
+  reads (`/api/inventory`, `/products`, `/:id`, `/events/*`, `/export`) scope
+  rows and strip cost by the Inventory ▸ Stock tab rather than the role: a
+  member or preview without it sees only their own lots (before v1.522.0 a
+  previewing manager kept the whole inventory).
 - Auth is httpOnly cookies — a 60-minute `at` JWT plus a rotating `rt` refresh
   family (the access token was 15 minutes until v1.122.0, which made four out
   of five app loads open with a 401, a refresh and a retry before painting).
@@ -5332,8 +5389,7 @@ orders and inventory. `docs/mcp.md` is the setup guide.
 
   List tools follow every page themselves and return the whole list. Only past
   ~300 KB do they stop, saying so and giving the cursor to resume from. A
-  manager's "preview as purchaser" setting doesn't carry over to the
-  connector. Connectors that registered with every scope got the three
+  manager's role preview doesn't carry over to the connector. Connectors that registered with every scope got the three
   added (migration 0293), so reconnecting is enough.
 - **The rest of the business over MCP** (v1.511.0). Three more manager-only
   scopes, 32 more read-only tools on the same bridge, so an assistant can

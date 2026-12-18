@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Icon } from '../components/Icon';
+import { RolePreviewBanner } from '../components/RolePreviewBanner';
 import { PhHeader } from '../components/PhHeader';
 import { LineSpecChips } from '../components/LineSpecChips';
 import { SerialNumbers } from '../components/SerialNumbers';
@@ -94,6 +95,7 @@ export function OrderReview({
 
   return (
     <div className="phone-app">
+      <RolePreviewBanner />
       <PhHeader
         title={t('reviewOrder')}
         sub={t('itemCount', { n: productCount(lines), label: productCount(lines) === 1 ? t('item') : t('items'), q: totalQty })}

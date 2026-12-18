@@ -16,6 +16,7 @@ import { zeroCostLines } from '../lib/lineRequirements';
 import { PhScrollJump } from '../components/PhScrollJump';
 import { AttachmentChip } from '../components/AttachmentChip';
 import { AttachmentDropzone } from '../components/AttachmentDropzone';
+import { useCan } from '../lib/access';
 import { useT } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
 import { useEffectiveUser } from '../lib/tweaks';
@@ -54,6 +55,7 @@ import { ApiError } from '../lib/api';
 import { usePaymentProof, type ProofAttachment } from '../lib/usePaymentProof';
 import { PaymentFields } from '../components/PaymentFields';
 import { CommissionDoneAsk, CommissionPaidByConfirm, CommissionPaymentFields, type CommissionShots } from '../components/CommissionPaymentFields';
+import { RolePreviewBanner } from '../components/RolePreviewBanner';
 import { useCommissionPayments } from '../lib/useCommissionPayments';
 import { useCommissionPaidBy } from '../lib/useCommissionPaidBy';
 import {
@@ -338,7 +340,10 @@ export function OrderDetail({
   });
   // Only a manager handles the commission money, and picks who paid it.
   const managers = useManagerOptions();
-  const commissionPayments = useCommissionPayments(order.id, !isPurchaser);
+  const canView = useCan();
+  const commissionPayments = useCommissionPayments(order.id, !isPurchaser, {
+    previewing: !!user?.preview, readable: canView('rmb.view') && canView('payments.view'),
+  });
   const commissionPaidBy = useCommissionPaidBy({
     orderId: order.id,
     paidBy: order.commissionPaidBy ?? null,
@@ -780,6 +785,7 @@ export function OrderDetail({
     }
     return STAGE_FOLD[effectiveStatus] ?? null;
   };
+  const can = useCan();
   const [openFold, setOpenFold] = useState<FoldId | null>(stageFold);
   const seenStatus = useRef(effectiveStatus);
   useEffect(() => {
@@ -866,6 +872,7 @@ export function OrderDetail({
 
   return (
     <div className="phone-app">
+      <RolePreviewBanner />
       <PhHeader
         title={headerTitle}
         sub={headerSub}
@@ -1566,15 +1573,17 @@ export function OrderDetail({
           )}
         </PhFold>
 
-        <PhFold
-          id="actions"
-          title={t('eoTabActions')}
-          summary=""
-          open={openFold === 'actions'}
-          onToggle={() => toggleFold('actions')}
-        >
-          <PhActionsSection scope={{ po: order.id }} title={t('actPanelTitle')} />
-        </PhFold>
+        {can('actions.view') && (
+          <PhFold
+            id="actions"
+            title={t('eoTabActions')}
+            summary=""
+            open={openFold === 'actions'}
+            onToggle={() => toggleFold('actions')}
+          >
+            <PhActionsSection scope={{ po: order.id }} title={t('actPanelTitle')} />
+          </PhFold>
+        )}
 
         <PhFold
           id="activity"
@@ -1931,6 +1940,7 @@ export function OrderDetail({
           attachments={commissionShots}
           apiBase="/api/orders"
           variant="purchase"
+          notice={commissionPayments.hidden && t('cpHiddenInPreview')}
           // The note live-saves inside the dialog, so a cancel still needs a
           // refetch for the read-only block to reflect it.
           onCancel={() => { setDoneDialogOpen(false); setTakeoverAnswer(null); refetchOrder(); }}

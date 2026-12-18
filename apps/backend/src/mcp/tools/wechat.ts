@@ -22,7 +22,7 @@ import { latestRerun, queueRerun } from '../../lib/wechatMarketRerun';
 
 // The WeChat market report (Monitors ▸ WeChat) for Claude and ChatGPT. Manager
 // only: the posts carry traders' names and phone numbers, and
-// restrictScopesToRole keeps wechat:read from anyone else's grant. Read only
+// restrictScopes keeps wechat:read from anyone else's grant. Read only
 // but for the refresh, which is the page's Run now / Re-run button and rides
 // on wechat:read for that reason: it asks memtrade to read the groups again
 // sooner than its schedule, and the day memtrade pushes back replaces the

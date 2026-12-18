@@ -1,3 +1,5 @@
+import type { AccessKey } from '@recycle-erp/shared';
+
 // App configuration, built from process.env (see src/env.ts). Passed to the
 // Hono app as `Bindings` so existing `c.env` / getDb(c.env) call sites work
 // unchanged.
@@ -176,8 +178,18 @@ export type User = {
   language: 'en' | 'zh';
   defaultWarehouseId: string | null;
   preferences: Record<string, unknown>;
-  // A purchaser a manager gave the eBay desk to (lib/role.ts → mayUseEbayDesk).
-  // Always false for the other roles.
+  // The role's editable row. `role` above is derived from it in the database:
+  // a custom role reads as 'purchaser' there, never 'manager'.
+  roleId: string;
+  roleName: string;
+  // What the member holds: the role's set plus their own extras
+  // (lib/access.ts). Ask can() and canRead(), not the arrays.
+  access: AccessKey[];
+  // What reads are answered by: `access`, or the previewed role's own set.
+  viewAccess: AccessKey[];
+  // The role a manager is looking at the app as.
+  preview: { id: string; name: string } | null;
+  // `ebay.view` on a purchaser-typed member, for bundles older than `access`.
   ebayAccess: boolean;
 };
 

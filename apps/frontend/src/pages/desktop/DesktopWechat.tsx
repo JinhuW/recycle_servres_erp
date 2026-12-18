@@ -22,6 +22,8 @@ import {
 import { Icon } from '../../components/Icon';
 import { RefinePanel } from '../../components/RefinePanel';
 import { Skeleton, TableSkeleton } from '../../components/Skeleton';
+import { ViewOnlyNote } from '../../components/ViewOnlyNote';
+import { useMayWork } from '../../lib/access';
 import { ApiError } from '../../lib/api';
 import { handleFetchError, showSuccessToast } from '../../lib/errorToast';
 import { relTime } from '../../lib/format';
@@ -96,6 +98,7 @@ const SIGNAL_CLASS: Record<'info' | 'accent' | 'muted', string> = {
 
 export function DesktopWechat() {
   const { t, locale } = useT();
+  const mayWork = useMayWork('wechat.view');
   const { path } = useRoute();
   const routed = matchWechatDay(path)?.date ?? null;
 
@@ -278,17 +281,18 @@ export function DesktopWechat() {
   const head = (
     <div className="page-head">
       <div><div className="page-sub">{t('nav_monitors')} / {t('nav_wechat')}</div>
-        <h1 className="page-title">{t('wxTitle')}</h1></div>
+        <h1 className="page-title">{t('wxTitle')}</h1>
+        <ViewOnlyNote access="wechat.view" /></div>
       {days && days.length > 0 && date && (
         <div className="page-actions wx-actions">
           {day?.partial && <PartialChip through={day.readThrough} />}
-          {canRunNow && (
+          {mayWork && canRunNow && (
             <button type="button" className="btn" disabled={asking} onClick={runNow} title={t('wxRunNowHint')}>
               <Icon name="refresh" size={14} />{t('wxRunNow')}
             </button>
           )}
           {(day || (date === today && open)) && (
-            <RerunControl rerun={rerun} asking={asking} onRerun={date === today ? runNow : askRerun} />
+            <RerunControl rerun={rerun} asking={asking} onRerun={mayWork ? (date === today ? runNow : askRerun) : null} />
           )}
           <DayNav days={days} date={date} prev={day?.prevDate ?? null} next={day?.nextDate ?? null} />
         </div>
@@ -354,7 +358,7 @@ export function DesktopWechat() {
         {day?.degraded && (
           <div className="wx-banner wx-warn">
             <Icon name="alert" size={15} /><span>{t('wxDegraded')}</span>
-            {!open && (
+            {mayWork && !open && (
               <button type="button" className="btn sm" disabled={asking} onClick={askRerun} title={t('wxRerunHint')}>
                 <Icon name="rotate" size={13} />{t('wxRerunClaude')}
               </button>
@@ -368,7 +372,7 @@ export function DesktopWechat() {
           </div>
         )}
         {day && day.warnings.length > 0 && (
-          <WarningsBanner warnings={day.warnings} acks={acks} busy={acking} onAck={ackWarning} />
+          <WarningsBanner warnings={day.warnings} acks={acks} busy={acking} onAck={mayWork ? ackWarning : null} />
         )}
 
         {tab === 'board' && loaded !== 'missing' && <>
@@ -472,7 +476,8 @@ function PartialChip({ through }: { through: string }) {
 function RerunControl({ rerun, asking, onRerun }: {
   rerun: WechatRerun | null;
   asking: boolean;
-  onRerun: () => void;
+  /** Null for a reader who can't ask: the chip still says where a re-run stands. */
+  onRerun: (() => void) | null;
 }) {
   const { t } = useT();
   if (rerunOpen(rerun)) {
@@ -484,6 +489,7 @@ function RerunControl({ rerun, asking, onRerun }: {
       </span>
     );
   }
+  if (!onRerun) return null;
   return (
     <button type="button" className="btn" disabled={asking} onClick={onRerun} title={t('wxRerunHint')}>
       <Icon name="rotate" size={14} />{t('wxRerun')}
@@ -497,7 +503,7 @@ function WarningsBanner({ warnings, acks, busy, onAck }: {
   warnings: string[];
   acks: WechatWarningAck[];
   busy: string | null;
-  onAck: (warning: string) => void;
+  onAck: ((warning: string) => void) | null;
 }) {
   const { t } = useT();
   const acked = new Set(acks.map(a => a.warning));
@@ -510,10 +516,12 @@ function WarningsBanner({ warnings, acks, busy, onAck }: {
         {open.map(w => (
           <li key={w}>
             <span>{w}</span>
-            <button type="button" className="btn sm" disabled={busy !== null} onClick={() => onAck(w)}
-              title={t('wxWarnAckHint')}>
-              <Icon name="check" size={13} />{t('wxWarnAck')}
-            </button>
+            {onAck && (
+              <button type="button" className="btn sm" disabled={busy !== null} onClick={() => onAck(w)}
+                title={t('wxWarnAckHint')}>
+                <Icon name="check" size={13} />{t('wxWarnAck')}
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -1344,6 +1352,7 @@ function TopCard({ title, sub, rows, side, locale, onPick }: {
 // memtrade's own (prompts/summary.md), which it reports on every run.
 function SettingsCard() {
   const { t, locale } = useT();
+  const mayWork = useMayWork('wechat.view');
   const [settings, setSettings] = useState<WechatSettings | null>(null);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
@@ -1380,24 +1389,26 @@ function SettingsCard() {
               ? t('wxPromptCustom', { who: p.updatedBy ?? t('wxRerunSomeone'), age: p.updatedAt ? relTime(p.updatedAt, locale) : '' })
               : p.default !== null ? t('wxPromptBuiltin') : t('wxPromptNoDefault')}
           </p>
-          <textarea className="input wx-prompt" rows={18} maxLength={WECHAT_PROMPT_MAX} value={draft}
-            spellCheck={false} placeholder={t('wxPromptPh')} aria-label={t('wxPromptTitle')}
-            onChange={e => setDraft(e.target.value)} />
-          <p className="fp-muted">{t('wxPromptHint')}</p>
-          <div className="wx-prompt-actions">
-            {p.value !== null && (
-              <button type="button" className="btn" disabled={saving} onClick={() => save(null)}>
-                <Icon name="rotate" size={13} />{t('wxPromptReset')}
+          {mayWork ? <>
+            <textarea className="input wx-prompt" rows={18} maxLength={WECHAT_PROMPT_MAX} value={draft}
+              spellCheck={false} placeholder={t('wxPromptPh')} aria-label={t('wxPromptTitle')}
+              onChange={e => setDraft(e.target.value)} />
+            <p className="fp-muted">{t('wxPromptHint')}</p>
+            <div className="wx-prompt-actions">
+              {p.value !== null && (
+                <button type="button" className="btn" disabled={saving} onClick={() => save(null)}>
+                  <Icon name="rotate" size={13} />{t('wxPromptReset')}
+                </button>
+              )}
+              <button type="button" className="btn" disabled={saving || !dirty} onClick={() => setDraft(current)}>
+                {t('wxPromptDiscard')}
               </button>
-            )}
-            <button type="button" className="btn" disabled={saving || !dirty} onClick={() => setDraft(current)}>
-              {t('wxPromptDiscard')}
-            </button>
-            <button type="button" className="btn primary" disabled={saving || !dirty || !draft.trim()}
-              onClick={() => save(draft)}>
-              <Icon name="check" size={13} />{t('wxPromptSave')}
-            </button>
-          </div>
+              <button type="button" className="btn primary" disabled={saving || !dirty || !draft.trim()}
+                onClick={() => save(draft)}>
+                <Icon name="check" size={13} />{t('wxPromptSave')}
+              </button>
+            </div>
+          </> : <pre className="note-text wx-prompt">{current}</pre>}
         </>}
       </div>
     </section>

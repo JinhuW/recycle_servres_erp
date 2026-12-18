@@ -3,6 +3,7 @@ import { KIND_DEFAULT_DIRECTION, type AccountingKind } from '@recycle-erp/shared
 import { Icon } from '../../../components/Icon';
 import { RouteLink } from '../../../components/RouteLink';
 import { FIGURE_KEY, NET_KEY, Yuan, recordActionKey } from '../../../components/AccountingBits';
+import { useCan, useMayWork } from '../../../lib/access';
 import { useT } from '../../../lib/i18n';
 import { showSuccessToast } from '../../../lib/errorToast';
 import { fmtMoney } from '../../../lib/format';
@@ -26,7 +27,7 @@ export const scopeKind = (s: AcctScope): Exclude<AccountingKind, 'other'> =>
 
 // A record's side of the managers' RMB book, on the record's own page: what
 // has been booked against it, what that comes to, and a Record button with
-// the record already chosen. The host shows it to managers only.
+// the record already chosen. The host shows it to whoever sees the book.
 export function AccountingCard({ scope, className, onRecorded, recordLabel, recordHint }: {
   scope: AcctScope;
   className?: string;
@@ -37,6 +38,8 @@ export function AccountingCard({ scope, className, onRecorded, recordLabel, reco
   const { t, locale } = useT();
   const { ledger, reload } = useAccountingTarget(scope);
   const [recording, setRecording] = useState(false);
+  const mayWork = useMayWork('rmb.view');
+  const opensPayments = useCan()('payments.view');
   const kind = scopeKind(scope);
   if (!ledger) return null;
 
@@ -58,14 +61,14 @@ export function AccountingCard({ scope, className, onRecorded, recordLabel, reco
         <div className="acct-card-title">{t('acctCardTitle')}</div>
         {target.payerBusiness && 'orderId' in scope ? (
           // The Business Account's money is Payments', not the RMB Flow's.
-          <RouteLink to={paymentsForOrderPath(scope.orderId)} className="btn sm ghost">{t('payLedgerOpen')}</RouteLink>
-        ) : (
+          opensPayments && <RouteLink to={paymentsForOrderPath(scope.orderId)} className="btn sm ghost">{t('payLedgerOpen')}</RouteLink>
+        ) : mayWork && (
           <button type="button" className="btn sm" onClick={() => setRecording(true)}>
             <Icon name="plus" size={12} /> {action}
           </button>
         )}
       </div>
-      {recordHint && !target.payerBusiness && <div className="acct-hint">{t(recordHint)}</div>}
+      {mayWork && recordHint && !target.payerBusiness && <div className="acct-hint">{t(recordHint)}</div>}
       {target.payerBusiness && <div className="acct-card-empty">{t('acctPaidFromBusiness')}</div>}
       {ledger.entries.length === 0 ? (
         <div className="acct-card-empty">{t(EMPTY_KEY[kind])}</div>

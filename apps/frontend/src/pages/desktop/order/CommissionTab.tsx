@@ -204,7 +204,7 @@ export function CommissionTab(p: Props) {
         }}>
           <Icon name="paperclip" size={12} /> {t('cpTitle')}
         </div>
-        {!paid && (
+        {!paid && !p.commissionPayments.hidden && (
           <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginBottom: 10 }}>
             {t('cpHint', { name: p.firstName })}
           </div>

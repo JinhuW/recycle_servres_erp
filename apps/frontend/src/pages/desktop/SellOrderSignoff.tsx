@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Icon } from '../../components/Icon';
 import { api } from '../../lib/api';
+import { useMayWork } from '../../lib/access';
 import { useAuth } from '../../lib/auth';
 import { handleFetchError } from '../../lib/errorToast';
 import { fmtDate, relTime } from '../../lib/format';
@@ -25,6 +26,7 @@ type Props = {
 export function SellOrderSignoffCard({ orderId, signoff, open, editing, voidsOnSave, onChanged }: Props) {
   const { t, locale } = useT();
   const { user } = useAuth();
+  const mayWork = useMayWork('sellorders.view');
   const [busy, setBusy] = useState(false);
   const required = signoff.managers.filter(m => m.required);
   const signedCount = required.filter(m => m.signedAt !== null && !m.stale).length;
@@ -72,7 +74,7 @@ export function SellOrderSignoffCard({ orderId, signoff, open, editing, voidsOnS
                     : state === 'stale' ? t('soSignoffStale') : t('soSignoffWaiting')}
                 </span>
               </span>
-              {mine && open && !editing && (
+              {mayWork && mine && open && !editing && (
                 <span className="so-signoff-actions">
                   {state !== 'signed' && (
                     <button type="button" className="btn sm accent" disabled={busy} onClick={() => void act(true)}>

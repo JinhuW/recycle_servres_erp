@@ -4,6 +4,7 @@ import { Icon, type IconName } from '../../components/Icon';
 import { RouteLink } from '../../components/RouteLink';
 import { DashboardSkeleton } from '../../components/Skeleton';
 import { useT } from '../../lib/i18n';
+import { useCan, useHeld } from '../../lib/access';
 import { useEffectiveUser } from '../../lib/tweaks';
 import { fmtCalendarDayShort, fmtDateShort, fmtUSD0 } from '../../lib/format';
 import { LIFECYCLE_STATUS, statusTone, WORKFLOW_STAGES } from '../../lib/status';
@@ -20,22 +21,29 @@ import type { HomePackage, ManagerHome, PurchaserHome } from '../../lib/types';
 export function DesktopHome() {
   const { t } = useT();
   const user = useEffectiveUser();
-  const data = useHomeData();
+  const held = useHeld();
+  const can = useCan();
+  const isManager = user?.role === 'manager';
+  const hasWork = isManager || can('orders.view') || can('clients.view');
+  const data = useHomeData(hasWork);
   if (!user) return null;
   return (
     <>
       <div className="page-head">
         <div>
           <h1 className="page-title">{t('homeGreeting', { name: user.name.split(' ')[0] })}</h1>
-          <div className="page-sub">{t(user.role === 'manager' ? 'homeSubManager' : 'homeSubPurchaser')}</div>
+          <div className="page-sub">{t(isManager ? 'homeSubManager' : can('orders.view') ? 'homeSubPurchaser' : 'homeSubRole')}</div>
         </div>
-        <div className="page-actions">
+        {can('analysis.view') && <div className="page-actions">
           <RouteLink to="/analysis" className="btn">
-            <Icon name="analytics" size={14} /> {t(user.role === 'manager' ? 'homeSeeTeamNumbers' : 'homeSeeYourNumbers')}
+            <Icon name="analytics" size={14} /> {t(isManager ? 'homeSeeTeamNumbers' : 'homeSeeYourNumbers')}
           </RouteLink>
-        </div>
+        </div>}
       </div>
-      {!data ? <DashboardSkeleton />
+      {!hasWork ? (can('actions.view')
+        ? <div className="home-body"><MyActionsCard /></div>
+        : <p className="home-none">{t(held.length === 0 ? 'homeNoPages' : 'homePagesInMenu')}</p>)
+        : !data ? <DashboardSkeleton />
         : data.role === 'manager' ? <ManagerView m={data.manager} />
         : <PurchaserView p={data.purchaser} />}
     </>
@@ -46,9 +54,11 @@ export function DesktopHome() {
 
 function PurchaserView({ p }: { p: PurchaserHome }) {
   const { t, locale } = useT();
+  const can = useCan();
+  const orders = can('orders.view');
   return (
     <div className="home-body">
-      <div className="home-pipeline">
+      {orders && <div className="home-pipeline">
         {WORKFLOW_STAGES.map(s => (
           <RouteLink key={s.id} to={poStagePath(s.id)} className={'home-stage' + (p.stages[s.id as keyof PurchaserHome['stages']] ? '' : ' empty')}>
             <span className={'chip dot ' + statusTone(s.label)}>{s.label}</span>
@@ -56,11 +66,11 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
             <span className="home-stage-sub">{t(s.id === 'done' ? 'homeStageDoneSub' : `homeStageSub_${s.id}`)}</span>
           </RouteLink>
         ))}
-      </div>
+      </div>}
 
       <div className="home-grid">
-        <MyActionsCard />
-        <Card title={t('homeOpenPos')} sub={t('homeOpenPosSub', { n: p.openPos.count })}
+        {can('actions.view') && <MyActionsCard />}
+        {orders && <Card title={t('homeOpenPos')} sub={t('homeOpenPosSub', { n: p.openPos.count })}
               more={p.openPos.count > p.openPos.items.length ? { to: '/purchase-orders', label: t('seeAll') } : undefined}>
           {p.openPos.items.length === 0 ? <AllClear text={t('homeNoOpenPos')} /> : (
             <table className="table home-table">
@@ -89,19 +99,19 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
               </tbody>
             </table>
           )}
-        </Card>
+        </Card>}
 
         <div className="home-col">
-          <Card title={t('homeYourPackages')}
+          {orders && <Card title={t('homeYourPackages')}
                 sub={[
                   p.packages.moving > 0 ? t('shipMobMovingN', { n: p.packages.moving }) : null,
                   p.packages.needs > 0 ? t('shipMobNeedsN', { n: p.packages.needs }) : null,
                 ].filter(Boolean).join(' · ') || undefined}
                 more={{ to: '/shipping', label: t('seeAll') }}>
             <PackageList items={p.packages.items} empty={t('homeNoPackages')} />
-          </Card>
+          </Card>}
 
-          <Card title={t('homeCommission')}>
+          {orders && <Card title={t('homeCommission')}>
             <div className="home-money">
               <RouteLink to={poStagePath('ready_to_pay')} className="home-money-row">
                 <span>{t('homeCommissionOwed', { n: p.commission.owedCount })}</span>
@@ -112,9 +122,9 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
                 <span className="mono pos">{fmtUSD0(p.commission.paidRecent, locale)}</span>
               </div>
             </div>
-          </Card>
+          </Card>}
 
-          <Card title={t('homeFollowUps')}
+          {can('clients.view') && <Card title={t('homeFollowUps')}
                 sub={p.followUps.due + p.followUps.soon > 0
                   ? t('homeFollowUpsSub', { due: p.followUps.due, soon: p.followUps.soon }) : undefined}
                 more={{ to: '/clients', label: t('seeAll') }}>
@@ -131,7 +141,7 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
                 ))}
               </div>
             )}
-          </Card>
+          </Card>}
         </div>
       </div>
     </div>

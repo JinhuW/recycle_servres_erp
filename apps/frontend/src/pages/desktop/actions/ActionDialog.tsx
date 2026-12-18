@@ -5,7 +5,8 @@ import {
 } from '@recycle-erp/shared';
 import { Icon } from '../../../components/Icon';
 import { Modal } from '../../../components/Modal';
-import { actionsApi, actionsChanged, LINK_TYPE_KEY, PRIORITY_KEY, type ActionDraft } from '../../../lib/actions';
+import { useCan } from '../../../lib/access';
+import { actionsApi, actionsChanged, LINK_ACCESS, LINK_TYPE_KEY, PRIORITY_KEY, type ActionDraft } from '../../../lib/actions';
 import { handleFetchError } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
 import { useBoardMembers } from '../../../lib/useManagers';
@@ -29,6 +30,7 @@ type Props = {
 export function ActionDialog({ item, status, link: presetLink, zIndex, onClose, onSaved }: Props) {
   const { t } = useT();
   const members = useBoardMembers();
+  const linkTypes = useLinkTypes();
   const [title, setTitle] = useState(item?.title ?? '');
   const [description, setDescription] = useState(item?.description ?? '');
   const [assigneeId, setAssigneeId] = useState(item?.assignee?.id ?? '');
@@ -108,10 +110,10 @@ export function ActionDialog({ item, status, link: presetLink, zIndex, onClose, 
             ))}
           </div>
         </div>
-        <div className="field">
+        {linkTypes.length > 0 && <div className="field">
           <span className="label">{t('actFieldLink')}</span>
-          <RecordPicker value={link} onChange={setLink} />
-        </div>
+          <RecordPicker types={linkTypes} value={link} onChange={setLink} />
+        </div>}
         <button type="submit" hidden />
       </form>
       <div className="modal-foot">
@@ -129,11 +131,16 @@ const asLink = (x: ActionLinkTarget): ActionLink => ({
   ...(x.name ? { name: x.name } : {}),
 });
 
-/** Finds a record the viewer can open, by type and number or name. */
-export function RecordPicker({ value, onChange }: { value: ActionLink | null; onChange: (l: ActionLink | null) => void }) {
-  const { t } = useT();
+/** The kinds of record the viewer can open, and so can point a card at. */
+function useLinkTypes(): readonly ActionLinkType[] {
   const user = useEffectiveUser();
-  const types = actionLinkTypesFor(user?.role === 'manager' ? 'manager' : 'purchaser');
+  const can = useCan();
+  return actionLinkTypesFor(user?.role === 'manager' ? 'manager' : 'purchaser').filter(x => can(LINK_ACCESS[x]));
+}
+
+/** Finds a record the viewer can open, by type and number or name. */
+function RecordPicker({ types, value, onChange }: { types: readonly ActionLinkType[]; value: ActionLink | null; onChange: (l: ActionLink | null) => void }) {
+  const { t } = useT();
   const [type, setType] = useState<ActionLinkType>(types[0]);
   const [q, setQ] = useState('');
   const query = useDebouncedValue(q, 250);

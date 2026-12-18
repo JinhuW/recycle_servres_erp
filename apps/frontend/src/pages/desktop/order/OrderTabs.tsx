@@ -19,6 +19,8 @@ const LABEL_KEY: Record<TabId, string> = {
 };
 
 type Props = {
+  /** The tabs the viewer has, in TAB_IDS order. */
+  tabs: readonly TabId[];
   tab: TabId;
   onTab: (t: TabId) => void;
   counts?: Partial<Record<TabId, number>>;
@@ -29,12 +31,12 @@ type Props = {
   children: Record<TabId, ReactNode>;
 };
 
-export function OrderTabs({ tab, onTab, counts, need, dirty, children }: Props) {
+export function OrderTabs({ tabs, tab, onTab, counts, need, dirty, children }: Props) {
   const { t } = useT();
   return (
     <>
       <div className="oe-tabs" role="tablist">
-        {TAB_IDS.map(id => (
+        {tabs.map(id => (
           <button
             key={id}
             type="button"
@@ -54,7 +56,7 @@ export function OrderTabs({ tab, onTab, counts, need, dirty, children }: Props) 
         ))}
       </div>
       <div className="card oe-tabbody">
-        {TAB_IDS.map(id => (
+        {tabs.map(id => (
           <div
             key={id}
             role="tabpanel"

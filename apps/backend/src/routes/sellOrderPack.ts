@@ -2,6 +2,7 @@
 import { Hono } from 'hono';
 import type postgres from 'postgres';
 import { getDb, type SqlLike } from '../db';
+import { requireAccess } from '../lib/access';
 import { UUID_RE } from '../lib/pagination';
 import { proposalSellStatuses } from '../lib/sellCommitment';
 import { writeSellOrderEvent } from '../services/sellOrderAudit';
@@ -76,9 +77,7 @@ async function packOrder(sql: SqlLike, id: string) {
     SELECT status, archived_at FROM sell_orders WHERE id = ${id} LIMIT 1`)[0];
 }
 
-// Whole-endpoint gate on the raw role, like every sell-order door.
-packRoutes.get('/:id/pack', async (c) => {
-  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+packRoutes.get('/:id/pack', requireAccess('sellorders.view'), async (c) => {
   const sql = getDb(c.env);
   const id = c.req.param('id');
   if (!await packOrder(sql, id)) return c.json({ error: 'Not found' }, 404);

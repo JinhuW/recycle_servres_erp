@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { getDb } from '../db';
+import { requireAccess } from '../lib/access';
 import {
   fetchAndStoreLatest,
   getLatestRateToUsd,
@@ -9,7 +10,7 @@ import {
 } from '../lib/fx';
 import type { Env, User } from '../types';
 
-// Manager-only HTTP surface over the fx_rates ledger. The DB stores
+// HTTP surface over the fx_rates ledger. The DB stores
 // USD→quote rates (multiplier-to-USD = 1/stored). The UI wants the
 // "1 USD = N CNY" direction so we invert at the boundary.
 
@@ -25,8 +26,7 @@ type HistoryRow = {
   note: string | null;
 };
 
-fxRates.get('/fx-rates', async (c) => {
-  if (c.var.user.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
+fxRates.get('/fx-rates', requireAccess('sellorders.view'), async (c) => {
   const sql = getDb(c.env);
 
   const latest: Record<string, { rate: number; source: string; fetchedAt: string; effectiveDate: string }> = {};
