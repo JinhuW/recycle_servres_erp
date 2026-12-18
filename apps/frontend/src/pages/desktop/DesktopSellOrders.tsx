@@ -17,6 +17,7 @@ import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
 import { api, afterSalesForOrder, type AfterSalesOrderCase, ApiError, archiveSellOrder, unarchiveSellOrder } from '../../lib/api';
 import { handleFetchError, showErrorDialog, showSuccessToast } from '../../lib/errorToast';
 import { foundQty } from '../../lib/foundStock';
+import { lotRoom, priceScope } from '../../lib/sellOrderLineEdits';
 import {
   useRoute, navigate, match, matchSellOrderPack, sellOrderPackPath, poLinePath,
   afterSalesCasePath, afterSalesNewPath, hrefFor, onLinkClick, takeHashParam,
@@ -163,18 +164,22 @@ function foundSiblings(lines: readonly EditLine[], l: EditLine): EditLine[] {
 }
 
 function foundSpare(lines: readonly EditLine[], l: EditLine): number {
-  return foundSiblings(lines, l).reduce((a, x) => a + Math.max(0, x.maxQty - x.qty), 0);
+  const siblings = foundSiblings(lines, l);
+  // One found lot can sit on two lines at two prices; its room counts once.
+  return siblings
+    .filter((x, i) => siblings.findIndex(s => s.inventoryId === x.inventoryId) === i)
+    .reduce((a, x) => a + Math.max(0, lotRoom(lines, x) - x.qty), 0);
 }
 
 function fillFoundSpare(lines: EditLine[], l: EditLine, n: number): EditLine[] {
   const ids = new Set(foundSiblings(lines, l).map(x => x._cid));
   let left = n;
-  return lines.map(x => {
-    if (!ids.has(x._cid) || left <= 0) return x;
-    const take = Math.min(left, Math.max(0, x.maxQty - x.qty));
+  return lines.reduce((now, x) => {
+    if (!ids.has(x._cid) || left <= 0) return now;
+    const take = Math.min(left, Math.max(0, lotRoom(now, x) - x.qty));
     left -= take;
-    return take ? { ...x, qty: x.qty + take } : x;
-  });
+    return take ? now.map(y => (y._cid === x._cid ? { ...y, qty: y.qty + take } : y)) : now;
+  }, lines);
 }
 
 // Editable line shape used by the edit modal (mirrors the new-order builder).
@@ -1011,7 +1016,7 @@ function LineItemCell({ line, lineNo, sub, showPo, showLineNo }: {
         : sub && <div style={{ fontSize: 11.5, color: 'var(--fg-muted)', marginTop: 3 }}>{sub}</div>}
       <div className="so-fold-meta">
         {line.category === 'RAM' && !line.shortCode && <span>{t('ramShortCode')}: {t('ramShortCodeUnknown')}</span>}
-        <span className="mono">{line.partNumber ?? '—'}</span>
+        <span className="mono so-line-pn">{line.partNumber ?? '—'}</span>
         {line.condition && (<><span>·</span><span>{line.condition}</span></>)}
         {po && (<><span>·</span>
           <RecordLink to={poLinePath(po, n)} className="mono rec-link">{from}</RecordLink>
@@ -1105,20 +1110,21 @@ function FoldItemCell({ lines, nos, open, onToggle, showPo }: {
   );
 }
 
-type FoldRowLine = { line: ItemCellLine; warehouse: string | null; no: number | null; qty: number; price: number; maxQty: number | null };
+type FoldRowLine = { line: ItemCellLine; warehouse: string | null; no: number | null; qty: number; price: number; lot: string | null; maxQty: number | null };
 
 // A folded series' row: its lots' qty and total summed, and its unit price —
 // one value, editable for all its lots at once, or the range they span, which
 // is edited lot by lot once it is open.
-function FoldRow({ rows, open, onToggle, lineGroup, currency, locale, onPrice, onTake, moveBlocked }: {
+function FoldRow({ rows, open, onToggle, lineGroup, currency, locale, onPrice, onPriceDone, onTake, moveBlocked }: {
   rows: readonly FoldRowLine[];
   open: boolean;
   onToggle: () => void;
   lineGroup: SellOrderLineGroupBy;
   currency: Currency;
   locale: string;
-  // Set in the editor, as are the two below.
+  // Set in the editor, as are the three below.
   onPrice?: (price: number) => void;
+  onPriceDone?: () => void;
   onTake?: (mode: TakeMode) => void;
   moveBlocked?: string | null;
 }) {
@@ -1126,7 +1132,9 @@ function FoldRow({ rows, open, onToggle, lineGroup, currency, locale, onPrice, o
   const prices = [...new Set(rows.map(r => r.price))].sort((a, b) => a - b);
   const qty = rows.reduce((a, r) => a + r.qty, 0);
   const total = rows.reduce((a, r) => a + r.qty * r.price, 0);
-  const maxQty = rows.every(r => r.maxQty != null) ? rows.reduce((a, r) => a + Math.max(0, r.maxQty!), 0) : null;
+  // A lot on two lines, at two prices, counts once.
+  const maxQty = rows.every(r => r.maxQty != null)
+    ? [...new Map(rows.map(r => [r.lot, Math.max(0, r.maxQty!)])).values()].reduce((a, n) => a + n, 0) : null;
   const warehouses = [...new Set(rows.map(r => r.warehouse ?? t('sodNoWarehouse')))];
   return (
     <tr className="so-fold-row">
@@ -1150,6 +1158,7 @@ function FoldRow({ rows, open, onToggle, lineGroup, currency, locale, onPrice, o
             step="0.01"
             value={prices[0]}
             onChange={e => onPrice(Number(e.target.value) || 0)}
+            onBlur={onPriceDone}
             style={{ width: 90 }}
           />
         ) : prices.length === 1 ? fmtMoney(prices[0]!, currency, locale) : (
@@ -1562,9 +1571,20 @@ function SellOrderDetail({ id, onToast }: {
   const setLine = (idx: number, patch: Partial<EditLine>) =>
     setDraft(d => d && { ...d, lines: d.lines.map((l, i) => (i === idx ? { ...l, ...patch } : l)) });
   // A unit-price edit applies to every line of that product at once — the
-  // user shouldn't have to retype it per warehouse.
-  const setPrice = (key: string, unitPrice: number) =>
-    setDraft(d => d && { ...d, lines: d.lines.map(l => (productKey(l) === key ? { ...l, unitPrice } : l)) });
+  // user shouldn't have to retype it per warehouse — unless they differ. Which
+  // lines is settled when the edit starts and held until the box is left: a
+  // price half typed can pass through another line's.
+  const pricing = useRef<{ key: string; scope: ReadonlySet<string> } | null>(null);
+  const setPrice = (edited: readonly EditLine[], unitPrice: number) => {
+    if (!draft) return;
+    const key = edited.map(l => l._cid).join();
+    if (pricing.current?.key !== key) {
+      pricing.current = { key, scope: priceScope(draft.lines, new Set(edited.map(l => l._cid)), productKey) };
+    }
+    const { scope } = pricing.current;
+    setDraft(d => d && { ...d, lines: d.lines.map(l => (scope.has(l._cid) ? { ...l, unitPrice } : l)) });
+  };
+  const endPricing = () => { pricing.current = null; };
   // By client id, not index: the dialog can outlive a re-sort of the lines.
   const removeLine = (cid: string) =>
     setDraft(d => d && { ...d, lines: d.lines.filter(l => l._cid !== cid) });
@@ -2178,7 +2198,7 @@ function SellOrderDetail({ id, onToast }: {
                           {foldEntries(g.items, f => isFoldOpen(g.key, f)).map(({ fold, line: l, member }) => fold ? (
                             <FoldRow
                               key={'fold:' + fold.key}
-                              rows={fold.members.map(({ line: m }) => ({ line: m, warehouse: lotWarehouse(m), no: m.no, qty: m.qty, price: m.nativeUnitPrice, maxQty: null }))}
+                              rows={fold.members.map(({ line: m }) => ({ line: m, warehouse: lotWarehouse(m), no: m.no, qty: m.qty, price: m.nativeUnitPrice, lot: null, maxQty: null }))}
                               open={isFoldOpen(g.key, fold)}
                               onToggle={() => toggleFold(g.key, fold)}
                               lineGroup={lineGroup}
@@ -2226,13 +2246,14 @@ function SellOrderDetail({ id, onToast }: {
                               return (
                                 <FoldRow
                                   key={'fold:' + fold.key}
-                                  rows={fold.members.map(({ line: m }) => ({ line: m, warehouse: lotWarehouse(m), no: m.saved ? m.no : null, qty: m.qty, price: m.unitPrice, maxQty: m.inventoryId === null ? null : m.maxQty }))}
+                                  rows={fold.members.map(({ line: m }) => ({ line: m, warehouse: lotWarehouse(m), no: m.saved ? m.no : null, qty: m.qty, price: m.unitPrice, lot: m.inventoryId, maxQty: m.inventoryId === null ? null : m.maxQty }))}
                                   open={isFoldOpen(g.key, fold)}
                                   onToggle={() => toggleFold(g.key, fold)}
                                   lineGroup={lineGroup}
                                   currency={draft.currency}
                                   locale={locale}
-                                  onPrice={p => { for (const k of new Set(fold.members.map(m => productKey(m.line)))) setPrice(k, p); }}
+                                  onPrice={p => setPrice(fold.members.map(m => m.line), p)}
+                                  onPriceDone={endPricing}
                                   onTake={mode => askTake(mode, fold.members.map(m => m.line))}
                                   moveBlocked={moveBlockedFor(fold.members.map(m => m.line))}
                                 />
@@ -2245,7 +2266,7 @@ function SellOrderDetail({ id, onToast }: {
                             const unavailable = l.inventoryId !== null && l.maxQty <= 0;
                             const minQty = l.saved ? 0 : 1;
                             // A typed line has no lot to run out of.
-                            const cap = l.inventoryId === null ? MAX_LINE_QTY : Math.max(0, Math.min(MAX_LINE_QTY, l.maxQty));
+                            const cap = l.inventoryId === null ? MAX_LINE_QTY : Math.min(MAX_LINE_QTY, lotRoom(draft.lines, l));
                             return (
                             <tr key={l._cid} className={[member && 'so-fold-member', l.inventoryId !== null && justAdded.has(l.inventoryId) && 'so-line-added'].filter(Boolean).join(' ') || undefined}>
                               <LineItemCell line={l} lineNo={l.saved ? l.no : null} sub={l.subLabel} showPo={lineGroup !== 'po'} showLineNo={lineGroup === 'po'} />
@@ -2284,7 +2305,7 @@ function SellOrderDetail({ id, onToast }: {
                                     </span>
                                   ) : l.inventoryId !== null && (
                                     <span style={{ fontSize: 10.5, color: 'var(--fg-subtle)', whiteSpace: 'nowrap' }}>
-                                      / {l.maxQty}
+                                      / {lotRoom(draft.lines, l)}
                                     </span>
                                   )}
                                 </div>
@@ -2295,7 +2316,8 @@ function SellOrderDetail({ id, onToast }: {
                                   type="number"
                                   step="0.01"
                                   value={l.unitPrice}
-                                  onChange={e => setPrice(productKey(l), Number(e.target.value) || 0)}
+                                  onChange={e => setPrice([l], Number(e.target.value) || 0)}
+                                  onBlur={endPricing}
                                   style={{ width: 90 }}
                                 />
                               </td>
@@ -2525,6 +2547,7 @@ function SellOrderDetail({ id, onToast }: {
                 sellOrderId={order.id}
                 takesBank={order.status !== 'Closed' && order.archivedAt === null}
                 locale={locale}
+                version={`${refreshKey}:${historyKey}`}
                 onChanged={refreshReceiver}
               />
 
@@ -2694,7 +2717,8 @@ function SellOrderDetail({ id, onToast }: {
           mode={taking.mode}
           name={[takingLines[0]!.label, ...new Set(takingLines.map(l => l.shortCode).filter(Boolean))].join(' ')}
           lines={takingLines}
-          wholeOrder={takingLines.length === draft.lines.length}
+          wholeOrder={takingLines.length === draft.lines.length
+            || (taking.mode === 'move' && !draft.lines.some(l => l.qty > 0 && !taking.cids.has(l._cid)))}
           packedIds={packedIds}
           orderId={order.id}
           linesVersion={linesBase.current}

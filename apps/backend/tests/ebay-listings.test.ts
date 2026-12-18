@@ -501,6 +501,26 @@ describe('eBay listings', () => {
     expect(await pickerQty(token, line.id)).toBe(line.qty - 1);
   });
 
+  it("keeps an eBay sale's units on the order the sale raised", async () => {
+    const { token } = await loginAs(ALEX);
+    const { token: op } = await loginAs(EBAY);
+    const line = await freeSellableLine(token, 3);
+    const { body: { ids: [id] } } = await list(token, line.id, [{ qty: 3, listPrice: 45 }]);
+    await linkItem(op, id, '255012345699');
+    const { body: { sellOrderId } } = await markSold(op, id, 3);
+    const d = await api<{ order: { linesVersion: string; customer: { id: string }; lines: { id: string }[] } }>(
+      'GET', `/api/sell-orders/${sellOrderId}`, { token });
+    const r = await api<{ error: string }>('POST', `/api/sell-orders/${sellOrderId}/move-lines`, {
+      token,
+      body: {
+        lines: [{ id: d.body.order.lines[0].id, qty: 1 }], linesVersion: d.body.order.linesVersion,
+        to: { customerId: d.body.order.customer.id },
+      },
+    });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toContain(id);
+  });
+
   it('reopening a closed eBay-sale order says what to do, for anyone', async () => {
     const { token } = await loginAs(ALEX);
     const { token: op } = await loginAs(EBAY);

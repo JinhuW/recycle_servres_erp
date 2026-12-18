@@ -103,8 +103,20 @@ export async function moveSellOrderLinesTx(
   const cleared = taken.filter(t => t.qty === t.line.qty).map(t => t.line.id);
   const moved = taken.filter(t => t.qty > 0);
   if (moved.length === 0) throw new MoveRefusal(400, 'nothing to move');
-  if (cleared.length === rows.length) {
+  if (moved.reduce((a, m) => a + m.qty, 0) === rows.reduce((a, r) => a + r.qty, 0)) {
     throw new MoveRefusal(409, 'a sell order needs at least one product — leave something on this one');
+  }
+
+  // Closing an eBay sale's order puts the whole sale back on its listing, so
+  // units of it on another order would be offered twice.
+  const lots = moved.flatMap(m => (m.line.inventory_id ? [m.line.inventory_id] : []));
+  const [onEbay] = await tx<{ id: string }[]>`
+    SELECT el.id FROM ebay_sales es JOIN ebay_listings el ON el.id = es.listing_id
+    WHERE es.sell_order_id = ${sourceId} AND es.status = 'Confirmed' AND el.inventory_id = ANY(${lots}::uuid[])
+    LIMIT 1`;
+  if (onEbay) {
+    throw new MoveRefusal(409,
+      `${sourceId} is the order of an eBay sale (${onEbay.id}), so the units sold there have to stay on it`);
   }
 
   // Off the source first: a committed source's own claim would otherwise count
@@ -158,8 +170,11 @@ export async function moveSellOrderLinesTx(
   }
 
   const units = moved.reduce((a, m) => a + m.qty, 0);
+  const landed = target ?? source;
   const lines = moved.map(m => ({
     inventoryId: m.line.inventory_id, label: m.line.label, partNumber: m.line.part_number, qty: m.qty,
+    unitPrice: m.line.source_unit_price ?? m.line.unit_price, currency: source.currency_code,
+    newUnitPrice: nativeFor(m.line, landed), newCurrency: landed.currency_code,
   }));
   await writeSellOrderEvent(tx, sourceId, actorUserId, 'lines_moved', { direction: 'out', otherOrderId: orderId, units, lines });
   await writeSellOrderEvent(tx, orderId, actorUserId, 'lines_moved', { direction: 'in', otherOrderId: sourceId, units, lines });

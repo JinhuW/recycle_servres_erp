@@ -26,6 +26,7 @@ export type TakeLine = {
   sourceOrderId: string | null;
   sourceLineNo: number | null;
   found?: unknown;
+  condition: string | null;
 };
 
 export function SellOrderRowMenu({ onTake, moveBlocked }: {
@@ -157,6 +158,8 @@ export function SellOrderTakeDialog({
   const taken = takeUnits(lines, n, mode === 'move' ? 'oldest' : 'newest');
   const used = taken.filter(x => x.take > 0);
   const untouched = taken.filter(x => x.take === 0 && x.line.qty > 0).length;
+  // Lots are chosen by PO age, so a row mixing conditions has to say which go.
+  const mixedCondition = new Set(lines.map(l => l.condition)).size > 1;
   const losesTick = used.some(x => x.line.id !== null && packedIds.has(x.line.id));
   const price = priceText.trim() === '' ? null : Number(priceText);
   const priceOk = price === null || (Number.isFinite(price) && price >= 0);
@@ -243,9 +246,12 @@ export function SellOrderTakeDialog({
               <ul>
                 {used.map(x => (
                   <li key={x.line._cid}>
-                    <span className="mono">
-                      {x.line.sourceOrderId ?? t('sodNoPo')}
-                      {x.line.sourceOrderId && x.line.sourceLineNo != null && ` #${x.line.sourceLineNo}`}
+                    <span>
+                      <span className="mono">
+                        {x.line.sourceOrderId ?? t('sodNoPo')}
+                        {x.line.sourceOrderId && x.line.sourceLineNo != null && ` #${x.line.sourceLineNo}`}
+                      </span>
+                      {mixedCondition && <span className="so-take-cond">{x.line.condition ?? '—'}</span>}
                     </span>
                     <span className="mono">{t('sodTakeLotQty', { n: x.take, total: x.line.qty })}</span>
                     <span className="mono">{fmtMoney(x.line.unitPrice, currency, locale)}</span>
@@ -269,6 +275,7 @@ export function SellOrderTakeDialog({
 
         {mode === 'move' && (
           <>
+            <div className="help">{t('sodMoveSignoff')}</div>
             {/* Enter in a picker's text box would submit the form with the
                 target chosen before the search. */}
             <div

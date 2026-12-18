@@ -34,6 +34,8 @@ export function TxnLinkPicker<R extends { id: string }>({
   const [loading, setLoading] = useState(false);
   const [busy, setBusyState] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Kept apart from a search's error, which the re-search after it clears.
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [selected, setSelected] = useState<R | null>(null);
   const [generation, setGeneration] = useState(0);
   const setBusy = (b: boolean) => { setBusyState(b); onBusy?.(b); };
@@ -53,13 +55,15 @@ export function TxnLinkPicker<R extends { id: string }>({
   const onConfirm = async () => {
     if (!selected || busy) return;
     setBusy(true);
-    setError(null);
+    setLinkError(null);
     try {
       await link(selected);
-      setGeneration(v => v + 1);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('saveFailed'));
+      setLinkError(e instanceof Error ? e.message : t('saveFailed'));
     } finally {
+      // After a refusal too: the row listed is behind the server's, and a
+      // retry with it would be refused again.
+      setGeneration(v => v + 1);
       setSelected(null);
       setBusy(false);
     }
@@ -80,7 +84,7 @@ export function TxnLinkPicker<R extends { id: string }>({
       <label className="label" htmlFor={id}>{t('cpSearchTransactions')}</label>
       <input id={id} className="input" type="search" value={query} disabled={off} autoComplete="off"
              placeholder={placeholder}
-             onChange={e => setQuery(e.target.value)} />
+             onChange={e => { setQuery(e.target.value); setLinkError(null); }} />
       <div className="acct-hint">{hint}</div>
       {loading ? <div className="acct-hint" role="status">{t('cpSearchLoading')}</div> : results && (
         <div className="acct-pick-list commission-search-results">
@@ -107,7 +111,7 @@ export function TxnLinkPicker<R extends { id: string }>({
           )}
         </div>
       )}
-      {error && <div className="acct-error" role="alert">{error}</div>}
+      {(linkError ?? error) && <div className="acct-error" role="alert">{linkError ?? error}</div>}
       {selected && (
         <ConfirmDialog title={t('cpLinkPayment')} busy={busy} message={confirm(selected)} confirmLabel={t('cpLinkPayment')}
                        onCancel={() => { if (!busy) setSelected(null); }} onConfirm={() => { void onConfirm(); }} />
