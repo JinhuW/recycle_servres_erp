@@ -3572,25 +3572,9 @@ over MCP.
   as sources in its confidence note. It says "no cost data" and "no feed
   connected" instead, and counts only the team's own sales.
 - A line can be priced while the buy can still change (v1.54.0).
-- **eBay 30-day low** (v1.507.0; the lowest price rather than the newest
-  listing from v1.521.0, RS-722). A column beside Max buy shows the lowest price
-  among Buy It Now listings put up on eBay US in the last 30 days, and still
-  up, whose title names the part number, linked to the listing, with when it
-  was listed. Shipping is not included, and listings sold for parts or not
-  working don't count; it sorts like the other
-  columns, and the phone card lists it when there is one. It is an asking
-  price, not a sale, and never moves max buy. A background pass looks each part
-  up about once a day (25 parts every 10 minutes). Lot and multi-unit listings,
-  and titles naming another part, don't count. From v1.511.8 (RS-696) a model
-  number ending in digits (i7-9700, Gold 6130) must appear as a whole word
-  with no revision after it (v4, Ti), and whole-machine listings don't count;
-  a search eBay refuses no longer stops the pass. A part number with a trailing
-  revision (`HMA81GU6CJR8N-XN N0 AD`) is also searched by its first word. A
-  blank part number, or one that reads as a note — a `MIXED_*` lot, `n/a`,
-  `None`, a row number, a code with no digit, CJK text, brackets, `&`, more
-  than three words — is passed over without a call, and the cell says so. A
-  manager's ↻ on the row looks the part up now. It needs the eBay app keys on
-  Settings ▸ eBay; without them the column stays empty.
+- **No eBay price** from v1.524.1 (RS-727). From v1.507.0 a column showed an eBay
+  asking price. It was removed because the owner wants sold prices, which eBay's
+  search doesn't return. The keys saved for it stay in the database, unused.
 - **Phone Market value cards** headline the sell price that Max buy is
   computed from (the last price, else the average sell), labelled and shown
   to the cent. When an average sell price exists and differs, the expanded

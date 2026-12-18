@@ -54,13 +54,7 @@ describe('formatRefPrice', () => {
     const basis = row.last_price ?? row.avg_sell;
     expect(v.maxBuy).toBe(+(basis * 0.70).toFixed(2));
     expect(v.updatedAt).toBe(row.updated_at.toISOString());
-    expect(v.ebay).toEqual({
-      price: 42.5,
-      url: 'https://www.ebay.com/itm/1',
-      title: 'Samsung 32GB',
-      listedAt: row.ebay_listed_at.toISOString(),
-      checkedAt: row.ebay_checked_at.toISOString(),
-      skip: null,
-    });
+    // Asking prices stay in the table but out of every answer.
+    expect(v).not.toHaveProperty('ebay');
   });
 });
