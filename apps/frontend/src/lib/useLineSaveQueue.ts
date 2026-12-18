@@ -10,7 +10,8 @@ type Options<R> = {
   // Closing the tab: an ordinary request would be cancelled with the page.
   beacon: (c: LineCheck) => void;
   checksOf: (r: R) => readonly LineCheck[];
-  onServer?: (r: R) => void;
+  // `unsettled`: lines whose write is still on its way, where the page is newer.
+  onServer?: (r: R, unsettled: ReadonlySet<string>) => void;
   // A refused write; the queue re-reads after it either way.
   onWriteError?: (e: unknown) => void;
 };
@@ -127,7 +128,7 @@ export function useLineSaveQueue<R>(options: Options<R>) {
   // The server's copy, except where a write of ours is still on its way —
   // there the page is newer.
   const applyServer = useCallback((r: R) => {
-    opts.current.onServer?.(r);
+    opts.current.onServer?.(r, new Set(q.unsettled()));
     setChecks(prev => {
       const next = new Map(opts.current.checksOf(r).map(c => [c.lineId, c]));
       for (const id of q.unsettled()) {

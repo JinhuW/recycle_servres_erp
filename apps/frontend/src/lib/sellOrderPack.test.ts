@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { LineCheck } from './boxCheck';
 import {
-  fitsAnySourcePo, flaggedLots, isPackable, nextOpenProduct, packBody, packFilter, packGroups, packProducts, packScan, packView, packWarehouseOptions,
+  allPacked, fitsAnySourcePo, flaggedLots, isPackable, nextOpenProduct, packBody, packFilter, packGroups, packProducts, packScan, packView, packWarehouseOptions,
   productBucket, productSummary, productTally, productTick, shipBlockers, sourceTag, toCheck,
   type PackLine, type PackProduct,
 } from './sellOrderPack';
@@ -25,6 +25,27 @@ describe('toCheck / packBody', () => {
     // Ticked at 3 of 5 (the line went to 3), then raised to 4 and unticked:
     // taking the tick back restores 5 on the server, so 4 is a valid count.
     expect(packBody(C('a', 4))).toEqual({ counted: 4, packed: false });
+  });
+
+  it('carries the qty the page showed', () => {
+    expect(packBody(C('a', 4), 5)).toEqual({ counted: 4, packed: false, seenQty: 5 });
+  });
+});
+
+describe('allPacked', () => {
+  const at = '2026-10-07T00:00:00Z';
+  const r = (qty: number | undefined, counted: number, packedAt: string | null) =>
+    ({ lineId: 'l' + qty + counted, qty, counted, packedAt, serialNumber: null });
+
+  it('holds only when every line above 0 is ticked in full', () => {
+    expect(allPacked({ lines: [r(2, 2, at), r(0, 0, null)] })).toBe(true);
+    expect(allPacked({ lines: [r(2, 2, at), r(4, 4, null)] })).toBe(false);
+    expect(allPacked({ lines: [r(2, 1, at)] })).toBe(false);
+    expect(allPacked({ lines: [r(0, 0, null)] })).toBe(false);
+  });
+
+  it('goes by the tick alone with a backend that sends no qty', () => {
+    expect(allPacked({ lines: [r(undefined, 2, at)] })).toBe(true);
   });
 });
 

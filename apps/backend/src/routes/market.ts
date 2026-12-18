@@ -21,6 +21,8 @@ const PAGE_SIZE = 100;
 // older than STALE_DAYS full days — or never recorded — counts as stale.
 const STALE_DAYS = 5;
 
+const NO_ASKING_PRICE = { price: null, url: null, title: null, listedAt: null, checkedAt: null, skip: null };
+
 market.get('/', async (c) => {
   const sql = getDb(c.env);
   const category = c.req.query('category');
@@ -84,7 +86,9 @@ market.get('/', async (c) => {
   return c.json({
     targetMargin: TARGET_MARGIN,
     total,
-    items: rows.map(r => formatRefPrice(r, TARGET_MARGIN)),
+    // App versions up to 1.524.0 read `ebay` on every row without checking for
+    // it, and a tab or an installed phone app can stay on one for weeks.
+    items: rows.map(r => ({ ...formatRefPrice(r, TARGET_MARGIN), ebay: NO_ASKING_PRICE })),
   });
 });
 

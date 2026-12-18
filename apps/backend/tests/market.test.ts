@@ -25,6 +25,8 @@ describe('GET /api/market — target margin', () => {
     expect(row.maxBuy).toBeCloseTo(+(basis * 0.5).toFixed(2), 2);
 
     const item = (r.body as any).items[0];
+    // App versions up to 1.524.0 crash on a row without it.
+    expect(item.ebay).toMatchObject({ price: null, url: null, skip: null });
     expect(item).toHaveProperty('lastPrice');
     expect(item).toHaveProperty('lastPriceAt');
     expect(item).toHaveProperty('lastPriceSource');
