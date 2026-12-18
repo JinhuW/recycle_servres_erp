@@ -363,7 +363,8 @@ export type SellOrderEventKind =
   | 'reopened'
   | 'signed_off'
   | 'signoff_withdrawn'
-  | 'stock_found';
+  | 'stock_found'
+  | 'lines_moved';
 
 // Done needs a current sign-off from every manager marked `required` (every
 // active one). `stale`: signed, but the order changed since.

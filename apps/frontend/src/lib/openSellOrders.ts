@@ -7,6 +7,7 @@ export type SellOrderPick = {
   lineCount: number;
   qty: number;
   total: number;
+  currency?: string;
   createdAt: string;
 };
 

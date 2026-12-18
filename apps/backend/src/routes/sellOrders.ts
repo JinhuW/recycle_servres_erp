@@ -1,11 +1,10 @@
-import { createHash } from 'node:crypto';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { isRealPhotoUrl, ramShortCode } from '@recycle-erp/shared';
 import { getDb, type SqlLike } from '../db';
 import { uploadAttachment, deleteAttachment, StorageUnavailableError } from '../r2';
 import { notify } from '../lib/notify';
-import { canRead, requireAccess } from '../lib/access';
+import { canRead, readsOpenTo, requireAccess } from '../lib/access';
 import { getUploadLimits } from '../lib/settings';
 import { allLimited } from '../lib/concurrency';
 import { log } from '../lib/log';
@@ -46,25 +45,14 @@ import { poLineNo, sellLineOrder } from '../lib/poLineNo';
 import {
   missingSigners, orderFingerprint, signoffState, type SignoffState,
 } from '../services/sellOrderSignoff';
+import {
+  linesVersion, moveSellOrderLinesTx, MoveRefusal, STRUCTURE_LOCKED_STATUSES, type VersionedLine,
+} from '../services/sellOrderMove';
 import { prunePackRows } from './sellOrderPack';
 import { CLOSE_REASONS, KNOWN_STATUSES, moveSellOrderStatusTx } from '../services/sellOrderStatus';
 import type { Env, User } from '../types';
 
 const sellOrders = new Hono<{ Bindings: Env; Variables: { user: User } }>();
-
-// The line set as the editor loaded it, which its save sends back: anything
-// written to the lines since — Pack mode putting a short count on a line,
-// a price adjust, another save — would otherwise be reverted by the rewrite
-// without a word. A rewrite replaces every row, so its new ids change it too.
-// Folded from the rows the caller already read, so the version can't describe
-// a later state than the lines it went out with.
-type VersionedLine = { id: string; qty: number; unit_price: number; warehouse_id: string | null };
-function linesVersion(rows: readonly VersionedLine[]): string {
-  const parts = rows
-    .map(r => `${r.id}:${r.qty}:${r.unit_price}:${r.warehouse_id ?? ''}`)
-    .sort();
-  return createHash('sha1').update(parts.join(',')).digest('hex');
-}
 
 // Statuses that capture per-status evidence (text note + attachments). The set
 // lives in sell_order_statuses.needs_meta — fetched on demand so adding a new
@@ -715,10 +703,6 @@ function lineInputError(lines: readonly unknown[], opts: { allowZeroQty?: boolea
   return null;
 }
 
-// A Done order's line set is the historical record of what was sold, and a
-// Closed one is frozen until it is reopened to Draft.
-const STRUCTURE_LOCKED_STATUSES = new Set(['Done', 'Closed']);
-
 // Create a new sell order from a set of inventory lines. The manager picks
 // items off the Inventory page (or the Sell Orders page's "New from inventory"
 // CTA) and the draft modal POSTs the result here. We snapshot each line's
@@ -1076,6 +1060,66 @@ sellOrders.patch('/:id', async (c) => {
     return c.json({ error: outcome.msg, ...(outcome.errCode ? { code: outcome.errCode } : {}) }, outcome.code);
   }
   return c.json({ ok: true, linesVersion: outcome.linesVersion });
+});
+
+// Part or all of some lines, moved to another open sell order or a new Draft.
+// Which lots go is the caller's choice: the page shows them before it asks.
+sellOrders.post('/:id/move-lines', readsOpenTo('sellorders.view'), async (c) => {
+  const body = (await c.req.json().catch(() => null)) as {
+    lines?: { id?: unknown; qty?: unknown }[]; linesVersion?: unknown; unitPrice?: unknown;
+    to?: { orderId?: unknown; customerId?: unknown };
+  } | null;
+  if (!body || !Array.isArray(body.lines) || body.lines.length === 0) {
+    return c.json({ error: 'at least one product required' }, 400);
+  }
+  const lines: { id: string; qty: number }[] = [];
+  for (const l of body.lines) {
+    if (typeof l?.id !== 'string' || !UUID_RE.test(l.id)) return c.json({ error: 'line id must be a uuid' }, 400);
+    if (!Number.isInteger(l.qty) || (l.qty as number) < 0) return c.json({ error: 'qty must be a whole number' }, 400);
+    lines.push({ id: l.id.toLowerCase(), qty: l.qty as number });
+  }
+  if (new Set(lines.map(l => l.id)).size !== lines.length) return c.json({ error: 'a line is named twice' }, 400);
+  if (typeof body.linesVersion !== 'string') return c.json({ error: 'linesVersion required' }, 400);
+  const { orderId, customerId } = body.to ?? {};
+  if ((orderId === undefined) === (customerId === undefined)) {
+    return c.json({ error: 'name one sell order or one customer to move to' }, 400);
+  }
+  if (orderId !== undefined && typeof orderId !== 'string') return c.json({ error: 'orderId must be a string' }, 400);
+  if (customerId !== undefined && (typeof customerId !== 'string' || !UUID_RE.test(customerId))) {
+    return c.json({ error: 'customerId must be a uuid' }, 400);
+  }
+  const price = body.unitPrice ?? null;
+  if (price !== null && (typeof price !== 'number' || !Number.isFinite(price) || price < 0)) {
+    return c.json({ error: 'unitPrice must be ≥ 0' }, 400);
+  }
+
+  const id = c.req.param('id');
+  const sql = getDb(c.env);
+  // Outside the transaction, as PATCH does: a cold cache fetches over the network.
+  let fx: FxLookup | null = null;
+  if (customerId !== undefined) {
+    const [[src], [customer]] = await allLimited([
+      () => sql<{ currency_code: SupportedCurrency }[]>`SELECT currency_code FROM sell_orders WHERE id = ${id}`,
+      () => sql`SELECT 1 FROM customers WHERE id = ${customerId as string}`,
+    ] as const);
+    if (!src) return c.json({ error: 'Not found' }, 404);
+    if (!customer) return c.json({ error: 'customer not found' }, 400);
+    fx = await getLatestRateToUsd(sql, src.currency_code);
+  }
+  try {
+    const moved = await sql.begin(tx => moveSellOrderLinesTx(tx, {
+      sourceId: id, lines, linesVersion: body.linesVersion as string,
+      to: orderId !== undefined ? { orderId: orderId as string } : { customerId: customerId as string },
+      unitPrice: price === null ? null : +(price as number).toFixed(2),
+      actorUserId: c.var.user.id,
+    }, fx));
+    return c.json({ ok: true, ...moved });
+  } catch (e) {
+    if (e instanceof MoveRefusal) {
+      return c.json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
+    }
+    throw e;
+  }
 });
 
 // ─── Per-status evidence (note + attachments) ──────────────────────────────

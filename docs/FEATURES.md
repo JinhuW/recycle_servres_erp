@@ -2111,10 +2111,27 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     shows the price range. The chevron opens the row onto its lots, each with
     its own qty, price and ✕. A fold that holds a lot just added opens by
     itself.
+  - **Each product row has a ⋯ menu: move it or remove it** (v1.524.0,
+    RS-726). It is on a folded row and on a product with one lot; a lot inside
+    an open fold keeps its ✕. Both actions ask for a number of units and choose
+    the lots by PO number, showing them in the dialog. *Move to another sell
+    order* takes the oldest PO's units first; *Remove from this order* takes
+    the newest, so the order keeps its oldest stock. Only lots in that row are
+    used, so a row under one warehouse moves that warehouse's units.
+    - A move goes to a Draft, Packing, Shipped or Awaiting payment order, or to
+      a new Draft for any customer in this order's currency. It applies at once
+      to both orders or to neither, so it is off while the page has unsaved
+      edits. A removal is an edit and waits for Save.
+    - Units keep their prices unless one unit price is entered. An order in
+      another currency gets them converted at its own rate. A lot already there
+      at the same price grows; at another price it gets its own line.
+    - Either way the pack ticks of lots that leave are cleared. A move also
+      clears both orders' negotiated totals and outdates their sign-offs.
+    - An order keeps at least one product, so neither action can empty it.
   - **A RAM line's title carries its short code** (v1.404.0), next to the
     item name; a line with no code still says *Short code: Not recorded*
     under it.
-  - **Removing a packed line asks first** (v1.387.0). Its ✕ opens *Remove a
+  - **Removing a packed line asks first** (v1.387.0). A lot's ✕ opens *Remove a
     packed item?*, naming the part, because the save drops the line's Pack
     mode tick for good. A line not yet packed, or one added in this edit,
     goes at once. The editor learns which lines are packed from
