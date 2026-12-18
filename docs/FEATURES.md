@@ -2125,8 +2125,11 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     - Units keep their prices unless one unit price is entered. An order in
       another currency gets them converted at its own rate. A lot already there
       at the same price grows; at another price it gets its own line.
-    - Either way the pack ticks of lots that leave are cleared. A move also
-      clears both orders' negotiated totals and outdates their sign-offs.
+    - A removal clears the pack ticks of lots that leave. A move clears every
+      tick of the lots it moves, on both orders (v1.525.1), and also clears
+      both orders' negotiated totals and outdates their sign-offs.
+    - The line beside the Move button names the order or customer the units go
+      to. Enter in a search or customer box doesn't submit (v1.525.1).
     - An order keeps at least one product, so neither action can empty it.
   - **A RAM line's title carries its short code** (v1.404.0), next to the
     item name; a line with no code still says *Short code: Not recorded*
@@ -2564,6 +2567,10 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     archived or sold meanwhile. A line at 0 can only be put back from the
     Undo toast; after that, Edit order does it. Shipped, Awaiting payment and
     Done orders keep their qty: the tick there is progress only.
+  - **An order that changes under the page is caught** (v1.525.1). A tick on a
+    line whose qty changed since the page read it is refused and the list
+    reloads. Mark shipped reads the order again and stops unless every line
+    above 0 is packed in full.
   - **Apply sends every flagged count at once** (v1.229.0). A lot lowered
     with − and not yet ticked is only flagged (*Short*, *Not packed*). While
     any is, the Finish card on a Draft or Packing order lists each one by #, part and lot

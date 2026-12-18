@@ -193,6 +193,11 @@ export function SellOrderTakeDialog({
     }
   };
 
+  const customerName = customers.find(c => c.id === newCustomer)?.name;
+  const footNote = mode === 'remove' ? t('sodRemoveOnSave')
+    : dest === 'existing' ? t('sodMoveNowTo', { id: picked?.id ?? '' })
+    : t('sodMoveNowNew', { name: customerName ?? '' });
+
   const action = t(mode === 'move'
     ? (n === 1 ? 'sodMoveGoOne' : 'sodMoveGo')
     : (n === 1 ? 'sodRemoveGoOne' : 'sodRemoveGo'), { n: n || '' });
@@ -264,7 +269,12 @@ export function SellOrderTakeDialog({
 
         {mode === 'move' && (
           <>
-            <div className="so-take-to">
+            {/* Enter in a picker's text box would submit the form with the
+                target chosen before the search. */}
+            <div
+              className="so-take-to"
+              onKeyDown={e => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault(); }}
+            >
               <div className="so-take-to-head">
                 <span>{t('sodMoveTo')}</span>
                 <div className="seg" role="group" aria-label={t('sodMoveTo')}>
@@ -304,7 +314,7 @@ export function SellOrderTakeDialog({
         )}
       </form>
       <div className="modal-foot so-take-foot">
-        <span className="help" role="status">{blocked ?? (mode === 'remove' ? t('sodRemoveOnSave') : t('sodMoveNow'))}</span>
+        <span className="help" role="status">{blocked ?? footNote}</span>
         <button type="button" className="btn" disabled={busy} onClick={onClose}>{t('cancel')}</button>
         <button
           type="submit"

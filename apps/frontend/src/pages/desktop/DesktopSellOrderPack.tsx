@@ -15,7 +15,7 @@ import { useT } from '../../lib/i18n';
 import { sellOrderStatuses } from '../../lib/lookups';
 import { navigate, navigateBack } from '../../lib/route';
 import {
-  fitsAnySourcePo, flaggedLots, isPackable, nextOpenProduct, packBody, packFilter, packGroups, packProducts, packScan, packView, packWarehouseOf,
+  allPacked, fitsAnySourcePo, flaggedLots, isPackable, nextOpenProduct, packBody, packFilter, packGroups, packProducts, packScan, packView, packWarehouseOf,
   packWarehouseOptions, productBucket, productSummary, productTally, productTick, shipBlockers, sourceTag, toCheck, UNASSIGNED,
   type PackLine, type PackProduct, type PackResponse,
 } from '../../lib/sellOrderPack';
@@ -158,18 +158,30 @@ export default function DesktopSellOrderPack({ id, onToast }: Props) {
 
   const url = (lineId: string) => `/api/sell-orders/${id}/pack/${lineId}`;
 
+  // The qty each line's next write was made against. A re-read leaves it alone
+  // while a write is waiting, or that write would claim a qty nobody saw.
+  const seenQty = useRef(new Map<string, number>());
+  const bodyOf = (c: LineCheck) => packBody(c, seenQty.current.get(c.lineId));
+  const readPack = () => api.get<PackResponse>(`/api/sell-orders/${id}/pack`);
+
   const { checks, loadState, reload, save, flush, accept } = useLineSaveQueue<PackResponse>({
-    read: () => api.get<PackResponse>(`/api/sell-orders/${id}/pack`),
+    read: readPack,
     // Only the written line's qty is taken from a write: writes of one line
     // land in order, while the rest of the reply can be older than theirs.
-    send: c => api.put<PackResponse>(url(c.lineId), packBody(c)).then(r => {
+    send: c => api.put<PackResponse>(url(c.lineId), bodyOf(c)).then(r => {
       const q = r.lines.find(x => x.lineId === c.lineId)?.qty;
-      if (q !== undefined) setQtys(m => (m.get(c.lineId) === q ? m : new Map(m).set(c.lineId, q)));
+      if (q !== undefined) {
+        seenQty.current.set(c.lineId, q);
+        setQtys(m => (m.get(c.lineId) === q ? m : new Map(m).set(c.lineId, q)));
+      }
       return r;
     }),
-    beacon: c => { void rawFetch('PUT', url(c.lineId), packBody(c), undefined, { keepalive: true }).catch(() => {}); },
+    beacon: c => { void rawFetch('PUT', url(c.lineId), bodyOf(c), undefined, { keepalive: true }).catch(() => {}); },
     checksOf: r => r.lines.map(toCheck),
-    onServer: r => {
+    onServer: (r, unsettled) => {
+      for (const x of r.lines) {
+        if (x.qty !== undefined && !unsettled.has(x.lineId)) seenQty.current.set(x.lineId, x.qty);
+      }
       setSerials(new Map(r.lines.map(x => [x.lineId, x.serialNumber])));
       setQtys(new Map(r.lines.flatMap(x => (x.qty === undefined ? [] : [[x.lineId, x.qty] as const]))));
     },
@@ -648,18 +660,40 @@ export default function DesktopSellOrderPack({ id, onToast }: Props) {
 
   // ── Mark shipped: the counterpart of Review mode's Approve. Every write
   // lands first, then the Shipped dialog takes the packing photos.
+  // The server lets any order ship, and a move or an editor save can have put
+  // lines on this one since the page read it: only a fresh read says the box
+  // holds it all.
+  const stillPacked = async (): Promise<boolean> => {
+    let fresh: PackResponse;
+    try {
+      fresh = await readPack();
+    } catch (e) {
+      handleFetchError(e);
+      return false;
+    }
+    if (allPacked(fresh)) return true;
+    accept(fresh);
+    void loadOrder();
+    showErrorDialog(t('pkShipChanged'));
+    return false;
+  };
+
   const startShip = async () => {
     if (!canShip || busy) return;
     if (!(await flush())) {
       showWarnToast(t('pkCountsUnsaved'));
       return;
     }
-    setShipping(true);
+    if (await stillPacked()) setShipping(true);
   };
 
   const confirmShip = async (note: string) => {
     setShipping(false);
     setBusy(true);
+    if (!(await stillPacked())) {
+      setBusy(false);
+      return;
+    }
     try {
       await api.post(`/api/sell-orders/${id}/status`, { to: 'Shipped', note });
     } catch (e) {

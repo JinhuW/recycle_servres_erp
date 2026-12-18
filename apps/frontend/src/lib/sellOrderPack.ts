@@ -37,8 +37,17 @@ export function toCheck(r: PackRow): LineCheck {
 // Not clamped to the qty the page last saw: taking a short tick back puts the
 // line's qty back on the server, and a clamp against the lowered qty would
 // write a count below the one on screen. The server bounds it.
-export function packBody(c: LineCheck): { counted: number; packed: boolean } {
-  return { counted: c.counted, packed: c.checkedAt !== null };
+// `seenQty` is the line's qty as the page showed it: the server refuses a tick
+// made before more units were put on the line.
+export function packBody(c: LineCheck, seenQty?: number): { counted: number; packed: boolean; seenQty?: number } {
+  return { counted: c.counted, packed: c.checkedAt !== null, ...(seenQty === undefined ? {} : { seenQty }) };
+}
+
+// Whether a fresh read has every unit on the order in the box, lines the page
+// hasn't listed yet included.
+export function allPacked(r: PackResponse): boolean {
+  const rows = r.lines.filter(l => l.qty !== 0);
+  return rows.length > 0 && rows.every(l => l.packedAt !== null && l.counted === (l.qty ?? l.counted));
 }
 
 // The backend's own name for lines with no warehouse, on the packing-list tabs.
