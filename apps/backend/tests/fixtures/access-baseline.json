@@ -52,6 +52,7 @@
   "GET /api/ebay/listings/:id": ["reached","denied","reached","reached"],
   "GET /api/ebay/oauth/start": ["reached","denied","denied","denied"],
   "GET /api/ebay/price-keys": ["reached","denied","denied","denied"],
+  "GET /api/ebay/sold-price-key": ["reached","denied","denied","denied"],
   "GET /api/ebay/sales": ["reached","denied","reached","reached"],
   "GET /api/facebook-pool": ["reached","reached","reached","denied"],
   "GET /api/facebook-pool/:no/timeline": ["reached","denied","denied","denied"],

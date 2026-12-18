@@ -149,7 +149,7 @@ account. Rotating `EBAY_KEY` makes the stored token unreadable: reconnect.
 keys: the owner wants sold prices, which this API doesn't have. What follows is
 how it worked.
 
-The Market page's eBay price (`ebay/marketPrices.ts`) searches eBay's Browse
+The Market page's eBay asking price (code removed in v1.525.0) searched eBay's Browse
 API with an application token, which needs only the app's **production**
 Client ID and Client Secret — no RuName, no seller consent. A manager pastes
 them on Settings ▸ eBay ▸ *Market eBay price*; they are sealed in
@@ -161,6 +161,20 @@ revision and no hit), so the ~1,500 searchable Market rows cost about 1,550
 calls a day; a 429 stops the run and the rows it did not reach go first next
 time. The nightly copy blanks the saved
 secret, so dev stays off unless it gets its own keys.
+
+### Market eBay sold price
+
+`ebay/soldPrices.ts` fills the Market page's *eBay sold low* from CompSniper
+(`api.compsniper.com`), a paid third-party service; eBay's own sold-item API is
+limited to approved partners. The key is pasted on Settings ▸ eBay and sealed in
+`sold_price_keys` under a key derived from `FB_POOL_KEY`. A pass runs every 10
+minutes for up to 25 parts. A search costs one request (two when a part's
+newest 240 sales don't reach back 30 days). How soon a part comes round again
+follows from the plan's monthly quota, between 7 and 30 days. With ~1,500
+searchable parts, 10,000 requests a month covers all of them weekly and 2,000
+about every three weeks; the free 100 covers the 100 most recently priced.
+When the quota is used up the passes do nothing until it resets. Its log lines
+carry `module: "sold-prices"`.
 
 ## Facebook chat hub on Telegram
 

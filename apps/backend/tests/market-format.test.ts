@@ -16,9 +16,9 @@ describe('formatRefPrice', () => {
              health::float AS health, rpm,
              last_price::float AS last_price, last_price_at, last_price_source,
              NULL::jsonb AS recent_prices,
-             42.5::float AS ebay_price, 'https://www.ebay.com/itm/1' AS ebay_item_url,
-             'Samsung 32GB' AS ebay_item_title, NOW() AS ebay_listed_at,
-             NOW() AS ebay_checked_at, NULL AS ebay_skip
+             42.5::float AS ebay_sold_price, 85::float AS ebay_sold_total, 2 AS ebay_sold_qty,
+             '2026-12-01' AS ebay_sold_on, 'https://www.ebay.com/itm/1' AS ebay_sold_url,
+             'Samsung 32GB' AS ebay_sold_title, NOW() AS ebay_sold_checked_at, NULL AS ebay_sold_skip
       FROM ref_prices LIMIT 1
     `)[0];
     const v = formatRefPrice(row, 0.30);
@@ -54,6 +54,10 @@ describe('formatRefPrice', () => {
     const basis = row.last_price ?? row.avg_sell;
     expect(v.maxBuy).toBe(+(basis * 0.70).toFixed(2));
     expect(v.updatedAt).toBe(row.updated_at.toISOString());
+    expect(v.ebaySold).toMatchObject({ price: 42.5, total: 85, qty: 2, soldOn: '2026-12-01', skip: null });
+    // A sale that has left the window takes its details with it.
+    const gone = formatRefPrice({ ...row, ebay_sold_price: null }, 0.30);
+    expect(gone.ebaySold).toMatchObject({ price: null, total: null, url: null, soldOn: null, skip: 'no_match' });
     // Asking prices stay in the table but out of every answer.
     expect(v).not.toHaveProperty('ebay');
   });

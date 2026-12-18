@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-17:** ERP migration `0305`, Reddit tracker migration `0017`,
+**As of 2026-12-18:** ERP migration `0306`, Reddit tracker migration `0017`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -1473,7 +1473,7 @@ A row counts only while its fingerprint matches the order's current one, so an e
 
 After-sales cases (AS-n) record a customer coming back about goods on a sell order. Each has a snapshot of the affected lines and a timeline. eBay listings (EB-n) are stock offered on eBay, and their sales become sell orders. The group also holds inbound shipping: `packages` tracks boxes sellers ship to us through Shippo until each becomes a PO. `shipments` is the unread remainder of the removed prepaid-label flow.
 
-Tables: [`after_sales_cases`](#erp-after-sales-cases), [`after_sales_case_lines`](#erp-after-sales-case-lines), [`after_sales_case_events`](#erp-after-sales-case-events), [`ebay_listings`](#erp-ebay-listings), [`ebay_sales`](#erp-ebay-sales), [`ebay_listing_events`](#erp-ebay-listing-events), [`ebay_connection`](#erp-ebay-connection), [`ebay_oauth_states`](#erp-ebay-oauth-states), [`ebay_app_keys`](#erp-ebay-app-keys), [`shipments`](#erp-shipments), [`packages`](#erp-packages)
+Tables: [`after_sales_cases`](#erp-after-sales-cases), [`after_sales_case_lines`](#erp-after-sales-case-lines), [`after_sales_case_events`](#erp-after-sales-case-events), [`ebay_listings`](#erp-ebay-listings), [`ebay_sales`](#erp-ebay-sales), [`ebay_listing_events`](#erp-ebay-listing-events), [`ebay_connection`](#erp-ebay-connection), [`ebay_oauth_states`](#erp-ebay-oauth-states), [`ebay_app_keys`](#erp-ebay-app-keys), [`sold_price_keys`](#erp-sold-price-keys), [`shipments`](#erp-shipments), [`packages`](#erp-packages)
 
 ```mermaid
 erDiagram
@@ -1488,6 +1488,7 @@ erDiagram
   users |o--o| ebay_connection : "connected_by"
   users ||--o{ ebay_oauth_states : "user_id"
   users |o--o{ ebay_app_keys : "updated_by"
+  users |o--o{ sold_price_keys : "updated_by"
   orders ||--o{ shipments : "order_id"
   orders |o--o{ packages : "order_id"
 ```
@@ -1709,7 +1710,7 @@ The `state` of each eBay consent round trip a manager starts (migration 0255), s
 
 #### `ebay_app_keys`
 
-The eBay developer app keyset the Market's eBay price lookup (`ebay/marketPrices.ts`) mints application tokens with for the Browse API (migration 0292). One row at most (`id = 1`); a manager pastes it on Settings ▸ eBay, which tests it with eBay before saving (`PUT /api/ebay/price-keys`, `routes/ebayConnection.ts`). It is always a production keyset. While no row is stored, or its secret can't be unsealed, a production `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` pair stands in (`ebay/appKeys.ts`, cached 30 s). No route returns the secret, and `mcp_reader` is never granted the table.
+Unused since v1.524.1. The eBay developer app keyset the Market's eBay asking-price lookup minted application tokens with for the Browse API (migration 0292). One row at most (`id = 1`); a manager pastes it on Settings ▸ eBay, which tests it with eBay before saving (`PUT /api/ebay/price-keys`, `routes/ebayConnection.ts`). It is always a production keyset. While no row is stored, or its secret can't be unsealed, a production `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` pair stands in (`ebay/appKeys.ts`, cached 30 s). No route returns the secret, and `mcp_reader` is never granted the table.
 
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
@@ -1723,6 +1724,24 @@ The eBay developer app keyset the Market's eBay price lookup (`ebay/marketPrices
 - **References:** `updated_by` → `users.id` (on delete set null)
 - **Checks:** `id = 1`
 - **Indexes:** `ebay_app_keys_updated_by_idx` (updated_by)
+
+<a id="erp-sold-price-keys"></a>
+
+#### `sold_price_keys`
+
+The CompSniper API key the Market's eBay sold price (`ebay/soldPrices.ts`) searches with (migration 0306). One row at most (`id = 1`); a manager pastes it on Settings ▸ eBay, which tests it before saving (`PUT /api/ebay/sold-price-key`, `routes/ebayConnection.ts`). No route returns the key, and `mcp_reader` is never granted the table.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `smallint` | ✓ | `1` | Always 1. |
+| `api_key_enc` | `text` | ✓ |  | The key, sealed (`lib/sealed.ts`) under a key derived from `FB_POOL_KEY` with the label `sold-price-keys`. The nightly prod→dev copy blanks it. |
+| `updated_by` | `uuid` |  |  | The manager who saved it. |
+| `updated_at` | `timestamptz` | ✓ | `now()` |  |
+
+- **Primary key:** `id`
+- **References:** `updated_by` → `users.id` (on delete set null)
+- **Checks:** `id = 1`
+- **Indexes:** `sold_price_keys_updated_by_idx` (updated_by)
 
 <a id="erp-shipments"></a>
 
@@ -2173,9 +2192,17 @@ One row per tracked part on Market values: identifying specs, the scraper's pric
 | `ebay_listed_at` | `timestamptz` |  |  | When that listing went up on eBay. |
 | `ebay_checked_at` | `timestamptz` |  |  | When the refresh last looked at this row; NULL rows go first, then the oldest. A row whose search eBay refused is stamped too, keeping its last price, so it can't hold up the rows behind it. |
 | `ebay_skip` | `text` |  |  | Why there is no eBay price: empty (no part number), note (the part number reads as a note or placeholder), no_match (eBay had no listing naming it). NULL when a price was found. |
+| `ebay_sold_price` | `numeric(12,2)` |  |  | Lowest price per unit, USD before shipping, among eBay US sales of the last 30 days whose title names this part, as `ebay/soldPrices.ts` last found it (0306). Shown only while `ebay_sold_at` is within 30 days; never feeds last_price or max buy. |
+| `ebay_sold_total` | `numeric(12,2)` |  |  | What that buyer paid for the whole listing. |
+| `ebay_sold_qty` | `integer` |  |  | Units it covered, read from the title; more than 1 for a lot. |
+| `ebay_sold_at` | `date` |  |  | The day it sold. |
+| `ebay_sold_url` | `text` |  |  | The sale's eBay link. |
+| `ebay_sold_title` | `text` |  |  | Its title, so a wrong match can be spotted. |
+| `ebay_sold_checked_at` | `timestamptz` |  |  | When the part was last looked up. NULL rows go first, the most recently priced of them ahead; a failed search is stamped so it comes round again in a day. |
+| `ebay_sold_skip` | `text` |  |  | Why there is no sold price: empty, note or no_match, as in ebay_skip. |
 
 - **Primary key:** `id`
-- **Indexes:** `ref_prices_canon_part_idx` (upper(regexp_replace(regexp_replace(COALESCE(part_number, ''), '^[[:space:]]*(P[[:space:]]*/?[[:space:]]*N|S[[:space:]]*/?[[:space:]]*N|PART[[:space:]]*(NO|NUMBER)?)([[:space:]]*[:#][[:space:]]*|[[:space:]]+)', '', 'i'), '[[:space:]_-]+', '', 'g'))); `ref_prices_category_idx` (category); `ref_prices_ebay_checked_idx` (ebay_checked_at NULLS FIRST); `ref_prices_last_price_at_idx` (last_price_at DESC)
+- **Indexes:** `ref_prices_canon_part_idx` (upper(regexp_replace(regexp_replace(COALESCE(part_number, ''), '^[[:space:]]*(P[[:space:]]*/?[[:space:]]*N|S[[:space:]]*/?[[:space:]]*N|PART[[:space:]]*(NO|NUMBER)?)([[:space:]]*[:#][[:space:]]*|[[:space:]]+)', '', 'i'), '[[:space:]_-]+', '', 'g'))); `ref_prices_category_idx` (category); `ref_prices_ebay_checked_idx` (ebay_checked_at NULLS FIRST); `ref_prices_ebay_sold_checked_idx` (ebay_sold_checked_at NULLS FIRST); `ref_prices_last_price_at_idx` (last_price_at DESC)
 
 part_number is matched in canonical form (P/N or S/N prefix stripped, spaces, _ and - removed, upper-cased) through an expression index that must stay byte-identical to PART_PREFIX_RE in lib/part-number.ts. It is not unique: rows in different categories may share one, and writes pick the most recently updated.
 
@@ -3603,7 +3630,7 @@ AUTHORIZATION` its way out.
   at the top of 0296, and 0297's for what it took out. A table or column a
   later migration drops must leave the list first, or the function fails.
 - **Never granted:** sign-in and OAuth tables, keys and secrets
-  (`ai_provider_keys`, `tracker_secrets`, `ebay_app_keys`, `ebay_connection`,
+  (`ai_provider_keys`, `tracker_secrets`, `ebay_app_keys`, `sold_price_keys`, `ebay_connection`,
   the Telegram settings and state, `fb_chat_devices`, `fleet_claim_tickets`),
   every settings table, file and photo tables, the proxy and exit-IP tables
   (`fb_proxies`, `fb_ip_accounts`, `fb_ip_resets`, `fleet_proxies`,

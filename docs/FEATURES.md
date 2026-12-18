@@ -2794,14 +2794,11 @@ shown.
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
   opens the item on eBay), with an All / On eBay / Not on eBay filter. A PO
   line held by a listing reads "On eBay · EB-n".
-- **Market eBay price keys** (v1.507.0, managers). A second card on
-  Settings ▸ eBay takes the eBay app's production Client ID and Client Secret,
-  which the Market page's eBay price searches with (no seller sign-in needed).
-  Save tests them with eBay first, seals the secret, and shows only its last
-  four; the card also counts the parts priced, unmatched, skipped and not yet
-  checked. A production `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` pair stands in
-  while nothing is saved. The prod → dev copy blanks the saved secret, so dev
-  needs its own keys.
+- **Market eBay sold price key** (v1.525.0, managers). A second card on
+  Settings ▸ eBay takes the CompSniper API key the Market page's eBay sold
+  price needs. Save tests it first, seals it, and shows only its last four;
+  the card also shows the month's searches used and the parts priced, without a
+  sale, skipped and not yet checked. The prod → dev copy blanks the key.
 - **eBay connection** (v1.477.0, managers). Settings ▸ eBay connects the
   seller account through eBay's consent page; the refresh token is sealed
   (`EBAY_KEY`) and never returned. Listings use the account's default
@@ -3572,9 +3569,14 @@ over MCP.
   as sources in its confidence note. It says "no cost data" and "no feed
   connected" instead, and counts only the team's own sales.
 - A line can be priced while the buy can still change (v1.54.0).
-- **No eBay price** from v1.524.1 (RS-727). From v1.507.0 a column showed an eBay
-  asking price. It was removed because the owner wants sold prices, which eBay's
-  search doesn't return. The keys saved for it stay in the database, unused.
+- **eBay sold low** (v1.525.0, RS-727): the lowest price per single unit among
+  eBay US sales of the last 30 days whose title names the part, before
+  shipping, linked to the sale. A lot counts at its price divided by its units
+  and is left out when the title doesn't make the count clear, as are for-parts
+  and damaged items and accepted offers with a hidden price. A sale stops
+  showing once it is over 30 days old. The sales come from CompSniper, weekly
+  or as often as its plan allows. It never feeds last price or max buy. From
+  v1.507.0 to v1.524.1 the column held eBay asking prices instead.
 - **Phone Market value cards** headline the sell price that Max buy is
   computed from (the last price, else the average sell), labelled and shown
   to the cent. When an average sell price exists and differs, the expanded

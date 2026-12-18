@@ -4,6 +4,7 @@
 import postgres from 'postgres';
 import type { SqlLike } from '../db';
 import { canonPartCol } from './part-number';
+import { SOLD_WINDOW_DAYS } from '../ebay/soldPrices';
 
 export type MarketValueRow = {
   id: string;
@@ -39,6 +40,14 @@ export type MarketValueRow = {
   last_price_at: Date | null;
   last_price_source: string | null;
   recent_prices: { ts: string; price: number }[] | null;
+  ebay_sold_price: number | null;
+  ebay_sold_total: number | null;
+  ebay_sold_qty: number | null;
+  ebay_sold_on: string | null;
+  ebay_sold_url: string | null;
+  ebay_sold_title: string | null;
+  ebay_sold_checked_at: Date | null;
+  ebay_sold_skip: 'empty' | 'note' | 'no_match' | null;
 };
 
 export type MarketValue = {
@@ -80,7 +89,24 @@ export type MarketValue = {
   lastPriceAt: string | null;
   lastPriceSource: string | null;
   recentPrices: { ts: string; price: number }[];
+  // The eBay sale of the last 30 days with the lowest price per unit
+  // (ebay/soldPrices.ts). For reference; maxBuy never reads it.
+  ebaySold: {
+    price: number | null;
+    total: number | null;
+    qty: number | null;
+    soldOn: string | null;
+    url: string | null;
+    title: string | null;
+    checkedAt: string | null;
+    skip: 'empty' | 'note' | 'no_match' | null;
+  };
 };
+
+/** The sold price while its sale is still inside the window, else NULL. */
+export function soldPriceCol(sql: SqlLike): postgres.Fragment {
+  return sql`(CASE WHEN rp.ebay_sold_at >= CURRENT_DATE - ${SOLD_WINDOW_DAYS}::int THEN rp.ebay_sold_price END)`;
+}
 
 export function maxBuyFor(basis: number | null, targetMargin: number): number | null {
   return basis === null ? null : +(basis * (1 - targetMargin)).toFixed(2);
@@ -91,6 +117,7 @@ export function formatRefPrice(r: MarketValueRow, targetMargin: number): MarketV
   // samples). Falls back to avg_sell when no recorded last_price yet — same
   // numeric behaviour as before for un-touched rows.
   const basis = r.last_price ?? r.avg_sell;
+  const sold = r.ebay_sold_price !== null;
   return {
     id: r.id,
     category: r.category,
@@ -128,6 +155,17 @@ export function formatRefPrice(r: MarketValueRow, targetMargin: number): MarketV
     lastPriceAt: r.last_price_at ? r.last_price_at.toISOString() : null,
     lastPriceSource: r.last_price_source,
     recentPrices: r.recent_prices ?? [],
+    ebaySold: {
+      price: r.ebay_sold_price,
+      total: sold ? r.ebay_sold_total : null,
+      qty: sold ? r.ebay_sold_qty : null,
+      soldOn: sold ? r.ebay_sold_on : null,
+      url: sold ? r.ebay_sold_url : null,
+      title: sold ? r.ebay_sold_title : null,
+      checkedAt: r.ebay_sold_checked_at ? r.ebay_sold_checked_at.toISOString() : null,
+      // Found once, but the sale has since left the window.
+      skip: !sold && r.ebay_sold_checked_at ? r.ebay_sold_skip ?? 'no_match' : null,
+    },
   };
 }
 
@@ -172,6 +210,10 @@ export function marketValueSelect(
            rp.last_price::float AS last_price,
            rp.last_price_at AS last_price_at,
            rp.last_price_source AS last_price_source,
+           ${soldPriceCol(sql)}::float AS ebay_sold_price,
+           rp.ebay_sold_total::float AS ebay_sold_total, rp.ebay_sold_qty,
+           to_char(rp.ebay_sold_at, 'YYYY-MM-DD') AS ebay_sold_on,
+           rp.ebay_sold_url, rp.ebay_sold_title, rp.ebay_sold_checked_at, rp.ebay_sold_skip,
            rec.recent AS recent_prices
     FROM ref_prices rp
     LEFT JOIN internal_sales ils

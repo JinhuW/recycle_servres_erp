@@ -147,3 +147,65 @@ const MULTI_UNIT = new RegExp([
 export function ebayTitleIsMultiUnit(title: string): boolean {
   return MULTI_UNIT.test(title);
 }
+
+// A count of units in a title. Each needs a lot word, or an "N x" in front of a
+// size or a word. COUNT_AFTER_SIZE is apart because "32GB x4" can also be the
+// memory's chip width.
+const UNIT_COUNTS: RegExp[] = [
+  /\b(?:lots?|kit|set|pack|bundle|case)\s*(?:of\s*)?[(:#x×]*\s*(\d{1,3})(?!\.\d|\s*(?:[gt]b|gig))\b/gi,
+  /\bqty\.?:?\s*(?:of\s+)?\(?(\d{1,3})\b/gi,
+  /(?<![\d.])(?<!\b(?:ddr|gen|sata|pcie?)\s*)(\d{1,3})\s*(?:pcs|pieces|sticks|modules|units|dimms|drives)\b/gi,
+  /(?<![\d.])(1)\s*(?:pc|piece|stick|module|unit|dimm|drive)\b/gi,
+  /\b(\d{1,3})[ -]?(?:pack|pk)\b/gi,
+  /(?<![\d.])(\d{1,3})\s*[x×*]\s*(?=\d+(?:\.\d+)?\s*(?:[gt]b|gig)\b)/gi,
+  /(?:^|[\s(])(\d{1,3})\s*[x×]\s+(?=[a-z])/gi,
+  /(?:^|\s)\(\s*x?\s*(\d{1,3})\s*x?\s*\)(?=\s|$)/gi,
+];
+const COUNT_AFTER_SIZE = /\b\d+(?:\.\d+)?\s*(?:gb|tb)\s*[x×]\s*(\d{1,3})(?![a-z0-9.])/gi;
+const CHIP_WIDTHS = new Set([4, 8, 16]);
+// Wording that says several are on offer, or that the price is for one of them.
+// A lot that holds other parts too has no price for this one.
+const OTHER_PARTS = /\b(?:mixed|assorted)\b|\s&\s/i;
+// Past this, a number in a title is a model or a size read as a count.
+const MAX_UNITS = 100;
+const LOT_WORDS = /\b(?:lots?|bulk|wholesale|qty|quantity|pcs|pieces|sticks|modules|kit|pair)\b/i;
+const PRICED_EACH = /\b(?:each|ea|per\s+(?:unit|stick|module|drive|piece)|available)\b/i;
+
+/**
+ * How many units a sold listing's price paid for, read from its title, or null
+ * when the title leaves it unclear. A wrong count makes a wrong price per unit,
+ * so two different counts, a lot with no count, and a count beside "each" are
+ * all unclear.
+ */
+export function ebayTitleUnits(title: string): number | null {
+  const counts = new Set<number>();
+  for (const re of UNIT_COUNTS) {
+    for (const m of title.matchAll(re)) {
+      if (Number(m[1]) > 0) counts.add(Number(m[1]));
+    }
+  }
+  let unsure = false;
+  for (const m of title.matchAll(COUNT_AFTER_SIZE)) {
+    const n = Number(m[1]);
+    if (CHIP_WIDTHS.has(n)) unsure = true;
+    else if (n > 0) counts.add(n);
+  }
+  const many = [...counts].filter((n) => n > 1);
+  if (many.length > 1 || many.some((n) => n > MAX_UNITS)) return null;
+  if (many.length === 1) return PRICED_EACH.test(title) || OTHER_PARTS.test(title) ? null : many[0];
+  if (unsure) return null;
+  if (counts.has(1)) return LOT_WORDS.test(title.replace(/\b1\s*(?:pcs?|pieces?|sticks?|modules?)\b/gi, '')) ? null : 1;
+  return LOT_WORDS.test(title) || ebayTitleIsMultiUnit(title) ? null : 1;
+}
+
+// A seller's way of saying the unit does not work or is not whole, on a listing
+// whose condition doesn't.
+const DAMAGED = new RegExp([
+  '\\b(?:damaged?|broken|bent|cracked|defect(?:ive)?|faulty|failed|untested|as[\\s-]is|(?:not|non)[\\s-]*working|(?<!no )bad',
+  '|for\\s+parts|parts\\s+only|for\\s+repair|no\\s+(?:post|power)|missing|(?:box|tray|caddy|heatsink)\\s+only)\\b',
+].join(''), 'i');
+
+/** Whether a listing title says the unit is damaged, untested or incomplete. */
+export function ebayTitleIsDamaged(title: string): boolean {
+  return DAMAGED.test(title);
+}
