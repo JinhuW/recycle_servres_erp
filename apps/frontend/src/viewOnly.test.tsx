@@ -583,7 +583,8 @@ it('opens a Facebook account for a viewer with nothing to change and no Chrome i
 });
 
 const live = { model: 'gpt-x', systemPrompt: 'Judge the post', promptVersionId: 1 };
-const old = new Date(Date.now() - 86_400_000).toISOString();
+// A day before the clock settle() draws pages at; the real clock runs past it.
+const old = '2026-12-16T12:00:00Z';
 const worker = { workerId: 'w-1', role: 'worker', startedAt: old, lastHeartbeatAt: old, secondsSinceHeartbeat: 86_400, loops: {} };
 const sub = { name: 'homelabsales', enabled: true, poll_interval_seconds: 90, next_poll_at: null, last_polled_at: null, last_status: null, consecutive_errors: 0, claimed_by: null };
 const trackerReads = {
