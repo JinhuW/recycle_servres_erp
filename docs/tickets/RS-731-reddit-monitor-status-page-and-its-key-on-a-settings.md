@@ -2,12 +2,12 @@
 id: RS-731
 title: Reddit monitor status page, and its key on a Settings tab
 type: story
-status: in-review
+status: done
 priority: P2
 created: 2026-12-19
 reporter: jinhu
 branch: feat/reddit-status-settings
-pr:
+pr: 1416
 version: 1.527.0
 related: [RS-730]
 ---
