@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   EVALUATOR_MODEL, evaluatorModelProblem, funnelCounts, parseNumberSetting, parseTrackerKeys, parseVendor,
   subredditsErroring, summarizeTrial, trackerProviderStatus,
-  TRIAL_MIN_LABELLED, vendorFed, workerHaystack, type TrackerSubreddit, type TrackerWorker, type VsLive,
+  TRIAL_MIN_LABELLED, feedBehind, vendorFed, vendorStopped, workerHaystack, type TrackerSubreddit, type TrackerWorker, type VsLive,
 } from './tracker';
 import type { AiProviderStatus } from './aiModels';
 
@@ -176,10 +176,25 @@ describe('the vendor subscription', () => {
 
   it('reads anything but webhook as polling, and blanks as null', () => {
     expect(parseVendor({ pollSource: 'webhook', keyConfigured: true, monitorId: 'm1', lastOkAt: '2026-11-29T10:00:00Z', lastError: '' }))
-      .toEqual({ pollSource: 'webhook', keyConfigured: true, monitorId: 'm1', lastOkAt: '2026-11-29T10:00:00Z', lastError: null });
+      .toEqual({ pollSource: 'webhook', keyConfigured: true, monitorId: 'm1', lastOkAt: '2026-11-29T10:00:00Z', lastError: null, health: null, healthAt: null, healthError: null });
     expect(parseVendor({ pollSource: 'rss' })).toEqual({
       pollSource: 'reddit', keyConfigured: false, monitorId: null, lastOkAt: null, lastError: null,
+      health: null, healthAt: null, healthError: null,
     });
+  });
+
+  it('reads the monitor health, and counts a feed the vendor is behind on as erroring', () => {
+    const vendor = parseVendor({
+      pollSource: 'webhook', healthAt: '2026-12-20T02:26:00Z',
+      health: { active: true, destination: 'ok', failed24h: 0, feeds: 'degraded', feedsBehind: [{ subreddit: 'HomeLab', state: 'stalled' }] },
+    })!;
+    expect(vendor.health).toMatchObject({ active: true, failed24h: 0, delivered24h: null });
+    expect(vendorStopped(vendor.health!)).toBe(false);
+    expect(vendorStopped({ ...vendor.health!, destination: 'no_live_webhook' })).toBe(true);
+    expect(vendorStopped({ ...vendor.health!, active: false })).toBe(true);
+    expect(feedBehind(vendor, 'homelab')?.state).toBe('stalled');
+    expect(subredditsErroring([sub({ name: 'homelab', vendor_status: 'synced' })], vendor)).toBe(1);
+    expect(parseVendor({ pollSource: 'webhook', health: { failed24h: 3 } })!.health).toBeNull();
   });
 
   it('counts refused subscriptions by webhook and failing polls otherwise, enabled only', () => {
