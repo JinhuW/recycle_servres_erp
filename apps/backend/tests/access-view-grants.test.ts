@@ -75,8 +75,9 @@ const ROWS: { key: AccessKey; reads: string[]; posts?: string[]; refused: [Metho
   {
     key: 'transfers.view',
     reads: ['/api/inventory/transfer-orders'],
+    // Receiving one is theirs; creating one takes the stock list too.
     refused: [
-      post(`/api/inventory/transfer-orders/${Z}/receive`), post(`/api/inventory/transfer-orders/${Z}/reopen`),
+      post(`/api/inventory/transfer-orders/${Z}/reopen`),
       ['DELETE', `/api/inventory/transfer-orders/${Z}`], post('/api/inventory/transfer'),
     ],
   },
@@ -284,10 +285,10 @@ const read = async (token: string, path: string): Promise<Any> => {
 describe('inventory', () => {
   beforeEach(async () => { await resetDb(); });
 
-  it('shows every lot with its cost to inventory.view, and own lots without it to anyone else', async () => {
+  it('shows every lot to inventory.view, with its cost to inventory_costs.view, and own lots without it to anyone else', async () => {
     const alex = await loginAs(ALEX);
     const all = (await read(alex.token, '/api/inventory')).items as Any[];
-    const token = await marcus('inventory.view');
+    const token = await marcus('inventory.view', 'inventory_costs.view');
     const seen = (await read(token, '/api/inventory')).items as Any[];
     expect(seen.map((i) => i.id)).toEqual(all.map((i) => i.id));
     expect(seen.map((i) => i.unit_cost)).toEqual(all.map((i) => i.unit_cost));
@@ -329,7 +330,7 @@ describe('inventory', () => {
       (${lot.id}, 'transferred', ${sql.json({ qty: 1, transfer_order_id: 'TO-X' })}),
       (${lot.id}, 'ebay_listed', ${sql.json({ qty: 1, listing: 'EB-T1' })}),
       (${lot.id}, 'edited', ${sql.json({ field: 'unitCost', from: '1', to: '2' })})`;
-    const token = await marcus('inventory.view');
+    const token = await marcus('inventory.view', 'inventory_costs.view');
     const shown = async () => {
       const row = ((await read(token, '/api/inventory?ebay=listed')).items as Any[]);
       const rows = (await api<Any>('POST', '/api/inventory/rows', { token, body: { ids: [lot.id] } })).body.items[0];
@@ -347,7 +348,7 @@ describe('inventory', () => {
       expect((await api('GET', `/api/inventory/${lot.id}/${tab}`, { token })).status).toBe(403);
     }
 
-    await hold('inventory.view', 'sellorders.view', 'transfers.view', 'ebay.view');
+    await hold('inventory.view', 'inventory_costs.view', 'sellorders.view', 'transfers.view', 'ebay.view');
     const full = await shown();
     expect(full.row).toHaveLength(1);
     expect(full.row[0].ebay[0].listingId).toBe('EB-T1');
@@ -381,7 +382,6 @@ describe('inventory', () => {
 
     await hold('inventory.view');
     const bare = await item(token);
-    expect(bare).toHaveProperty('unit_cost');
     expect(bare).not.toHaveProperty('transfer_order_id');
     expect(bare).not.toHaveProperty('line_held');
     await hold('inventory.view', 'transfers.view');

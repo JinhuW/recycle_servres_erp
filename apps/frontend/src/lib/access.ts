@@ -34,6 +34,16 @@ export function useCan(): (key: AccessKey) => boolean {
   return (key) => held.includes(key);
 }
 
+/**
+ * Which figures the stock screens show. Someone without the whole stock sees
+ * their own lots, priced but without what they cost.
+ */
+export function useStockMoney(): { cost: boolean; price: boolean } {
+  const can = useCan();
+  const cost = can('inventory.view') && can('inventory_costs.view');
+  return { cost, price: cost || !can('inventory.view') };
+}
+
 const WORKS = new Set<AccessKey>(ACCESSES.filter(a => a.gives === 'work').map(a => a.key));
 
 /**

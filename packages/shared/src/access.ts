@@ -1,12 +1,13 @@
 // Every ability a member can hold. The list is code because each key needs a
 // check in the API; roles and extras are only sets of these keys.
 // `gives` is what a non-Manager gets from the key today: 'work' is the tab as
-// purchasers (or the eBay operator) have it, 'view' is read only, costs included.
+// purchasers (or the eBay operator) have it, or the part of it `noteKey` names;
+// 'view' is read only, costs included unless a key under the tab holds them.
 
 export type AccessKey =
   | 'analysis.view' | 'actions.view' | 'orders.view' | 'clients.view'
   | 'leads_reddit.view' | 'leads_website.view' | 'leads_facebook.view'
-  | 'market.view' | 'inventory.view' | 'inventory_data.view'
+  | 'market.view' | 'inventory.view' | 'inventory_costs.view' | 'inventory_data.view'
   | 'sellorders.view' | 'aftersales.view' | 'ebay.view' | 'transfers.view'
   | 'activity.view' | 'payments.view' | 'rmb.view'
   | 'fleet.view' | 'tracker.view' | 'wechat.view'
@@ -21,6 +22,8 @@ export type AccessDef = {
   group: 'workspace' | 'oversight' | 'admin';
   gives: 'work' | 'view';
   grantable: boolean;
+  /** The tab this is a part of. Held without it, it counts for nothing. */
+  needs?: AccessKey;
   startsWith: readonly BuiltInRoleId[];
 };
 
@@ -39,11 +42,12 @@ export const ACCESSES: readonly AccessDef[] = [
   { key: 'leads_facebook.view', labelKey: 'nav_leads_facebook',  group: 'workspace', gives: 'view', grantable: true, startsWith: M },
   { key: 'market.view',         labelKey: 'nav_market',          group: 'workspace', gives: 'work', grantable: true, startsWith: MP },
   { key: 'inventory.view',      labelKey: 'nav_inventory_stock', group: 'workspace', gives: 'view', grantable: true, startsWith: M },
+  { key: 'inventory_costs.view', labelKey: 'access_inventory_costs', noteKey: 'access_inventory_costs_note', group: 'workspace', gives: 'view', grantable: true, startsWith: M, needs: 'inventory.view' },
   { key: 'inventory_data.view', labelKey: 'nav_inventory_data',  group: 'workspace', gives: 'view', grantable: true, startsWith: M },
   { key: 'sellorders.view',     labelKey: 'nav_sellorders',      group: 'workspace', gives: 'view', grantable: true, startsWith: M },
   { key: 'aftersales.view',     labelKey: 'nav_aftersales',      group: 'workspace', gives: 'view', grantable: true, startsWith: M },
   { key: 'ebay.view',           labelKey: 'nav_ebay',            group: 'workspace', gives: 'work', grantable: true, startsWith: ME },
-  { key: 'transfers.view',      labelKey: 'nav_transfers',       group: 'workspace', gives: 'view', grantable: true, startsWith: M },
+  { key: 'transfers.view',      labelKey: 'nav_transfers',       noteKey: 'access_transfers_note', group: 'workspace', gives: 'work', grantable: true, startsWith: M },
   { key: 'activity.view',       labelKey: 'nav_activity',        group: 'oversight', gives: 'view', grantable: true, startsWith: M },
   { key: 'payments.view',       labelKey: 'nav_payments',        group: 'oversight', gives: 'view', grantable: true, startsWith: M },
   { key: 'rmb.view',            labelKey: 'nav_rmbFlow',         group: 'oversight', gives: 'view', grantable: true, startsWith: M },
@@ -67,6 +71,12 @@ export function builtInAccess(role: BuiltInRoleId): AccessKey[] {
 export function parseAccess(keys: readonly string[]): AccessKey[] {
   const asked = new Set(keys);
   return ALL_ACCESS.filter((k) => asked.has(k));
+}
+
+/** `keys` less any whose own tab (`needs`) isn't among them. */
+export function withoutOrphans(keys: readonly AccessKey[]): AccessKey[] {
+  const orphans = ACCESSES.filter((a) => a.needs && !keys.includes(a.needs)).map((a) => a.key);
+  return keys.filter((k) => !orphans.includes(k));
 }
 
 /**

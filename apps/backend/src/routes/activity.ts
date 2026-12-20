@@ -5,7 +5,7 @@ import {
 } from '@recycle-erp/shared';
 import { getDb } from '../db';
 import { canRead, requireAccess } from '../lib/access';
-import { visibleDetailSql, visiblePriceSourceSql } from '../lib/eventDetail';
+import { stockEventsFrag, visibleDetailSql, visiblePriceSourceSql } from '../lib/eventDetail';
 import { isIsoInstant } from '../lib/isoInstant';
 import { dayStart } from '../lib/reporting-window';
 import { restageSoldEvent, soldSettleEventSql } from '../services/orderSold';
@@ -113,7 +113,7 @@ activity.get('/', requireAccess('activity.view'), async (c) => {
             AND (${searchFrag(['e.order_id', 'act.name'])})`,
     so: sql`${sinceFrag} AND ${kindFrag('so')} AND ${actorFrag('actor_id')}
             AND (${searchFrag(['e.sell_order_id', 'act.name'])})`,
-    inv: sql`${sinceFrag} AND ${kindFrag('inv')} AND ${actorFrag('actor_id')}
+    inv: sql`${stockEventsFrag(sql, u)} AND ${sinceFrag} AND ${kindFrag('inv')} AND ${actorFrag('actor_id')}
             AND (${searchFrag(['l.part_number', 'l.brand', 'l.description', 'act.name'])})`,
     // Every ref_price_events row is a `priced` action, so any other action
     // filter excludes the branch outright.

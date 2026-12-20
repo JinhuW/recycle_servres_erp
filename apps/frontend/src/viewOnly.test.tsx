@@ -67,6 +67,8 @@ const NOTE = 'View only. Ask a manager to make changes.';
 type Case = {
   name: string;
   key: AccessKey;
+  /** Held besides `key`. */
+  also?: AccessKey[];
   path: string;
   page: () => JSX.Element;
   /** What the page may read with `key` alone. A viewer's call to anything else fails the test. */
@@ -100,7 +102,7 @@ const links = (html: string) => [...html.matchAll(/<a\b[^>]* href="([^"]*)"/g)].
 function checks(c: Case) {
   describe(c.name, () => {
     it('tells a viewer so, with nothing that writes and no call it would be refused', async () => {
-      const page = await open(custom(c.key), c.path, c.page, c.reads);
+      const page = await open(custom(c.key, ...(c.also ?? [])), c.path, c.page, c.reads);
       expect(page.text.split(NOTE)).toHaveLength(2);
       for (const w of c.writes) expect(page.controls.filter(x => x.includes(w)), w).toEqual([]);
       for (const k of c.keeps ?? []) expect(has(page.controls, k), k).toBe(true);
@@ -127,11 +129,16 @@ const transfer = {
   created_at: day, received_at: null, created_by_name: 'Al', item_count: 1, unit_count: 1, lines: [],
 };
 
-checks({
-  name: 'Transfers', key: 'transfers.view', path: '/transfers', page: () => <DesktopTransfers />,
-  reads: { '/api/inventory/transfer-orders': { orders: [transfer, { ...transfer, id: 'TO-2', status: 'Received' }] } },
-  writes: ['Confirm received', 'Discard', 'Re-open'],
-  keeps: ['Pending', 'Print manifest', 'Export CSV'],
+it('lets whoever holds Transfers confirm one arrived, and leaves undoing it to a manager', async () => {
+  const reads = { '/api/inventory/transfer-orders': { orders: [transfer, { ...transfer, id: 'TO-2', status: 'Received' }] } };
+  const at = (user: User) => open(user, '/transfers', () => <DesktopTransfers />, reads);
+  const staff = await at(custom('transfers.view'));
+  expect(staff.text).not.toContain(NOTE);
+  for (const c of ['Confirm received', 'Pending', 'Print manifest', 'Export CSV']) expect(has(staff.controls, c), c).toBe(true);
+  for (const c of ['Discard', 'Re-open']) expect(has(staff.controls, c), c).toBe(false);
+  expect(staff.unanswered).toEqual([]);
+  const all = await at(manager);
+  for (const c of ['Confirm received', 'Discard', 'Re-open']) expect(has(all.controls, c), c).toBe(true);
 });
 
 const customer = { id: 'c1', name: 'Northwind', short: 'NW', region: 'US' };
@@ -382,7 +389,7 @@ const picked = ['desktop.inventory.selected', 'desktop.inventory.selectedRows'];
 const pickOne = () => { remembered[picked[0]!] = new Set(['l1']); remembered[picked[1]!] = new Map([['l1', lot]]); };
 
 checks({
-  name: 'Inventory', key: 'inventory.view', path: '/inventory', page: () => { pickOne(); return <Stock />; }, reads: stockReads,
+  name: 'Inventory', key: 'inventory.view', also: ['inventory_costs.view'], path: '/inventory', page: () => { pickOne(); return <Stock />; }, reads: stockReads,
   writes: ['Share', 'Send to eBay', 'Transfer', 'Add to sell order', 'Create sell order'],
   keeps: ['Export', 'Activity log', 'DEN', 'Columns', 'Clear'], says: ['Samsung', '$20.00'],
   unsaid: ['Pick items', 'only items you submitted', 'Hide', 'On eBay'],
@@ -403,10 +410,38 @@ const lotMore = {
 };
 const Lot = () => <DesktopInventoryEdit itemId="l1" onCancel={() => undefined} onSaved={() => undefined} />;
 checks({
-  name: 'An open inventory record', key: 'inventory.view', path: '/inventory/l1', page: Lot, reads: lotReads, more: lotMore,
+  name: 'An open inventory record', key: 'inventory.view', also: ['inventory_costs.view'], path: '/inventory/l1', page: Lot, reads: lotReads, more: lotMore,
   writes: ['Send to eBay', 'Save', 'Cancel', 'select', 'input', 'Archive', 'found'], keeps: ['Back', 'Pricing', 'Activity log'],
   says: ['RDIMM', 'M393A4K40', 'PO-9'], unsaid: ['Linked sell orders', 'No sell orders', 'eBay', 'Correct them here', 'Danger'],
 });
+// As the API answers someone without inventory_costs.view.
+const bare = ({ unit_cost: _c, sell_price: _s, unit_cost_min: _i, unit_cost_max: _x, unit_cost_avg: _a, ...row }: Record<string, unknown>) => row;
+const MONEY = /\$|unit cost|sell price|profit|margin|revenue|pricing/i;
+it('shows a warehouse role stock without a figure or a column for one, and lets it transfer', async () => {
+  const listReads = {
+    ...stockReads, '/api/inventory?': { items: [bare(lot)], nextCursor: null },
+    '/api/inventory/products?': { ...stockReads['/api/inventory/products?'], products: [{ ...bare(product), lines: [bare(lot)] }] },
+  };
+  pickOne();
+  const list = await open(custom('inventory.view', 'transfers.view'), '/inventory', Stock, listReads);
+  expect(list.text).toContain('Samsung');
+  expect(list.text).not.toMatch(MONEY);
+  expect(list.text).toContain('You can transfer stock between warehouses');
+  expect(has(list.controls, 'Transfer')).toBe(true);
+  for (const c of ['Create sell order', 'Add to sell order', 'Send to eBay', 'Share']) expect(has(list.controls, c), c).toBe(false);
+  expect(list.unanswered).toEqual([]);
+
+  const record = await open(custom('inventory.view', 'transfers.view'), '/inventory/l1', Lot, {
+    '/api/inventory/l1': { item: bare(lot), events: [] }, '/api/inventory?q=': { items: [bare(lot)] }, '/api/market/parts': { items: [] },
+  });
+  expect(record.text).toContain('M393A4K40');
+  expect(record.text).not.toMatch(MONEY);
+  expect(record.unanswered).toEqual([]);
+
+  pickOne();
+  expect(has((await open(custom('inventory.view'), '/inventory', Stock, listReads)).controls, 'Transfer')).toBe(false);
+});
+
 it('shows an inventory record the cards of the tabs its reader holds, and asks for no others', async () => {
   const at = (...keys: AccessKey[]) => open(custom('inventory.view', ...keys), '/inventory/l1', Lot, { ...lotReads, ...lotMore });
   const sales = await at('sellorders.view');

@@ -189,12 +189,12 @@ Print manifest, Copy link, Share order, Back, Close). No error dialog.
 | --- | --- | --- | --- | --- | --- |
 | D1 | Yuki | Desktop | Leads ▸ Website. Open R4C-9001 (Dana Ruiz). | Lead and its message shown. No Reply, Convert, Save customer or Open PO. | |
 | D2 | Yuki | Desktop | Leads ▸ Facebook. Open the chat with Jaden. Then open `#/leads/facebook/settings`. | No message box, no Settings tab. The settings address lands on Chats. | |
-| D3 | Yuki | Desktop | Inventory ▸ Stock. Click a part row to see its lots. | Lots listed; no Transfer, Send to eBay, Share or sell-order buttons. PO numbers are plain text. | |
+| D3 | Yuki | Desktop | Inventory ▸ Stock. Click a part row to see its lots. | Lots listed with no cost or sell price; Transfer is there, and no Send to eBay, Share or sell-order buttons. PO numbers are plain text. (Costs and Transfer changed in v1.527.0.) | |
 | D4 | Yuki | Desktop | Activity. Click the row "HGS-16000-390 Moved" (the sample transfer) ▸ **Open record**. | The lot opens read only: Details, Pricing & quantity, Activity log, Back. No Apply, Request transfer or danger zone. | |
 | D5 | Yuki | Desktop | Inventory ▸ Data. | Figures and filters only. | |
 | D6 | Yuki | Desktop | Sell orders. Open SO-4005. Then open `#/sell-orders/SO-4001/edit`. | List: Export, the status filters, Share order. SO-4005: Back to sell orders, Download, By warehouse / By PO / Combined; sign-off shown but nothing to press. The edit address lands on SO-4001 itself. ![](access-control-release-1/view-only-sell-order.png) | |
 | D7 | Yuki | Desktop | After-sales. Open AS-1001. Then open `#/after-sales/new`. | The case is shown as facts (issue, resolution, amount, RMB Flow). `/after-sales/new` lands on the After-sales list. | |
-| D8 | Yuki | Desktop | Transfers. | TO-1001 shown with Print manifest and Export CSV only. | |
+| D8 | Yuki | Desktop | Transfers. | TO-1001 shown with Print manifest, Export CSV and Confirm received; no Discard or Re-open. (Confirm received since v1.527.0.) | |
 | D9 | Yuki | Desktop | Activity. | Area filters only for areas Yuki holds. | |
 | D10 | Yuki | Desktop | Accounting ▸ Payments. Click a payment row. | **Ignore rules** opens read only. The drawer has Copy link and Close only; no Sync, no linking. ![](access-control-release-1/view-only-payments.png) | |
 | D11 | Yuki | Desktop | Accounting ▸ RMB Flow. Open an entry. Then open `#/accounting/review`. | No Record, Review mode, Edit or Void. The review address lands on RMB Flow. | |

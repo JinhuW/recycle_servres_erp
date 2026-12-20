@@ -36,11 +36,14 @@ archived members included, can't be deleted; move them first.
 
 ## The 20 tabs a role can give
 
-Each switch on the Roles screen is one tab. The label next to it says what a
+Each switch on the Roles screen is one tab, except **Costs and prices**, which
+is a part of Inventory › Stock and sits under it. The label next to it says what a
 member who is not a Manager gets from it today:
 
 - **Can work**: the tab as purchasers (or the eBay operator) have always had
-  it. They can create and edit their own records there.
+  it. They can create and edit their own records there. Transfers is the
+  exception: a member creates and receives transfers, and discarding or
+  re-opening one stays with a Manager.
 - **View only**: they can read the page and open its records, but every
   button that changes something is gone, and the page says
   "View only. Ask a manager to make changes." under its title.
@@ -57,12 +60,13 @@ member who is not a Manager gets from it today:
 | | Leads › Website | View only | |
 | | Leads › Facebook | View only | |
 | | Market value | Can work | |
-| | Inventory › Stock | View only | Yes |
+| | Inventory › Stock | View only | Only with the next switch |
+| | – Costs and prices | View only | Yes |
 | | Inventory › Data | View only | Yes |
 | | Sell orders | View only | Yes |
 | | After-sales | View only | Yes |
 | | eBay | Can work | |
-| | Transfers | View only | Yes |
+| | Transfers | Can work | |
 | Oversight | Activity | View only | Yes |
 | | Accounting › Payments | View only | Yes |
 | | Accounting › RMB Flow | View only | Yes |
@@ -75,6 +79,24 @@ one who holds eBay and nothing else: that member gets the eBay page alone, with
 no Home and no Settings, and on a phone a note that eBay is on desktop. Home
 shows only the parts of the tabs a member holds; with no tab at all it says
 "Your role doesn't open any pages yet. Ask a manager for access."
+
+## A warehouse role without costs
+
+Since v1.527.0 a role can work with the stock without learning what it cost.
+On Settings ▸ Roles make a role, for example "Warehouse", and switch on:
+
+- **Inventory › Stock**, and leave **Costs and prices** under it off;
+- **Transfers**.
+
+Its members see every item, its quantity, warehouse and status. Unit cost,
+sell price, profit and margin are missing from the list, the item page, the
+history, the Excel export and the phone. They move stock between warehouses and
+confirm that a transfer arrived. Quantities, statuses and prices stay with a
+Manager.
+
+Leave the tabs marked **Shows costs and prices** off, and Purchase orders,
+Market value and Analysis too: they show prices of their own. Costs and prices
+can only be on while Stock is, and can be given to one member as an extra.
 
 ## Manager-only rights
 
@@ -242,15 +264,17 @@ Connectors) follow the same tabs:
 Release 1 covers tabs and reading. Later releases add, area by area:
 
 - **Working in manager tabs.** A non-Manager given a manager tab (Sell
-  orders, Payments, Inventory and the other "View only" ones) can read it,
-  costs included, but not change anything there. Writing stays a Manager's
+  orders, Payments, Inventory and the other "View only" ones) can read it
+  but not change anything there. Writing stays a Manager's
   until that area is converted: Sell orders and After-sales next, then
-  Payments and RMB Flow, then Inventory and Transfers, then the rest.
+  Payments and RMB Flow, then Inventory, then the rest. Transfers was opened
+  in v1.527.0.
 - **Deciding.** Closing and signing off sell orders, approving POs and
   reviewing RMB entries become their own switches later. Today every active
   Manager is a required sell-order signer and RMB holder.
-- **Costs as a switch.** Hiding costs inside a tab ("See costs and profit")
-  comes with the Inventory stage.
+- **Costs as a switch in the other tabs.** Only Inventory › Stock has one.
+  Sell orders, Payments and the other marked tabs show their figures to
+  whoever holds them.
 - **Links to purchase orders for custom roles.** A custom role that holds
   Purchase orders gets no links to PO pages from other tabs yet; the PO
   number shows as plain text.
