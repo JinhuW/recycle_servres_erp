@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-19
 reporter: jinhu
 branch: feat/sell-orders-subnav
-pr:
+pr: 1413
 version: 1.526.0
 related: []
 ---
