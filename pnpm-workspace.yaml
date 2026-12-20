@@ -11,10 +11,13 @@ allowBuilds:
 # uuid@8 (via exceljs) carries GHSA-w5hq-g745-h8pq; exceljs only calls v4(),
 # which is API-compatible across the bump.
 # Advisories judged unreachable are listed here with the reason, and the
-# weekly audit (.github/workflows/dependency-audit.yml) ignores them. Empty
-# as of 2026-10-14: the locked production tree audits clean.
+# weekly audit (.github/workflows/dependency-audit.yml) ignores them.
 auditConfig:
-  ignoreGhsas: []
+  ignoreGhsas:
+    # unzipper (via exceljs, which allows only 0.10.x): the flaw is in
+    # Extract, which writes a zip's files to disk. exceljs calls only Parse,
+    # in its streaming reader, and the backend never uses that reader.
+    - GHSA-2756-j7rr-9464
 overrides:
   "exceljs>uuid": "^11.1.1"
   # exceljs → archiver → glob/minimatch pin brace-expansion 1.x and 2.x below
