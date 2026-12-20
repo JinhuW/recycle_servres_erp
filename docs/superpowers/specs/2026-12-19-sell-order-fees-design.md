@@ -14,6 +14,11 @@ After the first mockup:
 >
 > Pls also add a prompt dislog and inclue a note for the fees as well.
 
+After the second:
+
+> The payment can be link or create when we add the fees. You can consider the fee
+> here are type of paymemts
+
 ## Why
 
 A sell order records what the customer pays and nothing about what the sale
@@ -23,7 +28,8 @@ outgoing link that fits: linking money out to a sell order files it as a
 
 ## Approaches
 
-1. **Fee rows, each with an optional bank payment (recommended).** An order has
+1. **A fee is a payment of type Fee: a row on the order that links a payment or
+   creates one (recommended).** An order has
    any number of fees. A fee can be entered before the charge posts and linked
    later, and several fees on different orders can share one payment, so a
    carrier's combined bill splits. Costs a new table and a change to what
@@ -41,17 +47,24 @@ https://claude.ai/artifact/DV6R78AskmCU1GupWWhy9r. It has **Sell order**, **Paym
 tabs.
 
 **Sell order page.** A *Fees* card under the summary lists every cost of the sale,
-each with its note in full. *Add fee*, *Edit* and *Link payment* all open one
+each with its note in full. *Add fee*, *Edit* and *Add payment* all open one
 dialog (`Modal.tsx`):
 
 - **What was it for?** Shipping, Payment processing, Marketplace, Packing, Customs and
   duty, Insurance, Testing and repair, or Other, which asks for a name.
 - **Amount** in USD.
 - **Note**, optional, several lines, up to 500 characters.
-- **Payment**, optional. Picking one fills an empty amount with what is left on it,
-  and puts an exact match first. The **split bar** shows how much of the bill this
-  fee, other orders and nobody has taken. *No separate payment* is for a fee kept back
-  from the customer's payment, such as PayPal's, so the row stops asking for a link.
+- **Payment**, one of:
+  - **Link existing:** an outgoing bank payment (`PAY-n`) or an RMB Flow entry
+    (`AC-n`) that names no record. Picking one fills an empty amount with what is left
+    on it, and puts an exact match first. A bank payment can be shared, and the
+    **split bar** shows how much this fee, other orders and nobody has taken. An RMB
+    entry is used whole.
+  - **Create new:** Paid by, method and date, in RMB or USD. Saves an RMB Flow entry of
+    the new kind **Fee** with the fee, in one transaction. The bank side can't be
+    created by hand, because its rows come from the Mercury and PayPal sync.
+  - **Not now:** the fee counts and the row shows *Add payment*. *No separate payment* is
+    for a fee kept back from the customer's payment, such as PayPal's.
 
 The summary gains *Fees* and *Net after fees*, only once there is a
 fee. Net is in USD; a foreign-currency order uses its USD total.
@@ -93,7 +106,7 @@ same bill reads *Already on this order*.
   `sell_orders.updated_at`, so they can't conflict with an open edit.
 - The fees on a payment can't exceed its total. The check runs under the payment
   lock, so two people can't both take the last $40.
-- Only settled or pending outgoing USD payments. A payment that later fails or
+- Only settled or pending outgoing USD bank payments. A payment that later fails or
   reverses keeps its fee, with a warning on the row.
 - A payment with fees can't also be linked to a PO or sell order, marked a transfer,
   or put in an internal transaction. A payment already linked takes no fees.
@@ -102,16 +115,32 @@ same bill reads *Already on this order*.
 - `sellorders.view` sees fees. Payment details need `payments.view`. Writes need the
   same right as other sell-order edits; linking also needs the right to work Payments.
 
+- An RMB entry of kind Fee moves the payer's balance, joins the review queue, and can be
+  recorded from the RMB Flow page too, which adds the fee to the order as type Other.
+- Editing a fee's amount updates the entry it created, which clears its sign-off.
+  Removing the fee voids an entry it created, and only unlinks one it was linked to.
+  Voiding the entry from the RMB Flow leaves the fee asking for a payment.
+- An RMB fee's dollar amount is fixed at the book's rate for the day it is saved.
+- Fees never count toward the order's received total or name its payment receiver:
+  both read Sale entries and incoming payments only.
+
 ### Data
 
 `sell_order_fees`: `id`, `sell_order_id` (cascade), `kind` (CHECK), `name`
 (required for `other`), `amount_usd
 numeric(12,2) > 0`, `note`, `payment_id` → `bank_payments` (SET NULL),
-`no_separate_payment` (never with a `payment_id`), `created_by`,
+`entry_id` → `accounting_entries` (SET NULL, unique), `entry_created`,
+`no_separate_payment` (CHECK: at most one of these three), `created_by`,
 `created_at`, `updated_at`. Indexes on both foreign keys.
+
+`accounting_entries.kind` gains `fee`, which takes a `sell_order_id`; two CHECKs change.
 
 ## Where it touches
 
+- `ACCOUNTING_KINDS` and `KIND_TARGET` (`packages/shared/src/accounting.ts`) gain `fee`.
+  The RMB Flow's filters, totals, entry dialog and phone sheet read them, and its labels
+  need both languages. The order's RMB ledger (`/accounting/by-sell-order`) must leave
+  fees out.
 - `unlinkedFrag` / `openRowFrag` (`banktx/match.ts`) learn "fully covered by fees".
   The queue, tiles, Home count and ignore rules all read them.
 - Every `isLinked` guard (`bankTx.ts`, `internalTx.ts`, `sync.ts`) needs the same
@@ -135,5 +164,5 @@ numeric(12,2) > 0`, `note`, `payment_id` → `bank_payments` (SET NULL),
 
 ## Out of scope
 
-Buying labels, guessing which order a carrier bill belongs to, fees paid through the
-RMB Flow, and fees in other currencies.
+Buying labels, guessing which order a carrier bill belongs to, fees in
+currencies other than USD and RMB.
