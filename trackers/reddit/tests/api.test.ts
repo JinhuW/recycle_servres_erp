@@ -338,7 +338,8 @@ describe('vendor subscription', () => {
   it('lists each subreddit\'s vendor status and the state of the sync', async () => {
     await db.sql`INSERT INTO subreddits (name, vendor_status, vendor_error)
                  VALUES ('minerswap', 'refused', 'capacity')`;
-    await db.sql`UPDATE vendor_sync_state SET monitor_id = 'mon-1', last_error = 'HTTP 503'`;
+    await db.sql`UPDATE vendor_sync_state SET monitor_id = 'mon-1', last_error = 'HTTP 503',
+                    health = '{"active": true}'::jsonb, health_error = 'HTTP 500'`;
 
     const body = await (await request('/api/subreddits')).json() as {
       subreddits: Array<Record<string, unknown>>; vendor: Record<string, unknown>;
@@ -347,8 +348,10 @@ describe('vendor subscription', () => {
     expect(body.subreddits[0]).toMatchObject({name: 'minerswap', vendor_status: 'refused', vendor_error: 'capacity'});
     expect(body.vendor).toEqual({
       pollSource: 'reddit', keyConfigured: false, monitorId: 'mon-1', lastOkAt: null, lastError: 'HTTP 503',
+      health: {active: true}, healthAt: null, healthError: 'HTTP 500',
     });
-    await db.sql`UPDATE vendor_sync_state SET monitor_id = NULL, last_error = NULL`;
+    await db.sql`UPDATE vendor_sync_state SET monitor_id = NULL, last_error = NULL,
+                    health = NULL, health_error = NULL`;
   });
 
   it('takes a sync request, which is not read as a subreddit name', async () => {

@@ -2324,7 +2324,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 - Creator-only reopen (v1.15.0).
 - **Who was paid is read from the payments themselves** (v1.520.0); nobody picks
   it. Only the order's Payment card shows it: the order page's *Payment
-  receiver* field and the list's column are gone (v1.525.4).
+  receiver* field and the list's column are gone (v1.526.1).
 - **One Payment card shows how the order was paid** (v1.523.0), in the side
   column: the bank payments linked to it and its RMB Flow entries (Sale entries
   and its cases' refunds), each with its own net received, and the order total.
@@ -3855,7 +3855,15 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   with Remove and Retry sync as on Settings ▸ AI models. Remove is refused
   while the tracker polls by webhook (v1.511.9, RS-701), since the webhook needs
   the key; switch the poll source to Reddit first. Without a key the
-  tracker's sync idles and the bar says so. A tracker older than the sync
+  tracker's sync idles and the bar says so. Since v1.526.0 (RS-730) a second
+  line gives the monitor's own health, read every 5 minutes: running or
+  paused, how many subreddit feeds are live, posts delivered, failed and
+  withheld in 24 hours, any estimate of missed posts, and how much of the
+  plan's subreddit limit is used. A subreddit whose feed the vendor is behind
+  on says so in its row and counts as *erroring*. The tracker sends the same
+  trouble to the ops Telegram group (*Reddit · Workers*): a stopped monitor at
+  once, feeds behind for 30 minutes, more than 10 failed deliveries in a day,
+  and health that can't be read for 45 minutes. A tracker older than the sync
   shows the page as before. The nightly prod→dev copy empties the key.
   Fleet shows the worker legend, workers table and recent matches.
   The workers toolbar matches

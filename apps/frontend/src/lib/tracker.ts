@@ -57,19 +57,86 @@ export type TrackerVendor = {
   monitorId: string | null;
   lastOkAt: string | null;
   lastError: string | null;
+  // Null before the first read, without a key, and from a tracker older than
+  // the health read.
+  health: VendorHealth | null;
+  healthAt: string | null;
+  healthError: string | null;
 };
+
+// What the vendor says about the monitor itself, read every five minutes. The
+// full shape is the tracker's src/loops/vendorHealth.ts.
+export type VendorHealth = {
+  active: boolean;
+  pausedReason: string | null;
+  destination: string | null;
+  destinationDetail: string | null;
+  delivered24h: number | null;
+  failed24h: number | null;
+  suppressed24h: number | null;
+  feeds: string | null;
+  feedsLive: number | null;
+  feedsExpected: number | null;
+  feedsBehind: VendorFeedBehind[];
+  coverage: string | null;
+  missedEstimate: number | null;
+  subredditsUsed: number | null;
+  subredditsTotal: number | null;
+};
+export type VendorFeedBehind = { subreddit: string; state: string; lastPollAt: string | null; error: string | null };
+
+const textOrNull = (x: unknown) => (typeof x === 'string' && x !== '' ? x : null);
+const numberOrNull = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+
+function parseVendorHealth(raw: unknown): VendorHealth | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const h = raw as Record<string, unknown>;
+  if (typeof h.active !== 'boolean') return null;
+  return {
+    active: h.active,
+    pausedReason: textOrNull(h.pausedReason),
+    destination: textOrNull(h.destination),
+    destinationDetail: textOrNull(h.destinationDetail),
+    delivered24h: numberOrNull(h.delivered24h),
+    failed24h: numberOrNull(h.failed24h),
+    suppressed24h: numberOrNull(h.suppressed24h),
+    feeds: textOrNull(h.feeds),
+    feedsLive: numberOrNull(h.feedsLive),
+    feedsExpected: numberOrNull(h.feedsExpected),
+    feedsBehind: (Array.isArray(h.feedsBehind) ? h.feedsBehind as Record<string, unknown>[] : []).map(f => ({
+      subreddit: String(f.subreddit ?? ''),
+      state: String(f.state ?? ''),
+      lastPollAt: textOrNull(f.lastPollAt),
+      error: textOrNull(f.error),
+    })),
+    coverage: textOrNull(h.coverage),
+    missedEstimate: numberOrNull(h.missedEstimate),
+    subredditsUsed: numberOrNull(h.subredditsUsed),
+    subredditsTotal: numberOrNull(h.subredditsTotal),
+  };
+}
+
+/** The monitor is paused, or has no webhook to deliver to: no post arrives. */
+export const vendorStopped = (h: VendorHealth): boolean =>
+  !h.active || (h.destination !== null && h.destination !== 'ok');
+
+/** The vendor's trouble with one subreddit's feed, if it reports any. */
+export const feedBehind = (vendor: TrackerVendor | null, name: string): VendorFeedBehind | null =>
+  vendor?.health?.feedsBehind.find(f => f.subreddit.toLowerCase() === name.toLowerCase()) ?? null;
 
 /** Null for a tracker older than the vendor sync, which sends no `vendor`. */
 export function parseVendor(raw: unknown): TrackerVendor | null {
   if (!raw || typeof raw !== 'object') return null;
   const v = raw as Record<string, unknown>;
-  const text = (x: unknown) => (typeof x === 'string' && x !== '' ? x : null);
   return {
     pollSource: v.pollSource === 'webhook' ? 'webhook' : 'reddit',
     keyConfigured: v.keyConfigured === true,
-    monitorId: text(v.monitorId),
-    lastOkAt: text(v.lastOkAt),
-    lastError: text(v.lastError),
+    monitorId: textOrNull(v.monitorId),
+    lastOkAt: textOrNull(v.lastOkAt),
+    lastError: textOrNull(v.lastError),
+    health: parseVendorHealth(v.health),
+    healthAt: textOrNull(v.healthAt),
+    healthError: textOrNull(v.healthError),
   };
 }
 
@@ -77,13 +144,13 @@ export function parseVendor(raw: unknown): TrackerVendor | null {
 export const vendorFed = (vendor: TrackerVendor | null): boolean => vendor?.pollSource === 'webhook';
 
 /**
- * Enabled subreddits that aren't delivering: ones the vendor refused when
- * posts arrive by webhook, ones whose polls fail otherwise.
+ * Enabled subreddits that aren't delivering: ones the vendor refused or is
+ * behind on when posts arrive by webhook, ones whose polls fail otherwise.
  */
 export function subredditsErroring(subs: readonly TrackerSubreddit[], vendor: TrackerVendor | null): number {
   const on = subs.filter(s => s.enabled);
   return vendorFed(vendor)
-    ? on.filter(s => s.vendor_status === 'refused').length
+    ? on.filter(s => s.vendor_status === 'refused' || feedBehind(vendor, s.name)).length
     : on.filter(s => s.consecutive_errors > 0).length;
 }
 
