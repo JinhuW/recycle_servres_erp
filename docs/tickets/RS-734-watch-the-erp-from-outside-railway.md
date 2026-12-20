@@ -2,7 +2,7 @@
 id: RS-734
 title: Watch the ERP from outside Railway
 type: task
-status: in-review
+status: done
 priority: P1
 created: 2026-12-19
 reporter: jinhu
