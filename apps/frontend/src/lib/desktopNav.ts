@@ -63,8 +63,15 @@ export const DESKTOP_NAV: readonly NavGroup[] = [
           { id: 'inventorydata', tKey: 'nav_inventory_data',  icon: 'analytics', access: 'inventory_data.view' },
         ],
       },
-      { id: 'sellorders', tKey: 'nav_sellorders', icon: 'tag',        access: 'sellorders.view' },
-      { id: 'aftersales', tKey: 'nav_aftersales', icon: 'refresh',    access: 'aftersales.view' },
+      // The sales, and the cases customers open on them.
+      {
+        tKey: 'nav_sellorders',
+        icon: 'tag',
+        children: [
+          { id: 'sellorders', tKey: 'nav_sellorders_list', icon: 'tag',     access: 'sellorders.view' },
+          { id: 'aftersales', tKey: 'nav_aftersales',      icon: 'refresh', access: 'aftersales.view' },
+        ],
+      },
       // For someone who holds nothing else, the whole app: no Home, no Settings.
       { id: 'ebay',       tKey: 'nav_ebay',       icon: 'package',    access: 'ebay.view' },
       { id: 'transfers',  tKey: 'nav_transfers',  icon: 'truck',      access: 'transfers.view' },

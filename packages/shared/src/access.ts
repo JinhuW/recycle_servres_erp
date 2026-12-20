@@ -44,7 +44,7 @@ export const ACCESSES: readonly AccessDef[] = [
   { key: 'inventory.view',      labelKey: 'nav_inventory_stock', group: 'workspace', gives: 'view', grantable: true, startsWith: M },
   { key: 'inventory_costs.view', labelKey: 'access_inventory_costs', noteKey: 'access_inventory_costs_note', group: 'workspace', gives: 'view', grantable: true, startsWith: M, needs: 'inventory.view' },
   { key: 'inventory_data.view', labelKey: 'nav_inventory_data',  group: 'workspace', gives: 'view', grantable: true, startsWith: M },
-  { key: 'sellorders.view',     labelKey: 'nav_sellorders',      group: 'workspace', gives: 'view', grantable: true, startsWith: M },
+  { key: 'sellorders.view',     labelKey: 'nav_sellorders_list', group: 'workspace', gives: 'view', grantable: true, startsWith: M },
   { key: 'aftersales.view',     labelKey: 'nav_aftersales',      group: 'workspace', gives: 'view', grantable: true, startsWith: M },
   { key: 'ebay.view',           labelKey: 'nav_ebay',            group: 'workspace', gives: 'work', grantable: true, startsWith: ME },
   { key: 'transfers.view',      labelKey: 'nav_transfers',       noteKey: 'access_transfers_note', group: 'workspace', gives: 'work', grantable: true, startsWith: M },
