@@ -27,7 +27,6 @@ import {
   subredditsErroring,
   trackerApi,
   vendorFed,
-  vendorStopped,
   feedBehind,
   workerHaystack,
   WORKERS_PAGE_SIZE,
@@ -42,7 +41,6 @@ import {
   type TrackerVendor,
   type TrackerWorker,
   type VendorFeedBehind,
-  type VendorKeyStatus,
   type VendorStatus,
   type TrackerWorkerRole,
 } from '../../lib/tracker';
@@ -53,6 +51,8 @@ import { Toggle } from './settings/_shared';
 import { AnalyticsCard } from './TrackerAnalytics';
 import { PromptsCard } from './TrackerPrompts';
 import { SeenCard } from './TrackerSeen';
+import { SettingsCard } from './TrackerSettings';
+import { StatusCard, TRACKER_SETTINGS_PATH } from './TrackerStatus';
 import '../../styles/facebookPool.css';
 
 // ─── Monitors ▸ Reddit ────────────────────────────────────────────────────────
@@ -89,7 +89,10 @@ export function DesktopTracker({ showToast }: Props) {
   const workflowOpen = path === '/tracker/workflow';
   const analyticsOpen = path === '/tracker/analytics';
   const seenOpen = path === '/tracker/seen';
-  const fleetOpen = !promptsOpen && !workflowOpen && !analyticsOpen && !seenOpen;
+  const statusOpen = path === '/tracker/status';
+  // Its one setting is a manager's; anyone else gets the fleet.
+  const settingsOpen = path === TRACKER_SETTINGS_PATH && mayWork;
+  const fleetOpen = !promptsOpen && !workflowOpen && !analyticsOpen && !seenOpen && !statusOpen && !settingsOpen;
 
   const [rules, setRules] = useState<TrackerRule[] | null>(null);
   const [subs, setSubs] = useState<TrackerSubreddit[] | null>(null);
@@ -113,7 +116,6 @@ export function DesktopTracker({ showToast }: Props) {
   const [creditUsd, setCreditUsd] = useState<number | null>(null);
   const [numberDialog, setNumberDialog] = useState<NumberSettingName | null>(null);
   const [deletingSub, setDeletingSub] = useState<TrackerSubreddit | null>(null);
-  const [vendorKeyDialog, setVendorKeyDialog] = useState(false);
 
   const fail = useCallback((err: unknown) => {
     if (err instanceof ApiError && err.status === 501) {
@@ -166,29 +168,33 @@ export function DesktopTracker({ showToast }: Props) {
     trackerApi.stats(new Date(Date.now() - STATS_WINDOW_MS)).then(setStats).catch(() => setStats('unavailable'));
   }, [fail]);
 
-  // Fleet and Workflow share the live post counts. A backgrounded tab polls
+  // Fleet, Workflow and Status share the live post counts. A backgrounded tab polls
   // nothing and catches up the moment it's back.
   useEffect(() => {
-    if (promptsOpen || analyticsOpen || seenOpen) return;
-    loadLive();
-    const refresh = () => { if (!document.hidden) loadLive(); };
+    if (promptsOpen || analyticsOpen || seenOpen || settingsOpen) return;
+    // The monitor's reading comes with the subreddit list.
+    const load = () => { loadLive(); if (statusOpen) loadSubs(); };
+    load();
+    const refresh = () => { if (!document.hidden) load(); };
     const timer = setInterval(refresh, REFRESH_MS);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [loadLive, promptsOpen, analyticsOpen, seenOpen]);
+  }, [loadLive, loadSubs, promptsOpen, analyticsOpen, seenOpen, statusOpen, settingsOpen]);
 
   const head = (
     <div className="page-head"><div><div className="page-sub">{t('nav_monitors')} / {t('nav_tracker')}</div>
-      <h1 className="page-title">{promptsOpen ? t('trkPromptsTitle') : workflowOpen ? t('trkWorkflowTitle') : analyticsOpen ? t('trkAnalyticsTitle') : seenOpen ? t('trkSeenTitle') : t('trkTitle')}</h1>
+      <h1 className="page-title">{promptsOpen ? t('trkPromptsTitle') : workflowOpen ? t('trkWorkflowTitle') : analyticsOpen ? t('trkAnalyticsTitle') : seenOpen ? t('trkSeenTitle') : statusOpen ? t('trkStatusTitle') : settingsOpen ? t('trkSettingsTitle') : t('trkTitle')}</h1>
       <ViewOnlyNote access="tracker.view" /></div></div>
   );
   const tabs = (
     <nav className="tabs fp-view-tabs" aria-label={t('trkViews')}>
       <a className={`tab ${fleetOpen ? 'active' : ''}`} href={hrefFor('/tracker')} onClick={onLinkClick('/tracker')}
         aria-current={fleetOpen ? 'page' : undefined}><Icon name="globe" size={14} />{t('fpFleet')}</a>
+      <a className={`tab ${statusOpen ? 'active' : ''}`} href={hrefFor('/tracker/status')} onClick={onLinkClick('/tracker/status')}
+        aria-current={statusOpen ? 'page' : undefined}><Icon name="check" size={14} />{t('trkTabStatus')}</a>
       <a className={`tab ${workflowOpen ? 'active' : ''}`} href={hrefFor('/tracker/workflow')} onClick={onLinkClick('/tracker/workflow')}
         aria-current={workflowOpen ? 'page' : undefined}><Icon name="arrow" size={14} />{t('trkTabWorkflow')}</a>
       <a className={`tab ${promptsOpen ? 'active' : ''}`} href={hrefFor('/tracker/prompts')} onClick={onLinkClick('/tracker/prompts')}
@@ -197,6 +203,8 @@ export function DesktopTracker({ showToast }: Props) {
         aria-current={analyticsOpen ? 'page' : undefined}><Icon name="analytics" size={14} />{t('trkTabAnalytics')}</a>
       <a className={`tab ${seenOpen ? 'active' : ''}`} href={hrefFor('/tracker/seen')} onClick={onLinkClick('/tracker/seen')}
         aria-current={seenOpen ? 'page' : undefined}><Icon name="eye" size={14} />{t('trkTabSeen')}</a>
+      {mayWork && <a className={`tab ${settingsOpen ? 'active' : ''}`} href={hrefFor(TRACKER_SETTINGS_PATH)} onClick={onLinkClick(TRACKER_SETTINGS_PATH)}
+        aria-current={settingsOpen ? 'page' : undefined}><Icon name="settings" size={14} />{t('trkTabSettings')}</a>}
     </nav>
   );
 
@@ -239,10 +247,14 @@ export function DesktopTracker({ showToast }: Props) {
           <AnalyticsCard locale={locale} />
         ) : seenOpen ? (
           <SeenCard locale={locale} />
+        ) : statusOpen ? (
+          <StatusCard subs={subs} vendor={vendor} counts={counts} stats={stats} locale={locale}
+            onReload={loadSubs} onError={fail} showToast={showToast} />
+        ) : settingsOpen ? (
+          <SettingsCard onChanged={loadSubs} />
         ) : workflowOpen ? (
           <FlowCard stats={stats} subs={subs} vendor={vendor} rules={rules} live={live} locale={locale}
             onSubsChanged={setSubs} onDeleteSub={setDeletingSub} onReloadSubs={loadSubs}
-            onSetVendorKey={() => setVendorKeyDialog(true)}
             onEditModel={() => setModelDialog(true)}
             stallMin={stallMin} maxTokens={maxTokens} creditUsd={creditUsd} onEditNumber={setNumberDialog}
             onError={fail} showToast={showToast} />
@@ -318,8 +330,6 @@ export function DesktopTracker({ showToast }: Props) {
           onError={fail}
         />
       )}
-
-      {vendorKeyDialog && <VendorKeyModal onClose={() => setVendorKeyDialog(false)} onChanged={loadSubs} />}
 
       {deletingSub && (
         <ConfirmDialog
@@ -677,7 +687,7 @@ type Setting = { label: string; value: string; fixed?: boolean; onEdit?: () => v
 // The Evaluate settings that are one number each, edited in one dialog.
 type NumberSettingName = 'stall' | 'tokens' | 'credit';
 
-function FlowCard({ stats, subs, vendor, rules, live, locale, onSubsChanged, onDeleteSub, onReloadSubs, onSetVendorKey, onEditModel, stallMin, maxTokens, creditUsd, onEditNumber, onError, showToast }: {
+function FlowCard({ stats, subs, vendor, rules, live, locale, onSubsChanged, onDeleteSub, onReloadSubs, onEditModel, stallMin, maxTokens, creditUsd, onEditNumber, onError, showToast }: {
   stats: TrackerStats | Unavailable | null;
   subs: TrackerSubreddit[] | null;
   vendor: TrackerVendor | null;
@@ -687,7 +697,6 @@ function FlowCard({ stats, subs, vendor, rules, live, locale, onSubsChanged, onD
   onSubsChanged: (update: (prev: TrackerSubreddit[] | null) => TrackerSubreddit[] | null) => void;
   onDeleteSub: (sub: TrackerSubreddit) => void;
   onReloadSubs: () => void;
-  onSetVendorKey: () => void;
   onEditModel: () => void;
   stallMin: number | null;
   maxTokens: number | null;
@@ -801,7 +810,7 @@ function FlowCard({ stats, subs, vendor, rules, live, locale, onSubsChanged, onD
               <div className="ff-flow-extra">
                 {k === 'poll' && (
                   <SubredditsPanel subs={subs} vendor={vendor} locale={locale} onChanged={onSubsChanged}
-                    onDelete={onDeleteSub} onReload={onReloadSubs} onSetVendorKey={onSetVendorKey}
+                    onDelete={onDeleteSub} onReload={onReloadSubs}
                     onError={onError} showToast={showToast} />
                 )}
                 {k === 'evaluate' && (
@@ -854,14 +863,13 @@ function LivePromptPanel({ prompt }: { prompt: string | null }) {
   );
 }
 
-function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, onSetVendorKey, onError, showToast }: {
+function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, onError, showToast }: {
   subs: TrackerSubreddit[] | null;
   vendor: TrackerVendor | null;
   locale: string;
   onChanged: (update: (prev: TrackerSubreddit[] | null) => TrackerSubreddit[] | null) => void;
   onDelete: (sub: TrackerSubreddit) => void;
   onReload: () => void;
-  onSetVendorKey: () => void;
   onError: (err: unknown) => void;
   showToast?: (msg: string, kind?: 'success' | 'error') => void;
 }) {
@@ -914,10 +922,9 @@ function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, 
       <div className="fp-section-label">{t('trkSubsTitle')}</div>
       <div className="rt-panel">
         {vendor && vendorFed(vendor) && (
-          <VendorBar vendor={vendor} locale={locale} onReload={onReload} onSetKey={onSetVendorKey}
+          <VendorBar vendor={vendor} locale={locale} onReload={onReload}
             onError={onError} showToast={showToast} />
         )}
-        {vendor && vendorFed(vendor) && vendor.keyConfigured && <VendorHealthBar vendor={vendor} locale={locale} />}
         {mayWork && (
           <div className="rt-add">
             <label className="rt-add-name">
@@ -975,12 +982,12 @@ function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, 
 }
 
 // The redditapis.com subscription, shown while posts arrive by its webhook:
-// whether the tracker's own sync is working, and the key it runs on.
-function VendorBar({ vendor, locale, onReload, onSetKey, onError, showToast }: {
+// whether the tracker's own sync is working. Status has the rest, and Settings
+// the key it runs on.
+function VendorBar({ vendor, locale, onReload, onError, showToast }: {
   vendor: TrackerVendor;
   locale: string;
   onReload: () => void;
-  onSetKey: () => void;
   onError: (err: unknown) => void;
   showToast?: (msg: string, kind?: 'success' | 'error') => void;
 }) {
@@ -1014,130 +1021,14 @@ function VendorBar({ vendor, locale, onReload, onSetKey, onError, showToast }: {
           : t('trkVendorWaiting')}
       </span>
       {mayWork && <>
-        <button className="btn sm" onClick={onSetKey}>{t('trkVendorSetKey')}</button>
+        {!vendor.keyConfigured && (
+          <a className="btn sm" href={hrefFor(TRACKER_SETTINGS_PATH)} onClick={onLinkClick(TRACKER_SETTINGS_PATH)}>{t('trkVendorSetKey')}</a>
+        )}
         <button className="btn sm" onClick={syncNow} disabled={asking || !vendor.keyConfigured}>
           {t('trkVendorSyncNow')}
         </button>
       </>}
     </div>
-  );
-}
-
-// The key is never pre-filled: the page only ever knows its last four.
-// What the vendor says about the monitor itself: running, its feeds, and the
-// last day's deliveries. Being in step, above, says only that the lists match.
-function VendorHealthBar({ vendor, locale }: { vendor: TrackerVendor; locale: string }) {
-  const { t } = useT();
-  const { health: h, healthAt, healthError } = vendor;
-  if (!h && !healthError) return null;
-  const n = (v: number | null) => (v === null ? '—' : v.toLocaleString(locale));
-  const parts: { text: string; bad?: boolean; title?: string }[] = [];
-  if (healthError) parts.push({ text: t('trkVendorHealthUnread'), bad: true, title: healthError });
-  if (h) {
-    parts.push(
-      !h.active ? { text: t('trkVendorPaused', { reason: h.pausedReason ?? '—' }), bad: true }
-        : vendorStopped(h) ? { text: t('trkVendorNoDest', { reason: h.destinationDetail ?? h.destination ?? '—' }), bad: true }
-        : { text: t('trkVendorRunning') },
-      { text: t('trkVendorFeeds', { live: n(h.feedsLive), total: n(h.feedsExpected) }), bad: h.feeds === 'degraded' },
-      { text: t('trkVendorDelivered', { n: n(h.delivered24h) }) },
-      { text: t('trkVendorFailed', { n: n(h.failed24h) }), bad: (h.failed24h ?? 0) > 0 },
-      { text: t('trkVendorWithheld', { n: n(h.suppressed24h) }), title: t('trkVendorWithheldHelp') },
-    );
-    if ((h.missedEstimate ?? 0) > 0) parts.push({ text: t('trkVendorMissed', { n: n(h.missedEstimate) }), bad: true });
-    if (h.subredditsTotal !== null) {
-      parts.push({ text: t('trkVendorPlan', { used: n(h.subredditsUsed), total: n(h.subredditsTotal) }) });
-    }
-    if (healthAt) parts.push({ text: t('trkVendorRead', { when: relTime(healthAt, locale) }) });
-  }
-  return (
-    <div className="rt-add rt-vendor-health" role="status" aria-label={t('trkVendorHealth')}>
-      {parts.map(p => <span key={p.text} className={p.bad ? 'fp-warn' : 'fp-muted'} title={p.title}>{p.text}</span>)}
-    </div>
-  );
-}
-
-function VendorKeyModal({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
-  const { t } = useT();
-  const [status, setStatus] = useState<VendorKeyStatus | null>(null);
-  const [value, setValue] = useState('');
-  const [busy, setBusy] = useState<'save' | 'remove' | 'sync' | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [trackerError, setTrackerError] = useState<string | null>(null);
-
-  const load = useCallback(() =>
-    trackerApi.vendorKey().then(setStatus).catch(e => setError(e instanceof Error ? e.message : String(e))),
-  []);
-  useEffect(() => { void load(); }, [load]);
-
-  async function run(kind: 'save' | 'remove' | 'sync') {
-    setBusy(kind);
-    setError(null);
-    try {
-      if (kind === 'remove') {
-        await trackerApi.removeVendorKey();
-        setTrackerError(null);
-      } else {
-        const r = kind === 'save' ? await trackerApi.setVendorKey(value.trim()) : await trackerApi.resyncVendorKey();
-        setTrackerError(r.trackerSynced ? null : (r.trackerError ?? ''));
-      }
-      if (kind !== 'sync') setValue('');
-      await load();
-      onChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const canStore = status?.canStore ?? false;
-  const unsynced = status?.configured === true && (trackerError !== null || status.trackerSynced === false);
-  return (
-    <Modal onClose={onClose} ariaLabel={t('trkVendorKeyLabel')} shellStyle={{ width: 520 }}>
-      <div className="modal-head">
-        <div className="modal-title">{t('trkVendorKeyLabel')}</div>
-      </div>
-      <div className="modal-body">
-        <div className="field">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-            <label className="label" htmlFor="trk-vendor-key" style={{ margin: 0 }}>{t('trkVendorKeyLabel')}</label>
-            {status && (
-              <span className={`chip ${status.configured && !status.unreadable ? 'pos' : 'muted'}`}>
-                {status.configured ? t('aiKeySetHere', { last4: status.last4 ?? '' }) : t('aiProviderNoKey')}
-              </span>
-            )}
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input id="trk-vendor-key" className="input mono" type="password" autoComplete="off" style={{ flex: 1 }}
-              placeholder={status?.configured ? t('aiKeyReplace') : t('aiKeyPaste')}
-              value={value} disabled={!canStore || busy !== null}
-              onChange={e => setValue(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && value.trim()) void run('save'); }} autoFocus />
-            <button className="btn primary" disabled={!canStore || !value.trim() || busy !== null} onClick={() => run('save')}>
-              {busy === 'save' ? t('aiKeyTesting') : t('save')}
-            </button>
-            {status?.configured && (
-              <button className="btn" disabled={busy !== null} onClick={() => run('remove')}>{t('aiKeyRemove')}</button>
-            )}
-          </div>
-          <span className="help">{t('trkVendorKeyHelp')}</span>
-          {error && <div className="help rt-help-invalid" role="alert">{error}</div>}
-          {status && !status.canStore && <div className="help rt-help-invalid">{t('aiKeyCantStore')}</div>}
-          {status?.unreadable && <div className="help rt-help-invalid">{t('aiKeyUnreadable')}</div>}
-          {unsynced && (
-            <div className="help rt-help-invalid" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span>{trackerError || t('aiKeyTrackerUnsynced')}</span>
-              <button className="btn sm" disabled={busy !== null} onClick={() => run('sync')}>
-                {busy === 'sync' ? t('aiKeyRetrying') : t('aiKeyRetrySync')}
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="modal-foot">
-        <button className="btn" onClick={onClose}>{t('close')}</button>
-      </div>
-    </Modal>
   );
 }
 

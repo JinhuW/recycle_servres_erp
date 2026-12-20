@@ -1,5 +1,5 @@
 ---
-id: RS-731
+id: RS-732
 title: Sell orders: remove the Payment receiver field and column
 type: story
 status: done
@@ -8,7 +8,7 @@ created: 2026-12-19
 reporter: jinhu
 branch: JinhuW/remove-sell-order-no
 pr: 1414
-version: 1.526.1
+version: 1.527.1
 related: [RS-721, RS-725]
 ---
 

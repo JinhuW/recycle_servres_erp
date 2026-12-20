@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   EVALUATOR_MODEL, evaluatorModelProblem, funnelCounts, parseNumberSetting, parseTrackerKeys, parseVendor,
   subredditsErroring, summarizeTrial, trackerProviderStatus,
-  TRIAL_MIN_LABELLED, feedBehind, vendorFed, vendorStopped, workerHaystack, type TrackerSubreddit, type TrackerWorker, type VsLive,
+  TRIAL_MIN_LABELLED, feedBehind, statusProblems, vendorFed, vendorStopped, workerHaystack, type TrackerSubreddit, type TrackerWorker, type VsLive,
 } from './tracker';
 import type { AiProviderStatus } from './aiModels';
 
@@ -195,6 +195,31 @@ describe('the vendor subscription', () => {
     expect(feedBehind(vendor, 'homelab')?.state).toBe('stalled');
     expect(subredditsErroring([sub({ name: 'homelab', vendor_status: 'synced' })], vendor)).toBe(1);
     expect(parseVendor({ pollSource: 'webhook', health: { failed24h: 3 } })!.health).toBeNull();
+  });
+
+  it('lists what is wrong, and nothing on a healthy tracker', () => {
+    const now = Date.parse('2026-12-20T03:00:00Z');
+    const stats = { posts: {}, oldestPending: null, failed: [] };
+    const healthy = { active: true, destination: 'ok', failed24h: 0, feeds: 'live', feedsLive: 1, feedsExpected: 1 };
+    const keys = (vendor: object, over: { live?: number; subs?: TrackerSubreddit[]; waitingSince?: string } = {}) =>
+      statusProblems(
+        parseVendor({ pollSource: 'webhook', keyConfigured: true, health: healthy, ...vendor }),
+        over.subs ?? [], { live: over.live ?? 1 },
+        over.waitingSince ? { ...stats, oldestPending: { reddit_id: 't3_a', discovered_at: over.waitingSince } } : stats, now,
+      ).map(p => p.key);
+
+    expect(keys({})).toEqual([]);
+    expect(keys({ keyConfigured: false, health: null })).toEqual(['trkStNoKey']);
+    expect(keys({ health: null })).toEqual(['trkStNoReading']);
+    expect(keys({ health: { ...healthy, active: false } })).toEqual(['trkVendorPaused']);
+    expect(keys({ health: { ...healthy, feeds: 'degraded', failed24h: 2 }, healthError: 'HTTP 500' }))
+      .toEqual(['trkStFeedsBehind', 'trkStFailedN', 'trkStHealthError']);
+    expect(keys({}, { live: 0, waitingSince: '2026-12-20T01:30:00Z' })).toEqual(['trkStNoWorkers', 'trkStStalled']);
+    expect(keys({}, { waitingSince: '2026-12-20T02:30:00Z' })).toEqual([]);
+    expect(keys({}, { subs: [sub({ name: 'a', vendor_status: 'refused' })] })).toEqual(['trkStRefused']);
+    // The monitor doesn't matter while the tracker polls Reddit itself.
+    expect(keys({ pollSource: 'reddit', keyConfigured: false, health: null })).toEqual([]);
+    expect(statusProblems(null, [], null, stats, now).map(p => p.key)).toEqual(['trkStUnread']);
   });
 
   it('counts refused subscriptions by webhook and failing polls otherwise, enabled only', () => {

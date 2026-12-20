@@ -2324,7 +2324,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 - Creator-only reopen (v1.15.0).
 - **Who was paid is read from the payments themselves** (v1.520.0); nobody picks
   it. Only the order's Payment card shows it: the order page's *Payment
-  receiver* field and the list's column are gone (v1.526.1).
+  receiver* field and the list's column are gone (v1.527.1).
 - **One Payment card shows how the order was paid** (v1.523.0), in the side
   column: the bank payments linked to it and its RMB Flow entries (Sale entries
   and its cases' refunds), each with its own net received, and the order total.
@@ -3848,22 +3848,29 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   reads **Last post**, and the Poll stage's *erroring* count is the refused
   ones. A bar above the table says whether the monitor is in step and when
   it was last checked, or the tracker's last error, with **Sync now**
-  (`POST /api/tracker/subreddits/vendor-sync`) and **Set key**. The
-  redditapis.com key is pasted there (`/api/tracker/secrets/redditapis_key`):
+  (`POST /api/tracker/subreddits/vendor-sync`).
+
+  The redditapis.com key is pasted on the **Settings** tab (v1.527.0, RS-731;
+  managers only, `/api/tracker/secrets/redditapis_key`):
   it is tested against the vendor, stored encrypted in `tracker_secrets`,
   pushed to the tracker, and shown again only as its last four characters,
   with Remove and Retry sync as on Settings ▸ AI models. Remove is refused
   while the tracker polls by webhook (v1.511.9, RS-701), since the webhook needs
   the key; switch the poll source to Reddit first. Without a key the
-  tracker's sync idles and the bar says so. Since v1.526.0 (RS-730) a second
-  line gives the monitor's own health, read every 5 minutes: running or
-  paused, how many subreddit feeds are live, posts delivered, failed and
-  withheld in 24 hours, any estimate of missed posts, and how much of the
-  plan's subreddit limit is used. A subreddit whose feed the vendor is behind
-  on says so in its row and counts as *erroring*. The tracker sends the same
-  trouble to the ops Telegram group (*Reddit · Workers*): a stopped monitor at
-  once, feeds behind for 30 minutes, more than 10 failed deliveries in a day,
-  and health that can't be read for 45 minutes. A tracker older than the sync
+  tracker's sync idles, and Poll and Status say so with a link to Settings.
+
+  The **Status** tab (v1.527.0, RS-731) says whether the monitor is working.
+  It lists what is wrong now, then the redditapis.com monitor's own health,
+  read every 5 minutes (RS-730): running or stopped, subreddit feeds live,
+  posts delivered, failed and withheld in 24 hours, and how much of the
+  plan's subreddit limit is used. Below are live workers, posts waiting to be
+  judged and alerts sent, and each enabled subreddit's feed. **Check now**
+  asks the tracker for a sync and a fresh reading. A subreddit whose feed the
+  vendor is behind on also says so under Poll and counts as *erroring*. The
+  tracker sends the same trouble to the ops Telegram group (*Reddit ·
+  Workers*): a stopped monitor at once, feeds behind for 30 minutes, more than
+  10 failed deliveries in a day, and health that can't be read for 45 minutes.
+  A tracker older than the sync
   shows the page as before. The nightly prod→dev copy empties the key.
   Fleet shows the worker legend, workers table and recent matches.
   The workers toolbar matches
