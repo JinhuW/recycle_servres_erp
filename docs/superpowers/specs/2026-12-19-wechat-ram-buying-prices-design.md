@@ -88,7 +88,7 @@ Read from production on 2026-12-19 (reports since 2026-10-21).
   one buyer bid ¥340 for 16G AFR server and ¥300 for desktop/laptop.
 - DDR5 and DDR4 are separate pages; more sub-pages are welcome.
 
-Still to confirm with this document: prices are **suggested and applied by a
+Also decided (2026-12-20): prices are **suggested and applied by a
 manager's click**, not automatic, and Apply sets **max buy only** (see *Apply*).
 
 ## Pages
@@ -192,7 +192,7 @@ the page's Settings tab by a manager.
 current and new max buy. The manager can untick parts or change the price, then
 confirms. If the figures changed since the dialog opened, it refuses and reloads.
 
-Apply sets the part's **max buy** and nothing else (recommended, to confirm).
+Apply sets the part's **max buy** and nothing else (decided).
 Today max buy is worked out from the market price, and that same price is the
 suggested sell price on a purchase, which projected profit and commission use.
 Writing a cautious price there would lower those too, and the next finished sale
