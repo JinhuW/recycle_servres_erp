@@ -18,6 +18,7 @@ import {pollOnce} from './loops/poll.ts';
 import {reactionsOnce, type OutageState} from './loops/reactions.ts';
 import {readsOnce} from './loops/reads.ts';
 import {Tracer} from './loops/trace.ts';
+import {vendorHealthOnce} from './loops/vendorHealth.ts';
 import {vendorSyncOnce} from './loops/vendorSync.ts';
 import {watchOnce} from './loops/watch.ts';
 import {startLoop, type LoopHandle} from './loops/runner.ts';
@@ -146,6 +147,10 @@ async function runApi(): Promise<void> {
       sql, workerId: config.workerId, settings, logger: logger.child('vendor-sync'),
     }),
   );
+  const vendorHealth = startLoop(
+    {name: 'vendor-health', logger: logger.child('vendor-health'), idleMs: 60_000},
+    () => vendorHealthOnce({sql, settings, logger: logger.child('vendor-health')}),
+  );
 
   const stopping = new Promise<string>((resolve) => {
     process.once('SIGTERM', () => resolve('SIGTERM'));
@@ -202,6 +207,7 @@ async function runApi(): Promise<void> {
   reactions?.stop();
   watch?.stop();
   vendorSync.stop();
+  vendorHealth.stop();
   for (const loop of userLoops) loop.stop();
   abort.abort();
   await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -210,6 +216,7 @@ async function runApi(): Promise<void> {
   await reactions?.stopped;
   await watch?.stopped;
   await vendorSync.stopped;
+  await vendorHealth.stopped;
   await Promise.all(userLoops.map((l) => l.stopped));
   if (user) {
     // Disconnect before releasing: the next api connects the moment the

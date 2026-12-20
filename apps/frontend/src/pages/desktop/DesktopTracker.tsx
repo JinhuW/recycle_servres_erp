@@ -27,6 +27,8 @@ import {
   subredditsErroring,
   trackerApi,
   vendorFed,
+  vendorStopped,
+  feedBehind,
   workerHaystack,
   WORKERS_PAGE_SIZE,
   WORKERS_SEARCH_LIMIT,
@@ -39,6 +41,7 @@ import {
   type TrackerSubreddit,
   type TrackerVendor,
   type TrackerWorker,
+  type VendorFeedBehind,
   type VendorKeyStatus,
   type VendorStatus,
   type TrackerWorkerRole,
@@ -914,6 +917,7 @@ function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, 
           <VendorBar vendor={vendor} locale={locale} onReload={onReload} onSetKey={onSetVendorKey}
             onError={onError} showToast={showToast} />
         )}
+        {vendor && vendorFed(vendor) && vendor.keyConfigured && <VendorHealthBar vendor={vendor} locale={locale} />}
         {mayWork && (
           <div className="rt-add">
             <label className="rt-add-name">
@@ -949,6 +953,7 @@ function SubredditsPanel({ subs, vendor, locale, onChanged, onDelete, onReload, 
             </thead>
             <tbody>
               {(subs ?? []).map(sub => <SubredditRow key={sub.name} sub={sub} webhook={vendorFed(vendor)} locale={locale}
+                behind={vendorFed(vendor) ? feedBehind(vendor, sub.name) : null}
                 onChanged={onChanged} onDelete={onDelete} onError={onError} />)}
               {!subs && [0, 1, 2].map(i => (
                 <tr key={i} aria-hidden>
@@ -1019,6 +1024,38 @@ function VendorBar({ vendor, locale, onReload, onSetKey, onError, showToast }: {
 }
 
 // The key is never pre-filled: the page only ever knows its last four.
+// What the vendor says about the monitor itself: running, its feeds, and the
+// last day's deliveries. Being in step, above, says only that the lists match.
+function VendorHealthBar({ vendor, locale }: { vendor: TrackerVendor; locale: string }) {
+  const { t } = useT();
+  const { health: h, healthAt, healthError } = vendor;
+  if (!h && !healthError) return null;
+  const n = (v: number | null) => (v === null ? '—' : v.toLocaleString(locale));
+  const parts: { text: string; bad?: boolean; title?: string }[] = [];
+  if (healthError) parts.push({ text: t('trkVendorHealthUnread'), bad: true, title: healthError });
+  if (h) {
+    parts.push(
+      !h.active ? { text: t('trkVendorPaused', { reason: h.pausedReason ?? '—' }), bad: true }
+        : vendorStopped(h) ? { text: t('trkVendorNoDest', { reason: h.destinationDetail ?? h.destination ?? '—' }), bad: true }
+        : { text: t('trkVendorRunning') },
+      { text: t('trkVendorFeeds', { live: n(h.feedsLive), total: n(h.feedsExpected) }), bad: h.feeds === 'degraded' },
+      { text: t('trkVendorDelivered', { n: n(h.delivered24h) }) },
+      { text: t('trkVendorFailed', { n: n(h.failed24h) }), bad: (h.failed24h ?? 0) > 0 },
+      { text: t('trkVendorWithheld', { n: n(h.suppressed24h) }), title: t('trkVendorWithheldHelp') },
+    );
+    if ((h.missedEstimate ?? 0) > 0) parts.push({ text: t('trkVendorMissed', { n: n(h.missedEstimate) }), bad: true });
+    if (h.subredditsTotal !== null) {
+      parts.push({ text: t('trkVendorPlan', { used: n(h.subredditsUsed), total: n(h.subredditsTotal) }) });
+    }
+    if (healthAt) parts.push({ text: t('trkVendorRead', { when: relTime(healthAt, locale) }) });
+  }
+  return (
+    <div className="rt-add rt-vendor-health" role="status" aria-label={t('trkVendorHealth')}>
+      {parts.map(p => <span key={p.text} className={p.bad ? 'fp-warn' : 'fp-muted'} title={p.title}>{p.text}</span>)}
+    </div>
+  );
+}
+
 function VendorKeyModal({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
   const { t } = useT();
   const [status, setStatus] = useState<VendorKeyStatus | null>(null);
@@ -1104,10 +1141,12 @@ function VendorKeyModal({ onClose, onChanged }: { onClose: () => void; onChanged
   );
 }
 
-function SubredditRow({ sub, webhook, locale, onChanged, onDelete, onError }: {
+function SubredditRow({ sub, webhook, behind, locale, onChanged, onDelete, onError }: {
   sub: TrackerSubreddit;
   // Posts arrive by the vendor's webhook: the row shows its subscription.
   webhook: boolean;
+  // The vendor's trouble with this subreddit's feed.
+  behind: VendorFeedBehind | null;
   locale: string;
   onChanged: (update: (prev: TrackerSubreddit[] | null) => TrackerSubreddit[] | null) => void;
   onDelete: (sub: TrackerSubreddit) => void;
@@ -1116,8 +1155,9 @@ function SubredditRow({ sub, webhook, locale, onChanged, onDelete, onError }: {
   const { t } = useT();
   const mayWork = useMayWork('tracker.view');
   const refused = webhook && sub.vendor_status === 'refused';
-  const erroring = sub.enabled && (webhook ? refused : sub.consecutive_errors > 0);
+  const erroring = sub.enabled && (webhook ? refused || behind !== null : sub.consecutive_errors > 0);
   const status = !sub.enabled ? null
+    : webhook && behind && !refused ? t(behind.state === 'held' ? 'trkSubFeedHeld' : 'trkSubFeedBehind')
     : webhook ? (sub.vendor_status ? t(VENDOR_STATUS_KEY[sub.vendor_status]) : null)
     : erroring ? t('trkSubErrors', { n: sub.consecutive_errors, status: sub.last_status ?? '—' })
     : sub.last_status;
@@ -1135,7 +1175,7 @@ function SubredditRow({ sub, webhook, locale, onChanged, onDelete, onError }: {
             {sub.last_polled_at ? relTime(sub.last_polled_at, locale) : t('trkNever')}
           </span>
           {status && (
-            <small className={erroring ? 'fp-warn' : undefined} title={refused ? sub.vendor_error ?? undefined : undefined}>
+            <small className={erroring ? 'fp-warn' : undefined} title={(refused ? sub.vendor_error : behind?.error) ?? undefined}>
               {status}
             </small>
           )}
