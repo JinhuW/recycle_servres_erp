@@ -24,7 +24,11 @@ the era before the checks existed and are richer than the generated bullets.
   different prices, and CB1 is a Samsung DDR4 code and a CXMT DDR5 one.
 - **A post that leaves a detail out** gets it only when at least three people
   stated it in the last 30 days and nine in ten agree. Otherwise it counts
-  under the code as *speed or rank not stated*, with no price.
+  under the code as *some details not stated*, with no price. If only server or
+  PC is missing, the module keeps its speed, rank and prices in a group of its
+  own, marked *server or PC not stated*.
+- **Bid and ask leave out tax-included, approximate, faulty and factory-new
+  prices**, and the page says so. Those posts still count toward popularity.
 - The page says how many modules had three or more buyers with a usable price
   in the last seven days, which decides where a buying price can be suggested
   later. Days already stored are worked out after the update, newest first.

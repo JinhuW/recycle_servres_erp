@@ -4073,14 +4073,21 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     - A full part number in a post wins over what the post says. A missing
       detail is filled only when at least three people stated it for that code
       and capacity in the last 30 days and nine in ten agree; otherwise the
-      post shows as *speed or rank not stated*, without a price.
-    - Tax-included, masked and currency-less prices, and those for faulty or
-      factory-new modules, count toward popularity but not toward a price.
+      post counts under its code as *some details not stated*, without a
+      price. A module missing only server or PC is a group of its own, with
+      its speed, rank and prices, marked *server or PC not stated*. Two part
+      numbers that disagree settle nothing; the post's own word is used.
+    - Ranks of stacked modules stay apart: 4DRx4 and 2S2Rx4 are not 4Rx4 or
+      2Rx4. A rank the ERP can't read is kept as posted.
+    - Tax-included, approximate and currency-less prices, and those for faulty
+      or factory-new modules, count toward popularity but not toward a price.
+      The foot lists all of these but the currency-less ones.
     - The foot says how many modules had three or more buyers with a usable
       price in the last seven days.
     - The ERP reads this out of the posts into `wechat_ram_quotes` when a
       day's last posts arrive; a loop after boot and then hourly does any day
-      not read under the current rules. A half-arrived day says so instead.
+      not read under the current rules. Until then the day says its ranking
+      isn't ready yet.
   - A **Refine RAM** panel on the board (v1.318.0) is the inventory page's
     panel of chips: Generation, Speed, Brand (brand & code only), Capacity,
     Device (Server/PC) and Rank, each chip with the lines it would show.

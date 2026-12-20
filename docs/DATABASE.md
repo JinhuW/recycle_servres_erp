@@ -2439,9 +2439,9 @@ What each trader quoted for each RAM spec on a report day (0309), read out of `w
 | `brand` | `text` |  |  | Samsung, SK Hynix, Micron or CXMT; NULL when unstated or ambiguous. |
 | `capacity_gb` | `integer` | ✓ |  |  |
 | `code` | `text` | ✓ |  | The short code, e.g. DM0. |
-| `speed` | `integer` |  |  | MT/s. |
-| `rank` | `text` |  |  | Like 2Rx4. |
-| `form` | `text` |  |  | server or pc. |
+| `speed` | `integer` |  |  | MT/s; a module rate such as 25600 is stored as 3200. |
+| `rank` | `text` |  |  | Like 2Rx4, 4DRx4 or 2S2Rx4; a rank that can't be read is kept as posted, in capitals. NULL when unstated. |
+| `form` | `text` |  |  | server or pc; NULL when neither the post nor its part number says. |
 | `bucket` | `text` |  |  | Price bucket (RMB含税, RMB未税, RMB or USD); NULL with no usable currency. Prices are never compared across buckets. |
 | `usable` | `boolean` | ✓ |  | A price a ranking may use: stated, not approximate, not tax-included, not faulty or factory-new. |
 | `price` | `numeric(14,2)` |  |  | Per module in the bucket's currency. |
