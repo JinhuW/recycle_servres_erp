@@ -16,6 +16,7 @@ import {
 } from '../services/sellOrderAudit';
 import { diffSellOrderLines, type SOLineSnap } from '../services/sellOrderLineMatch';
 import { prorateLines, validateTarget } from '../services/sellOrderPriceAdjust';
+import { foundLotsByLine } from '../services/foundLots';
 import {
   validateSellLines, createSellOrderDraft, insertSellOrderLine, type DraftLineInput,
 } from '../services/sellOrderCreate';
@@ -411,6 +412,8 @@ sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
     part_number: l.lot_part_number, chip_number: l.chip_number, condition: l.lot_condition,
     health: l.health, rpm: l.rpm, image_url: l.image_url,
   })), head.next_product_no);
+  const foundLots = await foundLotsByLine(
+    sql, listed.flatMap(l => (l.inventory_id ? [l.inventory_id] : [])), id);
   const rank = new Map(lineOrder.map((lineId, i) => [lineId, i]));
   const lines = [...listed].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
 
@@ -487,6 +490,9 @@ sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
         sourceLineNo: l.source_line_no,
         // Units found on the shelf beyond the lot, added at $0; the note says why.
         ...(l.is_found ? { found: { note: l.found_note } } : {}),
+        // Every found lot of the product here, on this order or not: units
+        // found for an order that was never saved are only listed by this.
+        foundLots: (l.inventory_id && foundLots.get(l.inventory_id)) || [],
         type: l.type, classification: l.classification, rank: l.rank,
         speed: l.speed, interface: l.interface, formFactor: l.form_factor,
         health: l.health,

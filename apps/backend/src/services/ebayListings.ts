@@ -136,10 +136,13 @@ export async function releaseEbaySalesTx(
       SELECT ${ebayRemainingSql(tx, tx`el`)} AS undone FROM ebay_listings el WHERE el.id = ${s.listing_id}
     `;
     const remaining = Math.min(undone, Math.max(0, undone - s.qty) + back);
-    // A listing left with nothing holds nothing, so its qty stays as the record.
-    if (remaining > 0 && remaining < undone && listing.status !== 'Ended') {
+    // The units that didn't come back leave the qty even when nothing is on
+    // offer: another sale of this listing may be undone later, and would offer
+    // them again. With no sale left either, the qty stays as the record.
+    if (remaining < undone && listing.status !== 'Ended') {
       await tx`
-        UPDATE ebay_listings SET qty = qty - ${undone - remaining}, updated_at = NOW() WHERE id = ${s.listing_id}
+        UPDATE ebay_listings SET qty = qty - ${undone - remaining}, updated_at = NOW()
+         WHERE id = ${s.listing_id} AND qty > ${undone - remaining}
       `;
     }
     if (listing.status === 'Sold' && remaining > 0) {
