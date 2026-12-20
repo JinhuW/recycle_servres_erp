@@ -70,6 +70,10 @@ keys, and which built-in roles start with it. Both apps read it.
 Holding `x.edit` implies `x.view`. Aim for about 35 accesses when all stages are
 done; split one only when someone needs the halves apart.
 
+> Changed 2026-12-19 (RS-737): costs became a part of the tab they are in,
+> starting with `inventory_costs.view` under Inventory › Stock. See
+> [its design](2026-12-19-inventory-costs-access-design.md).
+
 **`costs.view` means other people's costs and profit.** What a member entered
 themselves, and their own profit and commission, stay visible without it.
 

@@ -37,7 +37,7 @@ behaviour, edit the bullet here in the same PR and cite the new version.
 ## Roles and access
 
 **Roles are editable sets of tabs** (v1.522.0, RS-723). Every member has one
-role; a role is a named set of the 20 tab accesses, and a member can also hold
+role; a role is a named set of the 21 accesses (20 tabs, and one part of a tab), and a member can also hold
 **extras**, tabs given to them alone. The full description, with screenshots,
 is [access-control.md](access-control.md); the browser test guide is
 [qa/access-control-release-1.md](qa/access-control-release-1.md). The
@@ -53,11 +53,21 @@ been placed through it.
   affects and what they gain and lose.
 - **What a tab gives a non-Manager.** Seven tabs give the tab as purchasers
   have it (Analysis, Actions, Purchase orders, Clients, Leads ▸ Reddit, Market
-  value, Monitors ▸ Facebook) and eBay gives the operator's desk. The other
-  twelve give it **view only** in this release, costs included: the page says
+  value, Monitors ▸ Facebook) and eBay gives the operator's desk. Transfers
+  gives creating and receiving one (v1.529.0); discarding and re-opening stay
+  a Manager's. The other eleven give it **view only** in this release, costs
+  included except on Inventory ▸ Stock: the page says
   "View only. Ask a manager to make changes." and its write buttons are gone.
   Managing roles and members, the other workspace settings and Facebook
   fleet control are not switches: only the built-in Manager role has them.
+- **Costs and prices, under Inventory ▸ Stock** (v1.529.0, RS-737), is an
+  access of its own. Stock without it shows every lot with no unit cost, sell
+  price, profit or margin anywhere: list, item page, history, Activity, Excel
+  export and phone. The API leaves the keys out, ignores a sort by cost or
+  sell price and refuses the market price lookup. It counts for nothing
+  without Stock. A warehouse role is Stock, without Costs and prices, plus
+  Transfers. A purchaser's view of their own lots is unchanged: sell price yes,
+  cost no.
 - **Extras** are given on Settings ▸ Members ▸ edit ▸ **Access**; the list
   shows "+N extra". Changing a member's role clears their extras, and the
   Access tab says so before saving. A manager can't be given extras.
@@ -112,7 +122,7 @@ been placed through it.
 - **Not covered yet: file links.** Receipts and attachments are public file
   addresses outside the API, so a link saved earlier keeps working after the
   tab is lost. Working (not just viewing) in manager tabs, sign-off duties and
-  a costs switch come in later releases; see access-control.md.
+  a costs switch inside the other tabs come in later releases; see access-control.md.
 
 - **The API enforces every manager-only view, not just the UI.** A
   non-manager's JSON never carries a manager-only key — not even as `null`,
@@ -147,7 +157,8 @@ been placed through it.
   reaches the access gate for reads: a previewing manager is judged by the
   previewed role's tabs, while writes still use their own. The inventory
   reads (`/api/inventory`, `/products`, `/:id`, `/events/*`, `/export`) scope
-  rows and strip cost by the Inventory ▸ Stock tab rather than the role: a
+  rows by the Inventory ▸ Stock tab and strip money by Costs and prices
+  (v1.529.0) rather than by the role: a
   member or preview without it sees only their own lots (before v1.522.0 a
   previewing manager kept the whole inventory).
 - Auth is httpOnly cookies — a 60-minute `at` JWT plus a rotating `rt` refresh
@@ -2855,7 +2866,7 @@ on a sold order: what they report, which products and how many, and how it
 ends — the goods come back (**Return**) or the customer keeps them at a
 lower price (**Discount**). Purchasers never see the page or the API. In the
 sidebar the page is **Sell orders ▸ After-sales**, beside **Orders**, the
-sell-order list (v1.528.0; a top-level entry before).
+sell-order list (v1.530.0; a top-level entry before).
 
 - **Opening a case** (v1.251.0). `#/after-sales/new`, or the After-sales
   button on a sell order's page or its row in the list (v1.256.0). The form loads the order, refuses one that is
@@ -5833,7 +5844,7 @@ removed in v1.191.0.
   you are on one of its pages and is one row with a › caret everywhere else;
   clicking it opens the first child the viewer may open. The parents: **Leads**;
   **Inventory**, holding Stock and Data; **Sell orders**, holding **Orders**
-  (`/sell-orders`) and **After-sales** (`/after-sales`) (v1.528.0); **Oversight ▸
+  (`/sell-orders`) and **After-sales** (`/after-sales`) (v1.530.0); **Oversight ▸
   Accounting** (v1.317.0), holding **Payments** (`/payments`, lit on Internal
   transactions too) and **RMB Flow** (`/accounting`); and **Oversight ▸
   Monitors**, holding **Facebook** (`/fleet`), **Reddit** (`/tracker`) and, since

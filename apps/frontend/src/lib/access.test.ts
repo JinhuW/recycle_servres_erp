@@ -4,7 +4,7 @@ import { userRoleName } from './roles';
 import { effectiveUser } from './rolePreview';
 import { phoneMayOpen, phoneTabs } from './phoneNav';
 import type { User } from './types';
-import { ACCESSES, ALL_ACCESS, GRANTABLE_ACCESS, builtInAccess, parseAccess } from '@recycle-erp/shared';
+import { ACCESSES, ALL_ACCESS, GRANTABLE_ACCESS, builtInAccess, parseAccess, withoutOrphans } from '@recycle-erp/shared';
 
 describe('the list of accesses', () => {
   it('gives the built-in roles what they have today', () => {
@@ -15,14 +15,19 @@ describe('the list of accesses', () => {
   });
   it('never offers the admin accesses', () => {
     for (const k of ['access.manage', 'settings.manage', 'fleet.control']) expect(GRANTABLE_ACCESS).not.toContain(k);
-    expect(GRANTABLE_ACCESS).toHaveLength(20);
+    expect(GRANTABLE_ACCESS).toHaveLength(21);
   });
   it('drops unknown and repeated keys', () => {
     expect(parseAccess(['market.view', 'nope.view', 'market.view'])).toEqual(['market.view']);
   });
-  it('lists 23 accesses once each, grantable exactly when not admin', () => {
-    expect(ALL_ACCESS).toHaveLength(23);
-    expect(new Set(ALL_ACCESS).size).toBe(23);
+  it('drops a part of a tab held without the tab', () => {
+    expect(withoutOrphans(['inventory_costs.view', 'transfers.view'])).toEqual(['transfers.view']);
+    expect(withoutOrphans(['inventory.view', 'inventory_costs.view'])).toEqual(['inventory.view', 'inventory_costs.view']);
+    expect(ACCESSES.filter((a) => a.needs).map((a) => [a.key, a.needs])).toEqual([['inventory_costs.view', 'inventory.view']]);
+  });
+  it('lists 24 accesses once each, grantable exactly when not admin', () => {
+    expect(ALL_ACCESS).toHaveLength(24);
+    expect(new Set(ALL_ACCESS).size).toBe(24);
     expect(ACCESSES.filter((a) => a.group === 'admin').map((a) => a.key)).toEqual(
       ['access.manage', 'settings.manage', 'fleet.control']);
     expect(ACCESSES.every((a) => a.grantable === (a.group !== 'admin'))).toBe(true);
