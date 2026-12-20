@@ -1755,9 +1755,6 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     reopenSoSubmitting: 'Reopening…',
     reopenSoError: 'Reopen failed',
 
-    // Payment receiver
-    paymentReceiverLabel: 'Payment receiver',
-    paymentReceiverNone: 'No receipt yet',
     soPayTitle: 'Payment',
     soPayEmpty: 'No payment linked to this order yet.',
     soPayEmptyBank: 'No bank payment linked to this order yet.',

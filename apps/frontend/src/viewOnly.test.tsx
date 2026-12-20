@@ -180,7 +180,7 @@ checks({
   writes: ['After-sales', 'Pack', 'Discard', 'Add inventory', 'Adjust total', 'Sign off', 'Awaiting payment', 'input: number', 'Tracking number'],
   keeps: ['Download', 'Combined'],
   says: ['Shipped', 'Awaiting payment', 'UPS 1Z9', 'Leave at dock', 'invoice.pdf', 'From PO-9'],
-  unsaid: ['No receipt yet', 'RMB Flow', 'After-sales cases', 'Editing replaces', 'Remove'],
+  unsaid: ['Payment receiver', 'RMB Flow', 'After-sales cases', 'Editing replaces', 'Remove'],
 });
 checks({
   name: 'A finished sell order', key: 'sellorders.view', path: '/sell-orders/SO-1', page: SellOrders,
@@ -251,7 +251,6 @@ describe("another tab's data on a sell order", () => {
     const both = await at({ ...blocks, ...soReads({ ...soDetail, paymentReceiverName: 'Sofia', paidToBusiness: true }) });
     expect(both.text).toContain('ACME PAY');
     expect(both.text).toContain('Sofia · Alipay');
-    expect(both.text).toContain('Sofia, Business Account');
     expect(both.text).not.toContain('No payment linked');
     for (const c of ['RMB Flow', 'Business Account', 'Record receipt', 'Link existing']) expect(has(both.controls, c), c).toBe(true);
 
@@ -263,6 +262,21 @@ describe("another tab's data on a sell order", () => {
     const closed = await at({ ...soReads({ ...soDetail, status: 'Closed' }), ...soMore });
     expect(has(closed.controls, 'Business Account')).toBe(false);
     expect(has(closed.controls, 'Record receipt')).toBe(true);
+  });
+  it('names who was paid on the Payment card alone', async () => {
+    const paid = { ...soDetail, paymentReceiverName: 'Sofia', paidToBusiness: true };
+    for (const status of ['Shipped', 'Done']) {
+      const page = await open(manager, '/sell-orders/SO-1', SellOrders, { ...blocks, ...soReads({ ...paid, status }) });
+      expect(page.text).toContain('Sofia · Alipay');
+      expect(page.text).not.toContain('Payment receiver');
+      expect(page.text).not.toContain('Sofia, Business Account');
+    }
+    const list = await open(manager, '/sell-orders', SellOrders, {
+      '/api/sell-orders': { rows: [{ ...soRow, paymentReceiverName: 'Sofia' }], nextCursor: null }, '/api/sell-orders/stats': { byStatus: {} },
+    });
+    expect(list.text).toContain('SO-1');
+    expect(list.text).not.toContain('Payment receiver');
+    expect(list.text).not.toContain('Sofia');
   });
   it('links only to what the reader can open', async () => {
     const so = links((await open(custom('sellorders.view', 'orders.view'), '/sell-orders/SO-1', SellOrders, blocks)).html);
