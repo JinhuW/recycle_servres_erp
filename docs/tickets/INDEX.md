@@ -305,3 +305,382 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-409](./RS-409-fleet-task-history-retention.md) | done | task | P2 | Fleet task history retention | 1.358.0 |
 | [RS-408](./RS-408-a-degraded-heartbeat-keeps-renewing-the-task-lease.md) | done | task | P2 | A DEGRADED heartbeat keeps renewing the task lease | 1.357.0 |
 | [RS-407](./RS-407-fleet-scheduler-catalog-hosts-and-relay-fix-the-revi.md) | done | bug | P1 | Fleet scheduler, catalog, hosts and relay: fix the review findings | 1.356.0 |
+| [RS-406](./RS-406-fix-the-fleet-claim-core-review-findings.md) | done | task | P2 | Fix the fleet claim-core review findings | 1.354.0 |
+| [RS-405](./RS-405-fleet-agent-fix-the-review-findings-holds-stagger-ha.md) | done | bug | P1 | Fleet agent: fix the review findings (holds, stagger, handoff, identity, images) | 1.352.0 |
+| [RS-404](./RS-404-refocus-the-reddit-eval-prompt-on-bulk-samsung-sk-hy.md) | done | story | P2 | Refocus the Reddit eval prompt on bulk Samsung, SK Hynix and Micron RAM | — |
+| [RS-403](./RS-403-fleet-page-loads-its-data-fast.md) | in-progress | story | P2 | Fleet page loads its data fast | — |
+| [RS-402](./RS-402-home-becomes-a-role-specific-highlights-page-the-das.md) | done | story | P2 | Home becomes a role-specific highlights page; the dashboard moves to Analysis | 1.350.0 |
+| [RS-401](./RS-401-cap-the-height-of-recent-activity-on-the-fleet-page.md) | done | bug | P2 | Cap the height of Recent activity on the fleet page | 1.350.1 |
+| [RS-400](./RS-400-fix-the-fleet-review-findings-before-cutover.md) | done | bug | P1 | Fix the fleet review findings before cutover | 1.349.0 |
+| [RS-399](./RS-399-add-market-recognizable-short-codes-for-ram.md) | done | story | P2 | Add market-recognizable short codes for RAM | 1.347.0 |
+| [RS-398](./RS-398-move-reddit-tracker-workflow-into-its-own-tab.md) | done | story | P2 | Move Reddit tracker workflow into its own tab | 1.346.0 |
+| [RS-397](./RS-397-make-po-commission-rmb-flow-create-only.md) | done | bug | P2 | Make PO commission RMB Flow create-only | 1.345.1 |
+| [RS-396](./RS-396-search-commission-transactions-and-autofill-payment.md) | done | story | P2 | Search commission transactions and autofill payment amounts | 1.345.0 |
+| [RS-395](./RS-395-refresh-accounting-review-evidence-after-attachment.md) | done | bug | P2 | Refresh accounting review evidence after attachment edits | 1.344.1 (dev), 1.333.2 (prod) |
+| [RS-394](./RS-394-facebook-workers-pull-cities-from-an-always-on-fleet.md) | backlog | story | P2 | Facebook workers pull cities from an always-on fleet queue in the ERP | — |
+| [RS-393](./RS-393-a-manager-can-start-the-city-round-now-instead-of-at.md) | done | story | P2 | A manager can start the city round now instead of at the workers' start time | v1.334.0, facebook-tracker 0.13.18 |
+| [RS-392](./RS-392-never-re-login-facebook-unless-necessary-the-first-r.md) | done | task | P2 | Never re-login Facebook unless necessary: the first rule in AGENTS.md | n/a — docs only, no release |
+| [RS-391](./RS-391-a-bank-funded-paypal-payment-leaves-pending-when-pay.md) | done | bug | P2 | A bank-funded PayPal payment leaves pending when PayPal settles it | 1.333.1 |
+| [RS-390](./RS-390-rmb-flow-entries-take-ai-renamed-payment-screenshots.md) | done | story | P2 | RMB Flow entries take AI-renamed payment screenshots; Reference removed | 1.333.0 |
+| [RS-389](./RS-389-fix-what-the-dev-to-prod-review-found-before-releasi.md) | done | bug | P1 | Fix what the dev-to-prod review found before releasing v1.332 | 1.332.2 |
+| [RS-388](./RS-388-phone-the-page-no-longer-zooms-in-when-a-po-line-fie.md) | done | bug | P2 | Phone: the page no longer zooms in when a PO line field is focused | 1.332.1 |
+| [RS-387](./RS-387-sort-the-inventory-table-by-column.md) | done | story | P2 | Sort the Inventory table by column | 1.332.0 |
+| [RS-386](./RS-386-paypal-sync-picks-up-pending-echeck-payments-payment.md) | done | bug | P2 | PayPal sync picks up pending eCheck payments; Payments stops offering Link on a transfer | 1.331.1 |
+| [RS-385](./RS-385-each-city-a-worker-searches-is-logged-from-handout-t.md) | done | story | P2 | Each city a worker searches is logged from handout to result | v1.331.0, facebook-tracker 0.13.17 |
+| [RS-384](./RS-384-the-label-printer-reconnects-by-itself-to-the-last-p.md) | done | story | P2 | The label printer reconnects by itself to the last printer | 1.330.0 |
+| [RS-383](./RS-383-the-scraper-s-price-push-fails-on-a-part-with-no-ave.md) | done | bug | P1 | The scraper's price push fails on a part with no average yet | 1.329.1 |
+| [RS-382](./RS-382-pack-mode-prints-a-label-for-each-product-not-one-fo.md) | done | story | P2 | Pack mode prints a label for each product, not one for the box | 1.329.0 |
+| [RS-381](./RS-381-the-bluetooth-label-printer-prints-nothing-jobs-go-t.md) | done | bug | P1 | The Bluetooth label printer prints nothing: jobs go to the wrong characteristic | 1.327.1 |
+| [RS-379](./RS-379-the-facebook-fleet-page-shows-today-s-city-round-and.md) | done | story | P2 | The Facebook fleet page shows today's city round and moves workers into the queue | v1.328.0, facebook-tracker 0.13.16 |
+| [RS-378](./RS-378-review-mode-prints-the-po-s-box-label-when-the-revie.md) | done | story | P2 | Review mode prints the PO's box label when the review is approved | 1.327.0 |
+| [RS-377](./RS-377-wechat-line-history-chart-reads-as-a-price-ladder-pe.md) | done | story | P2 | WeChat line history chart reads as a price ladder per report day | 1.326.0 |
+| [RS-376](./RS-376-reddit-worker-errors-alert-in-telegram.md) | done | story | P2 | Reddit worker errors alert in Telegram | 1.325.0 |
+| [RS-375](./RS-375-all-ops-alerts-land-in-homelab-alerts.md) | done | story | P2 | All ops alerts land in Homelab Alerts | 1.325.0 |
+| [RS-374](./RS-374-pack-mode-connects-a-bluetooth-label-printer-shows-i.md) | done | story | P2 | Pack mode connects a Bluetooth label printer, shows its status, and names the purchasers | 1.324.0 |
+| [RS-372](./RS-372-workers-pull-their-cities-from-the-coordinator-s-que.md) | done | story | P2 | Workers pull their cities from the coordinator's queue (first stage) | facebook-tracker 0.13.14 |
+| [RS-371](./RS-371-pack-mode-prints-a-box-label-once-the-order-is-packe.md) | done | story | P2 | Pack mode prints a box label once the order is packed | 1.323.0 |
+| [RS-370](./RS-370-shadow-run-a-pull-based-city-queue-against-the-live.md) | done | task | P2 | Shadow-run a pull-based city queue against the live Facebook fleet | facebook-tracker 0.13.13 |
+| [RS-368](./RS-368-railway-alerts-reach-telegram-one-topic-per-alert-ki.md) | done | story | P2 | Railway alerts reach Telegram, one topic per alert kind | 1.322.0 |
+| [RS-367](./RS-367-worker-page-a-full-height-history-column-that-tracks.md) | done | story | P2 | Worker page: a full-height History column that tracks everything | 1.321.0 |
+| [RS-366](./RS-366-timeline-of-each-account-s-logins-on-the-worker-page.md) | done | story | P2 | Timeline of each account's logins on the worker page | 1.320.0 |
+| [RS-365](./RS-365-mark-a-proxy-dead-after-its-5th-failed-account-and-k.md) | done | story | P2 | Mark a proxy DEAD after its 5th failed account, and keep each worker's account history | 1.319.0 |
+| [RS-364](./RS-364-describe-every-database-in-one-markdown-file.md) | done | task | P2 | Describe every database in one Markdown file | n/a — docs only, no release |
+| [RS-363](./RS-363-a-booked-po-s-payment-and-paid-by-are-manager-only.md) | done | bug | P1 | A booked PO's payment and Paid by are manager-only | 1.318.2 |
+| [RS-362](./RS-362-wechat-board-brand-and-generation-columns-and-a-refi.md) | done | story | P2 | WeChat board: brand and generation columns, and a refine filter | 1.318.0 |
+| [RS-361](./RS-361-refine-the-pack-page-layout.md) | done | bug | P2 | Refine the Pack page layout | 1.317.5 |
+| [RS-360](./RS-360-fix-the-activity-crash-on-new-areas-and-the-v1-317-r.md) | done | task | P2 | Fix the Activity crash on new areas and the v1.317 review cleanups | 1.318.1 |
+| [RS-359](./RS-359-fix-the-v1-317-prod-release-review-findings.md) | done | bug | P2 | Fix the v1.317 prod release review findings | 1.317.4 |
+| [RS-358](./RS-358-fix-the-dev-main-review-findings-before-the-v1-317-r.md) | done | bug | P2 | Fix the dev→main review findings before the v1.317 release | 1.317.3 |
+| [RS-357](./RS-357-a-paid-by-that-follows-the-po-clears-the-entry-s-sig.md) | done | bug | P2 | A Paid by that follows the PO clears the entry's sign-off | 1.317.2 |
+| [RS-356](./RS-356-monitor-summaries-pluralise-a-count-of-one.md) | done | bug | P3 | Monitor summaries pluralise a count of one | 1.317.1 |
+| [RS-355](./RS-355-accounting-groups-payments-and-rmb-flow-the-rmb-flow.md) | done | story | P2 | Accounting groups Payments and RMB Flow; the RMB Flow records money outside the Business Account | 1.317.0 |
+| [RS-354](./RS-354-accounting-an-entry-s-paid-by-and-the-po-s-payer-sta.md) | done | story | P2 | Accounting: an entry's Paid by and the PO's payer stay in sync; one company-wide balance | 1.317.0 |
+| [RS-353](./RS-353-paid-by-names-a-manager-or-the-business-account.md) | done | story | P2 | Paid by names a manager or the Business Account | 1.317.0 |
+| [RS-352](./RS-352-the-prod-dev-scrub-blanks-the-account-pool-s-access.md) | done | bug | P1 | The prod→dev scrub blanks the account pool's access tokens | v1.316.1 |
+| [RS-351](./RS-351-wechat-and-reddit-pages-follow-the-facebook-fleet-pa.md) | done | story | P2 | WeChat and Reddit pages follow the Facebook fleet pattern | 1.316.0 |
+| [RS-350](./RS-350-accounting-review-mode-another-manager-signs-off-eac.md) | done | story | P2 | Accounting review mode: another manager signs off each entry | 1.315.0 |
+| [RS-349](./RS-349-accounting-fix-the-period-picker-and-backfill-entrie.md) | done | bug | P2 | Accounting: fix the period picker and backfill entries from Paid by and the payment receiver | 1.314.0 |
+| [RS-348](./RS-348-fix-the-sell-order-sheet-review-findings-before-the.md) | done | bug | P2 | Fix the sell order sheet review findings before the v1.313 release | v1.313.1 |
+| [RS-347](./RS-347-review-mode-prices-the-po-from-a-dropped-sell-order.md) | done | story | P2 | Review mode prices the PO from a dropped sell order sheet | v1.313.0 |
+| [RS-346](./RS-346-fix-the-wechat-market-review-findings-before-the-v1.md) | done | bug | P1 | Fix the WeChat market review findings before the v1.312 release | v1.312.2 |
+| [RS-345](./RS-345-fix-the-sale-reopen-review-findings-before-the-v1-31.md) | done | bug | P1 | Fix the sale-reopen review findings before the v1.311 release | v1.312.1 |
+| [RS-344](./RS-344-wechat-market-page-under-monitors-fed-by-memtrade-s.md) | done | story | P2 | WeChat market page under Monitors, fed by memtrade's daily push | v1.312.0 |
+| [RS-343](./RS-343-reopen-a-done-sell-order-to-awaiting-payment.md) | done | story | P2 | Reopen a Done sell order to Awaiting payment | v1.311.0 |
+| [RS-342](./RS-342-fix-the-accounting-review-findings-before-the-v1-310.md) | done | bug | P1 | Fix the Accounting review findings before the v1.310 release | v1.310.2 |
+| [RS-341](./RS-341-fix-the-dev-to-main-review-findings-before-the-v1-31.md) | done | bug | P1 | Fix the dev-to-main review findings before the v1.310 release | v1.310.1 |
+| [RS-340](./RS-340-accounting-page-an-rmb-ledger-of-what-managers-recei.md) | done | story | P2 | Accounting page: an RMB ledger of what managers receive and pay | 1.310.0 |
+| [RS-339](./RS-339-fleet-tab-shows-the-proxy-as-a-column-not-a-grouping.md) | done | story | P2 | Fleet tab shows the proxy as a column, not a grouping | 1.309.0 |
+| [RS-338](./RS-338-worker-logs-in-with-cookie-then-token-password-last.md) | done | story | P2 | Worker logs in with cookie then token, password last | facebook-tracker 0.13.10, v1.308.0 |
+| [RS-337](./RS-337-add-an-access-token-field-to-the-facebook-account-po.md) | done | story | P2 | Add an access-token field to the Facebook account pool | 1.307.0 |
+| [RS-336](./RS-336-account-pool-table-10-row-scroll-and-sortable-column.md) | done | story | P2 | Account pool table: 10-row scroll and sortable columns | 1.306.0 |
+| [RS-335](./RS-335-fleet-tab-groups-workers-by-proxy-not-by-city.md) | done | story | P2 | Fleet tab groups workers by proxy, not by city | 1.305.0 |
+| [RS-334](./RS-334-give-every-facebook-proxy-a-second-worker.md) | done | task | P2 | Give every Facebook proxy a second worker | facebook-tracker 0.13.9 |
+| [RS-333](./RS-333-fleet-tab-in-three-layers-location-proxy-ip-workers.md) | done | story | P2 | Fleet tab in three layers: location, proxy IP, workers | 1.304.0 |
+| [RS-332](./RS-332-pilot-two-facebook-workers-per-proxy-on-two-palo-alt.md) | done | story | P2 | Pilot two Facebook workers per proxy on two Palo Alto IPs | facebook-tracker 0.13.8, v1.303.0 |
+| [RS-331](./RS-331-add-ten-facebook-workers-on-the-new-decodo-ports-100.md) | done | task | P2 | Add ten Facebook workers on the new Decodo ports 10011-10020 | facebook-tracker 0.13.7 |
+| [RS-330](./RS-330-paid-by-follows-the-commission-screenshot-upload-and.md) | done | story | P2 | Paid by follows the commission screenshot upload and asks before it changes | 1.302.0 |
+| [RS-329](./RS-329-facebook-alerts-repeat-the-same-listing-across-worke.md) | done | bug | P1 | Facebook alerts repeat the same listing across workers | facebook-tracker 0.13.6, v1.301.1 |
+| [RS-328](./RS-328-po-list-shows-who-paid-the-commission-with-a-company.md) | done | story | P2 | PO list shows who paid the commission, with a Company paid option | 1.301.0 |
+| [RS-327](./RS-327-cap-the-fleet-workers-table-at-15-rows-and-scroll-th.md) | done | story | P2 | Cap the Fleet workers table at 15 rows and scroll the rest | 1.300.0 |
+| [RS-326](./RS-326-new-purchasers-get-a-guided-walkthrough-on-first-sig.md) | done | story | P2 | New purchasers get a guided walkthrough on first sign-in | 1.299.0 |
+| [RS-325](./RS-325-reddit-page-picks-the-evaluation-model-from-openrout.md) | done | story | P2 | Reddit page picks the evaluation model from OpenRouter's catalogue | 1.298.0 |
+| [RS-324](./RS-324-drop-the-sell-order-vendor-price-import-a-sell-order.md) | done | story | P2 | Drop the sell-order vendor price import: a sell order takes the PO's sell price | v1.297.0 |
+| [RS-323](./RS-323-review-mode-prices-the-po-for-the-commission.md) | done | story | P2 | Review mode prices the PO for the commission | v1.296.0 |
+| [RS-322](./RS-322-reddit-page-lets-a-manager-change-the-evaluation-mod.md) | done | story | P2 | Reddit page lets a manager change the evaluation model | 1.295.0 |
+| [RS-321](./RS-321-table-action-column-stays-visible-while-the-other-co.md) | done | bug | P2 | Table action column stays visible while the other columns scroll | — |
+| [RS-320](./RS-320-attachments-on-a-sell-order-for-the-sell-records.md) | done | story | P2 | Attachments on a sell order for the sell records | v1.294.0 |
+| [RS-319](./RS-319-pre-screen-facebook-listings-with-a-decision-model-b.md) | done | task | P2 | Pre-screen Facebook listings with a decision model before the LLM | facebook-tracker 0.13.4 |
+| [RS-318](./RS-318-start-the-facebook-fleet-s-daily-sweep-at-09-00-east.md) | done | task | P2 | Start the Facebook fleet's daily sweep at 09:00 Eastern | facebook-tracker 0.13.5 |
+| [RS-317](./RS-317-fold-the-sell-order-downloads-into-one-download-drop.md) | done | story | P2 | Fold the sell order downloads into one Download dropdown | 1.293.0 |
+| [RS-316](./RS-316-shadow-run-a-decision-model-pre-screen-for-facebook.md) | done | task | P2 | Shadow-run a decision-model pre-screen for Facebook listings | facebook-tracker 0.13.1 |
+| [RS-315](./RS-315-keep-challenge-screenshots-on-the-coordinator-volume.md) | done | bug | P2 | Keep challenge screenshots on the coordinator volume | facebook-tracker 0.13.1 |
+| [RS-314](./RS-314-only-ack-a-messenger-reply-the-pane-shows-as-sent.md) | done | bug | P2 | Only ack a Messenger reply the pane shows as sent | facebook-tracker 0.13.1 |
+| [RS-313](./RS-313-make-the-poster-and-monitor-playwright-waits-real.md) | done | bug | P2 | Make the poster and monitor Playwright waits real | facebook-tracker 0.13.1 |
+| [RS-312](./RS-312-buyer-alerts-ask-for-a-reaction-and-the-evaluator-re.md) | in-review | story | P2 | Buyer alerts ask for a reaction, and the evaluator reasons before it decides | 1.292.0 (tracker image f043f766) |
+| [RS-311](./RS-311-recognise-facebook-walls-mid-sweep-with-a-decision-m.md) | done | story | P2 | Recognise Facebook walls mid-sweep with a decision model | facebook-tracker 0.13.0 |
+| [RS-310](./RS-310-fix-the-price-import-s-false-positive-the-full-scree.md) | done | bug | P1 | Fix the price import's 元 false positive, the full-screen Watch overlap and the cookie Assign fallback | v1.291.1 |
+| [RS-309](./RS-309-reddit-page-shows-which-prompt-is-better-per-version.md) | done | story | P2 | Reddit page shows which prompt is better: per-version leads and the candidate trial | 1.291.0 |
+| [RS-308](./RS-308-assign-restores-a-pool-account-s-cookie-session-inst.md) | done | story | P2 | Assign restores a pool account's cookie session instead of a password login | facebook-tracker 0.12.5, v1.290.0 |
+| [RS-307](./RS-307-keep-the-keyword-gate-the-same-height-while-editing.md) | done | bug | P2 | Keep the keyword gate the same height while editing | 1.289.1 |
+| [RS-306](./RS-306-title-gate-shows-include-try-a-listing-marks-the-tit.md) | done | story | P2 | Title gate shows Include; Try a listing marks the title and puts verdicts on the item tabs | 1.289.0 |
+| [RS-305](./RS-305-reddit-alerts-go-to-a-dev-telegram-channel-reactions.md) | in-review | story | P2 | Reddit alerts go to a dev Telegram channel, reactions count as leads, and every prompt version is scored | n/a — trackers/reddit (no release process); deployed 2026-10-19 as image 04f5e24a |
+| [RS-304](./RS-304-show-the-keyword-gate-as-two-lists-include-and-exclu.md) | done | story | P2 | Show the keyword gate as two lists: Include and Exclude | 1.288.0 |
+| [RS-303](./RS-303-fleet-sweep-time-shows-us-eastern-not-utc.md) | done | story | P2 | Fleet sweep time shows US Eastern, not UTC | 1.287.1 |
+| [RS-302](./RS-302-reddit-pipeline-card-counts-the-past-24-hours.md) | done | story | P2 | Reddit pipeline card counts the past 24 hours | 1.287.0 |
+| [RS-301](./RS-301-market-price-import-reads-a-list-in-us-dollars-or-yu.md) | done | story | P2 | Market price import reads a list in US dollars or yuan | 1.286.0 |
+| [RS-300](./RS-300-fleet-recent-activity-records-worker-status-changes.md) | in-review | story | P2 | Fleet Recent activity records worker status changes | 1.285.0 |
+| [RS-299](./RS-299-proxy-the-reddit-tracker-s-matches-and-stats-to-the.md) | done | story | P2 | Proxy the Reddit tracker's matches and stats to the ERP | 1.284.0 |
+| [RS-298](./RS-298-fleet-status-column-shows-the-last-heartbeat-time.md) | done | task | P2 | Fleet status column shows the last heartbeat time | 1.283.1 |
+| [RS-297](./RS-297-reddit-tracker-page-follows-the-facebook-fleet-layou.md) | in-review | story | P2 | Reddit tracker page follows the Facebook fleet layout | 1.283.0 |
+| [RS-296](./RS-296-full-screen-for-the-fleet-watch-view.md) | in-review | story | P2 | Full screen for the fleet watch view | 1.282.0 |
+| [RS-295](./RS-295-fit-the-worker-vnc-view-to-the-browser-window.md) | done | bug | P2 | Fit the worker VNC view to the browser window | facebook-tracker 0.12.4, 0.12.5 |
+| [RS-294](./RS-294-bring-wc-1-up-as-a-compose-worker-on-va-1-s-proxy.md) | done | task | P1 | Bring wc-1 up as a compose worker on va-1's proxy | facebook-tracker 0.12.3 |
+| [RS-293](./RS-293-every-facebook-login-records-its-device-retries-are.md) | in-review | story | P1 | Every Facebook login records its device, retries are capped, and a new account starts on its legacy device | facebook-tracker 0.12.2, v1.281.3 |
+| [RS-292](./RS-292-facebook-fleet-scales-itself-rolls-new-versions-and.md) | done | story | P2 | Facebook fleet scales itself, rolls new versions, and keeps every account's session and device | facebook-tracker 0.12.0 (ERP 1.281.2 for the uid) |
+| [RS-291](./RS-291-a-worker-s-saved-login-survives-any-restart-until-fa.md) | backlog | bug | P1 | A worker's saved login survives any restart until Facebook expires it | — |
+| [RS-290](./RS-290-idle-session-check-reads-a-stale-page-url-and-misses.md) | backlog | bug | P1 | Idle session check reads a stale page URL and misses a login finished over Watch | — |
+| [RS-289](./RS-289-worker-reports-and-saves-its-facebook-session-in-rea.md) | done | bug | P1 | Worker reports and saves its Facebook session in real time, not at the next sweep | facebook-tracker 0.10.3 |
+| [RS-288](./RS-288-console-fleet-dashboard-shows-the-proxy-url-exit-ip.md) | done | story | P2 | Console fleet dashboard shows the proxy URL, exit IP and city | facebook-tracker 0.10.2 |
+| [RS-287](./RS-287-release-review-findings-on-the-edit-cities-frequency.md) | done | bug | P2 | Release review findings on the Edit cities frequency form | 1.281.1 |
+| [RS-286](./RS-286-park-a-facebook-worker-whose-login-fails-instead-of.md) | done | bug | P1 | Park a Facebook worker whose login fails instead of searching logged out | facebook-tracker 0.10.1 |
+| [RS-285](./RS-285-sort-the-fleet-workers-table-by-column.md) | done | story | P2 | Sort the Fleet workers table by column | 1.281.0 |
+| [RS-284](./RS-284-weekly-liveness-check-for-the-facebook-account-pool.md) | done | story | P2 | Weekly liveness check for the Facebook account pool | 1.280.0 |
+| [RS-282](./RS-282-click-a-pool-table-cell-to-copy-it-edit-icon-opens-t.md) | done | story | P2 | Click a pool table cell to copy it; edit icon opens the editor | 1.279.0 |
+| [RS-281](./RS-281-fleet-worker-page-shows-the-proxy-url-exit-ip-and-ci.md) | done | story | P2 | Fleet worker page shows the proxy URL, exit IP and city | 1.278.0 |
+| [RS-280](./RS-280-re-login-starts-within-seconds-and-shows-its-progres.md) | in-progress | story | P2 | Re-login starts within seconds and shows its progress on Watch | 1.277.0 |
+| [RS-279](./RS-279-show-the-worker-s-account-and-live-2fa-code-beside-t.md) | done | story | P2 | Show the worker's account and live 2FA code beside the Watch browser | 1.276.0 |
+| [RS-278](./RS-278-linked-payments-show-the-po-owner-in-the-owner-colum.md) | done | bug | P2 | Linked payments show the PO owner in the Owner column | 1.275.2 |
+| [RS-277](./RS-277-busy-cities-searched-more-often-tiered-daily-city-fr.md) | done | story | P2 | Busy cities searched more often — tiered daily city frequency | 1.274.0 |
+| [RS-276](./RS-276-worker-page-assigns-a-pool-account-instead-of-typed.md) | done | story | P2 | Worker page assigns a pool account instead of typed credentials | 1.275.0 |
+| [RS-275](./RS-275-add-4-facebook-workers-with-erp-editable-cities-and.md) | done | story | P2 | Add 4 Facebook workers with ERP-editable cities and pool-assigned logins | 1.272.0 |
+| [RS-274](./RS-274-fix-the-release-review-findings-on-fleet-rules-city.md) | done | bug | P2 | Fix the release review findings on Fleet rules, city chips and the pool picker | 1.271.3 |
+| [RS-273](./RS-273-folded-sidebar-shows-one-green-on-submit-order.md) | done | bug | P3 | Folded sidebar shows one green + on Submit order | 1.271.2 |
+| [RS-272](./RS-272-size-the-flow-stage-detail-to-its-tallest-stage.md) | done | bug | P2 | Size the flow stage detail to its tallest stage | 1.271.1 |
+| [RS-271](./RS-271-fleet-fold-shows-only-today-s-searched-cities-in-gre.md) | done | story | P2 | Fleet fold shows only today's searched cities in green | 1.271.0 |
+| [RS-270](./RS-270-let-the-flow-stage-detail-grow-instead-of-scrolling.md) | done | bug | P2 | Let the flow stage detail grow instead of scrolling | 1.270.1 |
+| [RS-269](./RS-269-make-the-fleet-s-keyword-rules-easy-to-read-edit-and.md) | done | story | P2 | Make the fleet's keyword rules easy to read, edit and test | 1.270.0 |
+| [RS-268](./RS-268-link-pool-accounts-to-fleet-workers.md) | done | story | P2 | Link pool accounts to fleet workers | 1.269.0 |
+| [RS-267](./RS-267-drop-the-fleet-fold-s-pacing-block-show-each-worker.md) | done | story | P2 | Drop the fleet fold's Pacing block, show each worker's build in its subtitle | 1.268.0 |
+| [RS-266](./RS-266-skeleton-loading-on-the-fleet-tab.md) | done | story | P2 | Skeleton loading on the Fleet tab | 1.267.0 |
+| [RS-265](./RS-265-facebook-tabs-same-spacing-on-fleet-and-pool-fixed-h.md) | done | bug | P3 | Facebook tabs: same spacing on Fleet and Pool, fixed-height flow detail | 1.266.1 |
+| [RS-264](./RS-264-fleet-table-today-strip-searches-budget-and-posts-pe.md) | done | story | P2 | Fleet table: Today strip, Searches budget and Posts per worker | 1.266.0 |
+| [RS-263](./RS-263-make-every-search-to-alert-stage-s-settings-editable.md) | done | story | P2 | Make every search-to-alert stage's settings editable from the ERP | 1.265.0 |
+| [RS-262](./RS-262-count-every-stage-of-the-search-to-alert-funnel.md) | done | story | P2 | Count every stage of the search-to-alert funnel | 1.264.0 |
+| [RS-261](./RS-261-facebook-fleet-tab-redesign-to-the-pool-s-layout-wor.md) | done | story | P2 | Facebook fleet tab: redesign to the pool's layout, worker pages | 1.263.0 |
+| [RS-260](./RS-260-facebook-account-pool-review-fixes-for-the-pool-page.md) | done | bug | P2 | Facebook account pool: review fixes for the pool page | 1.262.1 |
+| [RS-259](./RS-259-facebook-account-pool-backend-store-for-the-pool-ui.md) | done | story | P2 | Facebook account pool: backend store for the pool UI | 1.262.0 |
+| [RS-258](./RS-258-facebook-deploy-must-not-delete-vm-only-files-or-pus.md) | done | bug | P2 | Facebook deploy must not delete VM-only files or push dev-only logins | n/a — trackers/facebook [Unreleased] |
+| [RS-257](./RS-257-type-the-count-in-review-mode.md) | done | story | P2 | Type the count in Review mode | 1.260.0 |
+| [RS-256](./RS-256-clean-up-after-the-tracker-migration.md) | done | chore | P2 | Clean up after the tracker migration | 1.259.1 |
+| [RS-255](./RS-255-fold-reddits-tracker-and-facebook-tracker-into-this.md) | done | task | P2 | Fold reddits_tracker and facebook_tracker into this repo; AGENTS.md per area | n/a — imported trackers, docs and CI only, no ERP release |
+| [RS-254](./RS-254-manage-each-worker-s-facebook-login-and-password-fro.md) | done | story | P2 | Manage each worker's Facebook login and password from the fleet page | 1.259.0 |
+| [RS-253](./RS-253-fix-the-dev-to-prod-pre-release-review-findings.md) | done | bug | P1 | Fix the dev to prod pre-release review findings | 1.258.9 |
+| [RS-252](./RS-252-fix-the-2026-10-13-full-code-review-findings.md) | done | bug | P1 | Fix the 2026-10-13 full code-review findings | 1.258.8 |
+| [RS-251](./RS-251-po-list-payment-gap-mark-hover-note-that-opens-at-on.md) | done | bug | P2 | PO list payment-gap mark: hover note that opens at once | 1.258.1 |
+| [RS-250](./RS-250-po-list-red-mark-when-linked-payment-differs-from-to.md) | done | story | P2 | PO list: red ! mark when linked payment differs from total cost | 1.258.0 |
+| [RS-249](./RS-249-bank-payments-link-to-a-sell-order-or-a-po-s-commiss.md) | done | story | P2 | Bank payments link to a sell order or a PO's commission | 1.257.0 |
+| [RS-248](./RS-248-sell-order-list-quick-after-sales-button-on-done-ord.md) | done | task | P2 | Sell-order list: quick After-sales button on Done orders | 1.256.0 |
+| [RS-247](./RS-247-pre-release-review-fixes-for-the-v1-254-release.md) | done | bug | P1 | Pre-release review fixes for the v1.254 release | 1.255.1 |
+| [RS-246](./RS-246-sell-order-bid-sheet-groups-ddr5-ram-by-spec.md) | done | story | P2 | Sell-order bid sheet groups DDR5 RAM by spec | 1.255.0 |
+| [RS-245](./RS-245-inventory-groups-ddr5-ram-by-spec-not-part-number.md) | done | story | P2 | Inventory groups DDR5 RAM by spec, not part number | 1.254.0 |
+| [RS-244](./RS-244-ram-form-ddr3-lines-need-only-capacity-and-type-cond.md) | done | story | P2 | RAM form: DDR3 lines need only capacity and type, condition never required | 1.253.0 |
+| [RS-243](./RS-243-grouped-inventory-lots-follow-the-warehouse-pill.md) | done | bug | P2 | Grouped inventory lots follow the warehouse pill | 1.252.1 |
+| [RS-242](./RS-242-purchase-orders-list-filters-by-warehouse-and-paymen.md) | done | story | P2 | Purchase orders list filters by warehouse and payment method | 1.252.0 |
+| [RS-241](./RS-241-after-sales-cases-track-returns-and-discounts-on-sol.md) | done | story | P2 | After-sales cases: track returns and discounts on sold orders | 1.251.0 |
+| [RS-240](./RS-240-sell-order-add-inventory-button-in-the-products-tool.md) | done | story | P2 | Sell order Add inventory button in the products toolbar | 1.250.0 |
+| [RS-239](./RS-239-sell-order-internal-notes-editable-at-any-time.md) | done | story | P2 | Sell order internal notes editable at any time | 1.249.0 |
+| [RS-238](./RS-238-sell-order-vendor-price-import-in-the-side-column-ab.md) | done | story | P2 | Sell order vendor price import in the side column, above the summary | 1.248.3 |
+| [RS-237](./RS-237-sell-order-history-at-the-bottom-of-the-side-column.md) | done | story | P2 | Sell order History at the bottom of the side column | 1.248.2 |
+| [RS-236](./RS-236-sell-order-vendor-price-import-at-the-top-history-ba.md) | done | bug | P2 | Sell order: vendor price import at the top, History back at the bottom | 1.248.1 |
+| [RS-235](./RS-235-move-sell-order-history-to-the-top-folded-by-default.md) | done | story | P2 | Move sell-order History to the top, folded by default | 1.248.0 |
+| [RS-234](./RS-234-every-save-of-a-ram-line-asks-the-part-question.md) | done | bug | P2 | Every save of a RAM line asks the part # question | 1.247.2 |
+| [RS-233](./RS-233-pre-release-review-fixes-for-the-v1-247-release.md) | done | bug | P1 | Pre-release review fixes for the v1.247 release | 1.247.1 |
+| [RS-232](./RS-232-market-page-import-a-part-number-unit-price-sheet-to.md) | done | story | P2 | Market page: import a part number + unit price sheet to update market prices | 1.247.0 |
+| [RS-231](./RS-231-po-sold-is-a-flag-beside-the-stage-not-a-stage.md) | done | story | P2 | PO Sold is a flag beside the stage, not a stage | 1.246.0 |
+| [RS-230](./RS-230-ai-reviewer-checks-every-po-on-move-to-reviewing.md) | done | story | P2 | AI reviewer checks every PO on move to Reviewing | 1.245.0 |
+| [RS-229](./RS-229-group-ram-by-part-number-family-in-inventory.md) | done | story | P2 | Group RAM by part-number family in inventory | 1.244.0 |
+| [RS-228](./RS-228-verify-ram-line-specs-against-the-part-number-and-cr.md) | done | story | P2 | Verify RAM line specs against the part number, and cross-check label scans | 1.243.0 |
+| [RS-227](./RS-227-sell-order-bid-sheet-prices-a-part-once-not-per-cond.md) | done | story | P2 | Sell-order bid sheet prices a part once, not per condition | 1.242.0 |
+| [RS-226](./RS-226-pack-mode-filter-also-finds-lots-by-po-number.md) | done | story | P2 | Pack mode filter also finds lots by PO number | 1.241.0 |
+| [RS-225](./RS-225-inventory-search-finds-a-po-product-by-its-and-its-p.md) | done | story | P2 | Inventory search finds a PO product by its #, and its PO link lands on that product | 1.240.0 |
+| [RS-224](./RS-224-fix-the-2026-10-10-full-code-review-findings.md) | done | bug | P1 | Fix the 2026-10-10 full code-review findings | 1.239.2 |
+| [RS-223](./RS-223-review-fixes-for-the-sell-order-note-icon-and-the-sh.md) | done | bug | P2 | Review fixes for the sell-order note icon and the shared popover | 1.239.1 |
+| [RS-222](./RS-222-note-icon-on-the-sell-order-list-shows-the-order-s-n.md) | done | story | P2 | Note icon on the sell-order list shows the order's note on hover | 1.239.0 |
+| [RS-221](./RS-221-a-deploy-can-cache-a-404-for-the-new-build-s-chunks.md) | done | bug | P1 | a deploy can cache a 404 for the new build's chunks, blanking prod | 1.238.2 |
+| [RS-220](./RS-220-pre-release-review-fixes-for-the-v1-238-release.md) | done | bug | P1 | Pre-release review fixes for the v1.238 release | 1.238.1 |
+| [RS-218](./RS-218-a-po-goes-back-to-reviewing-while-some-of-its-produc.md) | done | story | P2 | A PO goes back to Reviewing while some of its products are shipped; only those stay locked | 1.238.0 |
+| [RS-217](./RS-217-rank-list-offers-x4-on-desktop-memory-and-ssds-gain.md) | done | bug | P2 | Rank list offers x4 on Desktop memory, and SSDs gain a 3.5in form | 1.237.0 |
+| [RS-215](./RS-215-pre-release-review-fixes-for-the-v1-237-release.md) | done | bug | P1 | Pre-release review fixes for the v1.237 release | 1.237.1 |
+| [RS-214](./RS-214-fill-micron-chip-from-the-die-code-lookup.md) | done | task | P2 | Fill Micron Chip # from the die-code lookup | 1.233.1 |
+| [RS-213](./RS-213-a-po-row-is-a-product-and-its-is-a-stable-id-on-pos.md) | done | story | P2 | A PO row is a product, and its # is a stable id on POs and sell orders | 1.234.0 |
+| [RS-212](./RS-212-inventory-lots-table-shows-each-lot-s-line-next-to-i.md) | done | story | P2 | Inventory lots table shows each lot's line # next to its PO | 1.232.0 |
+| [RS-210](./RS-210-ram-and-ssd-spec-selects-cascade-so-a-line-s-options.md) | done | story | P2 | RAM and SSD spec selects cascade, so a line's options can't conflict | 1.233.0 |
+| [RS-209](./RS-209-micron-chip-keeps-only-the-die-code-vpp-tbh.md) | done | story | P2 | Micron Chip # keeps only the die code (VPP, TBH, …) | 1.231.0 |
+| [RS-208](./RS-208-inventory-select-all-reaches-every-lot-the-filter-ma.md) | done | bug | P2 | Inventory select all reaches every lot the filter matches | 1.230.2 |
+| [RS-207](./RS-207-pack-mode-side-panel-can-t-be-scrolled-to-its-action.md) | done | bug | P2 | Pack mode side panel can't be scrolled to its actions | 1.230.1 |
+| [RS-206](./RS-206-sell-orders-get-a-packing-status-and-inventory-added.md) | done | story | P2 | Sell orders get a Packing status, and inventory added once packing has begun takes the next # | 1.230.0 |
+| [RS-205](./RS-205-pack-mode-applies-the-flagged-short-counts-to-the-se.md) | done | story | P2 | Pack mode applies the flagged short counts to the sell order | 1.229.0 |
+| [RS-204](./RS-204-pack-mode-packed-products-sink-to-the-bottom-and-the.md) | done | story | P2 | Pack mode: packed products sink to the bottom, and the tick writes the count onto the sell order | 1.228.0 |
+| [RS-203](./RS-203-pre-release-review-fixes-for-the-v1-227-release.md) | done | bug | P1 | Pre-release review fixes for the v1.227 release | 1.227.2 |
+| [RS-202](./RS-202-a-po-stage-move-on-the-desktop-saves-on-the-click.md) | done | bug | P2 | A PO stage move on the desktop saves on the click | 1.227.1 |
+| [RS-200](./RS-200-warn-the-manager-when-a-po-s-payment-doesn-t-match-i.md) | done | story | P2 | Warn the manager when a PO's payment doesn't match its total cost | 1.225.0 |
+| [RS-199](./RS-199-pack-mode-reads-like-review-mode-with-a-fold-for-a-p.md) | done | story | P2 | Pack mode reads like Review mode, with a fold for a product from several PO lots | 1.227.0 |
+| [RS-198](./RS-198-sell-orders-need-every-manager-s-sign-off-before-don.md) | done | story | P2 | Sell orders need every manager's sign-off before Done | 1.226.0 |
+| [RS-197](./RS-197-review-and-pack-mode-scan-box-filters-by-any-part-of.md) | done | story | P2 | Review and Pack mode scan box filters by any part of a part number | 1.222.0 |
+| [RS-195](./RS-195-a-closed-paypal-dispute-s-stage-ladder-ends-on-close.md) | done | bug | P2 | A closed PayPal dispute's stage ladder ends on Closed | 1.221.2 |
+| [RS-194](./RS-194-fix-the-dev-to-main-review-findings-before-the-v1-22.md) | done | bug | P1 | Fix the dev to main review findings before the v1.221 release | 1.221.0 |
+| [RS-193](./RS-193-one-per-product-shared-by-the-packing-lists-the-sell.md) | done | story | P2 | One # per product, shared by the packing lists, the sell order page and Pack mode | 1.220.3 |
+| [RS-192](./RS-192-fix-the-dev-to-main-review-findings-before-the-v1-22.md) | done | bug | P1 | Fix the dev to main review findings before the v1.220 release | 1.220.2 |
+| [RS-191](./RS-191-take-the-photos-out-of-the-packing-list-spreadsheets.md) | done | story | P2 | Take the photos out of the packing-list spreadsheets | 1.220.1 |
+| [RS-190](./RS-190-packing-by-each-po-line-with-photos.md) | done | story | P2 | Packing by each PO line, with photos | 1.220.0 |
+| [RS-189](./RS-189-prompt-text-that-has-drifted-from-the-code-claude-md.md) | done | bug | P2 | Prompt text that has drifted from the code: CLAUDE.md facts, the session hook, MCP tool descriptions | 1.219.1 |
+| [RS-188](./RS-188-sell-order-line-numbers-pack-mode-and-packing-lists.md) | done | story | P2 | Sell-order line numbers: Pack mode and packing lists go by the order's #, a line can be set to 0 | 1.219.0 |
+| [RS-187](./RS-187-pack-mode-an-ipad-checklist-for-packing-a-sell-order.md) | done | story | P2 | Pack mode: an iPad checklist for packing a sell order | 1.218.0 |
+| [RS-186](./RS-186-packing-list-shows-each-row-s-source-po-line.md) | done | story | P2 | Packing list shows each row's source PO line | 1.216.0 |
+| [RS-185](./RS-185-commission-payment-records-which-manager-paid-it.md) | done | story | P2 | Commission payment records which manager paid it | 1.217.0 |
+| [RS-184](./RS-184-a-po-line-may-be-counted-down-to-0-only-a-new-line-n.md) | done | story | P1 | A PO line may be counted down to 0; only a new line needs qty 1 | 1.213.0 |
+| [RS-183](./RS-183-review-mode-a-line-counted-to-0-is-not-in-the-box-an.md) | done | story | P2 | Review mode: a line counted to 0 is not in the box and is removed on Approve | 1.212.0 |
+| [RS-182](./RS-182-nightly-prod-to-dev-db-copy-fails-at-the-credential.md) | done | bug | P1 | Nightly prod-to-dev DB copy fails at the credential scrub | 1.211.1 |
+| [RS-178](./RS-178-ssd-capacity-offers-2tb-and-ram-class-offers-camm.md) | done | story | P2 | SSD capacity offers 2TB and RAM class offers CAMM | 1.211.0 |
+| [RS-176](./RS-176-vnc-bridge-and-mail-thread-hardening-from-the-v1-209.md) | done | task | P3 | VNC bridge and mail thread hardening from the v1.209 review | 1.275.1 |
+| [RS-175](./RS-175-pre-release-review-fixes-for-v1-204-0-v1-209-0.md) | done | bug | P1 | Pre-release review fixes for v1.204.0–v1.209.0 | 1.209.1 |
+| [RS-173](./RS-173-web-submission-email-can-run-on-dev-behind-a-test-re.md) | done | story | P2 | Web-submission email can run on dev behind a test-recipient list | 1.209.2 |
+| [RS-170](./RS-170-re-login-looks-broken-it-waits-for-the-next-sweep-an.md) | done | bug | P2 | Re-login looks broken: it waits for the next sweep and cannot sign in without a stored password | 1.208.2 |
+| [RS-169](./RS-169-second-level-sidebar-nav-the-trackers-move-under-mon.md) | done | story | P2 | Second-level sidebar nav; the trackers move under Monitors | 1.207.0 |
+| [RS-167](./RS-167-unknown-paths-return-404-instead-of-the-app-shell.md) | done | bug | P2 | Unknown paths return 404 instead of the app shell | 1.221.1 |
+| [RS-166](./RS-166-desktop-sidebar-folds-to-an-icon-rail.md) | done | story | P2 | Desktop sidebar folds to an icon rail | 1.208.0 |
+| [RS-165](./RS-165-an-upstream-401-from-the-fleet-console-is-read-as-an.md) | done | bug | P2 | An upstream 401 from the fleet console is read as an expired ERP session | 1.208.1 |
+| [RS-164](./RS-164-facebook-tracker-reaches-parity-with-the-rs-console.md) | done | story | P2 | Facebook tracker reaches parity with the rs-console dashboard, including watching a worker's browser | 1.204.0 |
+| [RS-163](./RS-163-pre-release-review-fixes-for-v1-203-0-v1-203-1.md) | done | bug | P1 | Pre-release review fixes for v1.203.0–v1.203.1 | 1.203.2 |
+| [RS-162](./RS-162-desktop-po-page-save-greys-out-when-there-is-nothing.md) | done | bug | P2 | Desktop PO page: Save greys out when there is nothing to save | 1.203.1 |
+| [RS-161](./RS-161-reply-to-web-submissions-by-email-from-inside-the-er.md) | done | story | P2 | Reply to web submissions by email from inside the ERP, and see the customer's replies there | 1.209.0 |
+| [RS-160](./RS-160-a-po-has-a-manager-set-on-entering-reviewing-and-off.md) | done | story | P2 | A PO has a manager, set on entering Reviewing and offered to whoever moves it next | 1.203.0 |
+| [RS-159](./RS-159-pre-release-review-fixes-for-v1-201-0-v1-202-0.md) | done | bug | P1 | Pre-release review fixes for v1.201.0–v1.202.0 | 1.202.1 |
+| [RS-158](./RS-158-phone-po-products-screen-lands-at-the-bottom-after-a.md) | done | story | P2 | Phone PO products screen lands at the bottom after a scan, with a top/bottom jump button | 1.202.0 |
+| [RS-157](./RS-157-review-mode-asks-to-move-the-po-to-reviewing-po-list.md) | done | feature | P2 | Review mode asks to move the PO to Reviewing; PO list opens it | 1.201.0 |
+| [RS-156](./RS-156-pre-release-review-fixes-for-v1-200-1.md) | done | bug | P2 | Pre-release review fixes for v1.200.1 | 1.200.2 |
+| [RS-155](./RS-155-re-review-fixes-unpair-tombstone-64-budgets-limiter.md) | done | bug | P2 | Re-review fixes: unpair tombstone, /64 budgets, limiter eviction, leave guard on navigation, Unicode supplier keys | 1.200.1 |
+| [RS-154](./RS-154-frontend-robustness-one-layout-per-load-unsaved-edit.md) | done | bug | P2 | Frontend robustness: one layout per load, unsaved-edit guard, cross-tab refresh, shared PO permission and material rules | 1.200.0 |
+| [RS-153](./RS-153-lists-and-cursors-microsecond-exact-keyset-cursors-s.md) | done | bug | P2 | Lists and cursors: microsecond-exact keyset cursors, sell-order stats, every list walks its pages | 1.199.0 |
+| [RS-152](./RS-152-sell-order-by-po-shows-the-source-po-line-as-a-po-n.md) | done | story | P2 | Sell order By PO shows the source PO line as a PO #n badge | 1.198.2 |
+| [RS-151](./RS-151-supplier-name-keys-and-bank-pairing-non-latin-names.md) | done | bug | P2 | Supplier name keys and bank pairing: non-Latin names, unpair, bounded pairing windows, currency | 1.198.3 |
+| [RS-150](./RS-150-reporting-money-sales-dated-by-done-purchased-qty-ba.md) | done | bug | P2 | Reporting money: sales dated by Done, purchased-qty basis, lot-price cost, customer tiles, supplier rollups | 1.198.0 |
+| [RS-149](./RS-149-id-in-po-column-on-the-sell-order-page-and-packing-l.md) | done | story | P2 | ID in PO column on the sell order page and Packing list by PO | 1.197.3 |
+| [RS-148](./RS-148-split-routes-orders-ts-into-routes-orders-modules-an.md) | done | task | P3 | Split routes/orders.ts into routes/orders/ modules and type the PATCH refusals | 1.197.4 |
+| [RS-147](./RS-147-line-validation-and-field-clears-one-line-validator.md) | done | bug | P2 | Line validation and field clears: one line validator, CHECK constraints, editor-managed fields can be cleared | 1.197.1 |
+| [RS-146](./RS-146-stock-math-and-lock-order-one-free-quantity-rule-po.md) | done | bug | P1 | Stock math and lock order: one free-quantity rule, PO qty vs committed, deadlock-free locking, lot-price reset | 1.197.0 |
+| [RS-145](./RS-145-sell-order-lines-show-their-source-po-line-number.md) | done | story | P2 | Sell order lines show their source PO line number | 1.196.0 |
+| [RS-144](./RS-144-ops-and-tooling-graceful-shutdown-ci-path-filters-se.md) | done | task | P2 | Ops and tooling: graceful shutdown, CI path filters, session-launcher races, destructive-script guard, prod-to-dev scrub | 1.196.1 |
+| [RS-143](./RS-143-public-surface-hardening-client-ip-limits-cors-split.md) | done | bug | P1 | Public-surface hardening: client-IP limits, CORS split, intake limits, login throttle, consent host | 1.195.0 |
+| [RS-141](./RS-141-edge-hardening-real-client-ip-and-browser-security-h.md) | done | bug | P1 | Edge hardening: real client IP and browser security headers | 1.194.2 |
+| [RS-139](./RS-139-pre-release-review-fixes-for-v1-193-v1-194.md) | done | bug | P2 | Pre-release review fixes for v1.193–v1.194 | 1.194.1 |
+| [RS-138](./RS-138-sell-order-full-page-by-po-by-warehouse-line-switch.md) | done | story | P2 | Sell order full page, by-PO/by-warehouse line switch, spec tags | 1.194.0 |
+| [RS-136](./RS-136-inventory-edits-land-whatever-the-po-stage.md) | done | bug | P2 | Inventory edits land whatever the PO stage | 1.192.1 |
+| [RS-134](./RS-134-code-review-fixes-batch-2-every-remaining-minor-find.md) | done | bug | P2 | Code-review fixes batch 2: every remaining Minor finding | 1.193.0 |
+| [RS-132](./RS-132-ai-read-mode-in-the-serial-number-scanner.md) | done | story | P2 | AI read mode in the serial-number scanner | 1.192.0 |
+| [RS-131](./RS-131-manager-can-adjust-sell-price-at-ready-to-pay.md) | done | story | P2 | Manager can adjust sell price at Ready to Pay | 1.191.1 |
+| [RS-130](./RS-130-code-review-fixes-criticals-quick-majors-vendor-port.md) | done | bug | P1 | Code-review fixes: criticals, quick majors, vendor portal removal, cleanup | 1.191.0 |
+| [RS-129](./RS-129-review-mode-line-numbers-edit-instead-of-flag-device.md) | done | story | P2 | Review mode: line numbers, Edit instead of Flag, device type | 1.190.0 |
+| [RS-128](./RS-128-box-check-button-and-page-read-review-mode.md) | done | chore | P3 | Box check button and page read Review mode | 1.189.2 |
+| [RS-127](./RS-127-pre-release-review-fixes-for-box-check-and-packing-l.md) | done | bug | P1 | Pre-release review fixes for box check and packing list | 1.189.1 |
+| [RS-126](./RS-126-packing-list-grouped-by-po.md) | done | story | P2 | Packing list grouped by PO | 1.189.0 |
+| [RS-125](./RS-125-box-check-the-count-starts-full.md) | done | task | P2 | Box check: the count starts full | 1.188.1 |
+| [RS-124](./RS-124-box-check-a-desktop-review-mode-for-checking-a-po-ag.md) | done | story | P2 | Box check: a desktop review mode for checking a PO against its shipping box | 1.188.0 |
+| [RS-123](./RS-123-web-form-submissions-inbox-ram4cash-recycleservers.md) | done | story | P2 | Web form submissions inbox (ram4cash + recycleservers) | 1.187.0 |
+| [RS-122](./RS-122-part-number-chip-map-auto-fills-a-ram-line-s-chip.md) | done | story | P2 | Part number → chip # map auto-fills a RAM line's chip # | 1.186.0 |
+| [RS-121](./RS-121-desk-camera-box-follows-the-ram-stick.md) | done | story | P2 | Desk camera box follows the RAM stick | 1.185.0 |
+| [RS-120](./RS-120-desk-scanner-uploads-the-whole-frame-instead-of-just.md) | done | bug | P1 | Desk scanner crops the RAM stick out of the camera frame | 1.184.1 |
+| [RS-119](./RS-119-desk-scanner-continuity-camera-auto-captures-a-ram-l.md) | done | story | P2 | Desk scanner: Continuity Camera auto-captures a RAM label into the line drawer | 1.184.0 |
+| [RS-117](./RS-117-new-po-items-table-shows-the-scanned-label-photo-cli.md) | in-review | story | P2 | New PO items table shows the scanned label photo, click to zoom | 1.183.0 |
+| [RS-116](./RS-116-scanned-ram-lines-auto-save-to-the-po-like-confirmed.md) | done | bug | P1 | Scanned RAM lines auto-save to the PO like confirmed lines, and scans run at the scanner's highest resolution | 1.182.0 |
+| [RS-115](./RS-115-switch-image-ai-to-openai-gpt-6-luna-and-let-new-she.md) | done | story | P2 | Switch image AI to OpenAI gpt-6-luna, and let new sheet scans append to the table | 1.181.0 |
+| [RS-114](./RS-114-scan-from-printer-does-nothing-on-click-and-shows-no.md) | done | bug | P1 | Scan from printer does nothing on click, and shows no progress while it works | 1.180.0 |
+| [RS-113](./RS-113-set-each-purchaser-s-home-warehouse-to-the-closest-w.md) | done | task | P2 | Set each purchaser's home warehouse to the closest warehouse | 1.178.1 |
+| [RS-111](./RS-111-parallel-reads-batched-writes-shared-modal-search-de.md) | done | story | P2 | Parallel reads, batched writes, shared modal, search debounce, inventory reload | 1.179.0 |
+| [RS-109](./RS-109-scan-a-sheet-of-ram-sticks-on-the-flatbed-and-add-on.md) | done | story | P2 | Scan a sheet of RAM sticks on the flatbed and add one line per stick | 1.178.0 |
+| [RS-108](./RS-108-behaviour-preserving-cleanup-across-the-repo.md) | done | chore | P2 | Behaviour-preserving cleanup across the repo | 1.177.4 |
+| [RS-107](./RS-107-manager-only-data-is-absent-from-every-non-manager-a.md) | done | bug | P2 | Manager-only data is absent from every non-manager API response | 1.177.2 |
+| [RS-106](./RS-106-manager-only-po-fields-are-absent-not-null-for-purch.md) | done | bug | P2 | Manager-only PO fields are absent, not null, for purchasers | 1.177.1 |
+| [RS-105](./RS-105-ignore-rules-for-bank-transactions.md) | done | story | P2 | Ignore rules for bank transactions | 1.177.0 |
+| [RS-104](./RS-104-mercury-card-sync-survives-a-credit-failure.md) | done | bug | P1 | Mercury card sync survives a /credit failure | 1.176.1 |
+| [RS-103](./RS-103-sync-mercury-credit-card-transactions-pending-ones-i.md) | done | bug | P2 | Sync Mercury credit-card transactions, pending ones included | 1.176.0 |
+| [RS-102](./RS-102-the-sell-order-picker-lists-every-open-order-not-jus.md) | done | bug | P2 | The sell-order picker lists every open order, not just those in the newest 200 | 1.175.1 |
+| [RS-101](./RS-101-inventory-selection-keeps-lots-picked-under-an-earli.md) | done | bug | P2 | Inventory selection keeps lots picked under an earlier search | 1.174.1 |
+| [RS-100](./RS-100-add-inventory-selection-to-an-existing-sell-order.md) | done | story | P2 | Add inventory selection to an existing sell order | 1.175.0 |
+| [RS-099](./RS-099-sold-po-and-its-sell-orders-link-to-each-other.md) | done | story | P2 | Sold PO and its sell orders link to each other | 1.174.0 |
+| [RS-098](./RS-098-phone-file-drop-boxes-offer-the-photo-library-and-fi.md) | done | bug | P2 | Phone file drop boxes offer the photo library and files, not only the camera | 1.172.2 |
+| [RS-097](./RS-097-delivery-tab-lays-its-facts-one-per-row.md) | done | story | P2 | Delivery tab lays its facts one per row | 1.172.1 |
+| [RS-094](./RS-094-pre-release-review-fixes-for-the-v1-157-v1-171-hand.md) | done | bug | P1 | Pre-release review fixes for the v1.157–v1.171 hand-off, package and Sold changes | 1.171.1 |
+| [RS-093](./RS-093-realized-profit-has-its-own-column-toggle-on-the-des.md) | done | story | P2 | Realized profit has its own column toggle on the desktop PO list | 1.171.0 |
+| [RS-092](./RS-092-the-line-s-first-photo-leads-its-card-on-the-phone-p.md) | done | story | P2 | The line's first photo leads its card on the phone products screen | 1.170.1 |
+| [RS-091](./RS-091-the-payment-screenshot-s-file-name-carries-the-paypa.md) | done | story | P3 | The Payment screenshot's file name carries the PayPal transaction ID | 1.170.0 |
+| [RS-090](./RS-090-review-screen-shows-only-the-products-the-add-row-do.md) | done | story | P2 | Review screen shows only the products; the add row docks at the bottom | 1.169.0 |
+| [RS-089](./RS-089-any-manager-reviews-and-moves-a-po-whatever-its-ware.md) | done | story | P2 | Any manager reviews and moves a PO, whatever its warehouse | 1.168.0 |
+| [RS-088](./RS-088-cost-payment-keeps-the-paypal-screenshot-on-the-po-a.md) | done | bug | P2 | Cost Payment keeps the PayPal screenshot on the PO, and each bank payment links back | 1.167.0 |
+| [RS-087](./RS-087-new-pos-start-at-50-commission-the-camera-picker-ask.md) | done | story | P2 | New POs start at 50% commission; the camera picker asks which item to add; Submit opens the PO | 1.166.0 |
+| [RS-086](./RS-086-commission-payment-is-the-screenshot-alone-done-asks.md) | done | story | P2 | Commission payment is the screenshot alone; Done asks for it only when missing | 1.165.0 |
+| [RS-085](./RS-085-po-lifecycle-sold-a-done-po-whose-every-line-has-sol.md) | done | story | P2 | PO lifecycle Sold: a Done PO whose every line has sold | 1.164.0 |
+| [RS-084](./RS-084-commission-tab-records-how-the-commission-was-paid-a.md) | done | story | P2 | Commission tab records how the commission was paid, and the Payment tab is Cost Payment | 1.163.0 |
+| [RS-083](./RS-083-phone-po-page-folds-that-match-the-desktop-tabs-one.md) | done | story | P2 | phone PO page: folds that match the desktop tabs, one sheet per stage | 1.162.0 |
+| [RS-082](./RS-082-payment-tab-is-two-columns.md) | done | task | P3 | Payment tab is two columns | 1.161.2 |
+| [RS-081](./RS-081-po-page-opens-the-tab-the-stage-is-about.md) | done | task | P2 | PO page opens the tab the stage is about | 1.161.1 |
+| [RS-080](./RS-080-purchase-order-page-status-as-the-spine-one-home-per.md) | done | story | P2 | Purchase-order page: status as the spine, one home per fact | 1.161.0 |
+| [RS-079](./RS-079-paypal-pull-failures-are-reported-and-throttled.md) | done | bug | P2 | PayPal pull failures are reported and throttled; the phone scan keeps concurrent edits | 1.157.1 |
+| [RS-078](./RS-078-remove-the-prepaid-label-shipsaving-flow-keep-packag.md) | done | chore | P2 | Remove the prepaid-label (ShipSaving) flow; keep package tracking | 1.157.0 |
+| [RS-077](./RS-077-in-transit-shows-the-package-journey-eta-and-trackin.md) | done | story | P2 | In Transit shows the package journey, ETA and tracking number; the PO list gets a Total cost column | 1.156.0 |
+| [RS-076](./RS-076-dev-to-main-review-findings-before-the-prod-cut.md) | done | bug | P2 | Dev-to-main review findings before the prod cut | 1.155.1 |
+| [RS-075](./RS-075-in-transit-chip-names-the-carrier-and-links-its-trac.md) | done | story | P2 | In Transit chip names the carrier and links its tracking page | 1.155.0 |
+| [RS-074](./RS-074-split-the-phone-po-page-into-general-info-and-produc.md) | done | story | P2 | Split the phone PO page into general info and products; list rows open instead of expanding | 1.154.0 |
+| [RS-073](./RS-073-paypal-screenshot-from-the-hand-off-dialog-is-kept-o.md) | done | bug | P3 | PayPal screenshot from the hand-off dialog is kept on the order | 1.167.0 |
+| [RS-072](./RS-072-unit-cost-is-required-when-a-product-line-is-saved.md) | done | story | P2 | Unit cost is required when a product line is saved | 1.152.0 |
+| [RS-071](./RS-071-company-pay-asks-paypal-or-cash-cash-needs-a-screens.md) | done | story | P2 | Company pay asks PayPal or Cash; cash needs a screenshot of the amount paid | 1.153.0 |
+| [RS-070](./RS-070-po-suggestions-honour-the-payment-s-owner.md) | done | story | P2 | PO suggestions honour the payment's owner | 1.151.0 |
+| [RS-069](./RS-069-a-po-s-paypal-transaction-id-must-be-one-of-our-payp.md) | done | story | P2 | A PO's PayPal transaction ID must be one of our PayPal account's transactions | 1.150.0 |
+| [RS-068](./RS-068-realized-profit-and-the-cost-rule-review-fixes-befor.md) | done | bug | P2 | Realized profit and the cost rule: review fixes before the 1.149 release | 1.149.4 |
+| [RS-067](./RS-067-dashboard-drops-the-contributor-leaderboard.md) | done | task | P3 | Dashboard drops the contributor leaderboard | 1.149.3 |
+| [RS-066](./RS-066-contribution-cards-state-where-their-figure-comes-fr.md) | done | task | P3 | Contribution cards state where their figure comes from | 1.149.2 |
+| [RS-065](./RS-065-dashboard-contribution-rows-scroll-instead-of-foldin.md) | done | story | P3 | Dashboard contribution rows scroll instead of folding | 1.149.1 |
+| [RS-064](./RS-064-po-profit-splits-into-unrealized-and-realized-for-ma.md) | done | story | P2 | PO profit splits into Unrealized and Realized for managers | 1.149.0 |
+| [RS-063](./RS-063-po-cannot-be-submitted-without-a-cost.md) | done | story | P2 | PO cannot be submitted without a cost | 1.148.0 |
+| [RS-062](./RS-062-purchase-orders-page-drops-its-kpi-strip.md) | done | task | P3 | Purchase orders page drops its KPI strip | 1.147.2 |
+| [RS-061](./RS-061-dashboard-cost-counts-every-po-past-draft.md) | done | bug | P2 | Dashboard cost counts every PO past Draft | 1.147.1 |
+| [RS-060](./RS-060-po-lines-show-the-final-sell-price-to-managers.md) | done | story | P2 | PO lines show the final sell price to managers | 1.147.0 |
+| [RS-059](./RS-059-dashboard-time-range-brush-and-contribution-tables.md) | done | story | P2 | Dashboard time-range brush and contribution tables | 1.146.0 |
+| [RS-058](./RS-058-closed-sell-orders-still-block-removing-a-po-line.md) | done | bug | P2 | Closed sell orders still block removing a PO line | 1.145.2 |
+| [RS-057](./RS-057-ignore-on-the-payments-page-fails-with-failed-to-fet.md) | done | bug | P1 | Ignore on the Payments page fails with Failed to fetch | 1.145.1 |
+| [RS-056](./RS-056-phone-tab-bar-shows-the-market-tab-to-purchasers.md) | done | story | P2 | Phone tab bar shows the Market tab to purchasers | 1.145.0 |
+| [RS-055](./RS-055-phone-inventory-shows-the-sell-price-to-purchasers.md) | done | task | P3 | Phone Inventory shows the sell price to purchasers | 1.144.2 |
+| [RS-054](./RS-054-removing-a-po-line-is-blocked-by-an-archived-sell-or.md) | done | bug | P2 | Removing a PO line is blocked by an archived sell order | 1.144.1 |
+| [RS-053](./RS-053-menu-items-and-record-references-are-real-links.md) | done | story | P2 | Menu items and record references are real links | 1.144.0 |
+| [RS-052](./RS-052-inventory-search-matches-the-po-number.md) | done | story | P2 | Inventory search matches the PO number | 1.143.0 |
+| [RS-051](./RS-051-rank-the-contributor-leaderboard-by-po-total-cost-or.md) | done | story | P2 | Rank the contributor leaderboard by PO total cost or commission | 1.141.0 |
+| [RS-050](./RS-050-draft-in-transit-hands-off-delivery-and-payment-in-o.md) | done | story | P2 | Draft → In Transit hands off delivery and payment in one dialog | 1.142.0 |
+| [RS-049](./RS-049-the-desktop-po-list-stops-at-the-newest-50-orders.md) | done | bug | P2 | The desktop PO list stops at the newest 50 orders | 1.140.1 |
+| [RS-048](./RS-048-facebook-tracker-shows-the-fleet-s-accounts-coverage-and.md) | done | story | P2 | Facebook tracker shows the fleet's accounts, coverage and search phrases | 1.140.0 |
+| [RS-047](./RS-047-3ds-and-dual-die-ram-ranks-are-missing-from-the-rank.md) | done | story | P3 | 3DS and dual-die RAM ranks are missing from the Rank dropdown | 1.139.0 |
+| [RS-046](./RS-046-group-with-popover-is-clipped-off-the-bottom-of-the.md) | done | bug | P2 | Group-with popover is clipped off the bottom of the Payments table | 1.138.6 |
+| [RS-045](./RS-045-draft-sell-order-blocks-a-po-s-move-back-to-reviewin.md) | done | bug | P2 | Draft sell order blocks a PO's move back to Reviewing | 1.138.5 |
+| [RS-044](./RS-044-dev-to-main-review-findings-before-the-prod-cut-v1-1.md) | done | bug | P2 | Dev-to-main review findings before the prod cut (v1.138) | 1.138.4 |
+| [RS-043](./RS-043-vendor-price-import-records-market-values.md) | done | bug | P2 | Vendor price import records market values | 1.138.3 |
+| [RS-042](./RS-042-new-session-sh-launches-without-bypass-mode.md) | done | bug | P2 | new-session.sh launches without bypass mode | 1.138.4 |
+| [RS-041](./RS-041-archived-po-items-never-show-in-inventory.md) | done | bug | P1 | Archived PO items never show in inventory | 1.138.2 |
+| [RS-040](./RS-040-payment-detail-actions-look-like-buttons.md) | done | bug | P2 | Payment detail actions look like buttons | 1.138.1 |
+| [RS-039](./RS-039-po-list-links-to-its-linked-payments.md) | done | story | P2 | PO list links to its linked payments | 1.138.0 |
+| [RS-038](./RS-038-dev-to-main-review-findings-before-the-prod-cut.md) | done | bug | P2 | Dev-to-main review findings before the prod cut | 1.137.1 |
+| [RS-037](./RS-037-archiving-a-po-takes-its-stock-out-of-inventory.md) | done | story | P2 | Archiving a PO takes its stock out of inventory | 1.137.0 |
+| [RS-036](./RS-036-add-a-note-to-a-payment.md) | done | story | P2 | Add a note to a payment | 1.136.0 |
+| [RS-035](./RS-035-assign-the-sell-order-payment-receiver-at-any-time.md) | done | story | P2 | Assign the sell-order payment receiver at any time | 1.135.0 |
+| [RS-034](./RS-034-refine-the-po-page-while-the-page-get-small.md) | done | story | P2 | Refine the PO pages when the window gets small | 1.134.0 |
+| [RS-033](./RS-033-the-payments-link-button-links-without-saying-to-wha.md) | done | bug | P2 | The Payments Link button links without saying to what | 1.133.0 |
+| [RS-032](./RS-032-add-a-ready-to-pay-stage-for-the-purchaser-s-commiss.md) | done | story | P2 | Add a Ready to Pay stage for the purchaser's commission | 1.132.0 |
+| [RS-031](./RS-031-only-the-warehouse-manager-moves-a-po-into-reviewing.md) | done | story | P2 | Only the warehouse manager moves a PO into Reviewing | 1.132.0 |
+| [RS-030](./RS-030-let-the-po-owner-picker-offer-managers-as-well-as-pu.md) | done | story | P2 | Let the PO owner picker offer managers as well as purchasers | 1.131.0 |
+| [RS-029](./RS-029-colour-the-ram-groups-and-split-the-packing-list-ont.md) | in-progress | story | P2 | Colour the RAM groups and split the packing list onto its own download | 1.130.0 |
+| [RS-028](./RS-028-group-the-price-template-s-ram-tab-by-device-type-an.md) | done | story | P2 | Group the price template's RAM tab by device type and DDR generation | 1.129.0 |
+| [RS-027](./RS-027-telemetry-is-dropped-exactly-when-the-app-is-worst.md) | done | bug | P2 | Telemetry is dropped exactly when the app is worst | 1.128.1 |
+| [RS-026](./RS-026-group-a-pending-payment-leg-with-its-settled-sibling.md) | done | task | P2 | Group a pending payment leg with its settled sibling | 1.128.0 |
+| [RS-025](./RS-025-serial-chip-review-findings-before-the-prod-cut.md) | done | bug | P2 | Serial-chip review findings before the prod cut | 1.126.1 |
+| [RS-024](./RS-024-payments-must-show-money-that-has-not-settled-yet.md) | done | story | P1 | Payments must show money that has not settled yet | 1.127.0 |
+| [RS-023](./RS-023-scanned-serials-as-deletable-labels-and-a-brand-dial.md) | done | task | P2 | Scanned serials as deletable labels, and a brand dialog that fits | 1.126.0 |
+| [RS-022](./RS-022-code-review-findings-before-the-prod-cut.md) | done | bug | P2 | Code-review findings before the prod cut | 1.125.1 |
+| [RS-021](./RS-021-production-cannot-explain-its-own-failures.md) | done | bug | P2 | Production cannot explain its own failures | 1.125.0 |
+| [RS-020](./RS-020-boot-fx-and-ocr-each-hang-or-die-on-a-transient-that.md) | done | bug | P2 | Boot, FX and OCR each hang or die on a transient that a retry would survive | 1.123.1 |
+| [RS-019](./RS-019-the-cold-load-waits-on-a-token-refresh-and-a-serial.md) | done | task | P2 | the cold load waits on a token refresh and a serial chunk hop | 1.122.0 |
+| [RS-018](./RS-018-paypal-disputes-on-the-payments-page.md) | done | story | P2 | PayPal disputes on the Payments page | 1.124.0 |
+| [RS-017](./RS-017-a-deploy-breaks-every-open-tab-and-the-break-is-cach.md) | done | bug | P1 | a deploy breaks every open tab and the break is cached for a year | 1.121.1 |
+| [RS-016](./RS-016-payments-needs-an-owner-column.md) | done | task | P3 | payments needs an owner column | 1.121.0 |
+| [RS-015](./RS-015-payments-right-side-reads-as-a-mass.md) | done | task | P2 | payments right side reads as a mass | 1.120.0 |
+| [RS-014](./RS-014-a-taught-ignore-rule-hides-a-recurring-pattern-of-ba.md) | in-progress | story | P2 | A taught ignore rule hides a recurring pattern of bank transactions | — |
+| [RS-013](./RS-013-demo-shipping-labels-must-not-charge-a-po-and-bank-s.md) | done | bug | P1 | Demo shipping labels must not charge a PO, and bank sync must report its failures | 1.123.0 |
+| [RS-012](./RS-012-carrier-movement-stalls-a-po-silently-and-assigning.md) | done | bug | P1 | Carrier movement stalls a PO silently, and assigning a paired payment can 500 | 1.119.1 |
+| [RS-011](./RS-011-internal-transaction-records-and-an-owner-for-paymen.md) | done | story | P2 | Internal transaction records, and an owner for payments with no PO | 1.119.0 |
+| [RS-010](./RS-010-paypal-transaction-id-links-the-po-and-the-payment-i.md) | done | story | P2 | PayPal transaction ID links the PO and the payment in both directions | 1.118.0 |
+| [RS-009](./RS-009-linked-payments-do-not-show-the-po-s-cost.md) | done | story | P2 | Linked payments do not show the PO's cost | 1.117.0 |
+| [RS-008](./RS-008-adding-a-tracked-package-requires-a-transaction-id.md) | done | story | P2 | Adding a tracked package requires a transaction ID | 1.116.0 |
+| [RS-007](./RS-007-long-activity-log-leaves-a-dead-gap-above-order-stat.md) | in-review | bug | P2 | Long activity log leaves a dead gap above Order status | 1.114.2 |
+| [RS-006](./RS-006-company-paid-pos-must-carry-a-payment-transaction-id.md) | done | story | P2 | Company-paid POs must carry a payment transaction ID | 1.115.0 |
+| [RS-005](./RS-005-release-review-findings-before-the-prod-cut.md) | done | bug | P1 | Release-review findings before the prod cut | 1.114.1 |
+| [RS-004](./RS-004-inventory-export-and-screens-read-in-the-vendor-bid.md) | in-review | story | P2 | Inventory export and screens read in the vendor bid-sheet order | 1.113.0 |
+| [RS-003](./RS-003-mobile-po-add-item-buttons-require-scrolling-past-th.md) | in-review | story | P2 | Mobile PO add-item buttons require scrolling past the whole line list | 1.109.0 |
+| [RS-002](./RS-002-clients-the-people-we-buy-from-are-a-record.md) | done | story | P2 | Clients: the people we buy from are a record | 1.108.0 |
+| [RS-001](./RS-001-versioned-changelog-and-repo-native-tickets.md) | done | story | P2 | Versioned changelog and repo-native tickets | n/a — docs and CI only, no release |
