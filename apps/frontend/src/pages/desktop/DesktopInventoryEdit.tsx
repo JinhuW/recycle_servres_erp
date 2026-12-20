@@ -32,7 +32,7 @@ import { FormSkeleton } from '../../components/Skeleton';
 import { ActionsPanel, useRecordActions } from './actions/ActionsPanel';
 import { ebayListingPath } from '../../lib/route';
 import { Modal } from '../../components/Modal';
-import { useCan, useMayWork } from '../../lib/access';
+import { useCan, useMayWork, useStockMoney } from '../../lib/access';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { SendToEbayDialog } from './ebay/ListingRows';
 
@@ -159,6 +159,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
   const mayWork = mayManage || !seesStock;
   const seesSales = seesStock && can('sellorders.view');
   const seesEbay = seesStock && can('ebay.view');
+  const showsMoney = useStockMoney().price;
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -208,7 +209,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
   // call was a SUBSTRING search narrowed client-side, and its `?? items[0]`
   // fallback rendered a DIFFERENT part's prices whenever the exact match was
   // not on the page — editing `720-CT` quietly showed `M720-CTX`.
-  const resolveMarketValue = useMarketLookup([item?.part_number]);
+  const resolveMarketValue = useMarketLookup([showsMoney ? item?.part_number : null]);
   const refMatch = resolveMarketValue(item?.part_number);
 
   // The lot's eBay listings, and what of it is still free to send: its qty
@@ -360,7 +361,9 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
 
   const TABS: { id: Tab; label: string; icon: IconName; count?: number }[] = [
     { id: 'details', label: 'Details',            icon: mayWork ? 'edit' : 'info' },
-    { id: 'pricing', label: 'Pricing & quantity', icon: 'dollar' },
+    showsMoney
+      ? { id: 'pricing', label: 'Pricing & quantity', icon: 'dollar' }
+      : { id: 'pricing', label: t('quantity'), icon: 'package' },
     { id: 'history', label: 'Activity log',       icon: 'history', count: events.length },
   ];
 
@@ -496,6 +499,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
               lossy={lossy}
               refMatch={refMatch}
               mayWork={mayWork}
+              showsMoney={showsMoney}
             />
           )}
           {tab === 'history' && (
@@ -511,6 +515,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
           profit={profit}
           margin={margin}
           mayWork={mayWork}
+          showsMoney={showsMoney}
           actions={<>
             {mayManage && (
               <FoundUnitsCard item={item} onAdded={() => { setReload(n => n + 1); onSaved(); }} />
@@ -964,7 +969,7 @@ function SpecFacts({ item }: { item: DetailRow }) {
 
 // ─── Pricing & Quantity ──────────────────────────────────────────────────────
 function PricingPanel({
-  item, draft, set, revenue, profit, margin, lossy, refMatch, mayWork,
+  item, draft, set, revenue, profit, margin, lossy, refMatch, mayWork, showsMoney,
 }: {
   item: DetailRow;
   draft: Draft;
@@ -975,6 +980,7 @@ function PricingPanel({
   lossy: boolean;
   refMatch: RefMatch | null;
   mayWork: boolean;
+  showsMoney: boolean;
 }) {
   const { t, locale } = useT();
   const ownPo = !useCan()('inventory.view') || undefined;
@@ -989,7 +995,7 @@ function PricingPanel({
       <div className="card">
         <div className="card-head">
           <div>
-            <div className="card-title">{t('iePricingQty')}</div>
+            <div className="card-title">{t(showsMoney ? 'iePricingQty' : 'quantity')}</div>
             {mayWork && (
               <div className="card-sub">
                 {item.line_held === true
@@ -1054,8 +1060,10 @@ function PricingPanel({
             <div className="grid-2">
               <Row label={t('quantity')} value={item.qty} />
               <Row label={t('status')} value={item.status} />
-              <Row label={t('unitCost')} value={fmtUSD(item.unit_cost, locale)} />
-              <Row label={t('sellPrice')} value={item.sell_price == null ? null : fmtUSD(item.sell_price, locale)} />
+              {showsMoney && <>
+                <Row label={t('unitCost')} value={fmtUSD(item.unit_cost, locale)} />
+                <Row label={t('sellPrice')} value={item.sell_price == null ? null : fmtUSD(item.sell_price, locale)} />
+              </>}
             </div>
           )}
 
@@ -1071,13 +1079,15 @@ function PricingPanel({
             </div>
           )}
 
-          <div className="divider" />
+          {showsMoney && <>
+            <div className="divider" />
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}>
-            <Stat label={t('revenue')} value={fmtUSD(revenue, locale)} />
-            <Stat label={t('profit')}  value={fmtUSD(profit, locale)}  tone={profit >= 0 ? 'pos' : 'neg'} />
-            <Stat label={t('margin')}  value={margin.toFixed(1) + '%'} tone={margin >= 25 ? 'pos' : margin >= 10 ? 'muted' : 'neg'} />
-          </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}>
+              <Stat label={t('revenue')} value={fmtUSD(revenue, locale)} />
+              <Stat label={t('profit')}  value={fmtUSD(profit, locale)}  tone={profit >= 0 ? 'pos' : 'neg'} />
+              <Stat label={t('margin')}  value={margin.toFixed(1) + '%'} tone={margin >= 25 ? 'pos' : margin >= 10 ? 'muted' : 'neg'} />
+            </div>
+          </>}
         </div>
       </div>
 
@@ -1288,7 +1298,7 @@ function FoundUnitsCard({ item, onAdded }: { item: DetailRow; onAdded: () => voi
 
 // ─── Right summary column ────────────────────────────────────────────────────
 function SummaryColumn({
-  item, draft, revenue, profit, margin, mayWork, actions,
+  item, draft, revenue, profit, margin, mayWork, showsMoney, actions,
 }: {
   item: DetailRow;
   draft: Draft;
@@ -1296,6 +1306,7 @@ function SummaryColumn({
   profit: number;
   margin: number;
   mayWork: boolean;
+  showsMoney: boolean;
   actions: ReactNode;
 }) {
   const { t, locale } = useT();
@@ -1309,14 +1320,16 @@ function SummaryColumn({
         <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <SummaryRow label={t('status')} value={<span className={'chip dot ' + statusTone(draft.status)}>{draft.status}</span>} />
           <SummaryRow label={t('quantity')} value={<span className="mono">{draft.qty}</span>} />
-          <SummaryRow label={t('unitCost')} value={<span className="mono">{fmtUSD(Number(draft.unitCost) || 0, locale)}</span>} />
-          <SummaryRow label={t('sellPrice')} value={
-            <span className="mono">{draft.sellPrice ? fmtUSD(Number(draft.sellPrice), locale) : '—'}</span>
-          } />
-          <div className="divider" style={{ margin: '4px 0' }} />
-          <SummaryRow label={t('revenue')} value={<span className="mono">{fmtUSD(revenue, locale)}</span>} />
-          <SummaryRow label={t('profit')} value={<span className={'mono ' + (profit >= 0 ? 'pos' : 'neg')} style={{ fontWeight: 600 }}>{fmtUSD(profit, locale)}</span>} />
-          <SummaryRow label={t('margin')} value={<span className="mono">{margin.toFixed(1)}%</span>} />
+          {showsMoney && <>
+            <SummaryRow label={t('unitCost')} value={<span className="mono">{fmtUSD(Number(draft.unitCost) || 0, locale)}</span>} />
+            <SummaryRow label={t('sellPrice')} value={
+              <span className="mono">{draft.sellPrice ? fmtUSD(Number(draft.sellPrice), locale) : '—'}</span>
+            } />
+            <div className="divider" style={{ margin: '4px 0' }} />
+            <SummaryRow label={t('revenue')} value={<span className="mono">{fmtUSD(revenue, locale)}</span>} />
+            <SummaryRow label={t('profit')} value={<span className={'mono ' + (profit >= 0 ? 'pos' : 'neg')} style={{ fontWeight: 600 }}>{fmtUSD(profit, locale)}</span>} />
+            <SummaryRow label={t('margin')} value={<span className="mono">{margin.toFixed(1)}%</span>} />
+          </>}
         </div>
       </div>
 

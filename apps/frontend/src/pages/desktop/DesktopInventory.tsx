@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
 import { useT } from '../../lib/i18n';
-import { useCan, useMayWork } from '../../lib/access';
+import { useCan, useMayWork, useStockMoney } from '../../lib/access';
 import { usePreference } from '../../lib/preferences';
 import { usePersisted, useScrollMemory, forgetPersisted } from '../../lib/listMemory';
 import { api } from '../../lib/api';
@@ -134,6 +134,8 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
   const { t, locale } = useT();
   const can = useCan();
   const mayWork = useMayWork('inventory.view');
+  const mayTransfer = useMayWork('transfers.view') && can('inventory.view');
+  const shows = useStockMoney();
   // Without it the list is only the reader's own lots, and has no costs.
   const seesStock = can('inventory.view');
   const seesSales = seesStock && can('sellorders.view');
@@ -177,8 +179,8 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
     { id: 'submitter',  label: 'Submitted by' },
   ]), []);
   const TOGGLEABLE_COLS = useMemo(
-    () => ALL_COLS.filter(c => !c.managerOnly || seesStock),
-    [ALL_COLS, seesStock],
+    () => ALL_COLS.filter(c => c.id === 'sellPrice' ? shows.price : !c.managerOnly || shows.cost),
+    [ALL_COLS, shows.cost, shows.price],
   );
   // Server-backed per-user column visibility. Manager vs purchaser have
   // separate keys because managers can toggle cost/profit/margin columns
@@ -262,7 +264,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
   // something nobody can see.
   const sortColShown: Record<InventorySortCol, boolean> = {
     product: true, partNumber: isVis('partNumber'), qty: isVis('qty'), lots: true,
-    warehouses: isVis('warehouse'), cost: seesStock && isVis('unitCost'), sell: isVis('sellPrice'),
+    warehouses: isVis('warehouse'), cost: shows.cost && isVis('unitCost'), sell: shows.price && isVis('sellPrice'),
     collected: true,
   };
   const activeSort: SortState = sort.dir && isInventorySortCol(sort.col) && sortColShown[sort.col]
@@ -660,7 +662,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
                 : 'Showing only items you submitted. Cost and margin are restricted by role.'}
             </div>
           )}
-          {seesStock && <ViewOnlyNote access="inventory.view" />}
+          {seesStock && <ViewOnlyNote access="inventory.view" text={mayTransfer ? t('invTransferOnlyNote') : undefined} />}
         </div>
         <div className="page-actions">
           {mayWork && <ShareCatalogButton showToast={showToast} />}
@@ -689,7 +691,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               <Icon name="plus" size={14} /> New entry
             </button>
           )}
-          {mayWork && (
+          {mayTransfer && (
             <button
               className="btn"
               disabled={selectedItems.length === 0}
@@ -936,7 +938,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
           ) : (
             <InventoryProductTable
               groups={products}
-              showCost={seesStock && isVis('unitCost')}
+              showCost={shows.cost && isVis('unitCost')}
               seesStock={seesStock}
               seesEbay={seesEbay}
               mayWork={editsLots}
@@ -947,7 +949,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
                 partNumber: isVis('partNumber'),
                 qty:        isVis('qty'),
                 warehouse:  isVis('warehouse'),
-                sellPrice:  isVis('sellPrice'),
+                sellPrice:  shows.price && isVis('sellPrice'),
                 condition:  isVis('condition'),
               }}
               selected={selected}
@@ -1005,11 +1007,15 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               <span className="sel-bar-num">{selectedTotals.qty}</span>{' '}
               <span className="sel-bar-label">units</span>
             </div>
-            <span className="sel-bar-divider" />
-            <div>
-              <span className="sel-bar-num">{fmtUSD0(selectedTotals.value, locale)}</span>{' '}
-              <span className="sel-bar-label">est. revenue</span>
-            </div>
+            {shows.price && (
+              <>
+                <span className="sel-bar-divider" />
+                <div>
+                  <span className="sel-bar-num">{fmtUSD0(selectedTotals.value, locale)}</span>{' '}
+                  <span className="sel-bar-label">est. revenue</span>
+                </div>
+              </>
+            )}
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
             {selectAllState !== 'empty' && (
@@ -1021,13 +1027,17 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
             )}
             <button className="btn ghost" onClick={clearSelection}>Clear</button>
             {mayWork && (
+              <button className="btn" onClick={openSendToEbay}>
+                <Icon name="package" size={14} /> {t('ebSendTitle')}
+              </button>
+            )}
+            {mayTransfer && (
+              <button className="btn" onClick={openTransferModal}>
+                <Icon name="truck" size={14} /> {t('transfer')}
+              </button>
+            )}
+            {mayWork && (
               <>
-                <button className="btn" onClick={openSendToEbay}>
-                  <Icon name="package" size={14} /> {t('ebSendTitle')}
-                </button>
-                <button className="btn" onClick={openTransferModal}>
-                  <Icon name="truck" size={14} /> {t('transfer')}
-                </button>
                 <button className="btn" onClick={openAddToOrder}>
                   <Icon name="plus" size={14} /> {t('invAddToSo')}
                 </button>
@@ -1115,6 +1125,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
           })()}
           onClose={() => setQuickView(null)}
           mayWork={editsLots}
+          showsPrice={shows.price}
           onOpen={() => { onEditItem(quickView.id); setQuickView(null); }}
         />
       )}
@@ -1126,11 +1137,12 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
 // Read-only popover summarising one inventory item + its peer items sharing
 // the same part_number. Mirrors design/inventory.jsx#QuickViewModal.
 function InventoryQuickView({
-  item, peers, mayWork, onClose, onOpen,
+  item, peers, mayWork, showsPrice, onClose, onOpen,
 }: {
   item: InventoryRow;
   peers: InventoryRow[];
   mayWork: boolean;
+  showsPrice: boolean;
   onClose: () => void;
   onOpen: () => void;
 }) {
@@ -1278,11 +1290,13 @@ function InventoryQuickView({
               <span className="mono" style={{ fontSize: 12 }}>{item.part_number ?? '—'}</span>
               {item.category === 'RAM' && <div style={{ fontSize: 11, marginTop: 4 }}>{t('ramShortCode')}: {item.short_code ?? t('ramShortCodeUnknown')}</div>}
             </>} borderTop />
-            <QVCell label="Sell price" value={
-              <span className="mono" style={{ fontWeight: 600 }}>
-                {item.sell_price != null ? fmtUSD(item.sell_price, locale) : '—'}
-              </span>
-            } borderLeft borderTop />
+            {showsPrice && (
+              <QVCell label="Sell price" value={
+                <span className="mono" style={{ fontWeight: 600 }}>
+                  {item.sell_price != null ? fmtUSD(item.sell_price, locale) : '—'}
+                </span>
+              } borderLeft borderTop />
+            )}
           </div>
 
           {item.serial_number && (

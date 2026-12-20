@@ -37,7 +37,7 @@ behaviour, edit the bullet here in the same PR and cite the new version.
 ## Roles and access
 
 **Roles are editable sets of tabs** (v1.522.0, RS-723). Every member has one
-role; a role is a named set of the 20 tab accesses, and a member can also hold
+role; a role is a named set of the 21 accesses (20 tabs, and one part of a tab), and a member can also hold
 **extras**, tabs given to them alone. The full description, with screenshots,
 is [access-control.md](access-control.md); the browser test guide is
 [qa/access-control-release-1.md](qa/access-control-release-1.md). The
@@ -53,11 +53,21 @@ been placed through it.
   affects and what they gain and lose.
 - **What a tab gives a non-Manager.** Seven tabs give the tab as purchasers
   have it (Analysis, Actions, Purchase orders, Clients, Leads ▸ Reddit, Market
-  value, Monitors ▸ Facebook) and eBay gives the operator's desk. The other
-  twelve give it **view only** in this release, costs included: the page says
+  value, Monitors ▸ Facebook) and eBay gives the operator's desk. Transfers
+  gives creating and receiving one (v1.529.0); discarding and re-opening stay
+  a Manager's. The other eleven give it **view only** in this release, costs
+  included except on Inventory ▸ Stock: the page says
   "View only. Ask a manager to make changes." and its write buttons are gone.
   Managing roles and members, the other workspace settings and Facebook
   fleet control are not switches: only the built-in Manager role has them.
+- **Costs and prices, under Inventory ▸ Stock** (v1.529.0, RS-737), is an
+  access of its own. Stock without it shows every lot with no unit cost, sell
+  price, profit or margin anywhere: list, item page, history, Activity, Excel
+  export and phone. The API leaves the keys out, ignores a sort by cost or
+  sell price and refuses the market price lookup. It counts for nothing
+  without Stock. A warehouse role is Stock, without Costs and prices, plus
+  Transfers. A purchaser's view of their own lots is unchanged: sell price yes,
+  cost no.
 - **Extras** are given on Settings ▸ Members ▸ edit ▸ **Access**; the list
   shows "+N extra". Changing a member's role clears their extras, and the
   Access tab says so before saving. A manager can't be given extras.
@@ -112,7 +122,7 @@ been placed through it.
 - **Not covered yet: file links.** Receipts and attachments are public file
   addresses outside the API, so a link saved earlier keeps working after the
   tab is lost. Working (not just viewing) in manager tabs, sign-off duties and
-  a costs switch come in later releases; see access-control.md.
+  a costs switch inside the other tabs come in later releases; see access-control.md.
 
 - **The API enforces every manager-only view, not just the UI.** A
   non-manager's JSON never carries a manager-only key — not even as `null`,
@@ -147,7 +157,8 @@ been placed through it.
   reaches the access gate for reads: a previewing manager is judged by the
   previewed role's tabs, while writes still use their own. The inventory
   reads (`/api/inventory`, `/products`, `/:id`, `/events/*`, `/export`) scope
-  rows and strip cost by the Inventory ▸ Stock tab rather than the role: a
+  rows by the Inventory ▸ Stock tab and strip money by Costs and prices
+  (v1.529.0) rather than by the role: a
   member or preview without it sees only their own lots (before v1.522.0 a
   previewing manager kept the whole inventory).
 - Auth is httpOnly cookies — a 60-minute `at` JWT plus a rotating `rt` refresh
@@ -1823,7 +1834,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     saved. Its editor therefore also counts units on the product's found lots
     that the order has no line for, and takes those first. A find sent from a
     page that doesn't know of them (a retry, another tab) is refused, and the
-    page uses the units already there (v1.527.2).
+    page uses the units already there (v1.529.1).
   - **The PO is untouched.** Its goods total, projected profit, commission,
     realized profit and the purchaser's dashboard and contribution figures
     count what was bought and leave found lots out. The PO page shows them
@@ -2812,7 +2823,7 @@ shown.
   checked against eBay by the next sync and ended if eBay no longer sells it
   (v1.490.0). Only units still on the order go back on the listing; any taken
   off it by an edit are already in the lot's stock (v1.525.3), and stay out
-  when a second order on the same listing closes later (v1.527.2). A closed
+  when a second order on the same listing closes later (v1.529.1). A closed
   eBay-sale order can't be reopened: restore the sale on
   the desk and confirm it again, which raises a new sell order (v1.491.4).
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
@@ -5948,7 +5959,7 @@ removed in v1.191.0.
   - the ERP uptime probe;
   - the relay's own check of the ERP from Cloudflare, every five minutes, for
     when Railway is what stopped: down after two failed checks, a reminder
-    every six hours, and back (v1.527.2);
+    every six hours, and back (v1.529.1);
   - the reddit fleet: a worker down, a loop failing three times in a row,
     and every warn/error line as a minute digest. The watch's own failures
     to reach the relay stay out of that digest (v1.332.2). Since v1.481.0,

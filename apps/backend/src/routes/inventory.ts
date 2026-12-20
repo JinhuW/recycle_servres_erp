@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { getDb, type SqlLike } from '../db';
 import { UUID_RE, clampLimit, decodeCursor, encodeCursor, escapeLike, type Cursor } from '../lib/pagination';
-import { canRead, requireAccess } from '../lib/access';
+import { can, canRead, requireAccess } from '../lib/access';
 import { notify } from '../lib/notify';
 import { getWorkspaceSetting } from '../lib/settings';
 import { nextHumanId } from '../lib/id-seq';
@@ -28,7 +28,7 @@ import { goodsTotalIsMirror, syncOrderGoodsTotal } from '../services/orderGoodsT
 import { diff, writeOrderEvent } from '../services/orderAudit';
 import { writeSellOrderEvent } from '../services/sellOrderAudit';
 import { poLineNo } from '../lib/poLineNo';
-import { visibleDetailSql } from '../lib/eventDetail';
+import { stockEventsFrag, visibleDetailSql } from '../lib/eventDetail';
 import { ebayFilterFrag, ebayLinksByLine, lotListings } from '../services/ebayListings';
 import type { Env, User } from '../types';
 import { isClosedBook, heldLines, revertOrderToDraftTx, LINE_STATUS_FOR_LIFECYCLE, ARCHIVED_LINE_STATUS, REVIEWED_LIFECYCLES } from '../services/orderAdvance';
@@ -45,9 +45,14 @@ const SPEC_PATCH_FIELDS = [
   'rank', 'speed', 'interface', 'formFactor', 'description',
 ] as const;
 
-// Who reads the stock list whole, with cost. Anyone else reads their own lots
-// without it.
+// Who reads the stock list whole. Anyone else reads their own lots, with their
+// sell price but without cost.
 const seesStock = (u: User) => canRead(u, 'inventory.view');
+// The whole list has its money, sell price included, only with this.
+const seesCosts = (u: User) => seesStock(u) && canRead(u, 'inventory_costs.view');
+
+// The ledger rows a reader gets, beside the scope of whose lots they are on.
+const eventsFrag = (sql: SqlLike, u: User) => seesStock(u) ? stockEventsFrag(sql, u) : sql`TRUE`;
 
 // An event's detail as the caller may read it. On someone's own lots, sell and
 // transfer orders stay out by id, and an edit to unit_cost keeps its row but
@@ -309,9 +314,15 @@ function parseSelection(
   return { ids };
 }
 
-// What committed sell orders hold of each lot is theirs to show.
-function withoutHeldUnits(u: User, items: Record<string, unknown>[]): Record<string, unknown>[] {
-  return canRead(u, 'sellorders.view') ? items : items.map(({ committed_qty: _cq, ...rest }) => rest);
+// The whole list's rows as the caller may read them: what committed sell orders
+// hold of each lot is those orders' to show, and its money takes its own key.
+function stockRows(u: User, items: Record<string, unknown>[]): Record<string, unknown>[] {
+  const hidden = [
+    ...(canRead(u, 'sellorders.view') ? [] : ['committed_qty']),
+    ...(seesCosts(u) ? [] : ['unit_cost', 'sell_price']),
+  ];
+  return hidden.length === 0 ? items
+    : items.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !hidden.includes(k))));
 }
 
 // List inventory with the same filters as the desktop screen. Paged: a book
@@ -337,7 +348,7 @@ inventory.get('/', async (c) => {
     });
     return c.json({ items: filtered, nextCursor });
   }
-  const stock = withoutHeldUnits(u, items);
+  const stock = stockRows(u, items);
   if (!canRead(u, 'ebay.view')) return c.json({ items: stock, nextCursor });
   const ebayLinks = await ebayLinksByLine(sql, items.map(r => String(r.id)));
   return c.json({
@@ -367,11 +378,11 @@ inventory.post('/rows', async (c) => {
     l.id = ANY(${sel.ids}::uuid[]) AND l.status = ANY(${sellableLineStatuses()})
       AND ${hasUnitsFrag(sql)} AND o.archived_at IS NULL
   `, null);
-  return c.json({ items: withoutHeldUnits(u, items) });
+  return c.json({ items: stockRows(u, items) });
 });
 
-// Excel export of the inventory list. Takes inventory.view — the workbook
-// carries cost/profit/margin, which purchasers may never see. Reuses the exact list
+// Excel export of the inventory list. Takes inventory.view, and leaves the
+// money columns out without inventory_costs.view. Reuses the exact list
 // filters but drops the 200-row UI cap so the file is the full filtered set.
 // One worksheet per category (RAM / SSD / HDD / Other), each with that
 // category's granular spec columns — same format as the sell-order download
@@ -396,11 +407,13 @@ const INV_EXPORT_TAIL: XlsxColumn[] = [
   { header: 'Image URL',    key: 'imageUrl',  width: 52 },
 ];
 
-const invExportCols = (cat: ExportCategory): XlsxColumn[] => [
+const INV_EXPORT_MONEY = new Set(['unitCost', 'sellPrice', 'profit', 'margin']);
+
+const invExportCols = (cat: ExportCategory, money: boolean): XlsxColumn[] => [
   ...INV_EXPORT_HEAD,
   ...(cat === 'Other' ? [] : [INV_ITEM_COL]),
   ...SPEC_COLS_BY_CATEGORY[cat],
-  ...INV_EXPORT_TAIL,
+  ...INV_EXPORT_TAIL.filter((col) => money || !INV_EXPORT_MONEY.has(col.key)),
 ];
 
 // Grouped export (?view=grouped): one row per product — lines sharing a
@@ -604,7 +617,7 @@ inventory.on(['GET', 'POST'], '/export', async (c) => {
     };
   });
 
-  const buf = await buildCategoryTabs(data, invExportCols);
+  const buf = await buildCategoryTabs(data, (cat) => invExportCols(cat, seesCosts(u)));
   return xlsxResponse(buf, datedFilename('inventory'));
 });
 
@@ -641,7 +654,7 @@ inventory.get('/events/all', async (c) => {
     JOIN order_lines l ON l.id = e.order_line_id
     JOIN orders o      ON o.id = l.order_id
     LEFT JOIN users act ON act.id = e.actor_id
-    WHERE ${scopeFrag} AND ${kindFrag} AND ${searchFrag}
+    WHERE ${scopeFrag} AND ${eventsFrag(sql, u)} AND ${kindFrag} AND ${searchFrag}
     ORDER BY e.created_at DESC
     LIMIT 200
   `;
@@ -853,7 +866,7 @@ inventory.get('/events/by-part', async (c) => {
     JOIN order_lines l ON l.id = e.order_line_id
     JOIN orders o      ON o.id = l.order_id
     LEFT JOIN users act ON act.id = e.actor_id
-    WHERE ${scopeFrag}
+    WHERE ${scopeFrag} AND ${eventsFrag(sql, u)}
       AND l.part_number IS NOT NULL
       AND ${canonCol} = ${canonArg}
     ORDER BY e.created_at DESC
@@ -972,9 +985,12 @@ inventory.get('/products', async (c) => {
   const attrs = parseAttrFilters((k) => c.req.query(k));
   // Without the sell orders' key this would say which lots one holds.
   const hidePending = whole && canRead(u, 'sellorders.view') && c.req.query('hidePending') === '1';
-  const sortCol = c.req.query('sort');
+  const sortAsked = c.req.query('sort');
   const sortDir = c.req.query('dir') ?? 'desc';
-  if (sortCol !== undefined && !isInventorySortCol(sortCol)) return c.json({ error: 'invalid sort' }, 400);
+  if (sortAsked !== undefined && !isInventorySortCol(sortAsked)) return c.json({ error: 'invalid sort' }, 400);
+  const costs = seesCosts(u);
+  // Ranking by a figure the caller can't read would give it away.
+  const sortCol = whole && !costs && (sortAsked === 'cost' || sortAsked === 'sell') ? undefined : sortAsked;
   if (sortDir !== 'asc' && sortDir !== 'desc') return c.json({ error: 'invalid dir' }, 400);
 
   // The cap is all the working set select-all sees, so it has to stay above
@@ -1210,11 +1226,11 @@ inventory.get('/products', async (c) => {
         classification: l.classification, rank: l.rank, speed: l.speed,
         interface: l.interface, form_factor: l.form_factor, description: l.description,
         item_type: l.item_type, rpm: l.rpm,
-        ...(whole ? { unit_cost: l.unit_cost } : {}),
+        ...(costs ? { unit_cost: l.unit_cost } : {}),
       })),
     };
 
-    if (!whole) return base;
+    if (!costs) return base;
     return {
       ...base,
       unit_cost_min: costMin === Infinity ? 0 : costMin,
@@ -1255,10 +1271,13 @@ inventory.get('/products', async (c) => {
   const ebayLinks = seesEbay
     ? await ebayLinksByLine(sql, products.flatMap(p => p.lines.map(l => l.id)))
     : null;
+  const listed = ebayLinks
+    ? products.map(p => ({ ...p, lines: p.lines.map(l => ({ ...l, ebay: ebayLinks.get(l.id.toLowerCase()) })) }))
+    : products;
   return c.json({
-    products: ebayLinks
-      ? products.map(p => ({ ...p, lines: p.lines.map(l => ({ ...l, ebay: ebayLinks.get(l.id.toLowerCase()) })) }))
-      : products,
+    products: whole && !costs
+      ? listed.map(({ sell_price: _sp, ...p }) => ({ ...p, lines: p.lines.map(({ sell_price: _lsp, ...l }) => l) }))
+      : listed,
     facets,
     warehouse_counts: warehouseProducts,
     total: totalProducts,
@@ -1303,7 +1322,7 @@ inventory.get('/:id', async (c) => {
            u.name AS actor_name, u.initials AS actor_initials
     FROM inventory_events e
     LEFT JOIN users u ON u.id = e.actor_id
-    WHERE e.order_line_id = ${id}
+    WHERE e.order_line_id = ${id} AND ${eventsFrag(sql, u)}
     ORDER BY e.created_at DESC
   `;
 
@@ -1314,6 +1333,10 @@ inventory.get('/:id', async (c) => {
     delete r.profit;
     delete r.margin;
     return c.json({ item: r, events });
+  }
+  if (!seesCosts(u)) {
+    delete row.unit_cost;
+    delete row.sell_price;
   }
   if (!canRead(u, 'transfers.view')) delete row.transfer_order_id;
   // That a sell order or an eBay listing holds the lot is that area's to say,
@@ -1895,7 +1918,7 @@ inventory.post('/:id/found', async (c) => {
   });
 });
 
-// Bulk warehouse-to-warehouse transfer. Manager-only.
+// Bulk warehouse-to-warehouse transfer.
 //
 // Body: { toWarehouseId, note?, lines: [{ id, qty }, ...] }
 //
@@ -1907,9 +1930,9 @@ inventory.post('/:id/found', async (c) => {
 //                  Two audit events (one per line, cross-referenced).
 //
 // All lines succeed together — a single validation error rolls everything back.
-inventory.post('/transfer', async (c) => {
+// Takes Stock as well as Transfers: the lots are picked from the whole list.
+inventory.post('/transfer', requireAccess('transfers.view'), requireAccess('inventory.view'), async (c) => {
   const u = c.var.user;
-  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
 
   const body = (await c.req.json().catch(() => null)) as {
     toWarehouseId?: unknown;
@@ -2165,9 +2188,21 @@ inventory.post('/transfer', async (c) => {
   if (outcome.kind === 'archived') return c.json({ error: `${outcome.ref} belongs to an archived order` }, 400);
   if (outcome.kind === 'overQty') return c.json({ error: `${outcome.ref} only has ${outcome.have} units` }, 400);
   if (outcome.kind === 'committed') {
-    return c.json({ error: `${outcome.ref} has only ${outcome.free} units not committed to a sell order` }, 409);
+    return c.json({
+      error: can(u, 'sellorders.view')
+        ? `${outcome.ref} has only ${outcome.free} units not committed to a sell order`
+        : `${outcome.ref} has only ${outcome.free} units free to move`,
+    }, 409);
   }
   if (outcome.kind === 'alreadyThere') return c.json({ error: `${outcome.ref} is already in ${toWarehouseId}` }, 400);
+  // Which sell orders those are takes their tab.
+  if (outcome.kind === 'needsConfirm' && !can(u, 'sellorders.view')) {
+    return c.json({
+      error: 'Some of these lots are on draft sell orders. Moving them whole takes them off until the transfer is received. Confirm to move them anyway.',
+      needsConfirm: true,
+      drafts: [],
+    }, 409);
+  }
   if (outcome.kind === 'needsConfirm') {
     return c.json({
       error: `Moving these lots whole takes them off draft sell order${outcome.drafts.length === 1 ? '' : 's'} `
@@ -2205,13 +2240,12 @@ async function transferPriorStatuses(
 // re-confirms it rather than it being promoted to fully stocked by mistake.
 const LEGACY_PRIOR_STATUS = 'Reviewing';
 
-// Receive a whole transfer order. Manager-only. Validates the order is
+// Receive a whole transfer order. Validates the order is
 // Pending (row-locked inside the tx), returns every still-In-Transit line
 // under it to the status it had before the transfer with a 'received' event,
 // and marks the order Received.
-inventory.post('/transfer-orders/:id/receive', async (c) => {
+inventory.post('/transfer-orders/:id/receive', requireAccess('transfers.view'), async (c) => {
   const u = c.var.user;
-  if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
   const id = c.req.param('id');
   const sql = getDb(c.env);
 

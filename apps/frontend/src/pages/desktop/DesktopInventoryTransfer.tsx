@@ -111,8 +111,9 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
       onSaved(res.lines.length, destShort);
     } catch (e) {
       const body = e instanceof ApiError ? e.body as { needsConfirm?: boolean; drafts?: string[] } | undefined : undefined;
-      if (body?.needsConfirm && body.drafts?.length) {
-        setDraftsToConfirm(body.drafts);
+      if (body?.needsConfirm) {
+        // Empty for someone without Sell orders: the API keeps the numbers back.
+        setDraftsToConfirm(body.drafts ?? []);
       } else {
         showErrorDialog((e as { message?: string })?.message ?? t('transferFailed'));
       }
@@ -316,7 +317,9 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
     {draftsToConfirm && (
       <ConfirmDialog
         title={t('transferDraftsTitle')}
-        message={t('transferDraftsMsg', { ids: draftsToConfirm.join(', ') })}
+        message={draftsToConfirm.length > 0
+          ? t('transferDraftsMsg', { ids: draftsToConfirm.join(', ') })
+          : t('transferDraftsMsgUnnamed')}
         confirmLabel={t('transferDraftsConfirm')}
         onCancel={() => setDraftsToConfirm(null)}
         onConfirm={() => { setDraftsToConfirm(null); void submit(true); }}
