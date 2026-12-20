@@ -1823,7 +1823,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     saved. Its editor therefore also counts units on the product's found lots
     that the order has no line for, and takes those first. A find sent from a
     page that doesn't know of them (a retry, another tab) is refused, and the
-    page uses the units already there (v1.527.1).
+    page uses the units already there (v1.527.2).
   - **The PO is untouched.** Its goods total, projected profit, commission,
     realized profit and the purchaser's dashboard and contribution figures
     count what was bought and leave found lots out. The PO page shows them
@@ -2026,8 +2026,8 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     there is no read-only page or Edit order button any more. The old
     `/:id/edit` address opens the same page. Done and Closed orders stay
     read-only, with Reopen. They keep the editor's brief as text: a Done
-    order shows the stepper with nothing clickable, and both show customer,
-    currency and payment receiver (v1.444.0).
+    order shows the stepper with nothing clickable, and both show customer
+    and currency (v1.444.0).
   - The line items and editing controls are on the left. The order summary,
     evidence and internal notes are on the right; under
     1100px everything stacks into one column.
@@ -2329,11 +2329,9 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     back to Done: it can't be Closed, and its page offers no Discard
     (v1.312.1). Taking its goods back is an after-sales return.
 - Creator-only reopen (v1.15.0).
-- **The payment receiver is read from what was paid** (v1.520.0): the manager on
-  the order's live Sale receipts in the RMB Flow, every one of them when several
-  took the money, first receipt first, then *Business Account* when a linked
-  bank payment stands (v1.523.0). The order page and the list's receiver column
-  show it; nobody picks it. An order with neither reads *No receipt yet*.
+- **Who was paid is read from the payments themselves** (v1.520.0); nobody picks
+  it. Only the order's Payment card shows it: the order page's *Payment
+  receiver* field and the list's column are gone (v1.527.1).
 - **One Payment card shows how the order was paid** (v1.523.0), in the side
   column: the bank payments linked to it and its RMB Flow entries (Sale entries
   and its cases' refunds), each with its own net received, and the order total.
@@ -2814,7 +2812,7 @@ shown.
   checked against eBay by the next sync and ended if eBay no longer sells it
   (v1.490.0). Only units still on the order go back on the listing; any taken
   off it by an edit are already in the lot's stock (v1.525.3), and stay out
-  when a second order on the same listing closes later (v1.527.1). A closed
+  when a second order on the same listing closes later (v1.527.2). A closed
   eBay-sale order can't be reopened: restore the sale on
   the desk and confirm it again, which raises a new sell order (v1.491.4).
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
@@ -5950,7 +5948,7 @@ removed in v1.191.0.
   - the ERP uptime probe;
   - the relay's own check of the ERP from Cloudflare, every five minutes, for
     when Railway is what stopped: down after two failed checks, a reminder
-    every six hours, and back (v1.527.1);
+    every six hours, and back (v1.527.2);
   - the reddit fleet: a worker down, a loop failing three times in a row,
     and every warn/error line as a minute digest. The watch's own failures
     to reach the relay stay out of that digest (v1.332.2). Since v1.481.0,

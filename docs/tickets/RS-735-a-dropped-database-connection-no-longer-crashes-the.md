@@ -8,7 +8,7 @@ created: 2026-12-19
 reporter: jinhu
 branch: fix/log-review-fixes
 pr: 1417
-version: 1.527.1
+version: 1.527.2
 related: []
 ---
 

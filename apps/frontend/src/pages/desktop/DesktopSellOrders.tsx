@@ -92,9 +92,6 @@ type SellOrderSummary = {
   archivedAt: string | null;
   currency: Currency;
   customer: { id: string; name: string; short: string; region: string };
-  paymentReceiverName: string | null;
-  // Absent from a backend older than this bundle.
-  paidToBusiness?: boolean;
   lineCount: number;
   qty: number;
   subtotal: number;
@@ -314,9 +311,6 @@ type SellOrderDetailType = {
   // a backend older than this bundle.
   doneAt?: string | null;
   createdBy: string | null;
-  paymentReceiverName: string | null;
-  // Absent from a backend older than this bundle.
-  paidToBusiness?: boolean;
   currency: Currency;
   fxRateToUsd: number;
   fxSource: string;
@@ -343,12 +337,6 @@ type SellOrderDetailType = {
 
 // Driven by sell_order_statuses; ids match sell_orders.status CHECK constraint.
 type SellStatusId = SellOrderSummary['status'];
-// Who holds the customer's money: the managers who took it in RMB, then the
-// Business Account when a linked bank payment stands.
-const receiverLabel = (
-  o: { paymentReceiverName: string | null; paidToBusiness?: boolean }, t: (k: string) => string,
-): string | null =>
-  [o.paymentReceiverName, o.paidToBusiness && t('payBusiness')].filter(Boolean).join(', ') || null;
 
 const toneFor  = (s: string) => sellOrderStatuses.find(o => o.id === s)?.tone  ?? 'muted';
 const shortFor = sellOrderStatusShort;
@@ -368,10 +356,6 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
   const { t, locale } = useT();
   const mayWork = useMayWork('sellorders.view');
   const mayOpenCase = useMayWork('aftersales.view');
-  // The receiver is read off the RMB receipts and the linked bank payments.
-  const can = useCan();
-  const showReceiver = can('rmb.view') || can('payments.view');
-  const cols = showReceiver ? 10 : 9;
   const [orders, setOrders] = useState<SellOrderSummary[]>([]);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | SellStatusId>('all');
@@ -587,14 +571,13 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
 
         <div className="table-scroll">
           {!loadedOnce ? (
-            <TableSkeleton rows={8} cols={cols} />
+            <TableSkeleton rows={8} cols={9} />
           ) : (
           <table className="table">
             <thead>
               <tr>
                 <th>{t('soColOrder')}</th>
                 <th>{t('fieldCustomer')}</th>
-                {showReceiver && <th>{t('paymentReceiverLabel')}</th>}
                 <th>{t('soColCreated')}</th>
                 <th>{t('soColUpdated')}</th>
                 <th className="num">{t('lines')}</th>
@@ -647,11 +630,6 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{o.customer.region}</div>
                   </td>
-                  {showReceiver && (
-                    <td className={receiverLabel(o, t) ? undefined : 'muted'}>
-                      {receiverLabel(o, t) ?? '—'}
-                    </td>
-                  )}
                   <td className="muted">{fmtDateShort(o.createdAt, locale)}</td>
                   <td className="muted">{fmtDateShort(o.updatedAt, locale)}</td>
                   <td className="num mono">{o.lineCount}</td>
@@ -685,7 +663,7 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
               ))}
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={cols} style={{ padding: 40, textAlign: 'center', color: 'var(--fg-subtle)' }}>
+                  <td colSpan={9} style={{ padding: 40, textAlign: 'center', color: 'var(--fg-subtle)' }}>
                     No orders match these filters.
                   </td>
                 </tr>
@@ -1232,7 +1210,6 @@ function SellOrderDetail({ id, onToast }: {
   const mayWork = useMayWork('sellorders.view');
   const mayOpenCase = useMayWork('aftersales.view');
   const can = useCan();
-  const showReceiver = can('rmb.view') || can('payments.view');
   const showCases = can('aftersales.view');
   // Lots Inventory's "Add to sell order" left for this order to append. That
   // path only wants a line save out of the page, so the lifecycle exits
@@ -1520,15 +1497,6 @@ function SellOrderDetail({ id, onToast }: {
     } finally {
       setNotesSaving(false);
     }
-  };
-
-  // Only the order's field: a reload would replace the draft being edited.
-  const refreshReceiver = () => {
-    api.get<{ order: SellOrderDetailType }>(`/api/sell-orders/${id}`)
-      .then(r => setOrder(o => o && o.id === r.order.id ? {
-        ...o, paymentReceiverName: r.order.paymentReceiverName, paidToBusiness: r.order.paidToBusiness,
-      } : o))
-      .catch(handleFetchError);
   };
 
   // One card per warehouse or per source PO. Edit groups keep each line's
@@ -2085,12 +2053,6 @@ function SellOrderDetail({ id, onToast }: {
                         <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{t('currency.label')}</span>
                         <span className="mono">{order.currency}</span>
                       </div>
-                      {showReceiver && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <span style={{ fontSize: 12, color: 'var(--fg-subtle)', whiteSpace: 'nowrap' }}>{t('paymentReceiverLabel')}</span>
-                          <span>{receiverLabel(order, t) ?? (can('rmb.view') ? t('paymentReceiverNone') : '—')}</span>
-                        </div>
-                      )}
                     </div>
                   ) : (
                     <>
@@ -2113,10 +2075,6 @@ function SellOrderDetail({ id, onToast }: {
                             onChange={cur => setDraft({ ...draft, currency: cur })}
                             t={t}
                           />
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <span style={{ fontSize: 12, color: 'var(--fg-subtle)', whiteSpace: 'nowrap' }}>{t('paymentReceiverLabel')}</span>
-                          <span style={{ fontSize: 13 }}>{receiverLabel(order, t) ?? (can('rmb.view') ? t('paymentReceiverNone') : '—')}</span>
                         </div>
                       </div>
                       {currencyChanged && (
@@ -2558,7 +2516,6 @@ function SellOrderDetail({ id, onToast }: {
                 takesBank={order.status !== 'Closed' && order.archivedAt === null}
                 locale={locale}
                 version={`${refreshKey}:${historyKey}`}
-                onChanged={refreshReceiver}
               />
 
               <ActionsPanel {...recActions.panel} className="so-page-card" />

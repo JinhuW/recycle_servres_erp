@@ -1,5 +1,5 @@
 ---
-id: RS-732
+id: RS-739
 title: Found stock is not added twice after a reload or retry
 type: bug
 status: in-review
@@ -8,7 +8,7 @@ created: 2026-12-19
 reporter: jinhu
 branch: fix/log-review-fixes
 pr: 1417
-version: 1.527.1
+version: 1.527.2
 related: [RS-715]
 ---
 
