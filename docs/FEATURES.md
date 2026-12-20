@@ -1819,6 +1819,11 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     On a sell order the line's cap counts the found lot's own free units, so
     units already found aren't asked for again. The lot is never raised itself: one lot has one unit cost,
     and raising its qty would book units nobody paid for.
+  - **Never twice.** The units are stock at once, before the sell order is
+    saved. Its editor therefore also counts units on the product's found lots
+    that the order has no line for, and takes those first. A find sent from a
+    page that doesn't know of them (a retry, another tab) is refused, and the
+    page uses the units already there (v1.526.1).
   - **The PO is untouched.** Its goods total, projected profit, commission,
     realized profit and the purchaser's dashboard and contribution figures
     count what was bought and leave found lots out. The PO page shows them
@@ -1828,7 +1833,9 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     PO's stage and archive, transfer and sell like any lot, at $0 cost, so
     their sale shows its full margin. A found lot's unit cost can't be
     changed. `POST /api/inventory/:id/found` (managers; `qty`, `note`,
-    optional `sellOrderId`; returns the found lot's free qty as `foundFree`).
+    optional `sellOrderId`; returns the found lot's free qty as `foundFree`
+    and all of the product's as `foundLots`). `knownFree`, the free found units
+    the page shows, makes it answer 409 `found_changed` when they differ.
   - **Removing the source.** Removing a PO line also checks its found lots
     for open sell orders and live listings, and logs their removal;
     discarding a transfer moves its found lots back with the units
@@ -2806,7 +2813,8 @@ shown.
   without growing the listing, so undoing it leaves the listing Sold); a published one is then
   checked against eBay by the next sync and ended if eBay no longer sells it
   (v1.490.0). Only units still on the order go back on the listing; any taken
-  off it by an edit are already in the lot's stock (v1.525.3). A closed
+  off it by an edit are already in the lot's stock (v1.525.3), and stay out
+  when a second order on the same listing closes later (v1.526.1). A closed
   eBay-sale order can't be reopened: restore the sale on
   the desk and confirm it again, which raises a new sell order (v1.491.4).
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
@@ -5933,6 +5941,9 @@ removed in v1.191.0.
   - all seven Railway projects: deploy failed, crashed, out of memory,
     CPU/RAM monitor and volume alerts, triggered and resolved (v1.322.0);
   - the ERP uptime probe;
+  - the relay's own check of the ERP from Cloudflare, every five minutes, for
+    when Railway is what stopped: down after two failed checks, a reminder
+    every six hours, and back (v1.526.1);
   - the reddit fleet: a worker down, a loop failing three times in a row,
     and every warn/error line as a minute digest. The watch's own failures
     to reach the relay stay out of that digest (v1.332.2). Since v1.481.0,
