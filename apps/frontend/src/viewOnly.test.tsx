@@ -27,7 +27,7 @@ vi.stubGlobal('window', {
   __showErrorDialog: (msg: string) => { dialogs.push(msg); },
   location: { hash: '', search: '', pathname: '/' }, matchMedia: () => ({ matches: false, ...listens }), ...listens,
   setTimeout: (...a: Parameters<typeof setTimeout>) => setTimeout(...a), clearTimeout: (id: number) => clearTimeout(id),
-  history: { state: null, replaceState: (_s: unknown, _t: string, url: string) => { window.location.hash = url; } },
+  history: { state: null, replaceState: (_s: unknown, _t: string, url?: string) => { if (url !== undefined) window.location.hash = url; } },
   setInterval: () => 0, clearInterval: () => undefined, scrollTo: () => undefined, dispatchEvent: () => true,
 });
 
@@ -687,6 +687,20 @@ const Wechat = () => <DesktopWechat />;
 checks({
   name: 'WeChat', key: 'wechat.view', path: '/wechat/2026-12-15', page: Wechat, reads: wxReads,
   writes: ['Run now', 'Re-run', 'Acknowledge'], says: ['Group A went quiet'],
+});
+const wxWord = {
+  key: 'DDR4|Samsung|32|CB2|2666|2Rx4|server', stated: true, ddr: 'DDR4', brand: 'Samsung', capacityGb: 32, code: 'CB2',
+  speed: 2666, rank: '2Rx4', form: 'server', traders: 3, buyers: 2, sellers: 1, bid: null, ask: null,
+};
+checks({
+  name: 'WeChat popular RAM', key: 'wechat.view', path: '/wechat/2026-12-15?view=popular&ddr=ddr4', page: Wechat,
+  reads: {
+    ...wxReads,
+    '/api/wechat-market/days/2026-12-15/popular?ddr=DDR4': {
+      date: '2026-12-15', ddr: 'DDR4', ready: true, words: [wxWord], unplaced: 0, coverage: { groups: 1, priced: 0 },
+    },
+  },
+  writes: ['Run now', 'Re-run'], says: ['CB2 32G', '2666 · 2Rx4'],
 });
 checks({
   name: 'WeChat settings', key: 'wechat.view', path: '/wechat/2026-12-15?view=settings', page: Wechat, reads: wxReads,

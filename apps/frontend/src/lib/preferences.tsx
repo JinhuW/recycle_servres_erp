@@ -68,6 +68,8 @@ export type PrefMap = {
   'leads.view': 'list' | 'board';
   // Purchase orders as the table or as a board by stage.
   'orders.view': 'list' | 'board';
+  // The generation the WeChat page's Popular tab opens on.
+  'wechat.ddr': 'DDR4' | 'DDR5';
   // Whose cards the Actions board shows: all, me, none (unassigned) or a user id.
   'actions.assignee': string;
   // Finished or skipped the purchaser walkthrough; it opens by itself until

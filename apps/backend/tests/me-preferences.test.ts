@@ -36,6 +36,7 @@ describe('PATCH /api/me/preferences allowlist', () => {
         'pack.labelSize': '50x25mm',
         'pack.labelLanguage': 'zpl',
         'sidebar.folded': true,
+        'wechat.ddr': 'DDR4',
         'onboarding.done': true,
       },
     });
@@ -59,6 +60,11 @@ describe('PATCH /api/me/preferences allowlist', () => {
       token, body: { 'sellOrders.lineGroup': 'customer' },
     });
     expect(badGroup.status).toBe(400);
+
+    const badDdr = await api('PATCH', '/api/me/preferences', {
+      token, body: { 'wechat.ddr': 'ddr4' },
+    });
+    expect(badDdr.status).toBe(400);
 
     const badStock = await api('PATCH', '/api/me/preferences', {
       token, body: { 'pack.labelSize': '6x4' },

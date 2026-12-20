@@ -3805,3 +3805,193 @@ tr.wx-quiet td {
   padding: 0 5px;
   font-size: 10.5px;
 }
+
+/* ─── Monitors ▸ WeChat: popular RAM ──────────────────────────────────────
+   Words in normal text flow, a block per brand. The card is laid over its
+   word, so opening one moves nothing. */
+.wx-pop .card-head {
+  gap: var(--space-4);
+}
+.wx-pop .wx-flow-legend {
+  flex-shrink: 0;
+}
+.wx-pop-even {
+  background: var(--fg);
+}
+.wx-pop-by {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+.wx-pop-view {
+  margin-left: auto;
+}
+/* Links take the page's line height; the buttons beside them don't. */
+.wx-pop .seg a {
+  line-height: normal;
+}
+.wx-pop-body {
+  padding: var(--space-5) var(--space-4);
+}
+.wx-pop-foot {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+/* A long part number or note wraps rather than push the prices out of view. */
+.wx-pop .fp-table td:first-child,
+.wx-pop .fp-table .wx-pop-unstated {
+  white-space: normal;
+}
+@media (max-width: 1190px) {
+  .wx-pop .fp-table .wx-price {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0;
+  }
+  .wx-pop .fp-table th,
+  .wx-pop .fp-table td {
+    padding-inline: var(--space-1);
+  }
+  .wx-pop .fp-table tr > :first-child {
+    padding-left: var(--space-4);
+  }
+  .wx-pop .fp-table tr > :last-child {
+    padding-right: var(--space-4);
+  }
+}
+.wx-cloud {
+  display: grid;
+  gap: var(--space-5);
+}
+.wx-cloud-block {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.wx-cloud-block + .wx-cloud-block {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border);
+}
+.wx-cloud-block h3 {
+  margin: 0;
+  padding-top: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+.wx-cloud-block ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wx-word-cell {
+  position: relative;
+  max-width: 100%;
+}
+.wx-word {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+.wx-word b {
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-tight);
+  overflow-wrap: anywhere;
+}
+.wx-word small {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.wx-word.is-buy b {
+  color: var(--wx-bid-text);
+}
+/* Plain ink: the greys sit too close to the deep blue to tell apart. */
+.wx-word.is-even b {
+  color: var(--fg);
+}
+.wx-word.is-sell b {
+  color: var(--wx-ask-text);
+}
+.wx-word:hover,
+.wx-word.is-open {
+  background: var(--bg-soft);
+}
+.wx-word[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.wx-word:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.wx-word-card {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  z-index: 5;
+  width: max-content;
+  max-width: 280px;
+  padding: var(--space-3);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+.wx-word-card.is-up {
+  top: auto;
+  bottom: calc(100% + var(--space-1));
+}
+.wx-word-card.is-left {
+  left: auto;
+  right: 0;
+}
+.wx-word-card-title {
+  display: grid;
+  margin-bottom: var(--space-2);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.wx-word-card-title b {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+}
+.wx-word-card dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: var(--space-1) var(--space-6);
+  margin: 0;
+}
+.wx-word-card dt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--fg-muted);
+}
+.wx-word-card dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wx-word {
+    transition: none;
+  }
+}
