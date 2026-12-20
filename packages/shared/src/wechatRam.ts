@@ -116,7 +116,8 @@ export function newestQuotes(quotes: readonly WechatRamQuote[]): WechatRamQuote[
   return [...best.values()];
 }
 
-export type WechatRamFact = WechatRamSpec & { traders: number };
+/** One trader stating one spec. */
+export type WechatRamFact = WechatRamSpec & { senderId: string };
 
 export const isFullSpec = (s: WechatRamSpec): boolean =>
   s.ddr != null && s.brand != null && s.speed != null && s.rank != null && s.form != null;
@@ -138,16 +139,18 @@ export function fillRamSpec(s: WechatRamSpec, facts: readonly WechatRamFact[]): 
 
   for (const field of FILL_ORDER) {
     if (spec[field] != null) continue;
-    const stating = sameCode.filter(f =>
-      f[field] != null && FILL_ORDER.every(k => spec[k] == null || f[k] == null || f[k] === spec[k]));
-    const votes = new Map<string | number, number>();
-    let total = 0;
-    for (const f of stating) {
-      votes.set(f[field]!, (votes.get(f[field]!) ?? 0) + f.traders);
-      total += f.traders;
+    // A trader who stated two values votes for both, so a split code never looks unanimous.
+    const voters = new Map<string | number, Set<string>>();
+    for (const f of sameCode) {
+      if (f[field] == null || !FILL_ORDER.every(k => spec[k] == null || f[k] == null || f[k] === spec[k])) continue;
+      const set = voters.get(f[field]!) ?? new Set<string>();
+      set.add(f.senderId);
+      voters.set(f[field]!, set);
     }
-    const [value, n] = [...votes].sort((a, b) => b[1] - a[1])[0] ?? [];
-    if (value == null || n! < FILL_MIN_TRADERS || n! * 10 < total * 9) continue;
+    let total = 0;
+    for (const set of voters.values()) total += set.size;
+    const [value, who] = [...voters].sort((a, b) => b[1].size - a[1].size)[0] ?? [];
+    if (value == null || who!.size < FILL_MIN_TRADERS || who!.size * 10 < total * 9) continue;
     (spec as Record<string, unknown>)[field] = value;
     filled = true;
   }

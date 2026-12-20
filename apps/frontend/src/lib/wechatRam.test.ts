@@ -21,10 +21,13 @@ const q0: WechatRamQuote = {
   senderId: 'wxid_a', side: 'buy', lastAt: '2026-12-18T03:00:00Z', qty: 10, price: 700, bucket: 'RMB', usable: true,
 };
 const full: WechatRamFact = {
-  ddr: 'DDR4', brand: 'Samsung', capacityGb: 32, code: 'CB2', speed: 2666, rank: '2Rx4', form: 'server', traders: 27,
+  ddr: 'DDR4', brand: 'Samsung', capacityGb: 32, code: 'CB2', speed: 2666, rank: '2Rx4', form: 'server', senderId: 't0',
 };
-const facts27v3: WechatRamFact[] = [full, { ...full, speed: 2933, traders: 3 }];
-const facts26v4: WechatRamFact[] = [{ ...full, traders: 26 }, { ...full, speed: 2933, traders: 4 }];
+// n different traders each stating the spec once.
+const stating = (n: number, over: Partial<WechatRamFact> = {}, from = 0): WechatRamFact[] =>
+  Array.from({ length: n }, (_, i) => ({ ...full, ...over, senderId: `t${from + i}` }));
+const facts27v3: WechatRamFact[] = [...stating(27), ...stating(3, { speed: 2933 }, 100)];
+const facts26v4: WechatRamFact[] = [...stating(26), ...stating(4, { speed: 2933 }, 100)];
 const bare: WechatRamSpec = {
   ddr: null, brand: null, capacityGb: 32, code: 'CB2', speed: null, rank: null, form: null,
 };
@@ -87,15 +90,23 @@ describe('newestQuotes', () => {
 describe('fillRamSpec', () => {
   it('fills a detail nine in ten agree on', () => expect(fillRamSpec(bare, facts27v3).spec.speed).toBe(2666));
   it('leaves it when they don\'t', () => expect(fillRamSpec(bare, facts26v4).spec.speed).toBeNull());
-  it('needs three traders', () => expect(fillRamSpec(bare, [{ ...full, traders: 2 }]).spec.rank).toBeNull());
+  it('needs three traders', () => expect(fillRamSpec(bare, stating(2)).spec.rank).toBeNull());
   it('never contradicts what was said', () =>
     expect(fillRamSpec({ ...bare, brand: 'CXMT' }, facts27v3).filled).toBe(false));
   it('fills every field in turn and says so', () => {
-    const r = fillRamSpec(bare, [full]);
+    const r = fillRamSpec(bare, stating(3));
     expect(r).toEqual({ spec: { ...bare, ddr: 'DDR4', brand: 'Samsung', speed: 2666, rank: '2Rx4', form: 'server' }, filled: true });
   });
+  it('counts a trader once however many specs they stated', () => {
+    const twoRanks = ['t0', 't1'].flatMap((senderId) => [{ ...full, senderId }, { ...full, senderId, rank: '1Rx4' }]);
+    expect(fillRamSpec(bare, twoRanks).spec.speed).toBeNull();
+  });
+  it('never looks unanimous when traders state two speeds', () => {
+    const both = ['t0', 't1', 't2'].flatMap((senderId) => [{ ...full, senderId }, { ...full, senderId, speed: 2400 }]);
+    expect(fillRamSpec(bare, both).spec.speed).toBeNull();
+  });
   it('ignores facts for another code', () =>
-    expect(fillRamSpec(bare, [{ ...full, code: 'CB1' }]).filled).toBe(false));
+    expect(fillRamSpec(bare, stating(3, { code: 'CB1' })).filled).toBe(false));
 });
 
 describe('spec keys', () => {

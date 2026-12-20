@@ -173,22 +173,28 @@ export async function readPopularRam(sql: Sql, date: string, ddr: WechatRamDdr):
      WHERE report_date = ${date} AND (ddr IS NULL OR ddr = ${ddr})
   `;
   // Only the codes the 7 days use can need filling, so the 30-day facts stay small.
-  const facts = await sql<WechatRamFact[]>`
-    SELECT q.ddr, q.brand, q.capacity_gb AS "capacityGb", q.code, q.speed, q.rank, q.form,
-           COUNT(DISTINCT q.sender_id)::int AS traders
+  const factRows = await sql<WechatRamFact[]>`
+    SELECT DISTINCT q.ddr, q.brand, q.capacity_gb AS "capacityGb", q.code, q.speed, q.rank, q.form,
+           q.sender_id AS "senderId"
       FROM wechat_ram_quotes q
       JOIN (SELECT DISTINCT capacity_gb, code FROM wechat_ram_quotes
              WHERE report_date BETWEEN ${from7} AND ${date} AND report_date IN ${built}) c
         ON c.capacity_gb = q.capacity_gb AND c.code = q.code
      WHERE q.report_date BETWEEN ${from30} AND ${date} AND q.report_date IN ${built}
-     GROUP BY q.ddr, q.brand, q.capacity_gb, q.code, q.speed, q.rank, q.form
   `;
+  // fillRamSpec only ever looks at one capacity and code, so hand it just those.
+  const factsByCode = new Map<string, WechatRamFact[]>();
+  for (const f of factRows) {
+    const k = `${f.capacityGb}|${f.code}`;
+    const list = factsByCode.get(k);
+    if (list) list.push(f); else factsByCode.set(k, [f]);
+  }
 
   const filledCache = new Map<string, WechatRamSpec>();
   const fill = (r: SpecRow): WechatRamSpec => {
     const id = specId(r);
     let spec = filledCache.get(id);
-    if (!spec) { spec = fillRamSpec(specOf(r), facts).spec; filledCache.set(id, spec); }
+    if (!spec) { spec = fillRamSpec(specOf(r), factsByCode.get(`${r.capacityGb}|${r.code}`) ?? []).spec; filledCache.set(id, spec); }
     return spec;
   };
 

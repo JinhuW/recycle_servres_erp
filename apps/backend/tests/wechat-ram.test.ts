@@ -311,6 +311,16 @@ describe('WeChat popular RAM', () => {
     expect((await popular('DDR4')).body.unplaced).toBe(1);
   });
 
+  it('does not fill from two traders who each stated two ranks', async () => {
+    await seed('2026-10-18', ['t1', 't2'].flatMap((t) => [
+      { sender: t, code: 'DM0' }, { sender: t, code: 'DM0', rank: '1Rx4' },
+    ]));
+    await seed(D, [{ sender: 'x', code: 'DM0', ddr: null, brand: null, speed: null, rank: null, form: null }]);
+    const { body } = await popular();
+    expect(body.words).toHaveLength(0);
+    expect(body.unplaced).toBe(1);
+  });
+
   it('never mixes price buckets', async () => {
     await seed(D, [
       { sender: 'a', code: 'DM0', price: 700 }, { sender: 'b', code: 'DM0', price: 720 },
