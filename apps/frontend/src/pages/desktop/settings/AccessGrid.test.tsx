@@ -48,7 +48,7 @@ describe('the access grid', () => {
     expect(row).toMatch(/checked=""/);
     expect(row).toMatch(/disabled=""/);
     expect(count(html, 'From role')).toBe(1);
-    expect(rowOf(html, 'Sell orders')).not.toMatch(/disabled=""/);
+    expect(rowOf(html, 'Sell orders › Orders')).not.toMatch(/disabled=""/);
   });
 
   it('never turns a fixed one off, and changes only the one asked', () => {
@@ -64,8 +64,8 @@ describe('the access grid', () => {
     expect(count(html, 'Can work')).toBe(8);
     expect(count(html, 'View only')).toBe(12);
     expect(count(html, 'Shows costs and prices')).toBe(8);
-    for (const label of ['Sell orders', 'Inventory › Stock', 'Inventory › Data', 'Transfers', 'Accounting › Payments',
-      'Accounting › RMB Flow', 'Activity', 'After-sales']) {
+    for (const label of ['Sell orders › Orders', 'Inventory › Stock', 'Inventory › Data', 'Transfers', 'Accounting › Payments',
+      'Accounting › RMB Flow', 'Activity', 'Sell orders › After-sales']) {
       expect(rowOf(html, label), label).toContain('Shows costs and prices');
     }
     expect(rowOf(html, 'Market value')).toContain('Can work');

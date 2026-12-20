@@ -192,6 +192,32 @@ describe('Inventory', () => {
   });
 });
 
+describe('Sell orders', () => {
+  const so = (keys: readonly AccessKey[], view: DesktopViewId) => shownNav(keys, view).flatMap(g => g.items)
+    .find((i): i is ShownParent => i.kind === 'parent' && i.parent.tKey === 'nav_sellorders');
+
+  it('is a parent that leads to the orders, with After-sales beneath it', () => {
+    expect(so(held('manager'), 'home')?.target).toBe('sellorders');
+    expect(so(held('manager'), 'home')?.open).toBe(false);
+    expect(so(held('manager'), 'home')?.children.map(c => c.leaf.id)).toEqual(['sellorders', 'aftersales']);
+  });
+
+  it('opens on either page and lights only the one shown', () => {
+    expect(so(held('manager'), 'sellorders')?.children.map(c => c.active)).toEqual([true, false]);
+    expect(so(held('manager'), 'aftersales')?.open).toBe(true);
+    expect(so(held('manager'), 'aftersales')?.children.map(c => c.active)).toEqual([false, true]);
+  });
+
+  it('leads to After-sales for someone who holds only that', () => {
+    expect(so(['aftersales.view'], 'home')?.target).toBe('aftersales');
+    expect(so(['aftersales.view'], 'home')?.children.map(c => c.leaf.id)).toEqual(['aftersales']);
+  });
+
+  it('is not in a purchaser\'s sidebar', () => {
+    expect(so(held('purchaser'), 'home')).toBeUndefined();
+  });
+});
+
 describe('desktopViewFor', () => {
   it('lets a manager open every view', () => {
     for (const v of ALL_VIEWS) expect(desktopViewFor(held('manager'), v), v).toBe(v);

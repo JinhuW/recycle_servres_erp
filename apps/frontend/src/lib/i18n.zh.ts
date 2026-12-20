@@ -337,7 +337,7 @@ const zh: Record<string, string> = {
   appBrand: '回收服务器', brandSub: '库存与利润',
   workspace: '工作区', adminWorkspace: '管理员工作区', purchaserWorkspace: '采购员工作区',
   nav_submit: '提交订单', nav_history: '采购订单',
-  nav_market: '市场价格', nav_inventory: '库存', nav_sellorders: '销售订单', nav_settings: '设置',
+  nav_market: '市场价格', nav_inventory: '库存', nav_sellorders: '销售订单', nav_sellorders_list: '订单', nav_settings: '设置',
   nav_transfers: '调拨',
   nav_analysis: '分析',
   nav_group_oversight: '监督',
