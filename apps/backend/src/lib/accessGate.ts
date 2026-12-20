@@ -45,7 +45,7 @@ export const GATE_RULES: readonly GateRule[] = [
   { path: '/api/packages', any: ['orders.view'] },
   { path: '/api/scan', any: ['orders.view'] },
   { path: '/api/market', any: ['market.view'] },
-  { path: '/api/market/lookup', any: PRICED },
+  { path: '/api/market/lookup', any: ['market.view', 'orders.view', 'inventory_costs.view', 'sellorders.view'] },
   { path: '/api/market/chips', any: PRICED },
   { path: '/api/market/parts', any: PRICED },
   { path: '/api/categories', methods: 'read', any: PRICED },

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, discardTransferOrder } from '../../lib/api';
 import { forEachKeysetPage } from '../../lib/keysetPages';
-import { useMayWork } from '../../lib/access';
+import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { Icon } from '../../components/Icon';
 import { Modal } from '../../components/Modal';
@@ -85,6 +85,8 @@ function downloadOrderCsv(order: TransferOrder): void {
 export function DesktopTransfers({ onToast }: Props = {}) {
   const { t } = useT();
   const mayWork = useMayWork('transfers.view');
+  // Undoing a transfer, before or after it arrived, stays a Manager's.
+  const mayUndo = useCan()('settings.manage');
   const [orders, setOrders] = useState<TransferOrder[]>([]);
   const [filter, setFilter] = useState<StatusFilter>('pending');
   const [busy, setBusy] = useState<string | null>(null);
@@ -207,14 +209,16 @@ export function DesktopTransfers({ onToast }: Props = {}) {
                             onClick={() => act(o, 'receive')}>
                       <Icon name="check" size={13} /> {t('transfersConfirm')}
                     </button>
-                    <button className="btn" disabled={busy === o.id}
-                            style={{ color: 'var(--neg)', borderColor: 'var(--neg)' }}
-                            onClick={() => setDiscardId(o.id)}>
-                      <Icon name="trash" size={13} /> {t('transfersDiscard')}
-                    </button>
+                    {mayUndo && (
+                      <button className="btn" disabled={busy === o.id}
+                              style={{ color: 'var(--neg)', borderColor: 'var(--neg)' }}
+                              onClick={() => setDiscardId(o.id)}>
+                        <Icon name="trash" size={13} /> {t('transfersDiscard')}
+                      </button>
+                    )}
                   </>
                 )}
-                {mayWork && o.status === 'Received' && (
+                {mayUndo && o.status === 'Received' && (
                   <button className="btn" disabled={busy === o.id}
                           onClick={() => act(o, 'reopen')}>
                     <Icon name="refresh" size={13} /> {t('transfersReopen')}

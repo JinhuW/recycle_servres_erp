@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
-import { ALL_ACCESS, GRANTABLE_ACCESS, parseAccess, type AccessKey } from '@recycle-erp/shared';
+import { ALL_ACCESS, GRANTABLE_ACCESS, parseAccess, withoutOrphans, type AccessKey } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
 import type { Env, Role, User } from '../types';
 import { requireManager } from './role';
@@ -44,7 +44,7 @@ export function previewCol(sql: SqlLike) {
 // anyone else an access only Managers may hold.
 export function accessFrom(role: string, stored: readonly string[]): AccessKey[] {
   return role === 'manager' ? [...ALL_ACCESS]
-    : parseAccess(stored).filter((key) => GRANTABLE_ACCESS.includes(key));
+    : withoutOrphans(parseAccess(stored).filter((key) => GRANTABLE_ACCESS.includes(key)));
 }
 
 export function withAccess<T extends RawUser>(row: T): Omit<T, 'access' | 'preview'> & User {
