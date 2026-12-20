@@ -1823,7 +1823,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     saved. Its editor therefore also counts units on the product's found lots
     that the order has no line for, and takes those first. A find sent from a
     page that doesn't know of them (a retry, another tab) is refused, and the
-    page uses the units already there (v1.526.1).
+    page uses the units already there (v1.527.1).
   - **The PO is untouched.** Its goods total, projected profit, commission,
     realized profit and the purchaser's dashboard and contribution figures
     count what was bought and leave found lots out. The PO page shows them
@@ -2814,7 +2814,7 @@ shown.
   checked against eBay by the next sync and ended if eBay no longer sells it
   (v1.490.0). Only units still on the order go back on the listing; any taken
   off it by an edit are already in the lot's stock (v1.525.3), and stay out
-  when a second order on the same listing closes later (v1.526.1). A closed
+  when a second order on the same listing closes later (v1.527.1). A closed
   eBay-sale order can't be reopened: restore the sale on
   the desk and confirm it again, which raises a new sell order (v1.491.4).
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
@@ -3858,22 +3858,29 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   reads **Last post**, and the Poll stage's *erroring* count is the refused
   ones. A bar above the table says whether the monitor is in step and when
   it was last checked, or the tracker's last error, with **Sync now**
-  (`POST /api/tracker/subreddits/vendor-sync`) and **Set key**. The
-  redditapis.com key is pasted there (`/api/tracker/secrets/redditapis_key`):
+  (`POST /api/tracker/subreddits/vendor-sync`).
+
+  The redditapis.com key is pasted on the **Settings** tab (v1.527.0, RS-731;
+  managers only, `/api/tracker/secrets/redditapis_key`):
   it is tested against the vendor, stored encrypted in `tracker_secrets`,
   pushed to the tracker, and shown again only as its last four characters,
   with Remove and Retry sync as on Settings ▸ AI models. Remove is refused
   while the tracker polls by webhook (v1.511.9, RS-701), since the webhook needs
   the key; switch the poll source to Reddit first. Without a key the
-  tracker's sync idles and the bar says so. Since v1.526.0 (RS-730) a second
-  line gives the monitor's own health, read every 5 minutes: running or
-  paused, how many subreddit feeds are live, posts delivered, failed and
-  withheld in 24 hours, any estimate of missed posts, and how much of the
-  plan's subreddit limit is used. A subreddit whose feed the vendor is behind
-  on says so in its row and counts as *erroring*. The tracker sends the same
-  trouble to the ops Telegram group (*Reddit · Workers*): a stopped monitor at
-  once, feeds behind for 30 minutes, more than 10 failed deliveries in a day,
-  and health that can't be read for 45 minutes. A tracker older than the sync
+  tracker's sync idles, and Poll and Status say so with a link to Settings.
+
+  The **Status** tab (v1.527.0, RS-731) says whether the monitor is working.
+  It lists what is wrong now, then the redditapis.com monitor's own health,
+  read every 5 minutes (RS-730): running or stopped, subreddit feeds live,
+  posts delivered, failed and withheld in 24 hours, and how much of the
+  plan's subreddit limit is used. Below are live workers, posts waiting to be
+  judged and alerts sent, and each enabled subreddit's feed. **Check now**
+  asks the tracker for a sync and a fresh reading. A subreddit whose feed the
+  vendor is behind on also says so under Poll and counts as *erroring*. The
+  tracker sends the same trouble to the ops Telegram group (*Reddit ·
+  Workers*): a stopped monitor at once, feeds behind for 30 minutes, more than
+  10 failed deliveries in a day, and health that can't be read for 45 minutes.
+  A tracker older than the sync
   shows the page as before. The nightly prod→dev copy empties the key.
   Fleet shows the worker legend, workers table and recent matches.
   The workers toolbar matches
@@ -5943,7 +5950,7 @@ removed in v1.191.0.
   - the ERP uptime probe;
   - the relay's own check of the ERP from Cloudflare, every five minutes, for
     when Railway is what stopped: down after two failed checks, a reminder
-    every six hours, and back (v1.526.1);
+    every six hours, and back (v1.527.1);
   - the reddit fleet: a worker down, a loop failing three times in a row,
     and every warn/error line as a minute digest. The watch's own failures
     to reach the relay stay out of that digest (v1.332.2). Since v1.481.0,

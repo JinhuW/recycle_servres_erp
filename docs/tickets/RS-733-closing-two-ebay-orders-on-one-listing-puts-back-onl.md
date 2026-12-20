@@ -7,8 +7,8 @@ priority: P2
 created: 2026-12-19
 reporter: jinhu
 branch: fix/log-review-fixes
-pr:
-version: 1.526.1
+pr: 1417
+version: 1.527.1
 related: [RS-729]
 ---
 

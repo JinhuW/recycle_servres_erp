@@ -5,11 +5,12 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-734](./RS-734-watch-the-erp-from-outside-railway.md) | in-review | task | P1 | Watch the ERP from outside Railway | 1.526.1 |
-| [RS-733](./RS-733-closing-two-ebay-orders-on-one-listing-puts-back-onl.md) | in-review | bug | P2 | Closing two eBay orders on one listing puts back only what came back | 1.526.1 |
-| [RS-732](./RS-732-found-stock-is-not-added-twice-after-a-reload-or-ret.md) | in-review | bug | P1 | Found stock is not added twice after a reload or retry | 1.526.1 |
-| [RS-731](./RS-731-a-dropped-database-connection-no-longer-crashes-the.md) | in-review | bug | P1 | A dropped database connection no longer crashes the backend | 1.526.1 |
-| [RS-730](./RS-730-show-the-redditapis-com-monitor-s-health-in-the-erp.md) | in-review | story | P2 | Show the redditapis.com monitor's health in the ERP and alert on it in Telegram | 1.526.0 |
+| [RS-735](./RS-735-a-dropped-database-connection-no-longer-crashes-the.md) | in-review | bug | P1 | A dropped database connection no longer crashes the backend | 1.527.1 |
+| [RS-734](./RS-734-watch-the-erp-from-outside-railway.md) | in-review | task | P1 | Watch the ERP from outside Railway | 1.527.1 |
+| [RS-733](./RS-733-closing-two-ebay-orders-on-one-listing-puts-back-onl.md) | in-review | bug | P2 | Closing two eBay orders on one listing puts back only what came back | 1.527.1 |
+| [RS-732](./RS-732-found-stock-is-not-added-twice-after-a-reload-or-ret.md) | in-review | bug | P1 | Found stock is not added twice after a reload or retry | 1.527.1 |
+| [RS-731](./RS-731-reddit-monitor-status-page-and-its-key-on-a-settings.md) | in-review | story | P2 | Reddit monitor status page, and its key on a Settings tab | 1.527.0 |
+| [RS-730](./RS-730-show-the-redditapis-com-monitor-s-health-in-the-erp.md) | done | story | P2 | Show the redditapis.com monitor's health in the ERP and alert on it in Telegram | 1.526.0 |
 | [RS-729](./RS-729-closing-an-ebay-order-puts-back-only-the-units-still.md) | done | bug | P2 | Closing an eBay order puts back only the units still on it | 1.525.3 |
 | [RS-728](./RS-728-fix-the-findings-of-the-v1-524-1-release-review.md) | done | bug | P1 | Fix the findings of the v1.524.1 release review | 1.525.2 |
 | [RS-727](./RS-727-market-sold-prices-instead-of-ebay-asking-prices.md) | done | story | P2 | Market: sold prices instead of eBay asking prices | 1.525.0 |

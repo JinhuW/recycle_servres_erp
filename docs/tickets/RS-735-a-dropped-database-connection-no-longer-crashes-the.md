@@ -1,5 +1,5 @@
 ---
-id: RS-731
+id: RS-735
 title: A dropped database connection no longer crashes the backend
 type: bug
 status: in-review
@@ -7,8 +7,8 @@ priority: P1
 created: 2026-12-19
 reporter: jinhu
 branch: fix/log-review-fixes
-pr:
-version: 1.526.1
+pr: 1417
+version: 1.527.1
 related: []
 ---
 

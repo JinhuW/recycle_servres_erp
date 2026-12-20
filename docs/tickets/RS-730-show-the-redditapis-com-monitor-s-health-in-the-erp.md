@@ -2,12 +2,12 @@
 id: RS-730
 title: Show the redditapis.com monitor's health in the ERP and alert on it in Telegram
 type: story
-status: in-review
+status: done
 priority: P2
 created: 2026-12-19
 reporter: jinhu
 branch: feat/reddit-vendor-health
-pr:
+pr: 1412
 version: 1.526.0
 related: [RS-631, RS-701]
 ---
