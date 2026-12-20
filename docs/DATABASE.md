@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-19:** ERP migration `0307`, Reddit tracker migration `0018`,
+**As of 2026-12-19:** ERP migration `0308`, Reddit tracker migration `0018`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -267,7 +267,7 @@ The accesses each role gives, one row per access. Read with the user on every re
 | Column | Type | Not null | Default | Meaning |
 | --- | --- | :-: | --- | --- |
 | `role_id` | `text` | ✓ |  | → roles. Manager has no rows: it holds every access the running build knows. |
-| `access` | `text` | ✓ |  | A key of `packages/shared/src/access.ts`, such as orders.view. One this build doesn't know (saved by a later release) is ignored, so there is no CHECK. |
+| `access` | `text` | ✓ |  | A key of `packages/shared/src/access.ts`, such as orders.view. One this build doesn't know (saved by a later release) is ignored, so there is no CHECK. `inventory_costs.view` counts only beside `inventory.view`. |
 
 - **Primary key:** `(role_id, access)`
 - **References:** `role_id` → `roles.id` (on delete cascade)

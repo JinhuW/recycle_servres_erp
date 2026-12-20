@@ -8,7 +8,7 @@ created: 2026-12-19
 reporter: jinhu
 branch: JinhuW/sell-order-shipping-fees
 pr: 1421
-version: 1.528.0
+version: 1.530.0
 related: []
 ---
 

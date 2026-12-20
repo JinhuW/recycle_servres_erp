@@ -6,6 +6,7 @@ import { fmtDate, localDayKey } from '../../lib/format';
 import { lineSpecLabel } from '../../lib/lineGroups';
 import { statusTone } from '../../lib/status';
 import { ListSkeleton } from '../../components/Skeleton';
+import { useStockMoney } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 
 // Workspace-wide inventory activity log, shown as a right-side drawer.
@@ -42,6 +43,7 @@ const ACTION_META: Record<string, { icon: IconName; label: string; dot: string }
 
 export function DesktopActivityDrawer({ onClose }: { onClose: () => void }) {
   const { t, locale } = useT();
+  const showsPrices = useStockMoney().price;
   const [events, setEvents] = useState<Event[] | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
@@ -132,7 +134,8 @@ export function DesktopActivityDrawer({ onClose }: { onClose: () => void }) {
           display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
         }}>
           <div className="seg" style={{ flexShrink: 0 }}>
-            {(['all', 'created', 'status', 'edited', 'priced', 'transferred', 'received', 'reopened'] as Filter[]).map(f => (
+            {(['all', 'created', 'status', 'edited', 'priced', 'transferred', 'received', 'reopened'] as Filter[])
+              .filter(f => f !== 'priced' || showsPrices).map(f => (
               <button
                 key={f}
                 className={filter === f ? 'active' : ''}
