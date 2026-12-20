@@ -2360,6 +2360,28 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     on the Payments page, and links are removed there.
   - Others see the sides their tabs open, with nothing to link. Linking never
     changes the order's status. See [RMB Flow](#rmb-flow).
+- **A Fees card holds what the sale cost us** (v1.530.0): shipping, payment
+  processing, marketplace, packing, customs and duty, insurance, testing and
+  repair, or another named fee, each with its dollar amount and note. A fee is
+  a payment, so there are two ways to add one:
+  - **Record fee** opens the RMB Flow's own form with **Fee** and this order
+    set, and writes an `AC-n` entry. A yuan amount reads here in dollars at the
+    rate on its date. Money received back lowers the total.
+  - **Link payment** files one already made. A Business Account payment can be
+    shared between orders: this order takes an amount, and the dialog shows what
+    other fees hold and what is left, which it can't exceed. An unlinked RMB
+    Flow entry of kind Other becomes the fee whole.
+  - *Edit* opens the form the fee came from. A share is unlinked there; an RMB
+    fee is voided on its entry. A payment that fails or is reversed stays listed
+    but isn't counted.
+  - The order summary adds *Fees* and *Net after fees*, the list shows fees
+    under the total, and the export has a Fees column. Nothing else reads them:
+    the customer's total, payments received, sign-offs, the dashboard, PO profit
+    and commission are unchanged.
+  - Fees can be added at any stage, Closed included, but not on an archived
+    order. Anyone who sees the order sees them; which payment it was needs that
+    book's tab, and only managers change them. A fee with no payment of its own
+    (not yet paid, or kept back by PayPal) can't be entered.
 - **The desktop list flags an order with internal notes** (v1.239.0): a note
   icon beside the customer on each row whose note isn't blank.  Hovering or
   tabbing to it shows the note in a card (line breaks kept, clamped at 14
@@ -2874,7 +2896,7 @@ on a sold order: what they report, which products and how many, and how it
 ends — the goods come back (**Return**) or the customer keeps them at a
 lower price (**Discount**). Purchasers never see the page or the API. In the
 sidebar the page is **Sell orders ▸ After-sales**, beside **Orders**, the
-sell-order list (v1.530.0; a top-level entry before).
+sell-order list (v1.531.0; a top-level entry before).
 
 - **Opening a case** (v1.251.0). `#/after-sales/new`, or the After-sales
   button on a sell order's page or its row in the list (v1.256.0). The form loads the order, refuses one that is
@@ -3093,7 +3115,11 @@ it.
   other way round: money in is the buyer's payment, money out our refund.
   Unlink, group, ignore, assign and transfer treat every link alike, and
   grouping carries a sell-order link onto the sibling leg. A closed or
-  archived sell order refuses the link. `#/payments/so/<id>` pins the page to
+  archived sell order refuses the link. Money out can instead be filed as sell
+  order fees, from each order's Fees card (v1.530.0): the row names the orders
+  and what is left, stays in Unlinked until its shares reach its total or
+  *Ignore* closes the rest, and can't be linked, marked a transfer or put in an
+  internal transaction meanwhile. `#/payments/so/<id>` pins the page to
   a sell order with its net received; a pinned PO shows its cost and
   commission rows together, the net still the cost net.
 - The queue **opens on money out**, and the Unlinked and Suggested tiles take
@@ -3312,6 +3338,10 @@ is who paid, below).
   screenshots that prove it. Entries are numbered `AC-1001`, `AC-1002`… from
   their own counter. The form no longer asks for a reference (v1.333.0); an
   entry that has one still shows it, and an edit keeps it.
+  - **Fee** (v1.530.0) is money a sell order cost us. It asks for the order and
+    a fee type, and shows the dollars the order will read. It has no expected
+    figure, so no amount is suggested and the 2% check doesn't apply, and it is
+    not counted as a receipt.
   - **The amount fills from the linked record or screenshot** (v1.345.0,
     RS-396). New entries open on the PO cost, what the purchaser earns
     (v1.427.1), or sell order's figure in its native currency. A CNY sale opened from its order
@@ -5852,7 +5882,7 @@ removed in v1.191.0.
   you are on one of its pages and is one row with a › caret everywhere else;
   clicking it opens the first child the viewer may open. The parents: **Leads**;
   **Inventory**, holding Stock and Data; **Sell orders**, holding **Orders**
-  (`/sell-orders`) and **After-sales** (`/after-sales`) (v1.530.0); **Oversight ▸
+  (`/sell-orders`) and **After-sales** (`/after-sales`) (v1.531.0); **Oversight ▸
   Accounting** (v1.317.0), holding **Payments** (`/payments`, lit on Internal
   transactions too) and **RMB Flow** (`/accounting`); and **Oversight ▸
   Monitors**, holding **Facebook** (`/fleet`), **Reddit** (`/tracker`) and, since

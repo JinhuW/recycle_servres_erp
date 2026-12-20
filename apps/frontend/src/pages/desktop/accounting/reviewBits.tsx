@@ -84,6 +84,7 @@ export function fieldValue(
     case 'fxRate': return Number(v).toFixed(4);
     case 'direction': return ctx.t('acctDir_' + String(v));
     case 'kind': return ctx.t('acctKind_' + String(v));
+    case 'feeType': return ctx.t('feeType_' + String(v));
     case 'method': return ctx.t('acctMethod_' + String(v));
     case 'occurredOn': return fmtBookDay(String(v), ctx.locale, true);
     case 'managerId': return ctx.people.find(m => m.id === v)?.name ?? '—';

@@ -160,6 +160,11 @@ const soDetail = {
   signoff: { managers: [{ id: 'u1', name: 'Alex', required: true, signedAt: null, stale: false }], complete: false, fingerprint: 'x' },
 };
 const soReads = (order: object) => ({
+  '/api/sell-orders/SO-1/fees': {
+    totalUsd: 12.5, fees: [{
+      id: 'f1', source: 'bank', type: 'shipping', name: null, note: 'Two boxes', amountUsd: 12.5, counts: true, entry: null, payment: null,
+    }],
+  },
   '/api/sell-orders/SO-1': { order }, '/api/sell-orders/SO-1/events': { events: [] },
 });
 const ledger = { entries: [], net: 0, fx: { rate: 7.1 }, target: { id: 'SO-1', currency: 'USD', amount: 20, amountCny: 142 } };
@@ -177,9 +182,9 @@ checks({
 });
 checks({
   name: 'An open sell order', key: 'sellorders.view', path: '/sell-orders/SO-1', page: SellOrders, reads: soReads(soDetail), more: soMore,
-  writes: ['After-sales', 'Pack', 'Discard', 'Add inventory', 'Adjust total', 'Sign off', 'Awaiting payment', 'input: number', 'Tracking number'],
+  writes: ['Record fee', 'Link payment', 'After-sales', 'Pack', 'Discard', 'Add inventory', 'Adjust total', 'Sign off', 'Awaiting payment', 'input: number', 'Tracking number'],
   keeps: ['Download', 'Combined'],
-  says: ['Shipped', 'Awaiting payment', 'UPS 1Z9', 'Leave at dock', 'invoice.pdf', 'From PO-9'],
+  says: ['Net after fees', '12.50', 'Two boxes', 'Shipped', 'Awaiting payment', 'UPS 1Z9', 'Leave at dock', 'invoice.pdf', 'From PO-9'],
   unsaid: ['Payment receiver', 'RMB Flow', 'After-sales cases', 'Editing replaces', 'Remove'],
 });
 checks({

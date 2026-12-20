@@ -5,7 +5,7 @@ import {
 import { Icon } from '../../components/Icon';
 import { Modal } from '../../components/Modal';
 import { RouteLink } from '../../components/RouteLink';
-import { Yuan, recordPath } from '../../components/AccountingBits';
+import { Yuan, kindLabel, recordPath } from '../../components/AccountingBits';
 import { AcctAttachments } from '../../components/AcctAttachments';
 import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
@@ -407,7 +407,7 @@ export function DesktopAccountingReview({ onToast }: Props) {
                 </div>
                 <div className="arv-side-body">
                   <div className="acct-hero">
-                    <div className="acct-hero-dir">{t('acctDir_' + sel.direction)} · {t('acctKind_' + sel.kind)}</div>
+                    <div className="acct-hero-dir">{t('acctDir_' + sel.direction)} · {kindLabel(sel, t)}</div>
                     <Yuan value={sel.amountCny} locale={locale} className={sel.direction === 'in' ? 'acct-in' : undefined} />
                     {sel.currency === 'USD' && sel.fxRate !== null && (
                       <div className="acct-sub">{t('acctUsdOriginal', { usd: fmtMoney(sel.amount, 'USD', locale), rate: sel.fxRate.toFixed(4) })}</div>
@@ -601,7 +601,7 @@ export function DesktopAccountingReview({ onToast }: Props) {
             <div className="arv-bulk-list">
               {bulk.map(r => (
                 <div key={r.id}>
-                  <span><span className="mono">{r.id}</span> · {t('acctKind_' + r.kind)}{r.target ? ' ' + r.target.id : ''} · {t('acctMethod_' + r.method)}</span>
+                  <span><span className="mono">{r.id}</span> · {kindLabel(r, t)}{r.target ? ' ' + r.target.id : ''} · {t('acctMethod_' + r.method)}</span>
                   <Yuan value={r.amountCny} locale={locale} />
                 </div>
               ))}
@@ -661,7 +661,7 @@ export function DesktopAccountingReview({ onToast }: Props) {
               </span>
               <span style={{ minWidth: 0 }}>
                 <span className="acct-for">
-                  <span className="acct-for-kind">{t('acctKind_' + r.kind)}</span>
+                  <span className="acct-for-kind">{kindLabel(r, t)}</span>
                   {r.target && <span className="mono">{r.target.id}</span>}
                   {r.counterparty && <span className="acct-for-party">{r.counterparty}</span>}
                 </span>

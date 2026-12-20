@@ -23,7 +23,7 @@ import {
 } from '../banktx/match';
 import { applyIgnoreRules, ignoreRuleMatchFrag, revertIgnoreRule } from '../banktx/ignoreRules';
 import {
-  countsFrag, displayLegFrag, mergePaymentsTx, paymentHasTxnNoFrag, paymentIsNoFrag, paymentTotalFrag,
+  countsFrag, displayLegFrag, feeSumFrag, feesCoverFrag, hasFeesFrag, mergePaymentsTx, paymentHasTxnNoFrag, paymentIsNoFrag, paymentTotalFrag,
   pinJoinedTransfersTx, resolvePaymentNo, splitIntoNewPaymentTx, spreadPaymentStateTx,
 } from '../banktx/payments';
 import { syncBankTransactions } from '../banktx/sync';
@@ -32,6 +32,8 @@ import { actAsTx, getDb, type SqlLike } from '../db';
 import { poRealizedLateral } from '../lib/po-cost';
 import { lockBankGroupTx } from '../services/bankTxLocks';
 import { writeOrderEvent } from '../services/orderAudit';
+import { writeSellOrderEvent } from '../services/sellOrderAudit';
+import { parseFeeType } from '../services/sellOrderFees';
 import { hasLiveCostPayment } from '../services/orderTxnRule';
 import { clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, parseSort, UUID_RE } from '../lib/pagination';
 import type { Env, User } from '../types';
@@ -51,6 +53,19 @@ class BankRefusal extends Error {
     super(message);
     this.name = 'BankRefusal';
   }
+}
+
+const FEES_MSG = 'This payment is filed as sell order fees — remove those first';
+
+// A change to what a payment holds can't leave it smaller than the fees it
+// was shared out as. Asked after the change, so it reads the new total.
+async function assertFeesFitTx(tx: SqlLike, legId: string): Promise<void> {
+  const [r] = await tx<{ over: boolean }[]>`
+    SELECT ${hasFeesFrag(tx, 'bt')}
+       AND (${paymentTotalFrag(tx, 'bt')} >= 0
+            OR ${feeSumFrag(tx, 'bt')} > ABS(${paymentTotalFrag(tx, 'bt')})) AS over
+    FROM bank_transactions bt WHERE bt.id = ${legId}`;
+  if (r?.over) throw new BankRefusal(400, 'The sell order fees on this payment would be more than its total — remove some first');
 }
 
 const SETTLE_FILTERS = ['all', 'settled', 'pending', 'failed', 'reversed'];
@@ -84,6 +99,8 @@ type LegRow = {
   note: string | null;
   note_by: string | null;
   note_at: Date | null;
+  // Its payment is filed, in part or whole, as sell order fees.
+  has_fees: boolean;
 };
 
 function shapeLeg(l: LegRow) {
@@ -144,7 +161,7 @@ async function groupOf(sql: SqlLike, id: string): Promise<LegRow[]> {
            amount::float AS amount, currency, counterparty,
            description, paypal_txn_id, pair_id, order_id, sell_order_id, link_kind, link_auto,
            linked_by, linked_at, ignored, category, settle_status, internal_txn_id, assignee_id,
-           note, note_by, note_at
+           note, note_by, note_at, ${hasFeesFrag(sql, 'bank_transactions')} AS has_fees
     FROM bank_transactions
     WHERE payment_id = (SELECT payment_id FROM bank_transactions WHERE id = ${id})
     ORDER BY (id = ${id}) DESC, source DESC, posted_at, id`;
@@ -195,7 +212,7 @@ bankTx.get('/', async (c) => {
 
   const statusFrag =
     status === 'unlinked' ? openRowFrag(sql, 'bt')
-    : status === 'linked' ? sql`bt.linked_at IS NOT NULL`
+    : status === 'linked' ? sql`(bt.linked_at IS NOT NULL OR ${feesCoverFrag(sql, 'bt')})`
     : status === 'ignored' ? sql`bt.ignored`
     : status === 'transfer' ? sql`bt.category = 'transfer'`
     : sql`TRUE`;
@@ -251,7 +268,7 @@ bankTx.get('/', async (c) => {
     sql`((${head}) || chr(1) || ${postedKey}) COLLATE "C"`;
   // The rank follows the Status cell's own precedence: a sell order, then a
   // PO, then ignored, then transfer, then still open.
-  const statusRank = sql`CASE WHEN bt.sell_order_id IS NOT NULL THEN '1'
+  const statusRank = sql`CASE WHEN bt.sell_order_id IS NOT NULL OR ${feesCoverFrag(sql, 'bt')} THEN '1'
     WHEN bt.order_id IS NOT NULL THEN '2' WHEN bt.ignored THEN '3'
     WHEN bt.category = 'transfer' THEN '4' ELSE '5' END`;
   const sortExpr = {
@@ -288,7 +305,7 @@ bankTx.get('/', async (c) => {
   // In the WHERE rather than applied to the page, so keyset pagination over
   // the filtered set doesn't return short pages.
   const matchFrag = hasMatch
-    ? sql`${openRowFrag(sql, 'bt')} AND ${hasMatchFrag(sql, 'bt')}`
+    ? sql`${openRowFrag(sql, 'bt')} AND ${unlinkedFrag(sql, 'bt')} AND ${hasMatchFrag(sql, 'bt')}`
     : sql`TRUE`;
   // Money out, because that is what "the case we submitted" means: we paid a
   // seller and want it back. PayPal has no field saying who filed a case, but a
@@ -337,6 +354,10 @@ bankTx.get('/', async (c) => {
            bt.note, bt.note_at, nu.name AS note_by_name,
            COALESCE(NULLIF(ir.label, ''), ir.pattern) AS ignore_rule_label,
            (SELECT json_agg(json_build_object(
+                     'sellOrderId', f.sell_order_id, 'type', f.fee_type, 'name', f.fee_name,
+                     'amountUsd', f.amount_usd::float) ORDER BY f.created_at, f.id)
+            FROM bank_payment_fees f WHERE f.payment_id = bt.payment_id) AS fees,
+           (SELECT json_agg(json_build_object(
               'id', l.id, 'txnNo', l.txn_no, 'source', l.source, 'externalId', l.external_id,
               'postedAt', l.posted_at, 'amount', l.amount::float,
               'counterparty', l.counterparty, 'description', l.description,
@@ -380,7 +401,7 @@ bankTx.get('/', async (c) => {
   // The best match is the link picker's first candidate and names a PO, so it
   // is a Manager's alone, as /suggestions is.
   const openLegs: MatchLeg[] = !canRead(c.var.user, 'settings.manage') ? [] : slice
-    .filter((r) => !r.order_id && !r.sell_order_id && !r.ignored && r.category === 'external'
+    .filter((r) => !r.order_id && !r.sell_order_id && !r.fees && !r.ignored && r.category === 'external'
       && !isDead(r) && r.currency === 'USD')
     .map((r) => ({
       id: r.id as string,
@@ -399,7 +420,7 @@ bankTx.get('/', async (c) => {
     // Same rule autoPair and pairEligibleFrag follow: pending is a real leg,
     // failed and reversed are records.
     .filter((r) => !r.pair_id && (r.legs as unknown[]).length === 1 && !r.order_id && !r.sell_order_id
-      && !r.ignored && r.category === 'external' && !isDead(r) && r.currency === 'USD')
+      && !r.fees && !r.ignored && r.category === 'external' && !isDead(r) && r.currency === 'USD')
     .map((r) => ({
       id: r.id as string,
       source: r.source as string,
@@ -433,6 +454,9 @@ bankTx.get('/', async (c) => {
       sellOrderId: r.sell_order_id,
       sellOrderTotal: seesSales && r.sell_order_id ? r.sell_order_total : null,
       sellOrderCurrency: seesSales ? r.sell_order_currency ?? null : null,
+      // The sell orders this payment is a fee of, and each one's share.
+      fees: seesSales ? r.fees ?? [] : [],
+      feesUsd: Math.round(((r.fees ?? []) as { amountUsd: number }[]).reduce((s, f) => s + f.amountUsd, 0) * 100) / 100,
       linkKind: r.link_kind,
       linkAuto: r.link_auto,
       linkedAt: r.linked_at,
@@ -483,9 +507,9 @@ bankTx.get('/stats', async (c) => {
   const [agg] = await sql`
     SELECT
       COUNT(*) FILTER (WHERE ${open} ${dirFragBt})::int AS unlinked_count,
-      COALESCE(SUM(ABS(${total})) FILTER (WHERE ${open} ${dirFragBt}), 0)::float AS unlinked_amount,
+      COALESCE(SUM(ABS(${total}) - ${feeSumFrag(sql, 'bt')}) FILTER (WHERE ${open} ${dirFragBt}), 0)::float AS unlinked_amount,
       COUNT(*) FILTER (WHERE bt.category = 'transfer')::int                            AS transfer_count,
-      COUNT(*) FILTER (WHERE bt.linked_at IS NOT NULL)::int                            AS linked_count,
+      COUNT(*) FILTER (WHERE bt.linked_at IS NOT NULL OR ${feesCoverFrag(sql, 'bt')})::int                            AS linked_count,
       -- PO refunds only: a sell-order refund is money OUT, and netting it in made
       -- the tile disagree with the list it opens (linked, money in).
       COUNT(*) FILTER (WHERE bt.order_id IS NOT NULL AND bt.link_kind = 'refund')::int  AS refund_count,
@@ -503,6 +527,7 @@ bankTx.get('/stats', async (c) => {
     FROM bank_transactions bt
     WHERE ${displayLegFrag(sql, 'bt')}
       AND ${openRowFrag(sql, 'bt')}
+      AND ${unlinkedFrag(sql, 'bt')}
       AND ${hasMatchFrag(sql, 'bt')}
       ${dirFragBt}`;
   // The stalest account, not the freshest: a card whose fetch keeps failing
@@ -632,6 +657,7 @@ bankTx.post('/:id/link', async (c) => {
       if (body.onlyUnlinked === true && group.some(isLinked)) {
         throw new BankRefusal(409, 'This transaction is already linked — refresh the search');
       }
+      if (group[0].has_fees) throw new BankRefusal(409, FEES_MSG);
       if (group.some((l) => l.ignored)) throw new BankRefusal(400, 'Unignore the transaction before linking it');
       // The money never left, or came back. Linking it would make the order read
       // as paid by a payment that did not happen.
@@ -740,6 +766,162 @@ bankTx.post('/:id/unlink', async (c) => {
   return c.json({ ok: true });
 });
 
+// ─── Sell order fees ─────────────────────────────────────────────────────────
+// Money out that was a cost of a sale: shipping, processing, customs. One bill
+// can cover several orders, so a payment is shared out in amounts rather than
+// linked, and it leaves the queue once the shares come to its total.
+
+const FEE_NOTE_MAX = 2000;
+
+type FeeInput = { type: string; name: string | null; cents: number; note: string | null };
+
+function parseFee(body: Record<string, unknown>): FeeInput | { error: string } {
+  const fee = parseFeeType(body.feeType, body.feeName);
+  if ('error' in fee) return fee;
+  const cents = typeof body.amountUsd === 'number' && Number.isFinite(body.amountUsd) ? Math.round(body.amountUsd * 100) : 0;
+  if (cents <= 0 || cents > 1_000_000_000) return { error: 'amountUsd must be a positive number' };
+  const note = typeof body.note === 'string' ? body.note.trim() : '';
+  if (note.length > FEE_NOTE_MAX) return { error: `a note takes up to ${FEE_NOTE_MAX} characters` };
+  return { ...fee, cents, note: note || null };
+}
+
+const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+
+// Judged under the payment's locks, which every fee write holds: two orders
+// can't both take the last of a bill.
+async function assertShareFitsTx(tx: SqlLike, group: LegRow[], cents: number, exceptId: string | null): Promise<void> {
+  const [r] = await tx<{ taken: number }[]>`
+    SELECT COALESCE(SUM(ROUND(amount_usd * 100)), 0)::float AS taken FROM bank_payment_fees
+    WHERE payment_id = ${group[0].payment_id} AND id IS DISTINCT FROM ${exceptId}::uuid`;
+  const left = Math.round(Math.abs(paymentTotal(group)) * 100) - r.taken;
+  if (cents > left) {
+    throw new BankRefusal(409, left > 0 ? `Only ${usd(left)} of this payment is left` : 'Nothing of this payment is left');
+  }
+}
+
+async function assertSellOrderOpenTx(tx: SqlLike, id: string): Promise<void> {
+  const [so] = await tx<{ archived_at: Date | null }[]>`
+    SELECT archived_at FROM sell_orders WHERE id = ${id} FOR KEY SHARE`;
+  if (!so) throw new BankRefusal(404, 'Sell order not found');
+  // Closed is fine: a deal that fell through may still have shipped.
+  if (so.archived_at) throw new BankRefusal(409, 'Sell order is archived — unarchive it first');
+}
+
+bankTx.post('/:id/fees', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const sellOrderId = typeof body?.sellOrderId === 'string' ? body.sellOrderId.trim() : '';
+  if (!body || !sellOrderId) return c.json({ error: 'sellOrderId is required' }, 400);
+  const fee = parseFee(body);
+  if ('error' in fee) return c.json({ error: fee.error }, 400);
+  const id = c.req.param('id');
+  try {
+    const feeId = await getDb(c.env).begin(async (tx) => {
+      await lockBankGroupTx(tx, [id]);
+      const group = await groupOf(tx, id);
+      if (group.length === 0) throw new BankRefusal(404, 'Not found');
+      if (group.some(isLinked)) throw new BankRefusal(409, 'This payment is linked to an order — unlink it first');
+      if (group.some((l) => l.ignored)) throw new BankRefusal(400, 'Unignore the transaction before linking it');
+      if (group.some(isDead)) throw new BankRefusal(400, 'This payment did not settle');
+      if (group.some((l) => l.currency !== 'USD')) throw new BankRefusal(400, 'Only a USD payment can be a fee');
+      if (group.some((l) => l.internal_txn_id)) {
+        throw new BankRefusal(400, 'Remove the transaction from its internal transaction before linking it');
+      }
+      if (group.every((l) => l.category === 'transfer')) throw new BankRefusal(400, 'A transfer cannot be a fee');
+      if (paymentTotal(group) >= 0) throw new BankRefusal(400, 'Only money paid out can be a fee');
+      await assertSellOrderOpenTx(tx, sellOrderId);
+      await assertShareFitsTx(tx, group, fee.cents, null);
+      const [row] = await tx<{ id: string }[]>`
+        INSERT INTO bank_payment_fees (payment_id, sell_order_id, fee_type, fee_name, amount_usd, note, created_by)
+        VALUES (${group[0].payment_id}, ${sellOrderId}, ${fee.type}, ${fee.name}, ${(fee.cents / 100).toFixed(2)},
+                ${fee.note}, ${c.var.user.id})
+        RETURNING id`;
+      await writeSellOrderEvent(tx, sellOrderId, c.var.user.id, 'fee_linked', {
+        type: fee.type, name: fee.name, amountUsd: fee.cents / 100, paymentNo: await paymentNoOf(tx, group[0].payment_id),
+      });
+      return row.id;
+    });
+    return c.json({ id: feeId }, 201);
+  } catch (e) {
+    if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
+});
+
+async function paymentNoOf(tx: SqlLike, paymentId: string): Promise<number> {
+  const [p] = await tx<{ payment_no: string }[]>`SELECT payment_no FROM bank_payments WHERE id = ${paymentId}`;
+  return Number(p.payment_no);
+}
+
+type FeeRow = {
+  id: string; payment_id: string; sell_order_id: string; fee_type: string; fee_name: string | null;
+  amount_usd: number; note: string | null;
+};
+
+// The fee with its payment locked. The payment goes first, as everywhere
+// else; the fee is read again under it, since a merge can have moved it.
+async function lockFeeTx(tx: SqlLike, feeId: string): Promise<{ fee: FeeRow; group: LegRow[] }> {
+  if (!UUID_RE.test(feeId)) throw new BankRefusal(404, 'Not found');
+  for (let round = 0; round < 3; round++) {
+    const [leg] = await tx<{ id: string }[]>`
+      SELECT bt.id FROM bank_payment_fees f JOIN bank_transactions bt ON bt.payment_id = f.payment_id
+      WHERE f.id = ${feeId} ORDER BY bt.id LIMIT 1`;
+    if (!leg) throw new BankRefusal(404, 'Not found');
+    await lockBankGroupTx(tx, [leg.id]);
+    const group = await groupOf(tx, leg.id);
+    const [fee] = await tx<FeeRow[]>`
+      SELECT id, payment_id, sell_order_id, fee_type, fee_name, amount_usd::float AS amount_usd, note
+      FROM bank_payment_fees WHERE id = ${feeId} FOR UPDATE`;
+    if (!fee) throw new BankRefusal(404, 'Not found');
+    if (group[0]?.payment_id === fee.payment_id) return { fee, group };
+  }
+  throw new BankRefusal(409, 'The payment changed while saving — try again');
+}
+
+bankTx.patch('/fees/:feeId', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return c.json({ error: 'invalid JSON body' }, 400);
+  const next = parseFee(body);
+  if ('error' in next) return c.json({ error: next.error }, 400);
+  try {
+    await getDb(c.env).begin(async (tx) => {
+      const { fee, group } = await lockFeeTx(tx, c.req.param('feeId'));
+      await assertSellOrderOpenTx(tx, fee.sell_order_id);
+      await assertShareFitsTx(tx, group, next.cents, fee.id);
+      const was = { type: fee.fee_type, name: fee.fee_name, amountUsd: fee.amount_usd, note: fee.note };
+      const now = { type: next.type, name: next.name, amountUsd: next.cents / 100, note: next.note };
+      if (JSON.stringify(was) === JSON.stringify(now)) return;
+      await tx`
+        UPDATE bank_payment_fees
+        SET fee_type = ${next.type}, fee_name = ${next.name}, amount_usd = ${(next.cents / 100).toFixed(2)},
+            note = ${next.note}, updated_at = NOW()
+        WHERE id = ${fee.id}`;
+      await writeSellOrderEvent(tx, fee.sell_order_id, c.var.user.id, 'fee_edited', {
+        ...now, was, paymentNo: await paymentNoOf(tx, fee.payment_id),
+      });
+    });
+    return c.json({ ok: true });
+  } catch (e) {
+    if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
+});
+
+bankTx.delete('/fees/:feeId', async (c) => {
+  try {
+    await getDb(c.env).begin(async (tx) => {
+      const { fee } = await lockFeeTx(tx, c.req.param('feeId'));
+      await tx`DELETE FROM bank_payment_fees WHERE id = ${fee.id}`;
+      await writeSellOrderEvent(tx, fee.sell_order_id, c.var.user.id, 'fee_unlinked', {
+        type: fee.fee_type, name: fee.fee_name, amountUsd: fee.amount_usd, paymentNo: await paymentNoOf(tx, fee.payment_id),
+      });
+    });
+    return c.json({ ok: true });
+  } catch (e) {
+    if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
+});
+
 // ─── Pair / unpair ───────────────────────────────────────────────────────────
 
 // ─── Pair-picker candidates ──────────────────────────────────────────────────
@@ -798,7 +980,7 @@ bankTx.get('/:id/join-candidates', async (c) => {
            t.posted_at, t.amount::float AS amount, t.currency, t.counterparty, t.description,
            t.paypal_txn_id, t.pair_id, t.order_id, t.sell_order_id, t.link_kind, t.link_auto,
            t.linked_by, t.linked_at, t.ignored, t.category, t.settle_status, t.internal_txn_id,
-           t.assignee_id, t.note, t.note_by, t.note_at, p.payment_no
+           t.assignee_id, t.note, t.note_by, t.note_at, ${hasFeesFrag(sql, 't')} AS has_fees, p.payment_no
     FROM bank_transactions t
     JOIN bank_payments p ON p.id = t.payment_id
     WHERE t.payment_id <> ${shown.payment_id}
@@ -855,6 +1037,7 @@ bankTx.post('/:id/pair', async (c) => {
         && (a.order_id !== b.order_id || a.sell_order_id !== b.sell_order_id || a.link_kind !== b.link_kind)) {
         throw new BankRefusal(400, 'Legs are linked to different orders — unlink one first');
       }
+      if ((isLinked(a) && b.has_fees) || (isLinked(b) && a.has_fees)) throw new BankRefusal(400, FEES_MSG);
       // Pairing merges two groups, so every piece of per-group state has to end up
       // agreeing: a lone value spreads, two different ones are a decision only the
       // manager can make. Without this the feed — which renders the PayPal leg
@@ -868,7 +1051,7 @@ bankTx.post('/:id/pair', async (c) => {
       if (a.note && b.note && a.note !== b.note) {
         throw new BankRefusal(400, 'Legs carry different notes — clear one first');
       }
-      if ((a.internal_txn_id || b.internal_txn_id) && (isLinked(a) || isLinked(b))) {
+      if ((a.internal_txn_id || b.internal_txn_id) && (isLinked(a) || isLinked(b) || a.has_fees || b.has_fees)) {
         throw new BankRefusal(400, 'A leg in an internal transaction cannot be paired with one linked to an order');
       }
 
@@ -880,6 +1063,7 @@ bankTx.post('/:id/pair', async (c) => {
       // A pair is one payment: the two payments become one, and a lone link,
       // owner, note or internal transaction on either spreads across it.
       await mergePaymentsTx(tx, a.id, b.id, c.var.user.id);
+      await assertFeesFitTx(tx, a.id);
     });
   } catch (e) {
     if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
@@ -927,6 +1111,7 @@ bankTx.post('/:id/unpair', async (c) => {
               no_auto_link = no_auto_link
                 OR COALESCE(UPPER(paypal_txn_id) = UPPER(${keep.paypal_txn_id}::text), FALSE)
           WHERE id IN ${tx(others)}`;
+        await assertFeesFitTx(tx, keep.id);
       }
     });
   } catch (e) {
@@ -957,7 +1142,8 @@ function joinRefusal(a: LegRow, b: LegRow): string | null {
   if (a.internal_txn_id && b.internal_txn_id && a.internal_txn_id !== b.internal_txn_id) {
     return 'The payments belong to different internal transactions — remove one first';
   }
-  if ((a.internal_txn_id || b.internal_txn_id) && (isLinked(a) || isLinked(b))) {
+  if ((isLinked(a) && b.has_fees) || (isLinked(b) && a.has_fees)) return FEES_MSG;
+  if ((a.internal_txn_id || b.internal_txn_id) && (isLinked(a) || isLinked(b) || a.has_fees || b.has_fees)) {
     return 'A payment in an internal transaction cannot take one linked to an order';
   }
   if (a.note && b.note && a.note !== b.note) return 'The payments carry different notes — clear one first';
@@ -1022,7 +1208,9 @@ bankTx.post('/:id/join', async (c) => {
               no_auto_link = no_auto_link OR linked_at IS NOT NULL
           WHERE id IN ${tx(moving.map((l) => l.id))}`;
         await spreadPaymentStateTx(tx, into[0].payment_id, c.var.user.id);
+        await assertFeesFitTx(tx, from.find((l) => !moving.some((m) => m.id === l.id))!.id);
       }
+      await assertFeesFitTx(tx, into[0].id);
       const [p] = await tx<{ payment_no: string }[]>`
         SELECT payment_no FROM bank_payments WHERE id = ${into[0].payment_id}`;
       return Number(p.payment_no);
@@ -1058,6 +1246,7 @@ bankTx.post('/:id/leave', async (c) => {
             internal_txn_id = NULL, passthrough_manual = NULL,
             no_auto_link = no_auto_link OR linked_at IS NOT NULL
         WHERE id IN ${tx(moving.map((l) => l.id))}`;
+      await assertFeesFitTx(tx, group.find((l) => !moving.some((m) => m.id === l.id))!.id);
       const [p] = await tx<{ payment_no: string }[]>`SELECT payment_no FROM bank_payments WHERE id = ${newId}`;
       return Number(p.payment_no);
     });
@@ -1101,6 +1290,7 @@ bankTx.post('/:id/passthrough', async (c) => {
       if (!after.counts && group.some((l) => !l.passthrough)) {
         throw new BankRefusal(400, 'Something in the payment has to count toward its total');
       }
+      await assertFeesFitTx(tx, leg.id);
       return after.passthrough;
     });
   } catch (e) {
@@ -1217,12 +1407,14 @@ bankTx.get('/ignore-rules/preview', async (c) => {
   const rule = { source: parsed.source, pattern: parsed.pattern };
   const [agg] = await sql<{ count: number }[]>`
     SELECT COUNT(*)::int AS count FROM bank_transactions bt
-    WHERE ${ignoreRuleMatchFrag(sql, 'bt', rule)} AND ${openRowFrag(sql, 'bt')} AND NOT bt.no_auto_ignore
+    WHERE ${ignoreRuleMatchFrag(sql, 'bt', rule)} AND ${openRowFrag(sql, 'bt')}
+      AND ${unlinkedFrag(sql, 'bt')} AND NOT bt.no_auto_ignore
       AND ${displayLegFrag(sql, 'bt')}`;
   const sample = await sql`
     SELECT bt.id, bt.source, bt.posted_at, bt.amount::float AS amount, bt.counterparty, bt.description
     FROM bank_transactions bt
-    WHERE ${ignoreRuleMatchFrag(sql, 'bt', rule)} AND ${openRowFrag(sql, 'bt')} AND NOT bt.no_auto_ignore
+    WHERE ${ignoreRuleMatchFrag(sql, 'bt', rule)} AND ${openRowFrag(sql, 'bt')}
+      AND ${unlinkedFrag(sql, 'bt')} AND NOT bt.no_auto_ignore
       AND ${displayLegFrag(sql, 'bt')}
     ORDER BY bt.posted_at DESC, bt.id DESC
     LIMIT 5`;
@@ -1318,6 +1510,7 @@ bankTx.post('/:id/mark-transfer', async (c) => {
       const group = await groupOf(tx, id);
       if (group.length === 0) throw new BankRefusal(404, 'Not found');
       if (group.some(isLinked)) throw new BankRefusal(400, 'Unlink the transaction before marking it a transfer');
+      if (group[0].has_fees) throw new BankRefusal(400, FEES_MSG);
 
       const rules = counterpartyRulesOf(group);
       let alsoMarked = 0;
@@ -1403,6 +1596,7 @@ bankTx.post('/:id/assign', async (c) => {
       const group = await groupOf(tx, id);
       if (group.length === 0) throw new BankRefusal(404, 'Not found');
       if (group.some(isLinked)) throw new BankRefusal(400, 'Unlink the transaction before assigning it');
+      if (group[0].has_fees) throw new BankRefusal(400, FEES_MSG);
       // Nothing to explain: no money moved, so there is no payment to own.
       if (group.some(isDead)) throw new BankRefusal(400, 'This payment did not settle');
 

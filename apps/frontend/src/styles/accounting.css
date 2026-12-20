@@ -466,3 +466,31 @@
 @media (max-width: 719px) {
   .commission-transactions .acct-ph-record { min-height: 44px; border-radius: 10px; padding: 0 14px; }
 }
+
+/* ── A sell order's fees ── */
+.fee-card-acts { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.fee-card-acts .btn { margin-left: 0; }
+.fee-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.fee-list li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px;
+  padding: 10px 0; border-top: 1px solid var(--border); font-size: 13px;
+}
+.fee-list li:last-child { padding-bottom: 0; }
+.fee-name { font-weight: 500; overflow-wrap: anywhere; }
+.fee-amount { font-variant-numeric: tabular-nums; }
+.fee-dead { text-decoration: line-through; color: var(--fg-subtle); }
+.fee-note { grid-column: 1 / -1; font-size: 12.5px; color: var(--fg-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fee-sub { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-subtle); }
+.fee-sub > * { flex: none; }
+.fee-sub > span:not(.chip) { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.fee-sub .fee-edit { margin-left: auto; }
+.fee-pick-row { grid-template-columns: minmax(0, 1fr) auto; }
+.fee-pick-row strong { font-weight: 500; }
+.fee-pick-detail { white-space: normal; overflow-wrap: anywhere; }
+.fee-split { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-soft); font-size: 12.5px; }
+.fee-split-top { display: flex; justify-content: space-between; gap: 8px; }
+.fee-split-bar { display: flex; height: 12px; border-radius: 4px; overflow: hidden; border: 1px solid var(--border-strong); background: var(--bg-elev); }
+.fee-split-bar i { display: block; flex: none; background: var(--fg-subtle); border-right: 2px solid var(--bg-elev); }
+.fee-split-bar i.me { background: var(--fg); }
+.fee-split-key { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--fg-muted); }
+.fee-split-key b { color: var(--fg); font-weight: 600; }

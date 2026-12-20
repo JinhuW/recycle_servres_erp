@@ -14,7 +14,7 @@ import { pickBankProviders, type BankProviderPick } from './index';
 import { PAIR_AUTO_WINDOW_DAYS, counterpartyRuleTargetFrag, isLinked, unlinkedFrag } from './match';
 import { PAYPAL_ACH_DESCRIPTOR } from './mercury';
 import {
-  healSplitPairsTx, lockPaymentMembersTx, mergePaymentsTx, paymentTotalFrag, splitIntoNewPaymentTx,
+  hasFeesFrag, healSplitPairsTx, lockPaymentMembersTx, mergePaymentsTx, paymentTotalFrag, splitIntoNewPaymentTx,
 } from './payments';
 import type { BankProvider, BankSource, NormalizedDispute, NormalizedTxn } from './types';
 
@@ -83,6 +83,8 @@ type LegRow = {
   ignored: boolean;
   // Unpaired, yet sharing its payment: a manager put it there.
   shared: boolean;
+  // Filed, in part or whole, as sell order fees.
+  has_fees: boolean;
 };
 
 export type SyncOptions = {
@@ -472,7 +474,8 @@ async function autoPair(tx: Tx): Promise<number> {
            link_auto, linked_by, linked_at, settle_status, ignored,
            EXISTS (SELECT 1 FROM bank_transactions pm
                    WHERE pm.payment_id = bank_transactions.payment_id
-                     AND pm.id <> bank_transactions.id) AS shared
+                     AND pm.id <> bank_transactions.id) AS shared,
+           ${hasFeesFrag(tx, 'bank_transactions')} AS has_fees
     FROM bank_transactions
     -- A human's Ignore is a verdict on the row and takes it out of pairing. A
     -- rule's is not: the PayPal charge a rule dismissed still has a Mercury
@@ -555,6 +558,8 @@ async function autoPair(tx: Tx): Promise<number> {
     // Spreading a link onto a rule-ignored leg would make a row that is both
     // linked and ignored — the state /ignore and /link each refuse to create.
     if (linked.length === 1 && (m.ignored || p.ignored)) continue;
+    // Nor can a payment be both linked and filed as fees, or carry two sets.
+    if ((linked.length > 0 && (m.has_fees || p.has_fees)) || (m.has_fees && p.has_fees)) continue;
     // The rest of both payments is about to be rewritten; a payment a manager
     // holds right now waits for the next sync.
     if (!await lockPaymentMembersTx(tx, [m.id, p.id], { skipLocked: true })) continue;
@@ -582,7 +587,7 @@ async function autoPair(tx: Tx): Promise<number> {
 // the window pairs; the Mercury side is then a transfer too — unless a human
 // already ruled otherwise.
 async function transferPair(tx: Tx, legs: LegRow[], taken: Set<string>): Promise<number> {
-  const free = legs.filter((l) => !taken.has(l.id) && !isLinked(l) && !l.shared);
+  const free = legs.filter((l) => !taken.has(l.id) && !isLinked(l) && !l.has_fees && !l.shared);
   // PayPal candidates must already be transfers (event code). A Mercury one
   // must carry the PayPal ACH descriptor, which names its sibling as PayPal; a
   // plain external Mercury row of the opposite amount is just as likely an

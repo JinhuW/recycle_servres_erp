@@ -8,7 +8,7 @@ created: 2026-12-19
 reporter: jinhu
 branch: feat/sell-orders-subnav
 pr: 1413
-version: 1.530.0
+version: 1.531.0
 related: []
 ---
 

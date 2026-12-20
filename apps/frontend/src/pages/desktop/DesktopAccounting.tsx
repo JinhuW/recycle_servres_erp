@@ -8,7 +8,7 @@ import { Icon } from '../../components/Icon';
 import { RouteLink } from '../../components/RouteLink';
 import { RecordLink } from '../../components/RecordLink';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
-import { Yuan, mismatchText, recordPath } from '../../components/AccountingBits';
+import { Yuan, kindLabel, mismatchText, recordPath } from '../../components/AccountingBits';
 import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { useAuth } from '../../lib/auth';
@@ -242,7 +242,7 @@ export function DesktopAccounting({ onToast }: Props) {
                       </td>
                       <td style={{ maxWidth: 420 }}>
                         <div className="acct-for">
-                          <span className="acct-for-kind">{t('acctKind_' + r.kind)}</span>
+                          <span className="acct-for-kind">{kindLabel(r, t)}</span>
                           {r.target && rec && (
                             // onLinkClick stops the click here, so the row
                             // doesn't open the entry as well.
@@ -335,7 +335,7 @@ function IdentityBand({ summary, managerId, onManager }: {
 }) {
   const { t, locale } = useT();
   const ofKinds = (side: 'received' | 'paid') => ACCOUNTING_KINDS
-    .map(k => ({ k, v: summary.byKind[k][side] }))
+    .map(k => ({ k, v: summary.byKind[k]?.[side] ?? 0 }))
     .filter(x => x.v > 0)
     .sort((a, b) => b.v - a.v);
   // Each term owns one grid column across the three rows (label, figure, its

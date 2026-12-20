@@ -16,6 +16,7 @@ import { useDebouncedValue } from '../../lib/useDebouncedValue';
 import { useSentinel } from '../../lib/useSentinel';
 import { useMembers } from '../../lib/useManagers';
 import { RouteLink } from '../../components/RouteLink';
+import { feeLabel, feeLeft } from '../../lib/sellOrderFees';
 import { RecordLink } from '../../components/RecordLink';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { shareOrCopy } from '../../lib/shareOrCopy';
@@ -206,6 +207,10 @@ type PaymentRow = Omit<Leg, 'source'> & {
   // the same deploy-skew reason as Stats.suggested below.
   sellOrderId?: string | null;
   sellOrderTotal?: number | null;
+  // The sell orders this is a fee of. `fees` is empty to a reader without the
+  // sell orders; `feesUsd` is not. Optional for the same deploy-skew reason.
+  fees?: { sellOrderId: string; type: string; name: string | null; amountUsd: number }[];
+  feesUsd?: number;
   // `commission` is a PO link that settled the purchaser, not the supplier.
   linkKind: 'payment' | 'refund' | 'commission' | null;
   linkAuto: boolean;
@@ -244,6 +249,30 @@ type Feed = { rows: PaymentRow[]; nextCursor: string | null };
 
 // Linked to anything — a PO's cost, a PO's commission or a sell order.
 const isLinkedRow = (r: PaymentRow): boolean => !!r.orderId || !!r.sellOrderId;
+
+// Shared out, in part or whole, as sell order fees.
+const hasFees = (r: PaymentRow): boolean => (r.feesUsd ?? 0) > 0;
+const feesLeft = (r: PaymentRow): number => feeLeft(Math.abs(r.amount), r.feesUsd ?? 0);
+
+// The orders a bill is a fee of, and what nobody has claimed of it. Each
+// share is edited on its order.
+function FeeLinks({ row, locale }: { row: PaymentRow; locale: string }) {
+  const { t } = useT();
+  const left = feesLeft(row);
+  return (
+    <>
+      {(row.fees ?? []).map((f, i) => (
+        <RecordLink key={i} to={`/sell-orders/${f.sellOrderId}`} className="ship-po-pill"
+                    title={`${feeLabel(f.type, f.name, t)} ${fmtUSD(f.amountUsd, locale)}`}>
+          {f.sellOrderId}
+        </RecordLink>
+      ))}
+      <span className="chip dot pos">{t('acctKind_fee')}</span>
+      {left > 0 && <span className="muted" style={{ fontSize: 12 }}>{t('feeSplitLeft', { amount: fmtUSD(left, locale) })}</span>}
+      {left > 0 && row.ignored && <span className="muted" style={{ fontSize: 12 }}>{t('payStatusIgnored')}</span>}
+    </>
+  );
+}
 
 // What /link is asked for. A PO defaults to its cost.
 type LinkTarget = { orderId: string; kind?: 'cost' | 'commission' } | { sellOrderId: string };
@@ -1064,6 +1093,8 @@ function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
                 </span>
                 {row.linkAuto && <span className="chip info" style={{ fontSize: 10.5 }}>{t('payAuto')}</span>}
               </>
+            ) : hasFees(row) ? (
+              <FeeLinks row={row} locale={locale} />
             ) : row.ignored ? (
               <span className="muted">
                 {row.ignoreRuleLabel ? t('payStatusIgnoredBy', { label: row.ignoreRuleLabel }) : t('payStatusIgnored')}
@@ -1116,7 +1147,7 @@ function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
         {mayWork && (
           <td className="pay-actions">
             <span className="pay-rail" onClick={stopClick}>
-              {isLinkedRow(row) || dead ? null : row.ignored ? (
+              {isLinkedRow(row) || dead || (hasFees(row) && feesLeft(row) <= 0) ? null : row.ignored ? (
                 <button type="button" className="btn sm ghost" onClick={() => void act(`${row.id}/unignore`)}>
                   {t('payUnignore')}
                 </button>
@@ -1144,7 +1175,7 @@ function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
                   {/* POST /:id/link refuses a transfer — the PayPal leg of the
                       same payment is what links — so the button could only
                       fail. Not a transfer, in the expansion, is the way back. */}
-                  {row.category !== 'transfer' && (
+                  {row.category !== 'transfer' && !hasFees(row) && (
                     <button
                       ref={linkBtnRef}
                       type="button" className={likely ? 'btn sm primary' : 'btn sm'}
@@ -1215,7 +1246,7 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
   // A payment that is one pair: its two legs are the same money and move
   // together, so neither can leave on its own.
   const pairOnly = row.legs.length === 2 && row.legs.every(l => l.paired);
-  const canLink = !linked && !dead && !row.ignored && row.category !== 'transfer';
+  const canLink = !linked && !hasFees(row) && !dead && !row.ignored && row.category !== 'transfer';
   const payId = row.paymentNo != null ? formatPaymentNo(row.paymentNo) : null;
 
   const link = async (target: LinkTarget) => {
@@ -1308,6 +1339,8 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
                 )}
                 {row.linkKind === 'commission' && <span className="chip dot accent">{t('payKindCommission')}</span>}
               </>
+            ) : hasFees(row) ? (
+              <FeeLinks row={row} locale={locale} />
             ) : row.match && !row.ignored ? (
               <span className="muted">{t('payMatchCount', { n: row.match.count })}</span>
             ) : <span className="muted">—</span>}
@@ -1375,7 +1408,7 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
                 )}
               </span>
             )}
-            {!linked && !row.internalTxn && !dead && (
+            {!linked && !hasFees(row) && !row.internalTxn && !dead && (
               row.category === 'transfer' ? (
                 <button
                   type="button" className="btn sm"
@@ -1400,7 +1433,7 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
                 </button>
               )
             )}
-            {!linked && !dead && (
+            {!linked && !dead && !(hasFees(row) && feesLeft(row) <= 0) && (
               <button
                 type="button" className="btn sm ghost"
                 onClick={() => void act(`${row.id}/${row.ignored ? 'unignore' : 'ignore'}`)}
@@ -1427,7 +1460,7 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
                   {t('payIntRemove')}
                 </button>
               </>
-            ) : !linked && !dead && (
+            ) : !linked && !hasFees(row) && !dead && (
               <span ref={recordAnchorRef} style={{ display: 'inline-flex' }}>
                 <button
                   type="button" className="btn sm"

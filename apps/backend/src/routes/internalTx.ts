@@ -18,7 +18,7 @@ import { lockBankGroupTx } from '../services/bankTxLocks';
 import { getDb, type SqlLike } from '../db';
 import { isDead } from '../banktx/types';
 import { isLinked } from '../banktx/match';
-import { displayLegFrag } from '../banktx/payments';
+import { displayLegFrag, hasFeesFrag } from '../banktx/payments';
 import { clampLimit, cursorTs, cursorTsParam, cursorTsSelect, decodeCursor, encodeCursor, escapeLike, UUID_RE } from '../lib/pagination';
 import type { Env, User } from '../types';
 
@@ -190,14 +190,15 @@ async function addMembers(
   await lockBankGroupTx(tx, txnIds);
   const legs = await tx<{
     id: string; order_id: string | null; sell_order_id: string | null;
-    internal_txn_id: string | null; settle_status: string;
+    internal_txn_id: string | null; settle_status: string; has_fees: boolean;
   }[]>`
-    SELECT id, order_id, sell_order_id, internal_txn_id, settle_status
+    SELECT id, order_id, sell_order_id, internal_txn_id, settle_status,
+           ${hasFeesFrag(tx, 'bank_transactions')} AS has_fees
     FROM bank_transactions
     WHERE id IN ${tx(txnIds)}
        OR payment_id IN (SELECT payment_id FROM bank_transactions WHERE id IN ${tx(txnIds)})`;
   if (legs.length === 0) return { error: 'Not found' };
-  if (legs.some(isLinked)) {
+  if (legs.some((l) => isLinked(l) || l.has_fees)) {
     return { error: 'Unlink the transaction from its order before filing it' };
   }
   // A record groups the legs of one real movement. A payment that never left,

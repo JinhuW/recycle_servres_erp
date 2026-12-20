@@ -4,6 +4,8 @@ import { api } from '../lib/api';
 import { handleFetchError } from '../lib/errorToast';
 import { fmtDate, relTime, fmtUSD, fmtMoney } from '../lib/format';
 import { useT } from '../lib/i18n';
+import { formatPaymentNo } from '@recycle-erp/shared';
+import { feeLabel } from '../lib/sellOrderFees';
 import { linkedSentence } from './RecordLink';
 import type { SellOrderEvent } from '../lib/types';
 
@@ -32,6 +34,9 @@ const KIND_ICON: Record<SellOrderEvent['kind'], IconName> = {
   signoff_withdrawn:   'rotate',
   stock_found:         'plus',
   lines_moved:         'arrow',
+  fee_linked:          'dollar',
+  fee_edited:          'edit',
+  fee_unlinked:        'x',
 };
 
 type Tone = 'pos' | 'info' | 'warn' | 'muted';
@@ -54,6 +59,9 @@ const KIND_TONE: Record<SellOrderEvent['kind'], Tone> = {
   signoff_withdrawn:   'warn',
   stock_found:         'warn',
   lines_moved:         'info',
+  fee_linked:          'info',
+  fee_edited:          'info',
+  fee_unlinked:        'warn',
 };
 
 // Tone palette mirrors the .chip rules in tokens.css so the bubbles read as
@@ -259,6 +267,20 @@ function summarize(event: SellOrderEvent, locale: string, t: TFn): React.ReactNo
           {linkedSentence(t(d.direction === 'in' ? 'historyMovedIn' : 'historyMovedOut', { n: String(d.units ?? '') }), other, '/sell-orders/' + other)}
           {labels && <> · <b>{labels}</b></>}
           {repriced.length > 0 && <> · {t('fieldUnitPrice')}: {repriced.join(', ')}</>}
+        </>
+      );
+    }
+    case 'fee_linked':
+    case 'fee_edited':
+    case 'fee_unlinked': {
+      const was = d.was as { amountUsd?: number; type?: string; name?: string | null } | undefined;
+      const say = (f: { type?: unknown; name?: unknown; amountUsd?: unknown }) =>
+        `${feeLabel(String(f.type), f.name as string | null, t)} ${fmtUSD(Number(f.amountUsd), locale)}`;
+      return (
+        <>
+          {t(event.kind === 'fee_linked' ? 'historyFeeLinked' : event.kind === 'fee_edited' ? 'historyFeeEdited' : 'historyFeeUnlinked')}:{' '}
+          {was && say(was) !== say(d) ? <>{say(was)} → </> : null}<b>{say(d)}</b>
+          {typeof d.paymentNo === 'number' && <> · {formatPaymentNo(d.paymentNo)}</>}
         </>
       );
     }

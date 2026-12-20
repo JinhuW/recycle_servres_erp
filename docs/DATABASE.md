@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-19:** ERP migration `0307`, Reddit tracker migration `0018`,
+**As of 2026-12-19:** ERP migration `0308`, Reddit tracker migration `0018`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -117,7 +117,7 @@ isolation boundary (`trackers/facebook/infra/README.md`).
 ### Conventions
 
 - **Keys.**
-  - 39 tables use `uuid` keys (`gen_random_uuid()`).
+  - 40 tables use `uuid` keys (`gen_random_uuid()`).
   - Business records people quote use `text` keys allocated by `lib/id-seq.ts`
     from `id_counters`, never by counting rows. These are `orders`,
     `sell_orders`, `transfer_orders`, `after_sales_cases`, `ebay_listings`,
@@ -1842,7 +1842,7 @@ tracking_number is unique, so there is one row per physical box. Status moves on
 
 Money outside the inventory tables. It covers the RMB Flow book (`accounting_entries`, its append-only events and its payment screenshots), the USD bank side synced from Mercury and PayPal (`bank_accounts`, `bank_transactions`), the manager-taught rules and records that classify bank rows (`bank_ignore_rules`, `bank_transfer_counterparties`, `internal_transactions`), and the USD→CNY rate ledger (`fx_rates`) that both sides convert with. Bank links and PO payers feed the book through the `accounting_sync_payer` triggers.
 
-Tables: [`accounting_entries`](#erp-accounting-entries), [`accounting_entry_events`](#erp-accounting-entry-events), [`accounting_entry_attachments`](#erp-accounting-entry-attachments), [`bank_accounts`](#erp-bank-accounts), [`bank_transactions`](#erp-bank-transactions), [`bank_payments`](#erp-bank-payments), [`bank_ignore_rules`](#erp-bank-ignore-rules), [`bank_transfer_counterparties`](#erp-bank-transfer-counterparties), [`internal_transactions`](#erp-internal-transactions), [`fx_rates`](#erp-fx-rates)
+Tables: [`accounting_entries`](#erp-accounting-entries), [`accounting_entry_events`](#erp-accounting-entry-events), [`accounting_entry_attachments`](#erp-accounting-entry-attachments), [`bank_accounts`](#erp-bank-accounts), [`bank_transactions`](#erp-bank-transactions), [`bank_payments`](#erp-bank-payments), [`bank_payment_fees`](#erp-bank-payment-fees), [`bank_ignore_rules`](#erp-bank-ignore-rules), [`bank_transfer_counterparties`](#erp-bank-transfer-counterparties), [`internal_transactions`](#erp-internal-transactions), [`fx_rates`](#erp-fx-rates)
 
 ```mermaid
 erDiagram
@@ -1853,6 +1853,8 @@ erDiagram
   accounting_entries ||--o{ accounting_entry_attachments : "entry_id"
   bank_accounts ||--o{ bank_transactions : "account_id"
   bank_payments ||--o{ bank_transactions : "payment_id"
+  bank_payments ||--o{ bank_payment_fees : "payment_id"
+  sell_orders ||--o{ bank_payment_fees : "sell_order_id"
   bank_ignore_rules |o--o{ bank_transactions : "ignore_rule_id"
   internal_transactions |o--o{ bank_transactions : "internal_txn_id"
   orders |o--o{ bank_transactions : "order_id"
@@ -1869,7 +1871,7 @@ One entry in the RMB Flow, numbered AC-n: money a manager received or paid outsi
 | --- | --- | :-: | --- | --- |
 | `id` | `text` | ✓ |  | Human id 'AC-n' from id_counters row 'AC'. |
 | `direction` | `text` | ✓ |  | in = received, out = paid. The kind sets the default (a sale is in, everything else out); a manager flips it to record a refund. |
-| `kind` | `text` | ✓ |  | What the money was for: purchase (a PO's cost), commission (a PO's purchaser commission), sale (a sell order's payment), after_sales (a case's refund) or other (no record). CHECK constraints allow order_id only on purchase and commission, sell_order_id only on sale, and after_sales_id only on after_sales. |
+| `kind` | `text` | ✓ |  | What the money was for: purchase (a PO's cost), commission (a PO's purchaser commission), sale (a sell order's payment), after_sales (a case's refund), fee (what a sale cost us, such as shipping) or other (no record). CHECK constraints allow order_id only on purchase and commission, sell_order_id only on sale and fee, and after_sales_id only on after_sales. |
 | `amount` | `numeric(14,2)` | ✓ |  | Always positive, in `currency`. The direction carries the sign. |
 | `currency` | `char(3)` | ✓ | `'CNY'` | CNY (the book's currency) or USD. |
 | `fx_rate` | `numeric(18,8)` |  |  | CNY per 1 USD that a dollar entry was booked at. Required exactly when currency is USD, and stays put when the FX ledger moves on. |
@@ -1878,7 +1880,7 @@ One entry in the RMB Flow, numbered AC-n: money a manager received or paid outsi
 | `occurred_on` | `date` | ✓ |  | Calendar date as the manager typed it (the managers keep the book on China's side), not an instant. |
 | `manager_id` | `uuid` | ✓ |  | → users: the 'Paid by', whose money moved. An active manager, or on a purchase entry the PO's own purchaser. Balances are kept per manager. |
 | `order_id` | `text` |  |  | → orders, on purchase and commission entries. SET NULL when a draft PO is deleted, which is logged as an 'unlinked' event. |
-| `sell_order_id` | `text` |  |  | → sell_orders, on sale entries. |
+| `sell_order_id` | `text` |  |  | → sell_orders, on sale and fee entries. |
 | `after_sales_id` | `text` |  |  | → after_sales_cases, on after_sales entries. |
 | `counterparty` | `text` |  |  | Supplier, customer or purchaser on the other side. Free text, up to 200 characters. |
 | `reference` | `text` |  |  | Transfer or receipt number. Free text, up to 200 characters. The form stopped asking for it in v1.333.0; older entries keep theirs, and an edit leaves it alone. |
@@ -1900,6 +1902,8 @@ One entry in the RMB Flow, numbered AC-n: money a manager received or paid outsi
 | `answer_text` | `text` |  |  | The answer from the person asked, up to 280 characters. |
 | `answer_at` | `timestamptz` |  |  |  |
 | `query_to` | `uuid` |  |  | → users: who was asked (the author, else manager_id). Stored when the question is asked, so a later payer move doesn't redirect it. |
+| `fee_type` | `text` |  |  | What a fee was for: shipping, processing, marketplace, packing, customs, insurance, testing or other. Set exactly when the kind is fee. |
+| `fee_name` | `text` |  |  | What an `other` fee is called; set exactly when fee_type is other. |
 
 - **Primary key:** `id`
 - **References:** `after_sales_id` → `after_sales_cases.id` (on delete set null); `answer_by` → `users.id` (on delete set null); `author_id` → `users.id` (on delete set null); `created_by` → `users.id` (on delete set null); `manager_id` → `users.id` (on delete restrict); `order_id` → `orders.id` (on delete set null); `query_by` → `users.id` (on delete set null); `query_to` → `users.id` (on delete set null); `reviewed_by` → `users.id` (on delete set null); `sell_order_id` → `sell_orders.id` (on delete set null); `voided_by` → `users.id` (on delete set null)
@@ -2049,6 +2053,29 @@ A payment, shown as `PAY-<n>`: one or more bank_transactions, linked and reconci
 - **References:** `merged_into` → `bank_payments.id` (on delete set null)
 - **Unique:** `bank_payments_payment_no_key` (payment_no)
 - **Indexes:** `bank_payments_merged_into_idx` (merged_into) where `merged_into IS NOT NULL`
+
+<a id="erp-bank-payment-fees"></a>
+
+#### `bank_payment_fees`
+
+One sell order's share of a bank payment that was a cost of the sale, such as a carrier's bill covering several orders. The shares of a payment never exceed its total (checked by the app under the payment's lock), and a payment with any is never also linked to a PO or a sell order. A fee paid outside the Business Account is an `accounting_entries` row of kind `fee` instead.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `id` | `uuid` | ✓ | `gen_random_uuid()` |  |
+| `payment_id` | `uuid` | ✓ |  | → bank_payments. Folding a payment into another moves its fees. |
+| `sell_order_id` | `text` | ✓ |  | → sell_orders: the order that bears the cost. |
+| `fee_type` | `text` | ✓ |  | shipping, processing, marketplace, packing, customs, insurance, testing or other. |
+| `fee_name` | `text` |  |  | What an `other` fee is called; set exactly when the type is other. |
+| `amount_usd` | `numeric(12,2)` | ✓ |  | This order's share, always positive. |
+| `note` | `text` |  |  |  |
+| `created_by` | `uuid` |  |  | → users. |
+| `created_at` | `timestamptz` | ✓ | `now()` |  |
+| `updated_at` | `timestamptz` | ✓ | `now()` |  |
+
+- **Primary key:** `id`
+- **References:** `created_by` → `users.id` (on delete set null); `payment_id` → `bank_payments.id` (on delete restrict); `sell_order_id` → `sell_orders.id` (on delete cascade)
+- **Indexes:** `bank_payment_fees_created_by_idx` (created_by); `bank_payment_fees_payment_idx` (payment_id); `bank_payment_fees_sell_order_idx` (sell_order_id)
 
 <a id="erp-bank-ignore-rules"></a>
 
