@@ -53,6 +53,7 @@ const SCHEMA: Record<string, Validator> = {
   'fleet.rackFolded':         isBoolean,
   'leads.view':               isOneOf('list', 'board'),
   'orders.view':              isOneOf('list', 'board'),
+  'wechat.ddr':               isOneOf('DDR4', 'DDR5'),
   'actions.assignee':         isShortString,
   'onboarding.done':          isBoolean,
 };

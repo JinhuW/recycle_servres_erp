@@ -4059,6 +4059,36 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     Search and *Priced lines only* filter it. A quote with no brand reads
     *No brand given* and sorts last, whether memtrade wrote 未注明 or
     nothing (v1.312.2).
+  - **Popular** (v1.532.0, RS-740) is the day's RAM as a word cloud, DDR5 and
+    DDR4 on pages of their own (`?view=popular&ddr=ddr5`). With no day in the
+    address it opens on the newest full one, and it remembers the generation
+    last used. A word is one module: brand, short code, capacity, speed, rank,
+    and server or desktop/laptop (*PC*). Its size is the number of different
+    people who posted it, or only buyers or sellers; each person counts once.
+    Blue is mostly buyers (60% or more), green mostly sellers, black balanced.
+    Pointing at a word shows its counts with the middle bid and ask in the one
+    price basis most traders used; a click keeps that open. The cloud holds up
+    to 60 modules with two or more people, in blocks by brand; **List** has
+    every module and sorts.
+    - A full part number in a post wins over what the post says. A missing
+      detail is filled only when at least three people stated it for that code
+      and capacity in the last 30 days and nine in ten agree; otherwise the
+      post counts under its code as *some details not stated*, without a
+      price. A module missing only server or PC is a group of its own, with
+      its speed, rank and prices, marked *server or PC not stated*. Two part
+      numbers that disagree settle nothing; the post's own word is used.
+    - 4DRx4 and 4Rx4 count as one rank, since traders write the same module
+      both ways (v1.532.1); a stacked 2S2Rx4 is not 2Rx4. A rank the ERP can't
+      read is kept as posted.
+    - Tax-included, approximate and currency-less prices, and those for faulty
+      or factory-new modules, count toward popularity but not toward a price.
+      The foot lists all of these but the currency-less ones.
+    - The foot says how many modules had three or more buyers with a usable
+      price in the last seven days.
+    - The ERP reads this out of the posts into `wechat_ram_quotes` when a
+      day's last posts arrive; a loop after boot and then hourly does any day
+      not read under the current rules. Until then the day says its ranking
+      isn't ready yet.
   - A **Refine RAM** panel on the board (v1.318.0) is the inventory page's
     panel of chips: Generation, Speed, Brand (brand & code only), Capacity,
     Device (Server/PC) and Rank, each chip with the lines it would show.

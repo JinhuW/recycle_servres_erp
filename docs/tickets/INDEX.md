@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-740](./RS-740-wechat-popular-ram-by-day-ddr5-and-ddr4-pages.md) | done | story | P2 | WeChat popular RAM by day, DDR5 and DDR4 pages | 1.532.0 |
 | [RS-739](./RS-739-found-stock-is-not-added-twice-after-a-reload-or-ret.md) | done | bug | P1 | Found stock is not added twice after a reload or retry | 1.529.1 |
 | [RS-738](./RS-738-record-and-link-sell-order-fees.md) | done | story | P2 | Record and link sell order fees | 1.530.0 |
 | [RS-737](./RS-737-a-warehouse-role-that-moves-stock-without-seeing-cos.md) | done | story | P2 | A warehouse role that moves stock without seeing costs | 1.529.0 |

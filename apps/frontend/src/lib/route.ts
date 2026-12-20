@@ -246,7 +246,9 @@ export function onHashChange(e: { oldURL: string; newURL: string }): void {
   });
 }
 
-function subscribeRoute(notify: () => void): () => void {
+/** Runs `notify` on every route change the app accepts, one that moves only the
+ *  query included, which useRoute() doesn't re-render for. */
+export function subscribeRoute(notify: () => void): () => void {
   if (!listening) {
     listening = true;
     stampSeq();
@@ -483,6 +485,12 @@ export function matchAccountingEntry(path: string): string | null {
 // One report day on Monitors ▸ WeChat; bare /wechat is the newest one.
 export function wechatDayPath(date: string): string {
   return `/wechat/${encodeURIComponent(date)}`;
+}
+
+/** Another report day, with the open view coming along in the query. */
+export function navigateWechatDay(date: string): void {
+  const q = readHashQuery().toString();
+  navigate(wechatDayPath(date) + (q ? `?${q}` : ''));
 }
 
 export function matchWechatDay(path: string): { date: string } | null {

@@ -11,6 +11,7 @@ import {
   type WechatHistoryDay,
   type WechatPrice,
   type WechatPriceBucket,
+  type WechatRamDdr,
   type WechatRerun,
   type WechatRow,
   type WechatRowKind,
@@ -29,7 +30,9 @@ import { handleFetchError, showSuccessToast } from '../../lib/errorToast';
 import { relTime } from '../../lib/format';
 import { useT } from '../../lib/i18n';
 import { useElementWidth } from '../../lib/useElementWidth';
-import { hrefFor, matchWechatDay, navigate, readHashQuery, replaceHashQuery, useRoute, wechatDayPath } from '../../lib/route';
+import { hrefFor, matchWechatDay, navigateWechatDay, readHashQuery, replaceHashQuery, subscribeRoute, useRoute } from '../../lib/route';
+import { usePreference } from '../../lib/preferences';
+import { ddrFromQuery } from '../../lib/wechatPopular';
 import { queryTerms } from '../../lib/fleetView';
 import {
   BUCKET_LABEL_KEY,
@@ -59,6 +62,7 @@ import {
 } from '../../lib/wechatMarket';
 import { niceStep } from './DashboardChart';
 import { ActivityTab } from './WechatActivity';
+import { PopularTab } from './WechatPopular';
 import { FlowCard, MoodChip, SentimentCard, TradersCard } from './WechatMarketCards';
 import { Hi } from './FleetAccounts';
 import '../../styles/facebookPool.css';
@@ -83,12 +87,14 @@ const RERUN_POLL_MS = 15_000;
 const TEAM_TZ = 'America/New_York';
 
 type Loaded = { day: WechatDay; rows: WechatRow[] };
-type Tab = 'board' | 'groups' | 'activity' | 'settings';
-const TABS: readonly Tab[] = ['board', 'groups', 'activity', 'settings'];
+type Tab = 'board' | 'popular' | 'groups' | 'activity' | 'settings';
+const TABS: readonly Tab[] = ['board', 'popular', 'groups', 'activity', 'settings'];
 
-const tabFromUrl = (): Tab => {
-  const v = readHashQuery().get('view') as Tab | null;
-  return v && TABS.includes(v) ? v : 'board';
+type View = { tab: Tab; ddr: WechatRamDdr | null };
+const viewFromUrl = (): View => {
+  const q = readHashQuery();
+  const v = q.get('view') as Tab | null;
+  return { tab: v && TABS.includes(v) ? v : 'board', ddr: ddrFromQuery(q) };
 };
 
 // The legend wears the board's side colours: demand-heavy is the bid's.
@@ -115,14 +121,23 @@ export function DesktopWechat() {
   const [picks, setPicks] = useState<FacetPicks>({});
   // The view rides the route's query, so a reload or a copied link opens the
   // same tab. The path carries the day, and a day change keeps the tab.
-  const [tab, setTab] = useState<Tab>(tabFromUrl);
+  const [view, setView] = useState<View>(viewFromUrl);
+  useEffect(() => subscribeRoute(() => setView(viewFromUrl())), []);
+  const { tab } = view;
+  const setTab = (next: Tab) => setView(v => ({ ...v, tab: next }));
+  const [savedDdr, setSavedDdr] = usePreference('wechat.ddr', 'DDR5');
+  const ddr = view.ddr ?? savedDdr;
+  const pickDdr = (next: WechatRamDdr) => { setView(v => ({ ...v, ddr: next })); setSavedDdr(next); };
   useEffect(() => {
     const q = readHashQuery();
     if (tab === 'board') q.delete('view'); else q.set('view', tab);
+    if (tab === 'popular') q.set('ddr', ddr.toLowerCase()); else q.delete('ddr');
     replaceHashQuery(q);
-  }, [tab, path]);
+  }, [tab, ddr, path]);
 
-  const date = routed ?? days?.[0]?.date ?? null;
+  // A ranking of a day still in progress misleads, so Popular opens on a full one.
+  const newest = (tab === 'popular' && days?.find(d => !d.partial)) || days?.[0];
+  const date = routed ?? newest?.date ?? null;
 
   // One request per day and family while the page is open: the board and the
   // side panel both read a day's spec lines. A failed one is dropped so the
@@ -245,7 +260,7 @@ export function DesktopWechat() {
     wechatApi.runNow()
       .then(r => {
         setServerToday(r.today);
-        if (date !== r.today) navigate(wechatDayPath(r.today));
+        if (date !== r.today) navigateWechatDay(r.today);
         setRerun(r.rerun);
       })
       .catch(handleFetchError)
@@ -303,7 +318,7 @@ export function DesktopWechat() {
   // A plain click stays on the page: the query is all that moves.
   const tabLink = (v: Tab) => ({
     className: `tab ${tab === v ? 'active' : ''}`,
-    href: hrefFor(path + (v === 'board' ? '' : `?view=${v}`)),
+    href: hrefFor(path + (v === 'board' ? '' : `?view=${v}${v === 'popular' ? `&ddr=${ddr.toLowerCase()}` : ''}`)),
     'aria-current': tab === v ? ('page' as const) : undefined,
     onClick: (e: React.MouseEvent) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -315,6 +330,9 @@ export function DesktopWechat() {
     <nav className="tabs fp-view-tabs" aria-label={t('wxViews')}>
       <a {...tabLink('board')}>
         <Icon name="tag" size={14} />{t('wxBoard')}{rows && <span className="chip muted">{rows.length}</span>}
+      </a>
+      <a {...tabLink('popular')}>
+        <Icon name="trending" size={14} />{t('wxTabPopular')}
       </a>
       <a {...tabLink('groups')}>
         <Icon name="chats" size={14} />{t('wxTabGroups')}{summary && <span className="chip muted">{summary.totals.groupsTotal}</span>}
@@ -410,6 +428,9 @@ export function DesktopWechat() {
           </div>
         </>}
 
+        {tab === 'popular' && loaded !== 'missing' && (
+          <PopularTab key={reloads} date={date} ddr={ddr} onDdr={pickDdr} />
+        )}
         {tab === 'groups' && loaded !== 'missing' && <GroupsCard day={day} locale={locale} />}
         {tab === 'activity' && loaded !== 'missing' && <ActivityTab until={date} />}
         {tab === 'settings' && <SettingsCard />}
@@ -445,11 +466,11 @@ function DayNav({ days, date, prev, next }: {
   return (
     <div className="page-actions wx-daynav">
       <button className="btn icon" disabled={!prev} title={t('wxPrevDay')} aria-label={t('wxPrevDay')}
-        onClick={() => prev && navigate(wechatDayPath(prev))}>
+        onClick={() => prev && navigateWechatDay(prev)}>
         <Icon name="chevronLeft" size={14} />
       </button>
       <select className="select" aria-label={t('wxReportDay')} value={date}
-        onChange={e => navigate(wechatDayPath(e.target.value))}>
+        onChange={e => navigateWechatDay(e.target.value)}>
         {days.some(d => d.date === date) ? null : <option value={date}>{date}</option>}
         {days.map(d => (
           <option key={d.date} value={d.date}>
@@ -458,7 +479,7 @@ function DayNav({ days, date, prev, next }: {
         ))}
       </select>
       <button className="btn icon" disabled={!next} title={t('wxNextDay')} aria-label={t('wxNextDay')}
-        onClick={() => next && navigate(wechatDayPath(next))}>
+        onClick={() => next && navigateWechatDay(next)}>
         <Icon name="chevronRight" size={14} />
       </button>
     </div>
