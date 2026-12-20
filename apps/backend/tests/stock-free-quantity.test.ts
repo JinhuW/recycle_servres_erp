@@ -262,7 +262,8 @@ describe('the PO qty of a line that has sold', () => {
 
   it('still takes a bare qty on a line nothing has sold from', async () => {
     const { token } = await loginAs(ALEX);
-    const line = await freeSellableLine(token, 2);
+    // From 2, the first edit leaves 1 and the stale one below changes nothing.
+    const line = await freeSellableLine(token, 3);
     const orderId = await lineOrder(line.id);
     expect((await patchLine(token, orderId, { id: line.id, qty: line.qty - 1 })).status).toBe(200);
     expect(await lineQty(line.id)).toEqual({ qty: line.qty - 1, qty_purchased: null });

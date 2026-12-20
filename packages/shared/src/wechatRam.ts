@@ -8,7 +8,7 @@ import { ramShortCode } from './ramShortCode.js';
 import { WECHAT_PRICE_BUCKETS, type WechatPoint, type WechatPriceBucket, type WechatSide } from './wechatMarket.js';
 
 /** Bump when the reading rules change; every stored day is rebuilt. */
-export const WECHAT_RAM_RULES = 1;
+export const WECHAT_RAM_RULES = 2;
 
 export type WechatRamDdr = 'DDR4' | 'DDR5';
 export type WechatRamBrand = 'Samsung' | 'SK Hynix' | 'Micron' | 'CXMT';
@@ -42,13 +42,13 @@ function bucketOf(p: WechatPoint): WechatPriceBucket | null {
   return p.tax === '含税' ? 'RMB含税' : p.tax === '未税' ? 'RMB未税' : 'RMB';
 }
 
-// 4DRx4 is the decoder's value for a dual-die load-reduced module; 2S2Rx4 is a
-// 3DS stack it never names, so each stays a rank of its own.
+// The D in 4DRx4 (dual-die) is dropped: traders write one module both ways, and
+// the code already tells modules apart. 2S2Rx4 is a 3DS stack, a rank of its own.
 function rankOf(rank: string | null | undefined): string | null {
   const text = rank?.trim().toUpperCase();
   if (!text) return null;
-  const m = text.match(/^(\d(?:D|S\d)?R)[X×*]?(\d{1,2})$/);
-  return m ? `${m[1]}x${m[2]}` : text;
+  const m = text.match(/^(\d(?:S\d)?)D?R[X×*]?(\d{1,2})$/);
+  return m ? `${m[1]}Rx${m[2]}` : text;
 }
 
 /** MT/s from a speed or a module rate. 6400 is DDR5's speed unless the module is called DDR3. */

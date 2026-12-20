@@ -78,7 +78,7 @@ describe('readRamQuotes', () => {
   describe('ranks', () => {
     it.each([
       ['2R4', '2Rx4'], ['2rx8', '2Rx8'], ['1R×8', '1Rx8'], ['1R16', '1Rx16'],
-      ['4DR4', '4DRx4'], ['4DRX4', '4DRx4'], ['4DR×4', '4DRx4'], ['2S2R4', '2S2Rx4'], ['2S2RX4', '2S2Rx4'],
+      ['4R4', '4Rx4'], ['4DR4', '4Rx4'], ['4DRX4', '4Rx4'], ['4DR×4', '4Rx4'], ['2DR4', '2Rx4'], ['2S2R4', '2S2Rx4'], ['2S2RX4', '2S2Rx4'],
     ])('reads %s as %s', (posted, rank) =>
       expect(readRamQuotes(point({ rank: posted }))[0]!.rank).toBe(rank));
     it('keeps a rank it cannot read as posted, so nothing fills it in', () => {
@@ -93,13 +93,18 @@ describe('readRamQuotes', () => {
         rawLine: '三星 64G 4DRX4 2666 BM2', rowKeys: ['code:64G BM2'] }))[0]!;
       const byPart = readRamQuotes(point({ brands: [], capacityGb: 64, speed: null, rank: null, ddr: null,
         partCodes: ['M386A8K40BM2-CTD'], rawLine: 'M386A8K40BM2-CTD', rowKeys: ['code:64G BM2'] }))[0]!;
-      expect(byPart.rank).toBe('4DRx4');
+      expect(byPart.rank).toBe('4Rx4');
       expect(ramSpecKey(byPart)).toBe(ramSpecKey(posted));
+    });
+    it('counts 4R4 and 4DR4 posts of one module together', () => {
+      const of = (rank: string) => readRamQuotes(point({ brands: ['海力士'], capacityGb: 64, speed: 2400, rank, rowKeys: ['code:64G CPR'] }))[0]!;
+      expect(ramSpecKey(of('4R4'))).toBe(ramSpecKey(of('4DR4')));
+      expect(ramSpecKey(of('2S2R4'))).not.toBe(ramSpecKey(of('2R4')));
     });
     it('keeps the posted rank where the part number names none', () => {
       const [q] = readRamQuotes(point({ brands: ['海力士'], capacityGb: 64, speed: 2400, rank: '4DRX4',
         partCodes: ['AJR', 'HMAA8GL7AJR4N-UH'], rawLine: 'SK 64G 4DRX4 2400 AJR | HMAA8GL7AJR4N-UH', rowKeys: ['code:64G AJR'] }));
-      expect(q).toMatchObject({ brand: 'SK Hynix', ddr: 'DDR4', speed: 2400, rank: '4DRx4', form: 'server' });
+      expect(q).toMatchObject({ brand: 'SK Hynix', ddr: 'DDR4', speed: 2400, rank: '4Rx4', form: 'server' });
     });
   });
 
@@ -107,7 +112,7 @@ describe('readRamQuotes', () => {
     const silent = { brands: [], speed: null, rank: null, ddr: null };
     it('mends I386', () =>
       expect(readRamQuotes(point({ ...silent, partCodes: ['I386A8K40BI2-CTD'], rawLine: 'I386A8K40BI2-CTD',
-        rowKeys: ['code:64G BI2'] }))[0]).toMatchObject({ brand: 'Samsung', ddr: 'DDR4', speed: 2666, rank: '4DRx4', form: 'server' }));
+        rowKeys: ['code:64G BI2'] }))[0]).toMatchObject({ brand: 'Samsung', ddr: 'DDR4', speed: 2666, rank: '4Rx4', form: 'server' }));
     it('reads an SK Hynix DDR5 number the short-code scheme does not cover', () =>
       expect(readRamQuotes(point({ ...silent, brands: ['海力士'], speed: 5600, partCodes: ['HMCG94AEBRA102N'],
         rawLine: 'SK 64G 5600 HMCG94AEBRA102N', rowKeys: ['code:64G AEB'] }))[0])
