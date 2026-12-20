@@ -220,6 +220,48 @@ export type TrackerStats = {
   failed: Array<{ reddit_id: string; title: string; attempts: number }>;
 };
 
+export type StatusProblem = { key: string; vars?: Record<string, string | number> };
+
+/**
+ * What is wrong right now, worst first; the strings are named by key. Workers
+ * or stats that couldn't be read are said to be unread, never healthy.
+ */
+export function statusProblems(
+  vendor: TrackerVendor | null,
+  subs: readonly TrackerSubreddit[],
+  workers: { live: number } | null,
+  stats: TrackerStats | null,
+  now = Date.now(),
+): StatusProblem[] {
+  const out: StatusProblem[] = [];
+  if (!workers || !stats) out.push({ key: 'trkStUnread' });
+  if (workers?.live === 0) out.push({ key: 'trkStNoWorkers' });
+  const oldest = stats?.oldestPending ? now - Date.parse(stats.oldestPending.discovered_at) : 0;
+  if (oldest > STATUS_WAITING_MS) out.push({ key: 'trkStStalled', vars: { n: Math.round(oldest / 60_000) } });
+  if (!vendorFed(vendor) || !vendor) return out;
+
+  if (!vendor.keyConfigured) out.push({ key: 'trkStNoKey' });
+  else if (!vendor.health && !vendor.healthError) out.push({ key: 'trkStNoReading' });
+  const h = vendor.health;
+  if (h && vendorStopped(h)) {
+    out.push(h.active
+      ? { key: 'trkVendorNoDest', vars: { reason: h.destinationDetail ?? h.destination ?? '—' } }
+      : { key: 'trkVendorPaused', vars: { reason: h.pausedReason ?? '—' } });
+  }
+  if (h?.feeds === 'degraded') {
+    out.push({ key: 'trkStFeedsBehind', vars: { live: h.feedsLive ?? '—', total: h.feedsExpected ?? '—' } });
+  }
+  if ((h?.failed24h ?? 0) > 0) out.push({ key: 'trkStFailedN', vars: { n: h!.failed24h! } });
+  if (vendor.healthError) out.push({ key: 'trkStHealthError', vars: { error: vendor.healthError } });
+  if (vendor.lastError) out.push({ key: 'trkVendorError', vars: { error: vendor.lastError } });
+  const refused = subs.filter(s => s.enabled && s.vendor_status === 'refused').map(s => `r/${s.name}`);
+  if (refused.length > 0) out.push({ key: 'trkStRefused', vars: { names: refused.join(', ') } });
+  return out;
+}
+
+/** The tracker's own stall alert starts at an hour too, unless it is changed. */
+const STATUS_WAITING_MS = 60 * 60_000;
+
 /**
  * Each loop's share of the window's posts: every post was polled, only
  * targets passed the evaluator, and notified ones went out. Null without stats.

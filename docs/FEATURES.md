@@ -2857,7 +2857,7 @@ on a sold order: what they report, which products and how many, and how it
 ends — the goods come back (**Return**) or the customer keeps them at a
 lower price (**Discount**). Purchasers never see the page or the API. In the
 sidebar the page is **Sell orders ▸ After-sales**, beside **Orders**, the
-sell-order list (v1.527.0; a top-level entry before).
+sell-order list (v1.528.0; a top-level entry before).
 
 - **Opening a case** (v1.251.0). `#/after-sales/new`, or the After-sales
   button on a sell order's page or its row in the list (v1.256.0). The form loads the order, refuses one that is
@@ -3852,22 +3852,29 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   reads **Last post**, and the Poll stage's *erroring* count is the refused
   ones. A bar above the table says whether the monitor is in step and when
   it was last checked, or the tracker's last error, with **Sync now**
-  (`POST /api/tracker/subreddits/vendor-sync`) and **Set key**. The
-  redditapis.com key is pasted there (`/api/tracker/secrets/redditapis_key`):
+  (`POST /api/tracker/subreddits/vendor-sync`).
+
+  The redditapis.com key is pasted on the **Settings** tab (v1.527.0, RS-731;
+  managers only, `/api/tracker/secrets/redditapis_key`):
   it is tested against the vendor, stored encrypted in `tracker_secrets`,
   pushed to the tracker, and shown again only as its last four characters,
   with Remove and Retry sync as on Settings ▸ AI models. Remove is refused
   while the tracker polls by webhook (v1.511.9, RS-701), since the webhook needs
   the key; switch the poll source to Reddit first. Without a key the
-  tracker's sync idles and the bar says so. Since v1.526.0 (RS-730) a second
-  line gives the monitor's own health, read every 5 minutes: running or
-  paused, how many subreddit feeds are live, posts delivered, failed and
-  withheld in 24 hours, any estimate of missed posts, and how much of the
-  plan's subreddit limit is used. A subreddit whose feed the vendor is behind
-  on says so in its row and counts as *erroring*. The tracker sends the same
-  trouble to the ops Telegram group (*Reddit · Workers*): a stopped monitor at
-  once, feeds behind for 30 minutes, more than 10 failed deliveries in a day,
-  and health that can't be read for 45 minutes. A tracker older than the sync
+  tracker's sync idles, and Poll and Status say so with a link to Settings.
+
+  The **Status** tab (v1.527.0, RS-731) says whether the monitor is working.
+  It lists what is wrong now, then the redditapis.com monitor's own health,
+  read every 5 minutes (RS-730): running or stopped, subreddit feeds live,
+  posts delivered, failed and withheld in 24 hours, and how much of the
+  plan's subreddit limit is used. Below are live workers, posts waiting to be
+  judged and alerts sent, and each enabled subreddit's feed. **Check now**
+  asks the tracker for a sync and a fresh reading. A subreddit whose feed the
+  vendor is behind on also says so under Poll and counts as *erroring*. The
+  tracker sends the same trouble to the ops Telegram group (*Reddit ·
+  Workers*): a stopped monitor at once, feeds behind for 30 minutes, more than
+  10 failed deliveries in a day, and health that can't be read for 45 minutes.
+  A tracker older than the sync
   shows the page as before. The nightly prod→dev copy empties the key.
   Fleet shows the worker legend, workers table and recent matches.
   The workers toolbar matches
@@ -5828,7 +5835,7 @@ removed in v1.191.0.
   you are on one of its pages and is one row with a › caret everywhere else;
   clicking it opens the first child the viewer may open. The parents: **Leads**;
   **Inventory**, holding Stock and Data; **Sell orders**, holding **Orders**
-  (`/sell-orders`) and **After-sales** (`/after-sales`) (v1.527.0); **Oversight ▸
+  (`/sell-orders`) and **After-sales** (`/after-sales`) (v1.528.0); **Oversight ▸
   Accounting** (v1.317.0), holding **Payments** (`/payments`, lit on Internal
   transactions too) and **RMB Flow** (`/accounting`); and **Oversight ▸
   Monitors**, holding **Facebook** (`/fleet`), **Reddit** (`/tracker`) and, since

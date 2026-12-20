@@ -1,5 +1,5 @@
 ---
-id: RS-731
+id: RS-736
 title: After-sales moves to a sidebar subpage of Sell orders
 type: story
 status: done
@@ -8,7 +8,7 @@ created: 2026-12-19
 reporter: jinhu
 branch: feat/sell-orders-subnav
 pr: 1413
-version: 1.527.0
+version: 1.528.0
 related: []
 ---
 
