@@ -915,8 +915,6 @@ const zh: Record<string, string> = {
   reopenSoSubmit: '重新打开订单',
   reopenSoSubmitting: '正在重新打开…',
   reopenSoError: '重新打开失败',
-  paymentReceiverLabel: '收款人',
-  paymentReceiverNone: '暂无收款记录',
   soPayTitle: '收款',
   soPayEmpty: '这张订单还没有关联收款。',
   soPayEmptyBank: '这张订单还没有关联银行收款。',

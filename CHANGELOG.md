@@ -21,6 +21,13 @@ the era before the checks existed and are richer than the generated bullets.
   the two accesses the same way, *Sell orders › Orders* and *Sell orders ›
   After-sales*.
 
+## [1.527.1] - 2026-12-19
+
+- **Sell orders no longer show a Payment receiver** (RS-732). The field beside
+  the customer, which read *No receipt yet* until someone was paid, and the
+  list's column are gone. The order's Payment card already names the manager on
+  each receipt and lists each bank payment, so both only repeated it.
+
 ## [1.527.0] - 2026-12-19
 
 - **Monitors ▸ Reddit has a Status tab** (RS-731). It answers whether the

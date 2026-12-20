@@ -6,6 +6,7 @@ See [README.md](./README.md) for what the fields mean.
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
 | [RS-736](./RS-736-after-sales-moves-to-a-sidebar-subpage-of-sell-order.md) | done | story | P2 | After-sales moves to a sidebar subpage of Sell orders | 1.528.0 |
+| [RS-732](./RS-732-sell-orders-remove-the-payment-receiver-field-and-co.md) | done | story | P2 | Sell orders: remove the Payment receiver field and column | 1.527.1 |
 | [RS-731](./RS-731-reddit-monitor-status-page-and-its-key-on-a-settings.md) | in-review | story | P2 | Reddit monitor status page, and its key on a Settings tab | 1.527.0 |
 | [RS-730](./RS-730-show-the-redditapis-com-monitor-s-health-in-the-erp.md) | done | story | P2 | Show the redditapis.com monitor's health in the ERP and alert on it in Telegram | 1.526.0 |
 | [RS-729](./RS-729-closing-an-ebay-order-puts-back-only-the-units-still.md) | done | bug | P2 | Closing an eBay order puts back only the units still on it | 1.525.3 |
