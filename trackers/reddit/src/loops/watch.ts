@@ -13,6 +13,7 @@ import {DEAD_AFTER_S, problemText, type LoopFailures, type LoopName} from '../he
 import {parseModelRef} from '../llm/ref.ts';
 import type {Logger} from '../logger.ts';
 import {parseEvalStallMin, parseLlmCreditAlertUsd, parsePollSource} from '../settings.ts';
+import type {VendorHealth} from './vendorHealth.ts';
 
 /** A loop is failing after this many bad iterations in a row. */
 export const FAILING_AFTER = 3;
@@ -89,6 +90,22 @@ const FLEET_RESOLUTIONS: Record<string, Pick<RelayAlert, 'title' | 'lines'>> = {
     title: 'Reddit vendor monitor in sync again',
     lines: ['Every enabled subreddit is on the redditapis.com monitor, or poll_source is no longer webhook.'],
   },
+  vendorstopped: {
+    title: 'Reddit: redditapis.com monitor delivering again',
+    lines: ['The monitor is active and its webhook is accepted, or poll_source is no longer webhook.'],
+  },
+  vendorfeeds: {
+    title: 'Reddit: redditapis.com feeds back',
+    lines: ['Every subreddit feed is polled on time again, or poll_source is no longer webhook.'],
+  },
+  vendorfailed: {
+    title: 'Reddit: redditapis.com deliveries recovered',
+    lines: ['Few or no deliveries failed in the last 24 hours, or poll_source is no longer webhook.'],
+  },
+  vendorunread: {
+    title: 'Reddit: redditapis.com health readable again',
+    lines: ['The monitor\'s health was read, or poll_source is no longer webhook.'],
+  },
   llmkey: {
     title: 'Reddit: OpenRouter key accepted again',
     lines: ['The stored key answers, was replaced, or no model uses OpenRouter any more.'],
@@ -132,6 +149,9 @@ async function checkFleet(deps: WatchDeps): Promise<void> {
   if (stalled) wanted.set(EVAL_STALLED_KEY, {workerId: FLEET_ID, ...stalled});
   const drift = await vendorDrift(sql);
   if (drift) wanted.set(VENDOR_DRIFT_KEY, {workerId: FLEET_ID, ...drift});
+  for (const [key, alert] of await vendorHealthAlerts(sql, raisedKeys)) {
+    wanted.set(key, {workerId: FLEET_ID, ...alert});
+  }
   for (const [key, alert] of await llmAlerts(sql, raisedKeys)) {
     wanted.set(key, {workerId: FLEET_ID, ...alert});
   }
@@ -317,6 +337,99 @@ async function vendorDrift(sql: Sql): Promise<{title: string; lines: string[]} |
       'See the subreddit list on the ERP\'s Reddit page; `pnpm redditapis status` shows the vendor side.',
     ],
   };
+}
+
+const VENDOR_STOPPED_KEY = 'vendorstopped:redditapis';
+const VENDOR_FEEDS_KEY = 'vendorfeeds:redditapis';
+const VENDOR_FAILED_KEY = 'vendorfailed:redditapis';
+const VENDOR_UNREAD_KEY = 'vendorunread:redditapis';
+/** The vendor's feeds stall and recover by themselves; only a lasting stall is news. */
+export const VENDOR_FEEDS_BEHIND_AFTER_MIN = 30;
+/** The vendor retries each delivery for about 21 minutes, so a few failures are a redeploy. */
+export const VENDOR_FAILED_OVER = 10;
+/** Three missed reads: an older snapshot says nothing about now. */
+const VENDOR_HEALTH_FRESH_MIN = 15;
+
+/**
+ * The monitor's own health, from what loops/vendorHealth.ts last stored. The
+ * quiet alert takes 90 minutes to see a stopped monitor, and never sees one
+ * stalled feed while the others deliver. While the snapshot is stale, what is
+ * raised stays raised and nothing new is, except that it cannot be read; and
+ * that stays with the drift alert when the sync is failing too, since both
+ * use one key.
+ */
+async function vendorHealthAlerts(
+  sql: Sql,
+  raised: ReadonlySet<string>,
+): Promise<Map<string, {title: string; lines: string[]}>> {
+  const out = new Map<string, {title: string; lines: string[]}>();
+  const [row] = await sql<Array<{
+    source: unknown; health: VendorHealth | null; fresh: boolean | null; behind_s: number | null;
+    health_error: string | null; unread_s: number | null; sync_failing: boolean;
+  }>>`
+    SELECT (SELECT value FROM settings WHERE key = 'poll_source') AS source,
+           health, health_error,
+           health_at > NOW() - make_interval(mins => ${VENDOR_HEALTH_FRESH_MIN}) AS fresh,
+           EXTRACT(EPOCH FROM NOW() - feeds_behind_since)::float8 AS behind_s,
+           EXTRACT(EPOCH FROM NOW() - health_failing_since)::float8 AS unread_s,
+           last_error IS NOT NULL AS sync_failing
+      FROM vendor_sync_state`;
+  if (!row || parsePollSource(row.source) !== 'webhook') return out;
+
+  if ((row.unread_s ?? 0) >= VENDOR_DRIFT_AFTER_MIN * 60 && (!row.sync_failing || raised.has(VENDOR_UNREAD_KEY))) {
+    out.set(VENDOR_UNREAD_KEY, {
+      title: 'Reddit: redditapis.com health can\'t be read',
+      lines: [
+        `No answer about the monitor for ${minutes(row.unread_s!)}. Last error: ${row.health_error ?? 'none recorded'}`,
+        'Posts may still be arriving; a stopped monitor or a stalled feed would go unseen meanwhile.',
+      ],
+    });
+  }
+
+  const h = row.health;
+  if (!h) return out;
+  if (!row.fresh) {
+    // Already-raised keys are skipped by the caller, so the text is never sent.
+    for (const key of [VENDOR_STOPPED_KEY, VENDOR_FEEDS_KEY, VENDOR_FAILED_KEY]) {
+      if (raised.has(key)) out.set(key, {title: '', lines: []});
+    }
+    return out;
+  }
+
+  if (!h.active || (h.destination !== null && h.destination !== 'ok')) {
+    out.set(VENDOR_STOPPED_KEY, {
+      title: 'Reddit: redditapis.com monitor stopped',
+      lines: [
+        h.active
+          ? `Its webhook is not being delivered to: ${h.destinationDetail ?? h.destination}.`
+          : `The monitor is paused: ${h.pausedReason ?? 'the vendor gives no reason'}.`,
+        'No new post arrives until it runs again. Check the plan and billing at redditapis.com.',
+      ],
+    });
+  }
+  if ((row.behind_s ?? 0) >= VENDOR_FEEDS_BEHIND_AFTER_MIN * 60) {
+    const names = h.feedsBehind.map((f) => `r/${f.subreddit} (${f.state})`);
+    out.set(VENDOR_FEEDS_KEY, {
+      title: 'Reddit: redditapis.com feeds behind',
+      lines: [
+        `${h.feedsLive ?? '?'} of ${h.feedsExpected ?? '?'} feeds polled on time, for ${minutes(row.behind_s!)} now.`,
+        ...(names.length > 0 ? [`Behind: ${names.join(', ')}`] : []),
+        'Posts from these arrive late or not at all. The fault is usually the vendor\'s or Reddit\'s; '
+        + 'a held feed is a subreddit that went private or was banned.',
+      ],
+    });
+  }
+  if ((h.failed24h ?? 0) > VENDOR_FAILED_OVER) {
+    out.set(VENDOR_FAILED_KEY, {
+      title: 'Reddit: redditapis.com deliveries failing',
+      lines: [
+        `${h.failed24h} deliveries failed and ${h.delivered24h ?? '?'} arrived in the last 24 hours.`,
+        'The vendor gave up on those posts. Check the api log for "webhook" lines, '
+        + 'then run `pnpm redditapis redrive --since-hours N`: posts older than a day are dropped.',
+      ],
+    });
+  }
+  return out;
 }
 
 const LLM_KEY_REFUSED_KEY = 'llmkey:openrouter';

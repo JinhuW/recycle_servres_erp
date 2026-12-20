@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-18:** ERP migration `0306`, Reddit tracker migration `0017`,
+**As of 2026-12-19:** ERP migration `0306`, Reddit tracker migration `0018`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -3797,6 +3797,12 @@ One row: the state of the api's vendor sync (`src/loops/vendorSync.ts`, migratio
 | `last_ok_at` | `timestamptz` |  |  | When a pass last finished without an error. |
 | `last_error` | `text` |  |  | Why the last pass failed, naming the subreddit when one addition or removal failed; NULL after a good one. A failed pass still writes the `vendor_status` it knows. |
 | `failing_since` | `timestamptz` |  |  | When the current run of failed passes began (migration 0017); NULL after a good one. The watch pages once it is 45 minutes old. `last_ok_at` was the clock before, and it stops moving while the sync idles. |
+| `health` | `jsonb` |  |  | The monitor's last good health answer, trimmed (`VendorHealth` in `src/loops/vendorHealth.ts`, migration 0018): active, webhook, 24 h deliveries, subreddit feeds behind, coverage, plan use. Read every 5 minutes; NULL without a key or outside webhook mode. |
+| `health_at` | `timestamptz` |  |  | When `health` was read. The watch raises nothing from one older than 15 minutes. |
+| `health_tried_at` | `timestamptz` |  |  | When the last health read began, good or not. |
+| `health_error` | `text` |  |  | Why the last health read failed; NULL after a good one. |
+| `health_failing_since` | `timestamptz` |  |  | When the current run of failed reads began. The watch pages at 45 minutes. |
+| `feeds_behind_since` | `timestamptz` |  |  | When the vendor first reported a feed behind, until all are live again. The watch pages at 30 minutes. |
 
 - **Primary key:** `id`
 - **Checks:** `id`

@@ -344,7 +344,7 @@ Everything except `/health` and `/webhooks/redditapis` needs `Authorization: Bea
 | --- | --- | --- |
 | `GET` | `/health` | Liveness, post counts. No auth — for uptime checks. |
 | `GET` | `/api/matches?limit&since` | **The deliverable**: summary, price and link for every target. |
-| `GET` | `/api/subreddits` | Watched subreddits with polling health and, per subreddit, `vendor_status` (`synced`, `pending`, `refused` or null), `vendor_error` and `vendor_checked_at`. Also `vendor`: `pollSource`, `keyConfigured`, `monitorId`, `lastOkAt`, `lastError` of the vendor sync. |
+| `GET` | `/api/subreddits` | Watched subreddits with polling health and, per subreddit, `vendor_status` (`synced`, `pending`, `refused` or null), `vendor_error` and `vendor_checked_at`. Also `vendor`: `pollSource`, `keyConfigured`, `monitorId`, `lastOkAt`, `lastError` of the vendor sync, and `health`, `healthAt`, `healthError` of the monitor's last health read (`src/loops/vendorHealth.ts`). |
 | `POST` | `/api/subreddits/vendor-sync` | Ask the vendor sync for a pass now. `202 {"requested": true}`; the api's loop runs it within a minute. |
 | `POST` | `/api/subreddits` | Add or re-enable one. `{"name": "homelabsales", "pollIntervalSeconds": 90}`; the interval is 30 to 86400. |
 | `PATCH` | `/api/subreddits/:name` | Enable/disable, change interval. |
@@ -442,6 +442,15 @@ fleet to the "Homelab Alerts" Telegram group through the ops alert relay
     for 45 minutes or the sync has failed for that long, then "in sync
     again". The webhook-quiet alert cannot see one missing subreddit while
     the others still deliver.
+  - Four alerts on the monitor's own health, which the api reads every 5
+    minutes in webhook mode with a vendor key stored
+    (`src/loops/vendorHealth.ts`): "monitor stopped" at once when it is
+    paused or has no webhook to deliver to; "feeds behind" when the vendor
+    has reported a subreddit feed stalled or held for 30 minutes, since
+    shorter stalls come and go; "deliveries failing" over 10 failed in 24
+    hours; and "health can't be read" after 45 minutes without an answer,
+    unless "out of sync" is already failing on the same key. Each resolves
+    by itself, and the ERP's Reddit page shows the same reading.
   - "OpenRouter refuses the stored key" when `GET /api/v1/key` answers 401,
     and "OpenRouter credit low" when the key's `limit_remaining` is under
     `llm_credit_alert_usd`; each resolves by itself. The watch asks once an

@@ -10,6 +10,7 @@ import type {Sql} from './db.ts';
 import {DEAD_AFTER_S, STALE_AFTER_S, type LoopName, type LoopStatus} from './heartbeat.ts';
 import {invalidKeyReason, isProvider, PROVIDERS, type KeyStore} from './llm/keys.ts';
 import {isModelRef, parseModelRef} from './llm/ref.ts';
+import type {VendorHealth} from './loops/vendorHealth.ts';
 import {requestVendorSync} from './loops/vendorSync.ts';
 import {candidateConfig, liveConfig, promptHash, promptStats} from './prompts.ts';
 import {createRule, deleteRule, listRules, updateRule} from './rules.ts';
@@ -167,8 +168,11 @@ export function createApi(deps: ApiDeps): Hono {
                last_status, consecutive_errors, claimed_by,
                vendor_status, vendor_error, vendor_checked_at
           FROM subreddits ORDER BY name`,
-      deps.sql<Array<{monitor_id: string | null; last_ok_at: Date | null; last_error: string | null}>>`
-        SELECT monitor_id, last_ok_at, last_error FROM vendor_sync_state`,
+      deps.sql<Array<{
+        monitor_id: string | null; last_ok_at: Date | null; last_error: string | null;
+        health: VendorHealth | null; health_at: Date | null; health_error: string | null;
+      }>>`
+        SELECT monitor_id, last_ok_at, last_error, health, health_at, health_error FROM vendor_sync_state`,
       secretSummary(deps.sql),
       deps.settings.get(),
     ]);
@@ -181,6 +185,9 @@ export function createApi(deps: ApiDeps): Hono {
         monitorId: state?.monitor_id ?? null,
         lastOkAt: state?.last_ok_at ?? null,
         lastError: state?.last_error ?? null,
+        health: state?.health ?? null,
+        healthAt: state?.health_at ?? null,
+        healthError: state?.health_error ?? null,
       },
     });
   });

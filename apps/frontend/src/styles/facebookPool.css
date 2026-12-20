@@ -3130,6 +3130,28 @@ tr.wx-quiet td {
   flex-shrink: 0;
   margin-top: 1px;
 }
+.rt-st-ok svg {
+  color: var(--accent);
+}
+.rt-st-problems {
+  list-style: none;
+  margin: 0;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  border-radius: var(--radius, 8px);
+  background: var(--warn-soft);
+  color: var(--warn-strong);
+  font-size: 13px;
+}
+.rt-st-problems li {
+  display: flex;
+  gap: 10px;
+}
+.rt-st-problems svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
 .rt-seen-bar {
   display: grid;
   grid-template-columns: 64px minmax(80px, 200px);
