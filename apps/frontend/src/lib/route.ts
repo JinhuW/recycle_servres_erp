@@ -425,7 +425,8 @@ export function knownDesktopView(path: string): DesktopViewId | null {
   if (path === '/payments' || match('/payments/po/:id', path) || match('/payments/so/:id', path)
     || match('/payments/pay/:no', path) || match('/payments/tx/:no', path)) return 'payments';
   if (path === '/accounting' || match('/accounting/:id', path)) return 'accounting';
-  if (path === '/tracker' || path === '/tracker/workflow' || path === '/tracker/prompts' || path === '/tracker/analytics' || path === '/tracker/seen') return 'tracker';
+  if (path === '/tracker' || path === '/tracker/workflow' || path === '/tracker/prompts' || path === '/tracker/analytics' || path === '/tracker/seen'
+    || path === '/tracker/status' || path === '/tracker/settings') return 'tracker';
   if (path === '/wechat' || matchWechatDay(path)) return 'wechat';
   if (path === '/fleet' || path === '/fleet/pool' || matchFleetTab(path) || fleetRedirect(path) || matchFleetWatch(path) || matchFleetWorker(path)) return 'coordinator';
   if (path === '/leads/reddit' || matchLeadsTab(path)) return 'leadsReddit';
