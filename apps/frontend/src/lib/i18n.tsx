@@ -3741,6 +3741,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     sodFoundTitle: 'Found units, added at $0: {note}',
     sodFoundAskTitle: 'Add found units?',
     sodFoundAskBody: '{lot} has {free} free. Add {n} found units to stock at $0 and to this order? The PO\'s cost and commission stay as they are.',
+    sodFoundAlready: '{n} found units are already in stock for this lot and will be used first.',
     sodFoundQty: 'Found units',
     sodFoundNote: 'Why (required)',
     sodFoundNotePlaceholder: 'e.g. 2 more in the box than the PO counted',

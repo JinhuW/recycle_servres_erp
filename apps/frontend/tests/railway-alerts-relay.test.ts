@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error — plain JS Worker module, no types.
-import worker, { alertMessage, format } from '../../../deploy/railway-alerts/worker.js';
+import worker, { alertMessage, checkErp, format } from '../../../deploy/railway-alerts/worker.js';
 
 // Railway's raw webhook JSON relayed into one Telegram topic per kind
 // of alert.
@@ -238,5 +238,92 @@ describe('/alert', () => {
     const { text } = alertMessage({ topic: 'reddit_errors', status: 'info', title: 'errors', lines });
     expect(text.length).toBeLessThan(4096);
     expect(text).toMatch(/… \d+ more$/);
+  });
+});
+
+describe('the ERP check that runs outside Railway', () => {
+  const MIN = 60_000;
+  const T0 = Date.parse('2026-12-13T13:10:00Z');
+  let store: Map<string, string>;
+  let writes: number;
+  let health: () => Response | Promise<Response>;
+  let telegram: () => { status: number; body: unknown };
+
+  const run = (minutes: number) => checkErp({
+    ...env,
+    TOPICS: { erp_uptime: 15 },
+    ERP_HEALTH_URL: 'https://erp.example/api/health',
+    STATE: {
+      get: async (k: string) => JSON.parse(store.get(k) ?? 'null'),
+      put: async (k: string, v: string) => { writes++; store.set(k, v); },
+      delete: async (k: string) => { writes++; store.delete(k); },
+    },
+  }, T0 + minutes * MIN);
+
+  beforeEach(() => {
+    store = new Map();
+    writes = 0;
+    telegram = () => ({ status: 200, body: { ok: true } });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.startsWith('https://erp.example')) return health();
+      const a = telegram();
+      if (a.status === 200) sent.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify(a.body), { status: a.status });
+    });
+  });
+
+  const up = () => new Response('{}');
+  const down = () => { throw new TypeError('refused'); };
+
+  it('says nothing and writes nothing while the ERP is up', async () => {
+    health = up;
+    await run(0);
+    await run(5);
+    expect(sent).toEqual([]);
+    expect(writes).toBe(0);
+  });
+
+  it('lets one failed run pass', async () => {
+    health = () => new Response('', { status: 502 });
+    await run(0);
+    health = up;
+    await run(5);
+    expect(sent).toEqual([]);
+    expect(store.size).toBe(0);
+  });
+
+  it('alerts once on the second, reminds after six hours, then says it is back', async () => {
+    health = down;
+    for (let m = 0; m <= 360; m += 5) await run(m);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].message_thread_id).toBe(15);
+    expect(sent[0].text).toContain('recycle-erp prod DOWN');
+    expect(sent[0].text).toContain('no connection');
+    await run(365);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].text).toContain('STILL DOWN');
+    health = up;
+    await run(695);
+    await run(700);
+    expect(sent).toHaveLength(3);
+    expect(sent[2].text).toContain('Down for about 11 h 35 min');
+  });
+
+  it('tries again when Telegram refused the alert', async () => {
+    health = down;
+    await run(0);
+    telegram = () => ({ status: 500, body: { ok: false, description: 'x' } });
+    await run(5);
+    telegram = () => ({ status: 200, body: { ok: true } });
+    await run(10);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('does not take a rate limit for an outage', async () => {
+    health = () => new Response('', { status: 429 });
+    await run(0);
+    await run(5);
+    expect(sent).toEqual([]);
   });
 });

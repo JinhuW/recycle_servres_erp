@@ -8,6 +8,7 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/backend/package.json apps/backend/
 COPY packages/shared/package.json packages/shared/
+COPY patches patches
 RUN pnpm install --frozen-lockfile --filter recycle-erp-backend...
 
 # Source.

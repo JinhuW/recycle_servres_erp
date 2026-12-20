@@ -21,6 +21,36 @@ the era before the checks existed and are richer than the generated bullets.
   the two accesses the same way, *Sell orders › Orders* and *Sell orders ›
   After-sales*.
 
+## [1.529.1] - 2026-12-19
+
+Four fixes from a review of two weeks of releases against the production logs.
+
+- **A dropped database connection no longer takes the backend down** (RS-735).
+  When Postgres closed a connection in the middle of a transaction, the
+  postgres.js driver wrote its rollback to a socket that was already gone, from
+  a timer nothing could catch, and the process exited. Dev died that way on
+  12-12 and 12-14. A two-file patch to the driver (`patches/`) drops that write:
+  the request gets an ordinary error and the next one reconnects. The Reddit
+  tracker carries the same patch.
+- **Found units can't be added twice** (RS-739). They go into stock the moment
+  they are found, but the sell order's line for them was only in the unsaved
+  page, so after a reload the editor asked again and added them again. The
+  order now lists units already found for its products and uses them first, and
+  a repeated find, after a lost answer or from another tab, is refused and
+  turned into the units already there.
+- **Two cancelled eBay orders on one listing put back only what came back**
+  (RS-733). When the first order closed with none of its units left on it, the
+  listing kept counting them, and the second order's close offered them on eBay
+  again.
+- **The ERP is watched from outside Railway** (RS-734). On 2026-12-13 every
+  Railway project stopped for 11.5 hours and the uptime monitor, which runs
+  there, stopped with them. The Cloudflare alert relay now checks the ERP every
+  five minutes, says when it is down, reminds every six hours, and says when it
+  is back.
+- **The dependency audit passes again.** `ws` moved to 8.23.4 for a security
+  fix. The other advisory it failed on, in `unzipper`, is in code the ERP never
+  calls, and is recorded as such.
+
 ## [1.529.0] - 2026-12-19
 
 - **A role can see the stock without seeing what it cost** (RS-737). Settings ▸

@@ -2806,6 +2806,7 @@ const zh: Record<string, string> = {
   sodFoundTitle: '盘盈数量，按 $0 入库：{note}',
   sodFoundAskTitle: '添加盘盈数量？',
   sodFoundAskBody: '{lot} 可用 {free} 件。将多出的 {n} 件按 $0 加入库存并加到本单？采购单的成本和提成不变。',
+  sodFoundAlready: '该批次已有 {n} 件盘盈在库，将优先使用。',
   sodFoundQty: '盘盈数量',
   sodFoundNote: '原因（必填）',
   sodFoundNotePlaceholder: '例如：箱内比采购单多 2 件',

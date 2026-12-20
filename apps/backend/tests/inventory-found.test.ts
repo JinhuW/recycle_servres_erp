@@ -221,6 +221,48 @@ describe('found stock', () => {
     expect(r.body.foundFree).toBe(1);
   });
 
+  it('a sell order shows found units not on it yet, and a repeated find is refused', async () => {
+    const { token: pur } = await loginAs(MARCUS);
+    const { token: mgr } = await loginAs(ALEX);
+    const { lineId } = await createReviewing(pur, mgr);
+    const so = await createSellOrderOn(mgr, lineId, PN, 3);
+    type Lots = { inventoryId: string; free: number; note: string | null }[];
+    const lots = async () => (await api<{ order: { lines: { foundLots: Lots }[] } }>(
+      'GET', `/api/sell-orders/${so}`, { token: mgr })).body.order.lines[0].foundLots;
+    expect(await lots()).toEqual([]);
+
+    const body = { qty: 2, note: 'two more in the box', sellOrderId: so };
+    const first = await found(mgr, lineId, { ...body, knownFree: 0 });
+    expect(first.status).toBe(200);
+    const now = [{ inventoryId: first.body.foundLineId, free: 2, note: 'two more in the box' }];
+    expect(first.body).toMatchObject({ foundLots: now });
+    // The order was never saved with them, so a reload has to learn of them here.
+    expect(await lots()).toEqual(now);
+
+    // The same request again: the answer was lost, or the page was reloaded.
+    const again = await found(mgr, lineId, { ...body, knownFree: 0 });
+    expect(again.status).toBe(409);
+    expect(again.body).toMatchObject({ code: 'found_changed', foundLots: now });
+    const [{ qty }] = await getTestDb()<{ qty: number }[]>`
+      SELECT qty FROM order_lines WHERE id = ${first.body.foundLineId}`;
+    expect(qty).toBe(2);
+
+    // Knowing about them, a real second find still goes in; so does one from a
+    // page that predates the check.
+    expect((await found(mgr, lineId, { ...body, qty: 1, knownFree: 2 })).body).toMatchObject({ foundFree: 3 });
+    expect((await found(mgr, lineId, { ...body, qty: 1 })).body).toMatchObject({ foundFree: 4 });
+    expect((await found(mgr, lineId, { ...body, knownFree: -1 })).status).toBe(400);
+  });
+
+  it('two finds sent at once from the same view: one goes in', async () => {
+    const { token: pur } = await loginAs(MARCUS);
+    const { token: mgr } = await loginAs(ALEX);
+    const { lineId } = await createReviewing(pur, mgr);
+    const body = { qty: 2, note: 'x', knownFree: 0 };
+    const both = await Promise.all([found(mgr, lineId, body), found(mgr, lineId, body)]);
+    expect(both.map(r => r.status).sort()).toEqual([200, 409]);
+  });
+
   it("removing a PO line checks, then takes and logs, its found lots", async () => {
     const { token: pur } = await loginAs(MARCUS);
     const { token: mgr } = await loginAs(ALEX);
