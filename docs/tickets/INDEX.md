@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-730](./RS-730-sell-orders-remove-the-payment-receiver-field-and-co.md) | done | story | P2 | Sell orders: remove the Payment receiver field and column | 1.525.4 |
 | [RS-729](./RS-729-closing-an-ebay-order-puts-back-only-the-units-still.md) | done | bug | P2 | Closing an eBay order puts back only the units still on it | 1.525.3 |
 | [RS-728](./RS-728-fix-the-findings-of-the-v1-524-1-release-review.md) | done | bug | P1 | Fix the findings of the v1.524.1 release review | 1.525.2 |
 | [RS-727](./RS-727-market-sold-prices-instead-of-ebay-asking-prices.md) | done | story | P2 | Market: sold prices instead of eBay asking prices | 1.525.0 |
