@@ -1,6 +1,7 @@
 # WeChat RAM popularity and buying prices
 
-Status: draft, waiting for the owner's approval.
+Status: approved by the owner on 2026-12-20, with Apply by a manager's click and
+setting max buy only.
 
 ## Why
 
@@ -213,8 +214,9 @@ could overwrite it. So the WeChat max buy is stored on its own:
 3. **Generation:** as stated; else from speed (up to 3200 DDR4, 4800 and up
    DDR5). memtrade's merged line is never used for it.
 4. **A missing detail is filled in only when there is one possibility:** the
-   last 30 days' complete posts agree, nine in ten or more, for that code and
-   capacity. Otherwise the post goes under the code as *not stated*: it counts
+   last 30 days' posts that state it agree, nine in ten or more, for that code
+   and capacity, and at least 3 different people stated it (my call: few DDR5
+   posts state everything, so asking for complete posts would fill almost none). Otherwise the post goes under the code as *not stated*: it counts
    for the code on the group page, and never toward a group's price or rank.
    *Popular* shows it as its own word, marked *speed or rank not stated*, so a
    wanted code is never missing. Condition, tax and masking are kept from
