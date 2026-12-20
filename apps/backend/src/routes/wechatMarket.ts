@@ -21,6 +21,7 @@ import { isReportDate, isUuid, parseDayPush, parsePointsPush, parseRerunFinish, 
 import {
   EVIDENCE_LIMIT, HISTORY_DAYS_MAX, listDays, readActivity, readDay, readHistory, readPoints,
 } from '../lib/wechatMarketRead';
+import { buildRamDayTx, readPopularRam } from '../lib/wechatRam';
 import { expireStale, latestRerun, queueRerun } from '../lib/wechatMarketRerun';
 import { bearerGuard } from '../oauth/guard';
 import type { Env, OAuthCtx, User } from '../types';
@@ -228,12 +229,14 @@ wechat.post('/push/days/:date/points', async (c) => {
         ON CONFLICT (report_date, post_key, item_index) DO NOTHING
       `;
     }
-    const [{ n }] = await tx<{ n: number }[]>`
+    const [{ n, total }] = await tx<{ n: number; total: number }[]>`
       UPDATE wechat_market_days
          SET stored_points = (SELECT COUNT(*) FROM wechat_market_points WHERE report_date = ${date})
        WHERE report_date = ${date}
-      RETURNING stored_points AS n
+      RETURNING stored_points AS n, point_count AS total
     `;
+    // A throw here rolls the batch back and fails the push, so memtrade retries it.
+    if (n >= total) await buildRamDayTx(tx, date);
     return n;
   });
   if (stored === 'missing') return c.json({ error: 'day_not_found', detail: 'push the day before its points' }, 404);
@@ -476,6 +479,17 @@ wechat.get('/days/:date/points', async (c) => {
   if (side !== undefined && side !== 'buy' && side !== 'sell') return c.json({ error: 'invalid_side' }, 400);
   const points = await readPoints(getDb(c.env), date, kind, key, side ?? null);
   return c.json({ points, limit: EVIDENCE_LIMIT });
+});
+
+wechat.get('/days/:date/popular', async (c) => {
+  const date = c.req.param('date');
+  const bad = badDate(date);
+  if (bad) return c.json(bad, 400);
+  const ddr = c.req.query('ddr');
+  if (ddr !== 'DDR4' && ddr !== 'DDR5') return c.json({ error: 'invalid_ddr' }, 400);
+  const popular = await readPopularRam(getDb(c.env), date, ddr);
+  if (!popular) return c.json({ error: 'not_found' }, 404);
+  return c.json(popular);
 });
 
 wechat.get('/history', async (c) => {

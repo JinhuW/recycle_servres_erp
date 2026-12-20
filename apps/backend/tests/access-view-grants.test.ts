@@ -141,7 +141,7 @@ const ROWS: { key: AccessKey; reads: string[]; posts?: string[]; refused: [Metho
     key: 'wechat.view',
     reads: [
       '/api/wechat-market/days', '/api/wechat-market/days/2026-01-02', '/api/wechat-market/days/2026-01-02/rerun',
-      '/api/wechat-market/days/2026-01-02/points', '/api/wechat-market/history', '/api/wechat-market/activity',
+      '/api/wechat-market/days/2026-01-02/points', '/api/wechat-market/days/2026-01-02/popular?ddr=DDR5', '/api/wechat-market/history', '/api/wechat-market/activity',
       '/api/wechat-market/settings',
     ],
     refused: [

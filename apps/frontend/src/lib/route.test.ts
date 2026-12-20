@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import {
+  navigateWechatDay,
   accountingEntryPath, afterSalesCasePath, ebayListingPath, matchEbayListing, afterSalesNewPath, FLEET_TABS, fleetRedirect, fleetTabPath, matchFleetTab, fleetWorkerPath, hrefFor, matchFleetWorker, matchPoCheck, matchPurchaseOrder, matchSellOrderPack, matchWebsiteLead, websiteLeadPath, navigate, navigateBack, onLinkClick,
   knownDesktopView, parseShippingRoute, paymentPath, transactionPath, pathToDesktopView, pathToMobileView, poCheckPath, poLinePath, readPath, readPoLineQuery, readSafeNext,
   replaceRoute, sellOrderPackPath, splitHash, fbChatTabPath, fbChatThreadPath, matchFbChatRoute,
@@ -678,5 +679,23 @@ describe('fleet tab routes', () => {
     }
     expect(fleetRedirect('/fleet/pool')).toBeNull();
     expect(fleetRedirect('/fleet/worker/hosts')).toBeNull();
+  });
+});
+
+describe('navigateWechatDay', () => {
+  afterEach(() => { delete (globalThis as { window?: unknown }).window; });
+
+  it('keeps the open view when the day changes, and leaves the last day its own', () => {
+    const w = installFakeWindow('#/wechat/2026-12-18?view=popular&ddr=ddr4');
+    navigateWechatDay('2026-12-17');
+    expect(w.hash()).toBe('#/wechat/2026-12-17?view=popular&ddr=ddr4');
+    navigateBack('/wechat');
+    expect(w.hash()).toBe('#/wechat/2026-12-18?view=popular&ddr=ddr4');
+  });
+
+  it('adds no query when the page has none', () => {
+    const w = installFakeWindow('#/wechat');
+    navigateWechatDay('2026-12-17');
+    expect(w.hash()).toBe('#/wechat/2026-12-17');
   });
 });

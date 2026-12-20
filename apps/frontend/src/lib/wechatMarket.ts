@@ -12,6 +12,8 @@ import type {
   WechatMood,
   WechatPrice,
   WechatPriceBucket,
+  WechatRamDdr,
+  WechatRamPopular,
   WechatRerun,
   WechatRow,
   WechatRowKind,
@@ -33,6 +35,8 @@ export const wechatApi = {
     api.get<{ points: WechatEvidence[]; limit: number }>(
       `/api/wechat-market/days/${q(date)}/points?kind=${kind}&key=${q(key)}${side ? `&side=${side}` : ''}`,
     ),
+  popular: (date: string, ddr: WechatRamDdr) =>
+    api.get<WechatRamPopular>(`/api/wechat-market/days/${q(date)}/popular?ddr=${ddr}`),
   history: (kind: WechatRowKind, key: string, until: string, days = 30) =>
     api.get<{ history: WechatHistoryDay[] }>(
       `/api/wechat-market/history?kind=${kind}&key=${q(key)}&until=${q(until)}&days=${days}`,

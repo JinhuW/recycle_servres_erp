@@ -38,3 +38,4 @@ export * from "./aiModelRef.js";
 export * from "./ebayLink.js";
 export * from "./ebayPartQuery.js";
 export * from "./access.js";
+export * from "./wechatRam.js";

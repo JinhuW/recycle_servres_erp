@@ -3,7 +3,7 @@ import { WECHAT_REPORT_TZ, sentimentLean, type WechatActivity, type WechatActivi
 import { Skeleton } from '../../components/Skeleton';
 import { handleFetchError } from '../../lib/errorToast';
 import { useT } from '../../lib/i18n';
-import { navigate, wechatDayPath } from '../../lib/route';
+import { navigateWechatDay } from '../../lib/route';
 import { useElementWidth } from '../../lib/useElementWidth';
 import { fmtScore, wechatApi } from '../../lib/wechatMarket';
 import { niceStep } from './DashboardChart';
@@ -195,7 +195,7 @@ function DailyChart({ days, fmt, locale }: { days: WechatActivityDay[]; fmt: Int
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'ArrowLeft') setHover(h => Math.max(0, (h ?? n - 1) - 1));
     else if (e.key === 'ArrowRight') setHover(h => Math.min(n - 1, (h ?? n - 1) + 1));
-    else if (e.key === 'Enter' && hover !== null) navigate(wechatDayPath(days[hover]!.date));
+    else if (e.key === 'Enter' && hover !== null) navigateWechatDay(days[hover]!.date);
     else return;
     e.preventDefault();
   };
@@ -235,7 +235,7 @@ function DailyChart({ days, fmt, locale }: { days: WechatActivityDay[]; fmt: Int
         <rect className="wx-hist-hit wx-act-hit" tabIndex={0} x={padL} y={DAY_PAD.t} width={innerW} height={innerH + 14}
           aria-label={t('wxActDailyKeys')}
           onPointerMove={e => setHover(idxAt(e.clientX))} onPointerLeave={() => setHover(null)}
-          onClick={e => navigate(wechatDayPath(days[idxAt(e.clientX)]!.date))}
+          onClick={e => navigateWechatDay(days[idxAt(e.clientX)]!.date)}
           onFocus={() => setHover(n - 1)} onBlur={() => setHover(null)} onKeyDown={onKey} />
       </svg>
       {h && hover !== null && (
@@ -299,7 +299,7 @@ function FlowChart({ days, fmt, locale }: { days: WechatActivityDay[]; fmt: Intl
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'ArrowLeft') setHover(h => Math.max(0, (h ?? n - 1) - 1));
     else if (e.key === 'ArrowRight') setHover(h => Math.min(n - 1, (h ?? n - 1) + 1));
-    else if (e.key === 'Enter' && hover !== null) navigate(wechatDayPath(days[hover]!.date));
+    else if (e.key === 'Enter' && hover !== null) navigateWechatDay(days[hover]!.date);
     else return;
     e.preventDefault();
   };
@@ -345,7 +345,7 @@ function FlowChart({ days, fmt, locale }: { days: WechatActivityDay[]; fmt: Intl
         <rect className="wx-hist-hit wx-act-hit" tabIndex={0} x={padL} y={FLOW_PAD.t} width={innerW} height={moodTop + MOOD_H - FLOW_PAD.t}
           aria-label={t('wxActDailyKeys')}
           onPointerMove={e => setHover(idxAt(e.clientX))} onPointerLeave={() => setHover(null)}
-          onClick={e => navigate(wechatDayPath(days[idxAt(e.clientX)]!.date))}
+          onClick={e => navigateWechatDay(days[idxAt(e.clientX)]!.date)}
           onFocus={() => setHover(n - 1)} onBlur={() => setHover(null)} onKeyDown={onKey} />
       </svg>
       {h && hover !== null && (

@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-19:** ERP migration `0308`, Reddit tracker migration `0018`,
+**As of 2026-12-20:** ERP migration `0309`, Reddit tracker migration `0018`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -2165,7 +2165,7 @@ Ledger of USD→CNY exchange rates. A refresh loop runs every 6 hours and writes
 
 Reference prices per part, and the WeChat market report. ref_prices is the Market values list (one row per tracked part), ref_price_events the price readings behind its last_price, and price_sources a display list; the four wechat_market_* tables hold memtrade's daily report (a day row with its board lines, groups read and evidence points), which nothing here feeds into ref_prices or orders. wechat_market_reruns queues a manager's request to have a day redone, for memtrade to claim; wechat_market_warning_acks records which of a day's warnings a manager has acknowledged, wechat_market_settings holds settings memtrade fetches, such as the market-note prompt, and wechat_market_heartbeats when memtrade last asked for work.
 
-Tables: [`ref_prices`](#erp-ref-prices), [`ref_price_events`](#erp-ref-price-events), [`price_sources`](#erp-price-sources), [`wechat_market_days`](#erp-wechat-market-days), [`wechat_market_groups`](#erp-wechat-market-groups), [`wechat_market_rows`](#erp-wechat-market-rows), [`wechat_market_points`](#erp-wechat-market-points), [`wechat_market_reruns`](#erp-wechat-market-reruns), [`wechat_market_warning_acks`](#erp-wechat-market-warning-acks), [`wechat_market_settings`](#erp-wechat-market-settings), [`wechat_market_heartbeats`](#erp-wechat-market-heartbeats)
+Tables: [`ref_prices`](#erp-ref-prices), [`ref_price_events`](#erp-ref-price-events), [`price_sources`](#erp-price-sources), [`wechat_market_days`](#erp-wechat-market-days), [`wechat_market_groups`](#erp-wechat-market-groups), [`wechat_market_rows`](#erp-wechat-market-rows), [`wechat_market_points`](#erp-wechat-market-points), [`wechat_ram_quotes`](#erp-wechat-ram-quotes), [`wechat_market_reruns`](#erp-wechat-market-reruns), [`wechat_market_warning_acks`](#erp-wechat-market-warning-acks), [`wechat_market_settings`](#erp-wechat-market-settings), [`wechat_market_heartbeats`](#erp-wechat-market-heartbeats)
 
 ```mermaid
 erDiagram
@@ -2173,6 +2173,7 @@ erDiagram
   wechat_market_days ||--o{ wechat_market_groups : "report_date"
   wechat_market_days ||--o{ wechat_market_rows : "report_date"
   wechat_market_days ||--o{ wechat_market_points : "report_date"
+  wechat_market_days ||--o{ wechat_ram_quotes : "report_date"
 ```
 
 <a id="erp-ref-prices"></a>
@@ -2300,6 +2301,7 @@ One row per report day of memtrade's WeChat market report (one China-time calend
 | `pushed_at` | `timestamptz` | ✓ | `now()` | When the day was last pushed. |
 | `push_id` | `uuid` | ✓ | `gen_random_uuid()` | Id of the current push; a point batch naming an older one is refused with 409 day_replaced. |
 | `stored_points` | `integer` | ✓ | `0` | Points actually stored, recounted after every batch. |
+| `ram_rules` | `integer` |  |  | The RAM reading rules version the day's wechat_ram_quotes were built with (0309); NULL until they are. A day whose value differs from the code's is rebuilt by the hourly back-fill. |
 | `buy_qty` | `integer` |  |  | Modules wanted: each buyer's largest figure per spec line, summed, one quoted line counted once (0250). NULL when the pushing memtrade predates it. |
 | `sell_qty` | `integer` |  |  | Modules offered, counted as buy_qty. |
 | `buy_qty_posts` | `integer` |  |  | Buy posts that gave a quantity, which buy_qty rests on. |
@@ -2421,6 +2423,35 @@ The evidence: one row per quoted item per post on a report day, linked to the bo
 - **Checks:** `currency IN ('RMB', 'USD')`; `direction IN ('buy', 'sell')`; `form_factor IN ('server', 'pc')`; `mood IN ('bullish', 'neutral', 'bearish')`; `source IN ('llm', 'rules')`
 
 Read within one day only, so the primary key's report_date prefix serves as the index; a line finds its posts through row_keys.
+
+<a id="erp-wechat-ram-quotes"></a>
+
+#### `wechat_ram_quotes`
+
+What each trader quoted for each RAM spec on a report day (0309), read out of `wechat_market_points` by the shared RAM rules: one row per trader, side, spec, price bucket and usability, the newest. Details a post does not state stay NULL. Built when the day's last points batch lands, and again by an hourly back-fill whenever `wechat_market_days.ram_rules` is not the current rules version. A re-pushed day takes its quotes away with the cascade. Not readable by `mcp_reader`.
+
+| Column | Type | Not null | Default | Meaning |
+| --- | --- | :-: | --- | --- |
+| `report_date` | `date` | ✓ |  |  |
+| `sender_id` | `text` | ✓ |  | The trader; a trader counts once per spec however often they post. |
+| `side` | `text` | ✓ |  | buy or sell. |
+| `ddr` | `text` |  |  | DDR4 or DDR5; NULL when neither the post nor its speed says. |
+| `brand` | `text` |  |  | Samsung, SK Hynix, Micron or CXMT; NULL when unstated or ambiguous. |
+| `capacity_gb` | `integer` | ✓ |  |  |
+| `code` | `text` | ✓ |  | The short code, e.g. DM0. |
+| `speed` | `integer` |  |  | MT/s; a module rate such as 25600 is stored as 3200. |
+| `rank` | `text` |  |  | Like 2Rx4, 4DRx4 or 2S2Rx4; a rank that can't be read is kept as posted, in capitals. NULL when unstated. |
+| `form` | `text` |  |  | server or pc; NULL when neither the post nor its part number says. |
+| `bucket` | `text` |  |  | Price bucket (RMB含税, RMB未税, RMB or USD); NULL with no usable currency. Prices are never compared across buckets. |
+| `usable` | `boolean` | ✓ |  | A price a ranking may use: stated, not approximate, not tax-included, not faulty or factory-new. |
+| `price` | `numeric(14,2)` |  |  | Per module in the bucket's currency. |
+| `qty` | `integer` |  |  |  |
+| `last_at` | `timestamptz` | ✓ |  | The newest post this quote comes from. |
+
+- **Unique:** `report_date, sender_id, side, ddr, brand, capacity_gb, code, speed, rank, form, bucket, usable` (nulls equal)
+- **References:** `report_date` → `wechat_market_days.report_date` (on delete cascade, on update cascade)
+- **Checks:** `side IN ('buy', 'sell')`; `ddr IN ('DDR4', 'DDR5')`; `form IN ('server', 'pc')`
+- **Indexes:** `code, capacity_gb, report_date`
 
 <a id="erp-wechat-market-reruns"></a>
 
