@@ -41,6 +41,14 @@ describe('readRamQuotes', () => {
       partCodes: ['I393A4K40CB2-CTD'], rowKeys: ['code:32G CB2'] }));
     expect(q).toMatchObject({ brand: 'Samsung', ddr: 'DDR4', speed: 2666, rank: '2Rx4', form: 'server' });
   });
+  it('lets a full part number win over what the post states, for its own code only', () => {
+    const qs = readRamQuotes(point({ brands: ['海力士'], speed: 2400, rank: '1R4', ddr: 'DDR4',
+      partCodes: ['M393A4K40CB2-CTD'], rowKeys: ['code:32G CB2', 'code:32G AFR'] }));
+    expect(qs[0]).toMatchObject({ code: 'CB2', brand: 'Samsung', speed: 2666, rank: '2Rx4', form: 'server' });
+    expect(qs[1]).toMatchObject({ code: 'AFR', brand: 'SK Hynix', speed: 2400, rank: '1Rx4' });
+  });
+  it('gives a price with no currency no bucket and keeps it out of the price', () =>
+    expect(readRamQuotes(point({ price: 750, currency: null }))[0]).toMatchObject({ bucket: null, usable: false }));
   it('reads generation from speed over the label', () =>
     expect(readRamQuotes(point({ speed: 2666, ddr: 'DDR5', rowKeys: ['code:32G CB1'] }))[0]!.ddr).toBe('DDR4'));
   it('gives one quote per code and no brand when two makers are named', () => {

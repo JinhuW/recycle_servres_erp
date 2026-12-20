@@ -45,7 +45,7 @@ function rankOf(rank: string | null | undefined): string | null {
   return m ? `${m[1]}Rx${m[2]}` : null;
 }
 
-/** What a part number says, for the code it names only. */
+/** What a part number says, for the code it names only; it overrides the post. */
 function partSpec(p: WechatPoint, code: string, capacityGb: number): RamPartSpec | null {
   for (const raw of p.partCodes) {
     // A leading I stands for M on module numbers the post misspelt.
@@ -61,7 +61,7 @@ function partSpec(p: WechatPoint, code: string, capacityGb: number): RamPartSpec
 
 function usableFor(p: WechatPoint): boolean {
   const cond = p.condition ?? '';
-  return p.price != null && !p.priceApprox && p.tax !== '含税' && !FAULTY.test(cond) && !FACTORY_NEW.test(cond);
+  return bucketOf(p) != null && !p.priceApprox && p.tax !== '含税' && !FAULTY.test(cond) && !FACTORY_NEW.test(cond);
 }
 
 export function readRamQuotes(p: WechatPoint): WechatRamQuote[] {
@@ -79,9 +79,9 @@ export function readRamQuotes(p: WechatPoint): WechatRamQuote[] {
     const part = partSpec(p, code, capacityGb);
     const partBrand = BRANDS.includes(part?.brand ?? '') ? part!.brand as WechatRamBrand : null;
     const partSpeed = part?.speed ? Number(ramSpeedMts(part.speed)) : NaN;
-    const speed = p.speed ?? (Number.isFinite(partSpeed) ? partSpeed : null);
+    const speed = Number.isFinite(partSpeed) ? partSpeed : p.speed;
 
-    const label = p.ddr ?? part?.generation ?? null;
+    const label = part?.generation ?? p.ddr;
     let ddr: WechatRamDdr | null;
     if (speed != null && speed >= 4800) ddr = 'DDR5';
     else if (speed != null && speed >= 2133 && speed <= 3200) ddr = 'DDR4';
@@ -89,12 +89,12 @@ export function readRamQuotes(p: WechatPoint): WechatRamQuote[] {
     else ddr = label === 'DDR4' || label === 'DDR5' ? label : null;
     if (ddr == null && label === 'DDR3') continue;
 
-    const rank = rankOf(p.rank) ?? rankOf(part?.rank);
+    const rank = rankOf(part?.rank) ?? rankOf(p.rank);
     const partForm = part?.type ? (part.type === 'Server' ? 'server' : 'pc') : null;
-    const form = p.formFactor ?? partForm ?? (rank?.endsWith('x4') ? 'server' : null);
+    const form = partForm ?? p.formFactor ?? (rank?.endsWith('x4') ? 'server' : null);
 
     out.push({
-      ddr, brand: stated ?? partBrand, capacityGb, code, speed, rank, form,
+      ddr, brand: partBrand ?? stated, capacityGb, code, speed, rank, form,
       senderId: p.senderId, side: p.direction, lastAt: p.lastAt, qty: p.qty,
       price: p.price, bucket, usable,
     });
