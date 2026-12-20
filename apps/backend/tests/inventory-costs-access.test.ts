@@ -175,7 +175,7 @@ describe('saving the key', () => {
     await sql`INSERT INTO member_access (user_id, access) SELECT id, ${STOCK} FROM users WHERE email = ${MARCUS}`;
     const file = readFileSync(new URL('../migrations/0307_inventory_costs_access.sql', import.meta.url), 'utf8');
     await sql.begin(async (tx) => { await tx.unsafe(file); });
-    expect((await sql`SELECT access FROM role_access WHERE role_id = 'wh' ORDER BY 1`).map((r) => r.access)).toEqual([STOCK, COSTS].sort());
+    expect((await sql`SELECT access FROM role_access WHERE role_id = 'wh'`).map((r) => r.access).sort()).toEqual([STOCK, COSTS].sort());
     expect(await sql`SELECT 1 FROM member_access WHERE access = ${COSTS}`).toHaveLength(1);
     expect(await sql`SELECT 1 FROM role_access WHERE access = ${COSTS}`).toHaveLength(1);
   });
