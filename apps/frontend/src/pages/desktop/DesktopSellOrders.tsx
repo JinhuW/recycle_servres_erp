@@ -17,7 +17,7 @@ import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
 import { api, afterSalesForOrder, type AfterSalesOrderCase, ApiError, archiveSellOrder, unarchiveSellOrder } from '../../lib/api';
 import { handleFetchError, showErrorDialog, showSuccessToast } from '../../lib/errorToast';
 import { foundQty } from '../../lib/foundStock';
-import { lotRoom, priceScope } from '../../lib/sellOrderLineEdits';
+import { fillFoundSpare, foundSpare, knownFoundFree, lotRoom, priceScope, withFoundLots, type FoundLot } from '../../lib/sellOrderLineEdits';
 import {
   useRoute, navigate, match, matchSellOrderPack, sellOrderPackPath, poLinePath,
   afterSalesCasePath, afterSalesNewPath, hrefFor, onLinkClick, takeHashParam,
@@ -149,38 +149,13 @@ type SellOrderLine = LineSpec & {
   sourceLineNo?: number | null;
   // The lot holds units found beyond what the PO lot counted, added at $0.
   found?: FoundMark;
+  // The product's found lots and their free units, on this order or not. Absent
+  // from a backend older than this bundle.
+  foundLots?: FoundLot[];
   maxQty: number;
 };
 
 type FoundMark = { note: string | null };
-
-// Found lots of `l`'s product in the same warehouse on the order being edited:
-// the units they can still take are found already, and are used before asking
-// to find more.
-function foundSiblings(lines: readonly EditLine[], l: EditLine): EditLine[] {
-  return lines.filter(x => x._cid !== l._cid && x.found && x.inventoryId !== null
-    && x.sourceOrderId === l.sourceOrderId && x.sourceLineNo === l.sourceLineNo
-    && lotWarehouse(x) === lotWarehouse(l));
-}
-
-function foundSpare(lines: readonly EditLine[], l: EditLine): number {
-  const siblings = foundSiblings(lines, l);
-  // One found lot can sit on two lines at two prices; its room counts once.
-  return siblings
-    .filter((x, i) => siblings.findIndex(s => s.inventoryId === x.inventoryId) === i)
-    .reduce((a, x) => a + Math.max(0, lotRoom(lines, x) - x.qty), 0);
-}
-
-function fillFoundSpare(lines: EditLine[], l: EditLine, n: number): EditLine[] {
-  const ids = new Set(foundSiblings(lines, l).map(x => x._cid));
-  let left = n;
-  return lines.reduce((now, x) => {
-    if (!ids.has(x._cid) || left <= 0) return now;
-    const take = Math.min(left, Math.max(0, lotRoom(now, x) - x.qty));
-    left -= take;
-    return take ? now.map(y => (y._cid === x._cid ? { ...y, qty: y.qty + take } : y)) : now;
-  }, lines);
-}
 
 // Editable line shape used by the edit modal (mirrors the new-order builder).
 type EditLine = LineSpec & {
@@ -197,6 +172,8 @@ type EditLine = LineSpec & {
   sourceOrderId: string | null; // display only — the server derives it from the lot
   sourceLineNo: number | null;  // display only, as sourceOrderId
   found?: FoundMark;
+  // As SellOrderLine's; unset on a lot added here until a find is tried on it.
+  foundLots?: FoundLot[];
   category: SellOrderLine['category'];
   label: string;
   subLabel: string | null;
@@ -233,8 +210,22 @@ const toEditLine = (l: SellOrderLine): EditLine => ({
   sourceOrderId: l.sourceOrderId ?? null,
   sourceLineNo: l.sourceLineNo ?? null,
   found:       l.found,
+  foundLots:   l.foundLots,
   ...specOf(l),
 });
+
+// A line for a found lot of `l`'s product: the same product at the same price.
+const foundLine = (l: EditLine, lot: FoundLot, qty: number): EditLine => ({
+  ...l, _cid: crypto.randomUUID(), saved: false, id: null, no: null,
+  inventoryId: lot.inventoryId, qty, maxQty: lot.free, found: { note: lot.note },
+});
+
+// The found lots as they stand, when the server refused a find because the
+// page didn't know of units already added.
+const foundChangedLots = (e: unknown): FoundLot[] | null => {
+  const body = e instanceof ApiError ? (e.body as { code?: string; foundLots?: FoundLot[] } | undefined) : undefined;
+  return body?.code === 'found_changed' && body.foundLots ? body.foundLots : null;
+};
 
 // The same product can sit in several warehouses; price is a per-product
 // figure, keyed on (part, label, condition). The part is canonical because the
@@ -1290,10 +1281,11 @@ function SellOrderDetail({ id, onToast }: {
   const [confirmRemove, setConfirmRemove] = useState<EditLine | null>(null);
   // A manager asked a lot line for more than the lot has free: the shelf had
   // more than the ERP counted. Confirming adds the rest as found units, $0.
-  // `spare` is what found lots of the product on this order can still take;
+  // `spare` is what the product's found lots can still give this order;
   // `qtyText` is text so the field can sit empty while a number is retyped.
+  // `already` is how many turned out to be found when the server was asked.
   const [foundAsk, setFoundAsk] = useState<{
-    line: EditLine; free: number; spare: number; qtyText: string; note: string; busy: boolean;
+    line: EditLine; free: number; spare: number; qtyText: string; note: string; busy: boolean; already?: number;
   } | null>(null);
   const [adding, setAdding] = useState(false);
   const [unarchiving, setUnarchiving] = useState(false);
@@ -1595,8 +1587,8 @@ function SellOrderDetail({ id, onToast }: {
     if (qty === null) return;
     setFoundAsk(a => a && { ...a, busy: true });
     try {
-      const r = await api.post<{ foundLineId: string; foundFree?: number }>(`/api/inventory/${line.inventoryId}/found`, {
-        qty, note: note.trim(), sellOrderId: order.id,
+      const r = await api.post<{ foundLineId: string; foundFree?: number; foundLots?: FoundLot[] }>(`/api/inventory/${line.inventoryId}/found`, {
+        qty, note: note.trim(), sellOrderId: order.id, knownFree: knownFoundFree(draft?.lines ?? [], line),
       });
       // The found lot is its own line of the same product, at the same price;
       // the editor's Save puts it on the order. A lot found into before may
@@ -1604,7 +1596,8 @@ function SellOrderDetail({ id, onToast }: {
       // the server's count is the line's cap. An older backend sends none.
       setDraft(d => {
         if (!d) return d;
-        const lines = fillFoundSpare(d.lines, line, spare);
+        const filled = fillFoundSpare(d.lines, line, spare, foundLine);
+        const lines = r.foundLots ? withFoundLots(filled, line, r.foundLots) : filled;
         const cap = (have: number) => r.foundFree ?? have + qty;
         return {
           ...d,
@@ -1613,14 +1606,31 @@ function SellOrderDetail({ id, onToast }: {
               ? { ...l, qty: Math.min(l.qty + qty, cap(l.maxQty)), maxQty: cap(l.maxQty) }
               : l))
             : [...lines, {
-              ...line, _cid: crypto.randomUUID(), saved: false, id: null, no: null,
-              inventoryId: r.foundLineId, qty: Math.min(qty, cap(0)), maxQty: cap(0), found: { note: note.trim() },
+              ...foundLine(line, { inventoryId: r.foundLineId, free: cap(0), note: note.trim() }, Math.min(qty, cap(0))),
+              foundLots: r.foundLots ?? line.foundLots,
             }],
         };
       });
       setJustAdded(new Set([r.foundLineId]));
       setFoundAsk(null);
     } catch (e) {
+      // The units were added already: the answer was lost, or another tab did
+      // it. Use them, and ask only for what they don't cover.
+      const lots = foundChangedLots(e);
+      if (lots && draft) {
+        const lines = withFoundLots(draft.lines, line, lots);
+        const now = foundSpare(lines, line);
+        const left = spare + qty - now;
+        if (left <= 0) {
+          setDraft(d => d && { ...d, lines: fillFoundSpare(withFoundLots(d.lines, line, lots), line, spare + qty, foundLine) });
+          setJustAdded(new Set(lots.map(l => l.inventoryId)));
+          setFoundAsk(null);
+        } else {
+          setDraft(d => d && { ...d, lines: withFoundLots(d.lines, line, lots) });
+          setFoundAsk(a => a && { ...a, busy: false, spare: now, free: a.free - spare + now, qtyText: String(left), already: now });
+        }
+        return;
+      }
       setFoundAsk(a => a && { ...a, busy: false });
       handleFetchError(e);
     }
@@ -2291,7 +2301,7 @@ function SellOrderDetail({ id, onToast }: {
                                         const over = want - cap;
                                         const spare = foundSpare(draft.lines, l);
                                         if (over <= spare) {
-                                          setDraft(d => d && { ...d, lines: fillFoundSpare(d.lines, l, over) });
+                                          setDraft(d => d && { ...d, lines: fillFoundSpare(d.lines, l, over, foundLine) });
                                         } else {
                                           setFoundAsk({ line: l, free: cap + spare, spare, qtyText: String(over - spare), note: '', busy: false });
                                         }
@@ -2754,6 +2764,9 @@ function SellOrderDetail({ id, onToast }: {
                 free: foundAsk.free, n: foundQty(foundAsk.qtyText) ?? 0,
               })}
             </p>
+            {foundAsk.already !== undefined && (
+              <p className="found-form-lead" role="status">{t('sodFoundAlready', { n: foundAsk.already })}</p>
+            )}
             <label className="found-field">
               {t('sodFoundQty')}
               <input
