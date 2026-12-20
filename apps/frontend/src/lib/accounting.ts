@@ -6,7 +6,7 @@ import {
   accountingReviewActions, addDays, addMonths, startOfMonth, startOfYear, todayIn,
   type AccountingChanges, type AccountingCheck, type AccountingMismatch, type AccountingCurrency, type AccountingDirection,
   type AccountingKind, type AccountingMethod, type AccountingReviewState, type AccountingReviewTab,
-  type AccountingTargetType, type IsoDate,
+  type AccountingTargetType, type IsoDate, type SellOrderFeeType,
 } from '@recycle-erp/shared';
 
 // The RMB Flow: the API client both shells use, and the small pure helpers
@@ -21,6 +21,8 @@ export type AcctEntry = {
   manager: { id: string; name: string };
   target: { type: AccountingTargetType; id: string } | null;
   counterparty: string | null; reference: string | null; note: string | null;
+  // Set on a fee only; optional for deploy skew.
+  feeType?: SellOrderFeeType | null; feeName?: string | null;
   createdAt: string; updatedAt: string;
   createdBy: { id: string; name: string } | null;
   voided: { at: string; by: string | null; reason: string } | null;
@@ -114,7 +116,8 @@ export type AcctFx = { rate: number; source: string; effectiveDate: string };
 export type AcctSummary = {
   from: IsoDate; to: IsoDate;
   opening: number; received: number; paid: number; closing: number;
-  byKind: Record<AccountingKind, { received: number; paid: number; count: number }>;
+  // A backend older than this bundle leaves out a kind it doesn't know.
+  byKind: Partial<Record<AccountingKind, { received: number; paid: number; count: number }>>;
   managers: { id: string; name: string; balance: number }[];
   first: IsoDate | null;
   fx: AcctFx;
@@ -152,6 +155,7 @@ export type AcctEntryBody = {
   direction: AccountingDirection; kind: AccountingKind; amount: number; currency: AccountingCurrency;
   fxRate: number | null; method: AccountingMethod; occurredOn: IsoDate; managerId: string;
   targetId: string | null; counterparty: string | null; note: string | null;
+  feeType: SellOrderFeeType | null; feeName: string | null;
 };
 
 // Which record's side of the book a card shows.

@@ -5,7 +5,7 @@
 
 import type { Sql } from 'postgres';
 import {
-  ALL_ACCESS, GRANTABLE_ACCESS, builtInAccess, parseAccess,
+  ALL_ACCESS, GRANTABLE_ACCESS, builtInAccess, parseAccess, withoutOrphans,
   type AccessEvent, type AccessEventKind, type AccessKey,
 } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
@@ -155,7 +155,7 @@ export async function listRoles(sql: Sql): Promise<{ mode: GateMode; roles: Role
 export async function createRole(
   sql: Sql, input: { name?: unknown; access?: unknown }, actorId: string,
 ): Promise<{ id: string }> {
-  const access = grantable(input.access ?? [], 'access');
+  const access = withoutOrphans(grantable(input.access ?? [], 'access'));
   return sql.begin(async (tx) => {
     await beginAccessWriteTx(tx, actorId);
     const name = await freeNameTx(tx, input.name, null);
@@ -174,7 +174,7 @@ export async function editRole(
   if (input.name === undefined && input.access === undefined) {
     throw new AccessRefusal(400, 'name or access required');
   }
-  const asked = input.access === undefined ? null : grantable(input.access, 'access');
+  const asked = input.access === undefined ? null : withoutOrphans(grantable(input.access, 'access'));
   await sql.begin(async (tx) => {
     await beginAccessWriteTx(tx, actorId);
     const role = await roleTx(tx, id);
@@ -332,7 +332,8 @@ export async function setMemberExtras(sql: Sql, id: string, asked: unknown, acto
     if (member.roleRow.id === LOCKED_ROLE_ID && keys.length > 0) {
       throw new AccessRefusal(400, 'A manager already has every access');
     }
-    const after = without(keys, member.roleRow.access);
+    // The tab an extra is a part of may come from the role.
+    const after = without(withoutOrphans([...member.roleRow.access, ...keys]), member.roleRow.access);
     if (after.some((k) => k !== 'ebay.view')) await assertEnforcingTx(tx);
     if (!loses(member.extras, after) && !loses(after, member.extras)) return;
     await writeExtrasTx(tx, id, member.extras, after, actorId);

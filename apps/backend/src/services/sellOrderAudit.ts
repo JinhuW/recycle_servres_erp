@@ -30,7 +30,12 @@ export type SellOrderEventKind =
   | 'closed'
   | 'reopened'
   | 'signed_off'
-  | 'signoff_withdrawn';
+  | 'signoff_withdrawn'
+  // A share of a bank payment filed as this order's cost. A fee recorded in
+  // the RMB Flow keeps its history on its own entry.
+  | 'fee_linked'
+  | 'fee_edited'
+  | 'fee_unlinked';
 
 // Header fields PATCH /api/sell-orders/:id may touch on the sell_orders row.
 // Status is intentionally excluded — it moves through POST /:id/status which

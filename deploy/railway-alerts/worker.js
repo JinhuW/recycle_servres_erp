@@ -5,7 +5,10 @@
 // sendMessage can't take. `POST /alert` takes our own senders (uptime monitor,
 // reddit watchdog), which name a topic key and leave the group and thread ids
 // to this file's config. This runs on Cloudflare rather than Railway so an
-// alert still gets out while Railway is the thing failing.
+// alert still gets out while Railway is the thing failing. For the same reason
+// the cron trigger checks the ERP from here: on 2026-12-13 every Railway
+// project stopped for 11.5 hours, the uptime monitor among them, and nothing
+// said so.
 
 const TOPIC_BY_TYPE = {
   'Deployment.failed': 'deploy_failed',
@@ -57,23 +60,92 @@ export default {
     }
     console.log(JSON.stringify(payload));
 
-    const { text, topic } = route.render(payload);
-    const thread = env.TOPICS && Object.hasOwn(env.TOPICS, topic) ? env.TOPICS[topic] : undefined;
-    let sent = await send(env, text, thread);
-    // A topic deleted in Telegram must not swallow the alert: General still
-    // reaches the same people.
-    if (!sent.ok && thread !== undefined && /thread not found/i.test(sent.description)) {
-      sent = await send(env, text, undefined);
-    }
-    if (!sent.ok) {
-      console.error(`telegram rejected the alert: ${sent.description}`);
+    if (!(await deliver(env, route.render(payload)))) {
       // Railway retries a non-2xx delivery up to three times; our senders
       // retry on their next tick.
       return new Response('Telegram rejected the alert', { status: 502 });
     }
     return new Response(null, { status: 204 });
   },
+
+  async scheduled(event, env) {
+    await checkErp(env, event.scheduledTime);
+  },
 };
+
+const STATE_KEY = 'erp-watch';
+const REMIND_MS = 6 * 60 * 60 * 1000;
+
+// State is written only when it changes: up is no key at all, so a healthy ERP
+// costs one read a run. `alertedAt` is set once an alert has got out, so one
+// Telegram refused is tried again on the next run.
+export async function checkErp(env, now) {
+  const state = await env.STATE.get(STATE_KEY, 'json');
+  const fault = await erpFault(env.ERP_HEALTH_URL);
+
+  if (!fault) {
+    if (!state) return;
+    if (state.alertedAt) {
+      const sent = await deliver(env, alertMessage({
+        topic: 'erp_uptime',
+        status: 'resolved',
+        title: 'recycle-erp prod is back',
+        lines: [`Down for about ${duration(now - state.downSince)}, seen from outside Railway.`],
+      }));
+      if (!sent) return;
+    }
+    await env.STATE.delete(STATE_KEY);
+    return;
+  }
+
+  console.error(`erp check failed: ${fault}`);
+  // One failed run is a deploy or a blip; the second says it is down.
+  if (!state) {
+    await env.STATE.put(STATE_KEY, JSON.stringify({ downSince: now }));
+    return;
+  }
+  if (state.alertedAt && now - state.alertedAt < REMIND_MS) return;
+  const sent = await deliver(env, alertMessage({
+    topic: 'erp_uptime',
+    status: 'firing',
+    title: state.alertedAt ? 'recycle-erp prod is STILL DOWN' : 'recycle-erp prod DOWN',
+    lines: [
+      `${env.ERP_HEALTH_URL} -> ${fault}`,
+      `Down for about ${duration(now - state.downSince)}, seen from outside Railway. If every project is down, check Railway's Usage and Billing pages.`,
+    ],
+  }));
+  if (sent) await env.STATE.put(STATE_KEY, JSON.stringify({ ...state, alertedAt: now }));
+}
+
+// What is wrong with the ERP, or null. 429 is the edge limiting this check,
+// which says nothing about the app.
+async function erpFault(url) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { 'User-Agent': 'railway-alerts-watch' } });
+    await res.body?.cancel();
+    return res.ok || res.status === 429 ? null : `HTTP ${res.status}`;
+  } catch (e) {
+    return e?.name === 'TimeoutError' ? 'no answer in 15 s' : 'no connection';
+  }
+}
+
+function duration(ms) {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+// Sends to the topic's thread. False when Telegram refused it.
+async function deliver(env, { text, topic }) {
+  const thread = env.TOPICS && Object.hasOwn(env.TOPICS, topic) ? env.TOPICS[topic] : undefined;
+  let sent = await send(env, text, thread);
+  // A topic deleted in Telegram must not swallow the alert: General still
+  // reaches the same people.
+  if (!sent.ok && thread !== undefined && /thread not found/i.test(sent.description)) {
+    sent = await send(env, text, undefined);
+  }
+  if (!sent.ok) console.error(`telegram rejected the alert: ${sent.description}`);
+  return sent.ok;
+}
 
 function railwayMessage(payload) {
   return { text: format(payload), topic: topicKey(String(payload.type ?? '')) };

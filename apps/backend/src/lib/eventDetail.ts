@@ -22,6 +22,15 @@ export function visibleDetailSql(sql: SqlLike, u: User): postgres.PendingQuery<p
   return hidden.length === 0 ? sql`e.detail` : sql`(e.detail - ${hidden}::text[])`;
 }
 
+/**
+ * The stock ledger's rows (`e`) for someone who reads every lot: without its
+ * prices and costs, the rows that only say one of them changed are left out.
+ */
+export function stockEventsFrag(sql: SqlLike, u: User): postgres.PendingQuery<postgres.Row[]> {
+  return canRead(u, 'inventory_costs.view') ? sql`TRUE`
+    : sql`(e.kind <> 'priced' AND COALESCE(e.detail->>'field', '') NOT IN ('unitCost', 'sellPrice'))`;
+}
+
 /** A price reading's source, without the sell order a sale or bid came from for someone who can't view those. */
 export function visiblePriceSourceSql(sql: SqlLike, u: User): postgres.PendingQuery<postgres.Row[]> {
   return canRead(u, 'sellorders.view') ? sql`e.source` : sql`regexp_replace(e.source, '^(sale|bid):.*$', '\\1')`;

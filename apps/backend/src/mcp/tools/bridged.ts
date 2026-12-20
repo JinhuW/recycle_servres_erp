@@ -65,7 +65,7 @@ const CORE_TOOLS: BridgedTool[] = [
 
   tool('finance:read', 'get_accounting_summary', 'Accounting summary',
     'The internal CNY ledger (Accounting page) for a window: opening balance, received, paid and closing balance ' +
-    '(amounts in CNY), the split by kind (purchase, commission, sale, after_sales, other), each manager\'s running ' +
+    '(amounts in CNY), the split by kind (purchase, commission, sale, after_sales, fee, other), each manager\'s running ' +
     'balance (the cash they hold for the company), the review backlog and the FX rate used. from and to are ' +
     'required; managerId narrows to one manager\'s entries.',
     { from: DATE('window start'), to: DATE('window end, inclusive'), managerId: S('a manager\'s user id') },
@@ -79,7 +79,7 @@ const CORE_TOOLS: BridgedTool[] = [
     {
       from: DATE('on or after'), to: DATE('on or before'),
       direction: S('money in or out', { enum: ['in', 'out'] }),
-      kind: S('entry kind', { enum: ['purchase', 'commission', 'sale', 'after_sales', 'other'] }),
+      kind: S('entry kind', { enum: ['purchase', 'commission', 'sale', 'after_sales', 'fee', 'other'] }),
       method: S('payment method', { enum: ['bank', 'alipay', 'wechat', 'cash', 'other'] }),
       review: S('review state', { enum: ['open', 'changed', 'queried', 'reviewed'] }),
       managerId: S('a manager\'s user id'),
@@ -100,7 +100,8 @@ const CORE_TOOLS: BridgedTool[] = [
   tool('finance:read', 'get_accounting_for_record', 'Accounting for a record',
     'Every ledger entry tied to one purchase order, sell order or after-sales case: what was paid or received ' +
     'for it, and by whom. For a PO it returns two sides, purchase (paid to the supplier) and commission (paid to ' +
-    'the purchaser); a side with no entries is null.',
+    'the purchaser); a side with no entries is null. A sell order leaves out its fees (shipping, customs): those are ' +
+    'list_accounting_entries with kind fee and q set to the order id.',
     {
       kind: S('the record type', { enum: ['po', 'sell_order', 'after_sales'] }),
       id: S('the record id, e.g. PO-1234, SO-1234 or an after-sales id'),
