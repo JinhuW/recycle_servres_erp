@@ -454,6 +454,34 @@ describe('eBay listings', () => {
       expect(listing.lot.stock).toMatchObject({ heldForEbay: 3, sellable: line.qty - 4 });
     });
 
+    it('a second order closing later does not bring back units the first one lost', async () => {
+      const { token } = await loginAs(ALEX);
+      const { token: op } = await loginAs(EBAY);
+      const line = await freeSellableLine(token, 5);
+      const { body: { ids: [id] } } = await list(token, line.id, [{ qty: 4, listPrice: 30 }]);
+      await linkItem(op, id, '255012345702');
+      const { body: first } = await markSold(op, id, 2);
+      const { body: second } = await markSold(op, id, 2);
+      expect((await api('PATCH', `/api/sell-orders/${first.sellOrderId}`, {
+        token, body: { lines: [{
+          inventoryId: line.id, category: 'RAM', label: 'x', qty: 0, unitPrice: 39, warehouseId: null, condition: null,
+        }] },
+      })).status).toBe(200);
+      const read = async () => (await api<{
+        listing: { status: string; qty: number; remaining: number; lot: { stock: { heldForEbay: number } } };
+      }>('GET', `/api/ebay/listings/${id}`, { token })).body.listing;
+      const close = async (so: string) => expect((await api('POST', `/api/sell-orders/${so}/status`, {
+        token, body: { to: 'Closed', closeReasonId: 'customer_cancelled', note: 'buyer cancelled on eBay' },
+      })).status).toBe(200);
+
+      await close(first.sellOrderId);
+      expect(await read()).toMatchObject({ status: 'Sold', qty: 2, remaining: 0 });
+      await close(second.sellOrderId);
+      const back = await read();
+      expect(back).toMatchObject({ status: 'Listed', qty: 2, remaining: 2 });
+      expect(back.lot.stock.heldForEbay).toBe(2);
+    });
+
     it('the sale can still be restored and confirmed while the lot has the units', async () => {
       const { op, line, sale, token } = await closeWithLeft(2, 2, 1);
       expect((await api('POST', `/api/ebay/sales/${sale.saleId}/restore`, { token: op })).status).toBe(200);

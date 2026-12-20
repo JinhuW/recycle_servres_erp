@@ -309,7 +309,7 @@ Every ops alert goes to the "Homelab Alerts" Telegram forum group
 | Topic (thread id) | Source | Sends as |
 | --- | --- | --- |
 | Railway · Deploy failed (2), · Crashed (3), · CPU/RAM (4), · Volumes (5) | Railway webhooks → relay `POST /` | `@Jinhu_homelab_bot` |
-| ERP · Uptime (15) | `deploy/railway-uptime/check.sh` → relay `POST /alert` | `@Jinhu_homelab_bot` |
+| ERP · Uptime (15) | `deploy/railway-uptime/check.sh` → relay `POST /alert`, and the relay's own cron | `@Jinhu_homelab_bot` |
 | Reddit · Workers (16), · Errors (17) | the reddit api's watch → relay `POST /alert` | `@Jinhu_homelab_bot` |
 | WeChat · Daily report (28) | memtrade's daily run on the Mac (`src/alert.ts`, `scripts/daily-report.sh`) → relay `POST /alert` | `@Jinhu_homelab_bot` |
 | Homelab · Prometheus (12) | Alertmanager on `10.10.60.5` (0.28.1+; 0.27 has no `message_thread_id`), its own `telegram_configs` | `@Jinhu_homelab_bot` |
@@ -345,6 +345,13 @@ them and recreate only `rs-coordinator`.
     gitignored).
 
   Rotating it means `wrangler secret put ALERT_TOKEN` and updating all three.
+- **It also checks the ERP itself** (`checkErp`, cron `*/5`), because the
+  uptime monitor runs on Railway and stops with it: on 2026-12-13 every
+  project was down for 11.5 hours and nothing said so. It asks the Railway
+  origin's `/api/health` (`ERP_HEALTH_URL`), alerts to ERP · Uptime after two
+  failed runs, reminds every 6 hours and says when it is back. In an ordinary
+  outage both monitors post. Its state is one key, `erp-watch`, in the KV
+  namespace `railway-alerts-state`, absent while the ERP is up.
 - It runs on Cloudflare so an alert still gets out while Railway is down.
   Deploy with `npx wrangler@4.146.0 deploy` from that directory, with
   `CLOUDFLARE_API_TOKEN` unset.

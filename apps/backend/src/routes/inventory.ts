@@ -14,6 +14,7 @@ import {
 import { allLimited } from '../lib/concurrency';
 import { log } from '../lib/log';
 import { lockOrdersForLinesTx } from '../services/orderLocks';
+import { foundFree, foundLotsByLine, type FoundLot } from '../services/foundLots';
 import { mergedSpec, specVal, validateLineInput } from '../lib/orderInput';
 import { buildXlsxWorkbook, xlsxResponse, datedFilename, type XlsxColumn } from '../lib/xlsx';
 import {
@@ -1740,7 +1741,7 @@ inventory.post('/:id/found', async (c) => {
   const id = c.req.param('id');
   if (!UUID_RE.test(id)) return c.json({ error: 'Not found' }, 404);
   const body = (await c.req.json().catch(() => null)) as {
-    qty?: unknown; note?: unknown; sellOrderId?: unknown;
+    qty?: unknown; note?: unknown; sellOrderId?: unknown; knownFree?: unknown;
   } | null;
   if (!body) return c.json({ error: 'invalid body' }, 400);
   const qty = body.qty;
@@ -1752,6 +1753,14 @@ inventory.post('/:id/found', async (c) => {
   if (note.length > 200) return c.json({ error: 'note must be ≤200 characters' }, 400);
   const sellOrderId = typeof body.sellOrderId === 'string' && body.sellOrderId.trim()
     ? body.sellOrderId.trim() : null;
+  // The free found units the page already shows. A different number here means
+  // it is asking again for units it has not heard were added: the answer was
+  // lost, the page was reloaded before its order was saved, or another tab did
+  // it. Left out by the lot editor and by older pages, which aren't checked.
+  const knownFree = body.knownFree;
+  if (knownFree !== undefined && (typeof knownFree !== 'number' || !Number.isInteger(knownFree) || knownFree < 0)) {
+    return c.json({ error: 'knownFree must be a whole number' }, 400);
+  }
 
   const sql = getDb(c.env);
   type Outcome =
@@ -1760,7 +1769,8 @@ inventory.post('/:id/found', async (c) => {
     | { kind: 'notStock'; status: string }
     | { kind: 'soNotFound' }
     | { kind: 'soClosed'; status: string }
-    | { kind: 'ok'; foundId: string; sourceId: string; ref: string; foundFree: number };
+    | { kind: 'changed'; foundLots: FoundLot[] }
+    | { kind: 'ok'; foundId: string; sourceId: string; ref: string; foundLots: FoundLot[] };
   // Lock order is orderLocks.ts's: the PO, then the sell order, then the
   // source lot and its found lots sorted by id. Taking the sell order after a
   // line deadlocked against its save, which locks the header first.
@@ -1798,6 +1808,11 @@ inventory.post('/:id/found', async (c) => {
     // take the stage's stock status, not Sold.
     const status = LINE_STATUS_FOR_LIFECYCLE[po.lifecycle] ?? (src.status as string);
     if (!isSellableLineStatus(status)) return { kind: 'notStock', status };
+    const lotsNow = async () => (await foundLotsByLine(tx, [sourceId], sellOrderId)).get(sourceId) ?? [];
+    if (knownFree !== undefined) {
+      const lots = await lotsNow();
+      if (foundFree(lots) !== knownFree) return { kind: 'changed', foundLots: lots };
+    }
 
     // One found lot per source lot where it stands; a lot already moved off
     // on a transfer is somewhere else and gets its own. Only one already at
@@ -1874,13 +1889,7 @@ inventory.post('/:id/found', async (c) => {
         partNumber: src.part_number ?? null, qty, note,
       });
     }
-    // What the sell order may grow its found line to: the lot less what other
-    // orders and listings hold. A reused lot can already be partly claimed.
-    const [{ free }] = await tx<{ free: number }[]>`
-      SELECT (ol.qty - ${committedQtySql(tx, tx`ol.id`, { excludeOrderId: sellOrderId })})::int AS free
-      FROM order_lines ol WHERE ol.id = ${foundId}
-    `;
-    return { kind: 'ok', foundId, sourceId, ref, foundFree: Math.max(0, free) };
+    return { kind: 'ok', foundId, sourceId, ref, foundLots: await lotsNow() };
   });
 
   if (outcome.kind === 'notFound') return c.json({ error: 'Not found' }, 404);
@@ -1894,9 +1903,18 @@ inventory.post('/:id/found', async (c) => {
   if (outcome.kind === 'soClosed') {
     return c.json({ error: `the sell order is ${outcome.status}; found units can only go on an open order` }, 409);
   }
+  if (outcome.kind === 'changed') {
+    return c.json({
+      error: 'found units were already added for this product',
+      code: 'found_changed', foundLots: outcome.foundLots,
+    }, 409);
+  }
   return c.json({
     ok: true, foundLineId: outcome.foundId, sourceLineId: outcome.sourceId, ref: outcome.ref,
-    foundFree: outcome.foundFree,
+    // What the sell order may grow its found line to: a reused lot can already
+    // be partly claimed.
+    foundFree: outcome.foundLots.find(l => l.inventoryId === outcome.foundId)?.free ?? 0,
+    foundLots: outcome.foundLots,
   });
 });
 

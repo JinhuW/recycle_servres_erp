@@ -56,6 +56,12 @@ together with its other side (root AGENTS.md → *Contracts*).
   past it onto busy connections, so an unbounded `Promise.all` on a hot page
   queues other requests behind it.  Never use it inside `sql.begin` — a
   transaction is one connection.
+- **postgres.js is patched** (`patches/postgres@3.4.9.patch`, and the same file
+  under `trackers/reddit/`): unpatched, a connection Postgres closes inside a
+  transaction exits the process (`tests/db-connection-drop.test.ts`).  A
+  version bump has to carry the patch or pass that test without it.  pnpm can
+  report "Already up to date" and skip a changed patch; install with
+  `--config.optimisticRepeatInstall=false`.
 - **Transactions use `sql.begin(async (tx) => …)`** (postgres.js).  Multi-table
   writes that have to be atomic (notably anywhere `notify` is involved — see
   `lib/notify.ts`) must run inside `sql.begin` and pass `tx` down, not a
