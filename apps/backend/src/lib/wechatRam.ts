@@ -1,5 +1,9 @@
 import type { Sql } from 'postgres';
-import { WECHAT_RAM_RULES, newestQuotes, readRamQuotes, type WechatPoint } from '@recycle-erp/shared';
+import {
+  WECHAT_PRICE_BUCKETS, WECHAT_RAM_RULES, fillRamSpec, isFullSpec, newestQuotes, ramSpecKey, readRamQuotes, shiftDate,
+  type WechatPoint, type WechatPriceBucket, type WechatRamDdr, type WechatRamFact, type WechatRamPopular,
+  type WechatRamPrice, type WechatRamSpec, type WechatRamWord,
+} from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
 import { log } from './log';
 
@@ -87,4 +91,147 @@ export function startWechatRamLoop(sql: Sql): { stop(): void } {
   first.unref?.();
   handle.unref?.();
   return { stop() { clearTimeout(first); clearInterval(handle); } };
+}
+
+type SpecRow = {
+  ddr: WechatRamDdr | null; brand: WechatRamSpec['brand']; capacityGb: number; code: string;
+  speed: number | null; rank: string | null; form: WechatRamSpec['form'];
+};
+type DayQuote = SpecRow & {
+  senderId: string; side: 'buy' | 'sell'; bucket: WechatPriceBucket | null; usable: boolean;
+  price: string | null; lastAt: Date;
+};
+type WindowRow = SpecRow & { senderId: string; bid: boolean; bucket: WechatPriceBucket | null };
+
+const PRICE_OUTLIER = 2.5;
+const PRICED_BIDDERS = 3;
+const COVERAGE_DAYS = 7;
+const FILL_DAYS = 30;
+
+const specOf = (r: SpecRow): WechatRamSpec => ({
+  ddr: r.ddr, brand: r.brand, capacityGb: r.capacityGb, code: r.code, speed: r.speed, rank: r.rank, form: r.form,
+});
+const specId = (r: SpecRow) => [r.ddr, r.brand, r.capacityGb, r.code, r.speed, r.rank, r.form].join('|');
+
+function median(sorted: number[]): number {
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/** Each trader's newest usable price in the bucket most traders used; the median of those within 2.5x of the first median. */
+function priceOf(quotes: readonly DayQuote[]): WechatRamPrice | null {
+  const newest = new Map<WechatPriceBucket, Map<string, DayQuote>>();
+  for (const q of quotes) {
+    if (!q.usable || !q.bucket || q.price == null) continue;
+    const byTrader = newest.get(q.bucket) ?? new Map<string, DayQuote>();
+    const cur = byTrader.get(q.senderId);
+    if (!cur || q.lastAt > cur.lastAt) byTrader.set(q.senderId, q);
+    newest.set(q.bucket, byTrader);
+  }
+  let best: WechatPriceBucket | null = null;
+  for (const b of WECHAT_PRICE_BUCKETS) {
+    if (newest.has(b) && (best == null || newest.get(b)!.size > newest.get(best)!.size)) best = b;
+  }
+  if (best == null) return null;
+  const prices = [...newest.get(best)!.values()].map((q) => Number(q.price)).sort((a, b) => a - b);
+  const first = median(prices);
+  const kept = prices.filter((p) => p <= first * PRICE_OUTLIER && p >= first / PRICE_OUTLIER);
+  return { bucket: best, median: Math.round(median(kept) * 100) / 100, traders: kept.length };
+}
+
+const countTraders = (qs: readonly { senderId: string }[]) => new Set(qs.map((q) => q.senderId)).size;
+
+/** One day's popular modules for a generation; a day not fully built answers `ready: false`. */
+export async function readPopularRam(sql: Sql, date: string, ddr: WechatRamDdr): Promise<WechatRamPopular | null> {
+  const [day] = await sql<{ ready: boolean }[]>`
+    SELECT (ram_rules IS NOT DISTINCT FROM ${WECHAT_RAM_RULES} AND stored_points >= point_count) AS ready
+      FROM wechat_market_days WHERE report_date = ${date}
+  `;
+  if (!day) return null;
+  const out: WechatRamPopular = {
+    date, ddr, ready: day.ready, words: [], unplaced: 0, coverage: { groups: 0, priced: 0 },
+  };
+  if (!day.ready) return out;
+
+  const from7 = shiftDate(date, 1 - COVERAGE_DAYS);
+  const from30 = shiftDate(date, 1 - FILL_DAYS);
+  // Days built under older rules, or half pushed, are left out of every window.
+  const built = sql`(
+    SELECT d.report_date FROM wechat_market_days d
+     WHERE d.ram_rules IS NOT DISTINCT FROM ${WECHAT_RAM_RULES} AND d.stored_points >= d.point_count
+  )`;
+  const window = await sql<WindowRow[]>`
+    SELECT DISTINCT q.ddr, q.brand, q.capacity_gb AS "capacityGb", q.code, q.speed, q.rank, q.form,
+           q.sender_id AS "senderId", (q.side = 'buy' AND q.usable AND q.bucket IS NOT NULL) AS bid, q.bucket
+      FROM wechat_ram_quotes q
+     WHERE q.report_date BETWEEN ${from7} AND ${date} AND q.report_date IN ${built}
+  `;
+  const dayQuotes = await sql<DayQuote[]>`
+    SELECT ddr, brand, capacity_gb AS "capacityGb", code, speed, rank, form, sender_id AS "senderId", side,
+           bucket, usable, price, last_at AS "lastAt"
+      FROM wechat_ram_quotes
+     WHERE report_date = ${date} AND (ddr IS NULL OR ddr = ${ddr})
+  `;
+  // Only the codes the 7 days use can need filling, so the 30-day facts stay small.
+  const facts = await sql<WechatRamFact[]>`
+    SELECT q.ddr, q.brand, q.capacity_gb AS "capacityGb", q.code, q.speed, q.rank, q.form,
+           COUNT(DISTINCT q.sender_id)::int AS traders
+      FROM wechat_ram_quotes q
+      JOIN (SELECT DISTINCT capacity_gb, code FROM wechat_ram_quotes
+             WHERE report_date BETWEEN ${from7} AND ${date} AND report_date IN ${built}) c
+        ON c.capacity_gb = q.capacity_gb AND c.code = q.code
+     WHERE q.report_date BETWEEN ${from30} AND ${date} AND q.report_date IN ${built}
+     GROUP BY q.ddr, q.brand, q.capacity_gb, q.code, q.speed, q.rank, q.form
+  `;
+
+  const filledCache = new Map<string, WechatRamSpec>();
+  const fill = (r: SpecRow): WechatRamSpec => {
+    const id = specId(r);
+    let spec = filledCache.get(id);
+    if (!spec) { spec = fillRamSpec(specOf(r), facts).spec; filledCache.set(id, spec); }
+    return spec;
+  };
+
+  const groups = new Map<string, Map<WechatPriceBucket, Set<string>>>();
+  for (const r of window) {
+    const spec = fill(r);
+    if (spec.ddr !== ddr || !isFullSpec(spec)) continue;
+    const key = ramSpecKey(spec);
+    const buckets = groups.get(key) ?? new Map<WechatPriceBucket, Set<string>>();
+    if (r.bid) {
+      const bidders = buckets.get(r.bucket!) ?? new Set<string>();
+      bidders.add(r.senderId);
+      buckets.set(r.bucket!, bidders);
+    }
+    groups.set(key, buckets);
+  }
+  out.coverage = {
+    groups: groups.size,
+    priced: [...groups.values()].filter((b) => [...b.values()].some((s) => s.size >= PRICED_BIDDERS)).length,
+  };
+
+  const words = new Map<string, { spec: WechatRamSpec; stated: boolean; quotes: DayQuote[] }>();
+  const unplaced = new Set<string>();
+  for (const q of dayQuotes) {
+    const spec = fill(q);
+    if (spec.ddr == null) { unplaced.add(q.senderId); continue; }
+    if (spec.ddr !== ddr) continue;
+    const stated = isFullSpec(spec);
+    const shown = stated ? spec : { ...spec, speed: null, rank: null, form: null };
+    const key = ramSpecKey(spec);
+    const w = words.get(key) ?? { spec: shown, stated, quotes: [] };
+    w.quotes.push(q);
+    words.set(key, w);
+  }
+  out.unplaced = unplaced.size;
+  out.words = [...words].map(([key, w]): WechatRamWord => {
+    const buys = w.quotes.filter((q) => q.side === 'buy');
+    const sells = w.quotes.filter((q) => q.side === 'sell');
+    return {
+      ...w.spec, key, stated: w.stated,
+      traders: countTraders(w.quotes), buyers: countTraders(buys), sellers: countTraders(sells),
+      bid: w.stated ? priceOf(buys) : null, ask: w.stated ? priceOf(sells) : null,
+    };
+  }).sort((a, b) => b.traders - a.traders || b.buyers - a.buyers || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return out;
 }

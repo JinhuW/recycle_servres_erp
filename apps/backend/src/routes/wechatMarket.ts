@@ -21,7 +21,7 @@ import { isReportDate, isUuid, parseDayPush, parsePointsPush, parseRerunFinish, 
 import {
   EVIDENCE_LIMIT, HISTORY_DAYS_MAX, listDays, readActivity, readDay, readHistory, readPoints,
 } from '../lib/wechatMarketRead';
-import { buildRamDayTx } from '../lib/wechatRam';
+import { buildRamDayTx, readPopularRam } from '../lib/wechatRam';
 import { expireStale, latestRerun, queueRerun } from '../lib/wechatMarketRerun';
 import { bearerGuard } from '../oauth/guard';
 import type { Env, OAuthCtx, User } from '../types';
@@ -479,6 +479,17 @@ wechat.get('/days/:date/points', async (c) => {
   if (side !== undefined && side !== 'buy' && side !== 'sell') return c.json({ error: 'invalid_side' }, 400);
   const points = await readPoints(getDb(c.env), date, kind, key, side ?? null);
   return c.json({ points, limit: EVIDENCE_LIMIT });
+});
+
+wechat.get('/days/:date/popular', async (c) => {
+  const date = c.req.param('date');
+  const bad = badDate(date);
+  if (bad) return c.json(bad, 400);
+  const ddr = c.req.query('ddr');
+  if (ddr !== 'DDR4' && ddr !== 'DDR5') return c.json({ error: 'invalid_ddr' }, 400);
+  const popular = await readPopularRam(getDb(c.env), date, ddr);
+  if (!popular) return c.json({ error: 'not_found' }, 404);
+  return c.json(popular);
 });
 
 wechat.get('/history', async (c) => {

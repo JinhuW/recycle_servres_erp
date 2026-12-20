@@ -4,7 +4,7 @@
 
 import { decodeRamPart, ramSpeedMts, type RamPartSpec } from './ramPartDecode.js';
 import { ramShortCode } from './ramShortCode.js';
-import type { WechatPoint, WechatPriceBucket, WechatSide } from './wechatMarket.js';
+import { WECHAT_PRICE_BUCKETS, type WechatPoint, type WechatPriceBucket, type WechatSide } from './wechatMarket.js';
 
 /** Bump when the reading rules change; every stored day is rebuilt. */
 export const WECHAT_RAM_RULES = 1;
@@ -153,3 +153,16 @@ export function fillRamSpec(s: WechatRamSpec, facts: readonly WechatRamFact[]): 
   }
   return { spec, filled };
 }
+
+export type WechatRamPrice = { bucket: WechatPriceBucket; median: number; traders: number };
+export type WechatRamWord = WechatRamSpec & {
+  key: string; stated: boolean; // false = the code's "speed or rank not stated" word
+  traders: number; buyers: number; sellers: number;
+  bid: WechatRamPrice | null; ask: WechatRamPrice | null;
+};
+export type WechatRamPopular = {
+  date: string; ddr: WechatRamDdr; ready: boolean;
+  words: WechatRamWord[]; // most traders first, then buyers, then key
+  unplaced: number; // traders whose posts give no generation, even after filling
+  coverage: { groups: number; priced: number }; // full groups in the 7 days to `date`; those with 3+ usable bidders in one bucket
+};

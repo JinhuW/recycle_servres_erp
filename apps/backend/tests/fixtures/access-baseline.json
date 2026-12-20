@@ -165,6 +165,7 @@
   "GET /api/wechat-market/days": ["reached","denied","denied","denied"],
   "GET /api/wechat-market/days/:date": ["reached","denied","denied","denied"],
   "GET /api/wechat-market/days/:date/points": ["reached","denied","denied","denied"],
+  "GET /api/wechat-market/days/:date/popular": ["reached","denied","denied","denied"],
   "GET /api/wechat-market/days/:date/rerun": ["reached","denied","denied","denied"],
   "GET /api/wechat-market/history": ["reached","denied","denied","denied"],
   "GET /api/wechat-market/settings": ["reached","denied","denied","denied"],
