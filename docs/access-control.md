@@ -82,7 +82,7 @@ shows only the parts of the tabs a member holds; with no tab at all it says
 
 ## A warehouse role without costs
 
-Since v1.527.0 a role can work with the stock without learning what it cost.
+Since v1.529.0 a role can work with the stock without learning what it cost.
 On Settings ▸ Roles make a role, for example "Warehouse", and switch on:
 
 - **Inventory › Stock**, and leave **Costs and prices** under it off;
@@ -268,7 +268,7 @@ Release 1 covers tabs and reading. Later releases add, area by area:
   but not change anything there. Writing stays a Manager's
   until that area is converted: Sell orders and After-sales next, then
   Payments and RMB Flow, then Inventory, then the rest. Transfers was opened
-  in v1.527.0.
+  in v1.529.0.
 - **Deciding.** Closing and signing off sell orders, approving POs and
   reviewing RMB entries become their own switches later. Today every active
   Manager is a required sell-order signer and RMB holder.

@@ -15,7 +15,7 @@
 - The API omits the keys (`unit_cost`, `sell_price`, `unit_cost_min/max/avg`); never `null`.
 - Purchasers' reads of their own lots do not change.
 - Both i18n files get every new string. No new `role === 'manager'` checks.
-- Version 1.527.0 with CHANGELOG, FEATURES, access-control.md and DATABASE.md.
+- Version 1.529.0 with CHANGELOG, FEATURES, access-control.md and DATABASE.md.
 
 ## Review Focus
 

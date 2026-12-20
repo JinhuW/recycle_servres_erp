@@ -1,5 +1,5 @@
 ---
-id: RS-731
+id: RS-737
 title: A warehouse role that moves stock without seeing costs
 type: story
 status: done
@@ -7,8 +7,8 @@ priority: P2
 created: 2026-12-19
 reporter: jinhu
 branch: feat/inventory-costs-access
-pr:
-version: 1.527.0
+pr: 1418
+version: 1.529.0
 related: [RS-723]
 ---
 
