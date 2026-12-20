@@ -3,6 +3,7 @@
 // can fill it from other traders and the page can say "not stated".
 
 import { decodeRamPart, ramSpeedMts, type RamPartSpec } from './ramPartDecode.js';
+import { canonicalPartNumber } from './partNumberCanon.js';
 import { ramShortCode } from './ramShortCode.js';
 import { WECHAT_PRICE_BUCKETS, type WechatPoint, type WechatPriceBucket, type WechatSide } from './wechatMarket.js';
 
@@ -23,11 +24,12 @@ export type WechatRamQuote = WechatRamSpec & {
 const BRAND_WORDS: readonly [string, WechatRamBrand][] = [
   ['三星', 'Samsung'], ['海力士', 'SK Hynix'], ['镁光', 'Micron'], ['长鑫', 'CXMT'],
 ];
-const BRANDS: readonly string[] = BRAND_WORDS.map(([, b]) => b);
 
 const FAULTY = /坏|故障|不良|维修/;
 // 拆新 is pulled stock, not factory-new, so it stays out of this list.
 const FACTORY_NEW = /全新|原箱|原盒/;
+// 无故障 and 非全新 say the opposite of the word inside them.
+const DENIED = /(?:无|没有?|非|不是)(?:任何)?(?:坏|故障|不良|维修|全新|原箱|原盒)/g;
 
 function postBrand(brands: readonly string[]): WechatRamBrand | null {
   const found = new Set(BRAND_WORDS.filter(([w]) => brands.some(b => b.includes(w))).map(([, b]) => b));
@@ -40,27 +42,67 @@ function bucketOf(p: WechatPoint): WechatPriceBucket | null {
   return p.tax === '含税' ? 'RMB含税' : p.tax === '未税' ? 'RMB未税' : 'RMB';
 }
 
+// 4DRx4 is the decoder's value for a dual-die load-reduced module; 2S2Rx4 is a
+// 3DS stack it never names, so each stays a rank of its own.
 function rankOf(rank: string | null | undefined): string | null {
-  const m = rank?.trim().match(/^(\d)R[x×]?(\d{1,2})$/i);
-  return m ? `${m[1]}Rx${m[2]}` : null;
+  const text = rank?.trim().toUpperCase();
+  if (!text) return null;
+  const m = text.match(/^(\d(?:D|S\d)?R)[X×*]?(\d{1,2})$/);
+  return m ? `${m[1]}x${m[2]}` : text;
 }
 
-/** What a part number says, for the code it names only; it overrides the post. */
-function partSpec(p: WechatPoint, code: string, capacityGb: number): RamPartSpec | null {
+/** MT/s from a speed or a module rate. 6400 is DDR5's speed unless the module is called DDR3. */
+function mtsOf(speed: string | number | null | undefined, label: string | null | undefined): number | null {
+  if (speed == null) return null;
+  if (String(speed) === '6400' && label !== 'DDR3') return 6400;
+  const n = Number(ramSpeedMts(String(speed)));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Whether a number with no short-code scheme carries the code where its maker puts one. */
+function codeInPlace(pn: string, code: string, spec: RamPartSpec, familyLength: number): boolean {
+  return spec.brand === 'SK Hynix' ? pn.startsWith(code, 6) : pn.includes(code, familyLength);
+}
+
+type PartFacts = {
+  brand: WechatRamBrand | null; generation: string | null; speed: number | null;
+  rank: string | null; form: 'server' | 'pc' | null;
+};
+
+/** What the part numbers say, for the code they name only; it overrides the post. */
+function partFacts(p: WechatPoint, code: string, capacityGb: number, manyCodes: boolean): PartFacts {
+  const named: RamPartSpec[] = [];
+  const contained: RamPartSpec[] = [];
+  const want = canonicalPartNumber(code);
   for (const raw of p.partCodes) {
     // A leading I stands for M on module numbers the post misspelt.
-    const pn = raw.trim().toUpperCase().replace(/^I(?=(?:321|378|393|471))/, 'M');
-    const spec = decodeRamPart(pn)?.spec;
+    const pn = canonicalPartNumber(raw).replace(/^I(?=(?:321|378|386|393|471))/, 'M');
+    const decoded = decodeRamPart(pn);
+    const spec = decoded?.spec;
     if (!spec?.brand) continue;
-    if (ramShortCode({ brand: spec.brand, partNumber: pn }) !== code) continue;
     if (spec.capacity && spec.capacity !== `${capacityGb}GB`) continue;
-    return spec;
+    const short = ramShortCode({ brand: spec.brand, partNumber: pn });
+    if (short === code) named.push(spec);
+    // Beside other codes, three letters can sit in a number that isn't theirs.
+    else if (short == null && (manyCodes ? codeInPlace(pn, want, spec, decoded!.familyLength) : pn.includes(want))) contained.push(spec);
   }
-  return null;
+  const specs = named.length ? named : contained;
+  // Two numbers that disagree settle nothing, so the post's own word stands.
+  const agreed = <V>(read: (s: RamPartSpec) => V | null): V | null => {
+    const values = new Set(specs.map(read).filter((v): v is V & {} => v != null));
+    return values.size === 1 ? [...values][0]! : null;
+  };
+  return {
+    brand: agreed(s => BRAND_WORDS.find(([, b]) => b === s.brand)?.[1] ?? null),
+    generation: agreed(s => s.generation ?? null),
+    speed: agreed(s => mtsOf(s.speed, s.generation)),
+    rank: agreed(s => rankOf(s.rank)),
+    form: agreed(s => (s.type ? (s.type === 'Server' ? 'server' : 'pc') : null)),
+  };
 }
 
 function usableFor(p: WechatPoint): boolean {
-  const cond = p.condition ?? '';
+  const cond = (p.condition ?? '').replace(DENIED, '');
   return bucketOf(p) != null && !p.priceApprox && p.tax !== '含税' && !FAULTY.test(cond) && !FACTORY_NEW.test(cond);
 }
 
@@ -71,17 +113,16 @@ export function readRamQuotes(p: WechatPoint): WechatRamQuote[] {
     if (m) codes.set(`${m[1]} ${m[2]}`, { capacityGb: Number(m[1]), code: m[2]! });
   }
   const stated = postBrand(p.brands);
+  const manyCodes = new Set([...codes.values()].map(c => c.code)).size > 1;
   const usable = usableFor(p);
   const bucket = bucketOf(p);
   const out: WechatRamQuote[] = [];
 
   for (const { capacityGb, code } of codes.values()) {
-    const part = partSpec(p, code, capacityGb);
-    const partBrand = BRANDS.includes(part?.brand ?? '') ? part!.brand as WechatRamBrand : null;
-    const partSpeed = part?.speed ? Number(ramSpeedMts(part.speed)) : NaN;
-    const speed = Number.isFinite(partSpeed) ? partSpeed : p.speed;
+    const part = partFacts(p, code, capacityGb, manyCodes);
+    const label = part.generation ?? p.ddr;
+    const speed = part.speed ?? mtsOf(p.speed, label);
 
-    const label = part?.generation ?? p.ddr;
     let ddr: WechatRamDdr | null;
     if (speed != null && speed >= 4800) ddr = 'DDR5';
     else if (speed != null && speed >= 2133 && speed <= 3200) ddr = 'DDR4';
@@ -89,12 +130,11 @@ export function readRamQuotes(p: WechatPoint): WechatRamQuote[] {
     else ddr = label === 'DDR4' || label === 'DDR5' ? label : null;
     if (ddr == null && label === 'DDR3') continue;
 
-    const rank = rankOf(part?.rank) ?? rankOf(p.rank);
-    const partForm = part?.type ? (part.type === 'Server' ? 'server' : 'pc') : null;
-    const form = partForm ?? p.formFactor ?? (rank?.endsWith('x4') ? 'server' : null);
+    const rank = part.rank ?? rankOf(p.rank);
+    const form = part.form ?? p.formFactor ?? (rank?.endsWith('x4') ? 'server' : null);
 
     out.push({
-      ddr, brand: partBrand ?? stated, capacityGb, code, speed, rank, form,
+      ddr, brand: part.brand ?? stated, capacityGb, code, speed, rank, form,
       senderId: p.senderId, side: p.direction, lastAt: p.lastAt, qty: p.qty,
       price: p.price, bucket, usable,
     });
@@ -119,16 +159,23 @@ export function newestQuotes(quotes: readonly WechatRamQuote[]): WechatRamQuote[
 /** One trader stating one spec. */
 export type WechatRamFact = WechatRamSpec & { senderId: string };
 
-export const isFullSpec = (s: WechatRamSpec): boolean =>
-  s.ddr != null && s.brand != null && s.speed != null && s.rank != null && s.form != null;
+/**
+ * How much of a spec is known. `noForm` lacks only server or PC and is still a
+ * group with prices; `partial` lacks more and shares its code's unpriced word.
+ */
+export type WechatRamDetail = 'full' | 'noForm' | 'partial';
 
-/** The full spec, or ddr|brand|capacity|code when a detail is missing. */
+export function ramSpecDetail(s: WechatRamSpec): WechatRamDetail {
+  if (s.ddr == null || s.brand == null || s.speed == null || s.rank == null) return 'partial';
+  return s.form == null ? 'noForm' : 'full';
+}
+
+/** Every field, or ddr|brand|capacity|code for a partial spec. */
 export function ramSpecKey(s: WechatRamSpec): string {
-  return isFullSpec(s) ? specFields(s) : [s.ddr, s.brand, s.capacityGb, s.code].join('|');
+  return ramSpecDetail(s) !== 'partial' ? specFields(s) : [s.ddr, s.brand, s.capacityGb, s.code].join('|');
 }
 
 const FILL_ORDER = ['brand', 'ddr', 'form', 'speed', 'rank'] as const;
-// Nine in ten, compared in integers so 27 of 30 is not lost to rounding.
 const FILL_MIN_TRADERS = 3;
 
 /** Fills a missing detail that nine in ten traders of the same code agree on. */
@@ -150,6 +197,7 @@ export function fillRamSpec(s: WechatRamSpec, facts: readonly WechatRamFact[]): 
     let total = 0;
     for (const set of voters.values()) total += set.size;
     const [value, who] = [...voters].sort((a, b) => b[1].size - a[1].size)[0] ?? [];
+    // Nine in ten, compared in integers so 27 of 30 is not lost to rounding.
     if (value == null || who!.size < FILL_MIN_TRADERS || who!.size * 10 < total * 9) continue;
     (spec as Record<string, unknown>)[field] = value;
     filled = true;
@@ -159,7 +207,7 @@ export function fillRamSpec(s: WechatRamSpec, facts: readonly WechatRamFact[]): 
 
 export type WechatRamPrice = { bucket: WechatPriceBucket; median: number; traders: number };
 export type WechatRamWord = WechatRamSpec & {
-  key: string; stated: boolean; // false = the code's "speed or rank not stated" word
+  key: string; detail: WechatRamDetail; // a partial word has no speed, rank, form or price
   traders: number; buyers: number; sellers: number;
   bid: WechatRamPrice | null; ask: WechatRamPrice | null;
 };
@@ -167,5 +215,5 @@ export type WechatRamPopular = {
   date: string; ddr: WechatRamDdr; ready: boolean;
   words: WechatRamWord[]; // most traders first, then buyers, then key
   unplaced: number; // traders whose posts give no generation, even after filling
-  coverage: { groups: number; priced: number }; // full groups in the 7 days to `date`; those with 3+ usable bidders in one bucket
+  coverage: { groups: number; priced: number }; // full and noForm groups in the 7 days to `date`; those with 3+ usable bidders in one bucket
 };

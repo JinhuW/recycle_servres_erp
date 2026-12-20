@@ -3848,7 +3848,7 @@ tr.wx-quiet td {
 }
 /* A long part number or note wraps rather than push the prices out of view. */
 .wx-pop .fp-table td:first-child,
-.wx-pop .fp-table .wx-pop-unstated {
+.wx-pop .fp-table .wx-pop-partial {
   white-space: normal;
 }
 @media (max-width: 1190px) {

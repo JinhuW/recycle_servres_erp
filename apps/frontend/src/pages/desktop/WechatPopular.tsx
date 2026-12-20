@@ -23,8 +23,11 @@ const MEASURES: readonly { by: CloudMeasure; key: string }[] = [
 type T = ReturnType<typeof useT>['t'];
 
 const wordName = (w: WechatRamWord) => `${w.code} ${w.capacityGb}G`;
+// Server is the usual case, so only PC and a form nobody stated are marked.
+const formMark = (w: WechatRamWord, t: T) =>
+  (w.detail === 'noForm' ? t('wxPopNoForm') : w.form === 'pc' ? t('wxFormPc') : null);
 const wordSpec = (w: WechatRamWord, t: T) =>
-  (w.stated ? [w.speed, w.rank, w.form === 'pc' ? t('wxFormPc') : null].filter(Boolean).join(' · ') : t('wxPopUnstated'));
+  (w.detail === 'partial' ? t('wxPopPartial') : [w.speed, w.rank, formMark(w, t)].filter(Boolean).join(' · '));
 const brandName = (w: Pick<WechatRamWord, 'brand'>, t: T) => w.brand ?? t('wxPopNoBrand');
 
 export function PopularTab({ date, ddr, onDdr }: {
@@ -89,6 +92,7 @@ export function PopularTab({ date, ddr, onDdr }: {
     ready.coverage.groups > 0
       && t('wxPopCoverage', { priced: ready.coverage.priced, groups: ready.coverage.groups, ddr }),
     ready.unplaced > 0 && t('wxPopUnplaced', { n: ready.unplaced }),
+    ready.words.length > 0 && t('wxPopPriceRule'),
   ].filter((x): x is string => !!x);
 
   return (
@@ -235,7 +239,7 @@ function WordCard({ id, word: w, open, locale }: { id: string; word: CloudWord; 
         <dt>{t('wxColTraders')}</dt><dd>{w.traders}</dd>
         <dt><i className="wx-dot wx-buy" />{t('wxActBuyers')}</dt><dd>{w.buyers}</dd>
         <dt><i className="wx-dot wx-sell" />{t('wxActSellers')}</dt><dd>{w.sellers}</dd>
-        {w.stated && <>
+        {w.detail !== 'partial' && <>
           <dt>{t('wxBid')}</dt><dd><Price price={w.bid} side="buy" locale={locale} /></dd>
           <dt>{t('wxAsk')}</dt><dd><Price price={w.ask} side="sell" locale={locale} /></dd>
         </>}
@@ -282,13 +286,13 @@ function WordList({ words, locale }: { words: WechatRamWord[]; locale: string })
           {rows.map(w => (
             <tr key={w.key}>
               <td>
-                <span className="wx-line"><b>{wordName(w)}</b>{w.form === 'pc' && <span className="chip muted">{t('wxFormPc')}</span>}</span>
+                <span className="wx-line"><b>{wordName(w)}</b>{formMark(w, t) && <span className="chip muted">{formMark(w, t)}</span>}</span>
               </td>
               <td className={w.brand ? undefined : 'fp-muted'}>{brandName(w, t)}</td>
-              {w.stated ? <>
+              {w.detail !== 'partial' ? <>
                 <td className="wx-num">{w.speed}</td>
                 <td>{w.rank}</td>
-              </> : <td colSpan={2} className="fp-muted wx-pop-unstated">{t('wxPopUnstated')}</td>}
+              </> : <td colSpan={2} className="fp-muted wx-pop-partial">{t('wxPopPartial')}</td>}
               <td className="wx-num">{w.traders}</td>
               <td className="wx-num">{w.buyers}</td>
               <td className="wx-num">{w.sellers}</td>

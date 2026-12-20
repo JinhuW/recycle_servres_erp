@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  fillRamSpec, isFullSpec, newestQuotes, ramSpecKey, readRamQuotes,
+  fillRamSpec, newestQuotes, ramSpecDetail, ramSpecKey, readRamQuotes,
   type WechatPoint, type WechatRamFact, type WechatRamQuote, type WechatRamSpec,
 } from '@recycle-erp/shared';
 
@@ -74,6 +74,88 @@ describe('readRamQuotes', () => {
   });
   it('takes capacity from the code row, not the post', () =>
     expect(readRamQuotes(point({ capacityGb: 16, rowKeys: ['code:64G EB2'] }))[0]!.capacityGb).toBe(64));
+
+  describe('ranks', () => {
+    it.each([
+      ['2R4', '2Rx4'], ['2rx8', '2Rx8'], ['1R×8', '1Rx8'], ['1R16', '1Rx16'],
+      ['4DR4', '4DRx4'], ['4DRX4', '4DRx4'], ['4DR×4', '4DRx4'], ['2S2R4', '2S2Rx4'], ['2S2RX4', '2S2Rx4'],
+    ])('reads %s as %s', (posted, rank) =>
+      expect(readRamQuotes(point({ rank: posted }))[0]!.rank).toBe(rank));
+    it('keeps a rank it cannot read as posted, so nothing fills it in', () => {
+      const [q] = readRamQuotes(point({ rank: ' 双面x4 ' }));
+      expect(q!.rank).toBe('双面X4');
+      expect(fillRamSpec(q!, stating(9)).spec.rank).toBe('双面X4');
+      expect(ramSpecKey(q!)).not.toBe(ramSpecKey(q0));
+    });
+    it('treats an empty rank as not stated', () => expect(readRamQuotes(point({ rank: ' ' }))[0]!.rank).toBeNull());
+    it('puts a load-reduced module in one group by post and by part number', () => {
+      const posted = readRamQuotes(point({ brands: ['三星'], capacityGb: 64, speed: 2666, rank: '4DRX4', partCodes: ['BM2'],
+        rawLine: '三星 64G 4DRX4 2666 BM2', rowKeys: ['code:64G BM2'] }))[0]!;
+      const byPart = readRamQuotes(point({ brands: [], capacityGb: 64, speed: null, rank: null, ddr: null,
+        partCodes: ['M386A8K40BM2-CTD'], rawLine: 'M386A8K40BM2-CTD', rowKeys: ['code:64G BM2'] }))[0]!;
+      expect(byPart.rank).toBe('4DRx4');
+      expect(ramSpecKey(byPart)).toBe(ramSpecKey(posted));
+    });
+    it('keeps the posted rank where the part number names none', () => {
+      const [q] = readRamQuotes(point({ brands: ['海力士'], capacityGb: 64, speed: 2400, rank: '4DRX4',
+        partCodes: ['AJR', 'HMAA8GL7AJR4N-UH'], rawLine: 'SK 64G 4DRX4 2400 AJR | HMAA8GL7AJR4N-UH', rowKeys: ['code:64G AJR'] }));
+      expect(q).toMatchObject({ brand: 'SK Hynix', ddr: 'DDR4', speed: 2400, rank: '4DRx4', form: 'server' });
+    });
+  });
+
+  describe('part numbers', () => {
+    const silent = { brands: [], speed: null, rank: null, ddr: null };
+    it('mends I386', () =>
+      expect(readRamQuotes(point({ ...silent, partCodes: ['I386A8K40BI2-CTD'], rawLine: 'I386A8K40BI2-CTD',
+        rowKeys: ['code:64G BI2'] }))[0]).toMatchObject({ brand: 'Samsung', ddr: 'DDR4', speed: 2666, rank: '4DRx4', form: 'server' }));
+    it('reads an SK Hynix DDR5 number the short-code scheme does not cover', () =>
+      expect(readRamQuotes(point({ ...silent, brands: ['海力士'], speed: 5600, partCodes: ['HMCG94AEBRA102N'],
+        rawLine: 'SK 64G 5600 HMCG94AEBRA102N', rowKeys: ['code:64G AEB'] }))[0])
+        .toMatchObject({ brand: 'SK Hynix', ddr: 'DDR5', speed: 5600, rank: '2Rx4', form: 'server' }));
+    it('reads a Micron number', () =>
+      expect(readRamQuotes(point({ ...silent, partCodes: ['MTA36ASF4G72PZ-2G6E1'], rowKeys: ['code:32G 2G6E1'] }))[0])
+        .toMatchObject({ brand: 'Micron', ddr: 'DDR4', speed: 2666, rank: '2Rx4', form: 'server' }));
+    it('does not match a short code by accident when the post names several', () => {
+      const qs = readRamQuotes(point({ ...silent, partCodes: ['HMCG94AEBRA102N', 'MTA36ASF8G72PZ-2G9E1'],
+        rowKeys: ['code:64G AEB', 'code:64G BRA', 'code:64G G72', 'code:64G 2G9E1'] }));
+      expect(qs.map(q => [q.code, q.brand, q.rank])).toEqual([
+        ['AEB', 'SK Hynix', '2Rx4'], ['BRA', null, null], ['G72', null, null], ['2G9E1', 'Micron', '2Rx4'],
+      ]);
+    });
+    it('prefers the number whose scheme names the code', () =>
+      expect(readRamQuotes(point({ ...silent, partCodes: ['HMCG88CB2RA102N', 'M393A4K40CB2-CTD'], rowKeys: ['code:32G CB2'] }))[0])
+        .toMatchObject({ brand: 'Samsung', ddr: 'DDR4', speed: 2666, rank: '2Rx4' }));
+    it('uses the post where two numbers for one code disagree, and null where it is silent', () => {
+      const two = { partCodes: ['M393A4K40CB2-CTD', 'M393A4K40CB2-CVF'], rowKeys: ['code:32G CB2'] };
+      expect(readRamQuotes(point({ ...silent, ...two }))[0])
+        .toMatchObject({ brand: 'Samsung', ddr: 'DDR4', speed: null, rank: '2Rx4', form: 'server' });
+      expect(readRamQuotes(point({ ...silent, ...two, speed: 2933 }))[0]).toMatchObject({ speed: 2933, rank: '2Rx4' });
+    });
+  });
+
+  describe('module rates', () => {
+    it.each([[19200, 2400], [21300, 2666], [25600, 3200]])('reads %i as %i', (posted, speed) =>
+      expect(readRamQuotes(point({ speed: posted, ddr: null }))[0]).toMatchObject({ speed, ddr: 'DDR4' }));
+    it('skips DDR3 posted by its module rate', () =>
+      expect(readRamQuotes(point({ brands: ['海力士'], capacityGb: 16, speed: 12800, rank: '2R4', ddr: 'DDR3', partCodes: ['AFR'],
+        rawLine: 'D3 16G 2R4 12800 AFR', rowKeys: ['code:16G AFR'] }))).toEqual([]));
+    it('keeps 6400 as a DDR5 speed, though DDR3-800 is also sold as 6400', () => {
+      expect(readRamQuotes(point({ speed: 6400, ddr: null }))[0]).toMatchObject({ speed: 6400, ddr: 'DDR5' });
+      expect(readRamQuotes(point({ brands: [], speed: null, rank: null, ddr: null, partCodes: ['M321R8GA0PB0-CXN'],
+        rowKeys: ['code:64G PB0'] }))[0]).toMatchObject({ speed: 6400, ddr: 'DDR5' });
+      expect(readRamQuotes(point({ speed: 6400, ddr: 'DDR3' }))).toEqual([]);
+    });
+  });
+
+  it('leaves server or PC open on an x8 module that does not say', () =>
+    expect(readRamQuotes(point({ brands: ['海力士'], capacityGb: 16, speed: 2933, rank: '2R8', ddr: null, partCodes: ['WFL'],
+      rawLine: 'SK 16G WFL 2933 2R8', rowKeys: ['code:16G WFL'] }))[0])
+      .toMatchObject({ brand: 'SK Hynix', ddr: 'DDR4', speed: 2933, rank: '2Rx8', form: null }));
+
+  it.each(['无故障', '无坏', '非全新', '不是全新', '拆机无故障'])('does not read %s as faulty or factory-new', condition =>
+    expect(readRamQuotes(point({ condition }))[0]!.usable).toBe(true));
+  it.each(['无法维修', '全新无故障', '非全新 坏条', '不良'])('still keeps %s out of the price', condition =>
+    expect(readRamQuotes(point({ condition }))[0]!.usable).toBe(false));
 });
 
 describe('newestQuotes', () => {
@@ -110,13 +192,21 @@ describe('fillRamSpec', () => {
 });
 
 describe('spec keys', () => {
-  it('calls a spec full only when nothing is missing', () => {
-    expect(isFullSpec(q0)).toBe(true);
-    expect(isFullSpec({ ...q0, speed: null })).toBe(false);
+  const noForm = { ...q0, form: null };
+  it('tells a full spec, one missing only server or PC, and one missing more', () => {
+    expect(ramSpecDetail(q0)).toBe('full');
+    expect(ramSpecDetail(noForm)).toBe('noForm');
+    for (const gap of [{ ddr: null }, { brand: null }, { speed: null }, { rank: null }, { speed: null, form: null }]) {
+      expect(ramSpecDetail({ ...q0, ...gap })).toBe('partial');
+    }
   });
   it('keys a full spec by every field and a partial one by the code only', () => {
     expect(ramSpecKey(q0)).not.toBe(ramSpecKey({ ...q0, speed: 2933 }));
     expect(ramSpecKey({ ...q0, speed: null })).toBe(ramSpecKey({ ...q0, rank: null }));
     expect(ramSpecKey({ ...q0, speed: null })).not.toBe(ramSpecKey({ ...q0, speed: null, brand: 'CXMT' }));
+  });
+  it('keeps a module with no server or PC apart from both, and from the partial word', () => {
+    const keys = [noForm, q0, { ...q0, form: 'pc' as const }, { ...noForm, speed: 2933 }, { ...noForm, speed: null }].map(ramSpecKey);
+    expect(new Set(keys).size).toBe(5);
   });
 });

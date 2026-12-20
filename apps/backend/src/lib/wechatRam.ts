@@ -1,7 +1,7 @@
 import type { Sql } from 'postgres';
 import {
-  WECHAT_PRICE_BUCKETS, WECHAT_RAM_RULES, fillRamSpec, isFullSpec, newestQuotes, ramSpecKey, readRamQuotes, shiftDate,
-  type WechatPoint, type WechatPriceBucket, type WechatRamDdr, type WechatRamFact, type WechatRamPopular,
+  WECHAT_PRICE_BUCKETS, WECHAT_RAM_RULES, fillRamSpec, newestQuotes, ramSpecDetail, ramSpecKey, readRamQuotes, shiftDate,
+  type WechatPoint, type WechatPriceBucket, type WechatRamDdr, type WechatRamDetail, type WechatRamFact, type WechatRamPopular,
   type WechatRamPrice, type WechatRamSpec, type WechatRamWord,
 } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
@@ -201,7 +201,7 @@ export async function readPopularRam(sql: Sql, date: string, ddr: WechatRamDdr):
   const groups = new Map<string, Map<WechatPriceBucket, Set<string>>>();
   for (const r of window) {
     const spec = fill(r);
-    if (spec.ddr !== ddr || !isFullSpec(spec)) continue;
+    if (spec.ddr !== ddr || ramSpecDetail(spec) === 'partial') continue;
     const key = ramSpecKey(spec);
     const buckets = groups.get(key) ?? new Map<WechatPriceBucket, Set<string>>();
     if (r.bid) {
@@ -216,16 +216,16 @@ export async function readPopularRam(sql: Sql, date: string, ddr: WechatRamDdr):
     priced: [...groups.values()].filter((b) => [...b.values()].some((s) => s.size >= PRICED_BIDDERS)).length,
   };
 
-  const words = new Map<string, { spec: WechatRamSpec; stated: boolean; quotes: DayQuote[] }>();
+  const words = new Map<string, { spec: WechatRamSpec; detail: WechatRamDetail; quotes: DayQuote[] }>();
   const unplaced = new Set<string>();
   for (const q of dayQuotes) {
     const spec = fill(q);
     if (spec.ddr == null) { unplaced.add(q.senderId); continue; }
     if (spec.ddr !== ddr) continue;
-    const stated = isFullSpec(spec);
-    const shown = stated ? spec : { ...spec, speed: null, rank: null, form: null };
+    const detail = ramSpecDetail(spec);
+    const shown = detail !== 'partial' ? spec : { ...spec, speed: null, rank: null, form: null };
     const key = ramSpecKey(spec);
-    const w = words.get(key) ?? { spec: shown, stated, quotes: [] };
+    const w = words.get(key) ?? { spec: shown, detail, quotes: [] };
     w.quotes.push(q);
     words.set(key, w);
   }
@@ -233,10 +233,11 @@ export async function readPopularRam(sql: Sql, date: string, ddr: WechatRamDdr):
   out.words = [...words].map(([key, w]): WechatRamWord => {
     const buys = w.quotes.filter((q) => q.side === 'buy');
     const sells = w.quotes.filter((q) => q.side === 'sell');
+    const priced = w.detail !== 'partial';
     return {
-      ...w.spec, key, stated: w.stated,
+      ...w.spec, key, detail: w.detail,
       traders: countTraders(w.quotes), buyers: countTraders(buys), sellers: countTraders(sells),
-      bid: w.stated ? priceOf(buys) : null, ask: w.stated ? priceOf(sells) : null,
+      bid: priced ? priceOf(buys) : null, ask: priced ? priceOf(sells) : null,
     };
   }).sort((a, b) => b.traders - a.traders || b.buyers - a.buyers || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return out;

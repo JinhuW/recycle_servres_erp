@@ -3,7 +3,7 @@ import type { WechatRamWord } from '@recycle-erp/shared';
 import { cloudWords, ddrFromQuery, sortWords } from './wechatPopular';
 
 const word = (key: string, over: Partial<WechatRamWord> = {}): WechatRamWord => ({
-  key, stated: true, ddr: 'DDR4', brand: 'Samsung', capacityGb: 32, code: key, speed: 2666, rank: '2Rx4', form: 'server',
+  key, detail: 'full', ddr: 'DDR4', brand: 'Samsung', capacityGb: 32, code: key, speed: 2666, rank: '2Rx4', form: 'server',
   traders: 4, buyers: 2, sellers: 2, bid: null, ask: null,
   ...over,
 });

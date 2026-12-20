@@ -689,7 +689,7 @@ checks({
   writes: ['Run now', 'Re-run', 'Acknowledge'], says: ['Group A went quiet'],
 });
 const wxWord = {
-  key: 'DDR4|Samsung|32|CB2|2666|2Rx4|server', stated: true, ddr: 'DDR4', brand: 'Samsung', capacityGb: 32, code: 'CB2',
+  key: 'DDR4|Samsung|32|CB2|2666|2Rx4|server', detail: 'full', ddr: 'DDR4', brand: 'Samsung', capacityGb: 32, code: 'CB2',
   speed: 2666, rank: '2Rx4', form: 'server', traders: 3, buyers: 2, sellers: 1, bid: null, ask: null,
 };
 checks({

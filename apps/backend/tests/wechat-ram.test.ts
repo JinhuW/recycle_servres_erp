@@ -245,7 +245,7 @@ describe('WeChat popular RAM', () => {
     ]);
     const [w, ...rest] = await wordsOf();
     expect(rest).toHaveLength(0);
-    expect(w).toMatchObject({ traders: 2, buyers: 2, sellers: 1, stated: true, brand: 'Samsung', speed: 5600 });
+    expect(w).toMatchObject({ traders: 2, buyers: 2, sellers: 1, detail: 'full', brand: 'Samsung', speed: 5600 });
   });
 
   it('splits one code by speed and by rank', async () => {
@@ -283,18 +283,39 @@ describe('WeChat popular RAM', () => {
     ]);
   });
 
-  it('shows a post without speed as not stated, unpriced', async () => {
+  it('shows a post without speed as a partial word, unpriced', async () => {
     await seed(D, [
       { sender: 'a', code: 'DM0', speed: 2400, ddr: 'DDR4' }, { sender: 'b', code: 'DM0', speed: 2666, ddr: 'DDR4' },
       { sender: 'c', code: 'DM0', speed: 2400, ddr: 'DDR4' }, { sender: 'd', code: 'DM0', speed: 2666, ddr: 'DDR4' },
       { sender: 'e', code: 'DM0', speed: null, ddr: 'DDR4', price: 650 },
     ]);
     const words = await wordsOf('DDR4');
-    const unstated = words.filter((w) => !w.stated);
+    const unstated = words.filter((w) => w.detail === 'partial');
     expect(unstated).toHaveLength(1);
     expect(unstated[0]).toMatchObject({ speed: null, rank: null, form: null, bid: null, ask: null, traders: 1 });
-    expect(unstated[0]!.key).not.toBe(words.find((w) => w.stated)!.key);
-    expect(words.filter((w) => w.stated)).toHaveLength(2);
+    expect(unstated[0]!.key).not.toBe(words.find((w) => w.detail === 'full')!.key);
+    expect(words.filter((w) => w.detail === 'full')).toHaveLength(2);
+  });
+
+  it('keeps a module missing only server or PC as its own priced group', async () => {
+    // Two facts each way, so the missing form is never filled in.
+    await seed(D, [
+      { sender: 's1', code: 'WFL', rank: '2Rx8', price: 500 }, { sender: 's2', code: 'WFL', rank: '2Rx8', price: 500 },
+      { sender: 'p1', code: 'WFL', rank: '2Rx8', form: 'pc', price: 400 }, { sender: 'p2', code: 'WFL', rank: '2Rx8', form: 'pc', price: 400 },
+      ...['n1', 'n2', 'n3'].map((sender): Q => ({ sender, code: 'WFL', rank: '2Rx8', form: null, price: 450 })),
+      { sender: 'n4', side: 'sell', code: 'WFL', rank: '2Rx8', form: null, price: 480 },
+      { sender: 'x', code: 'JJR', rank: null, form: null },
+    ]);
+    const { body } = await popular();
+    expect(body.words.map((w) => [w.detail, w.form, w.traders]).sort()).toEqual([
+      ['full', 'pc', 2], ['full', 'server', 2], ['noForm', null, 4], ['partial', null, 1],
+    ]);
+    const open = body.words.find((w) => w.detail === 'noForm')!;
+    expect(open).toMatchObject({
+      speed: 5600, rank: '2Rx8', bid: { bucket: 'RMB', median: 450, traders: 3 }, ask: { bucket: 'RMB', median: 480, traders: 1 },
+    });
+    expect(new Set(body.words.map((w) => w.key)).size).toBe(4);
+    expect(body.coverage).toEqual({ groups: 3, priced: 1 });
   });
 
   it('fills a missing detail the code is known by, and counts unplaced traders once', async () => {
@@ -306,7 +327,7 @@ describe('WeChat popular RAM', () => {
     ]);
     const { body } = await popular();
     expect(body.words).toHaveLength(1);
-    expect(body.words[0]).toMatchObject({ code: 'DM0', stated: true, traders: 1, brand: 'Samsung' });
+    expect(body.words[0]).toMatchObject({ code: 'DM0', detail: 'full', traders: 1, brand: 'Samsung' });
     expect(body.unplaced).toBe(1);
     expect((await popular('DDR4')).body.unplaced).toBe(1);
   });

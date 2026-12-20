@@ -40,7 +40,7 @@ const { DesktopWechat } = await import('./DesktopWechat');
 
 const DATE = '2026-12-18';
 const word = (ddr: WechatRamDdr, code: string): WechatRamWord => ({
-  key: code, stated: true, ddr, brand: 'Samsung', capacityGb: 32, code, speed: 5600, rank: '2Rx4', form: 'server',
+  key: code, detail: 'full', ddr, brand: 'Samsung', capacityGb: 32, code, speed: 5600, rank: '2Rx4', form: 'server',
   traders: 3, buyers: 2, sellers: 1, bid: null, ask: null,
 });
 const answer = (ddr: WechatRamDdr, code: string): WechatRamPopular => ({
@@ -117,6 +117,43 @@ describe('a Popular request that fails', () => {
     expect(html).toContain('CB2 32G');
     expect(html).not.toContain('wxPopFailed');
     expect(failures).toEqual([]);
+  });
+});
+
+describe('what a Popular word says it lacks', () => {
+  const price = { bucket: 'RMB' as const, median: 450, traders: 3 };
+  const words: WechatRamWord[] = [
+    { ...word('DDR4', 'WFL'), key: 'noForm', detail: 'noForm', speed: 2933, rank: '2Rx8', form: null, bid: price },
+    { ...word('DDR4', 'AJR'), key: 'partial', detail: 'partial', speed: null, rank: null, form: null },
+  ];
+  const ready: WechatRamPopular = { ...answer('DDR4', 'x'), words };
+  const list = () => draw(() => {
+    const b = buttons.find(x => x.children === 'wxPopList');
+    if (b && !(b as { 'aria-pressed'?: boolean })['aria-pressed']) b.onClick!();
+  });
+
+  it('keeps the speed and rank of a module missing only server or PC, in the cloud', async () => {
+    vi.spyOn(wechatApi, 'popular').mockResolvedValue(ready);
+    const html = await draw();
+    expect(html).toContain('2933 · 2Rx8 · wxPopNoForm');
+    expect(html).toContain('<small>wxPopPartial</small>');
+  });
+  it('shows its speed, rank and price in the list, marked', async () => {
+    vi.spyOn(wechatApi, 'popular').mockResolvedValue(ready);
+    const html = await list();
+    const [open, partial] = html.split('<tr>').slice(-2);
+    expect(open).toContain('wxPopNoForm');
+    expect(open).toContain('2933');
+    expect(open).toContain('2Rx8');
+    expect(open).toContain('450');
+    expect(partial).toContain('wxPopPartial');
+    expect(partial).not.toContain('wxPopNoForm');
+  });
+  it('says which prices bid and ask leave out, only where there are words', async () => {
+    vi.spyOn(wechatApi, 'popular').mockResolvedValue(ready);
+    expect(await draw()).toContain('wxPopPriceRule');
+    vi.spyOn(wechatApi, 'popular').mockResolvedValue({ ...ready, words: [] });
+    expect(await draw()).not.toContain('wxPopPriceRule');
   });
 });
 
