@@ -1,7 +1,7 @@
 # WeChat RAM popularity and buying prices
 
 Status: approved by the owner on 2026-12-20, with Apply by a manager's click and
-setting max buy only.
+setting max buy only. Release 1 (Popular) shipped as 1.532.0.
 
 ## Why
 

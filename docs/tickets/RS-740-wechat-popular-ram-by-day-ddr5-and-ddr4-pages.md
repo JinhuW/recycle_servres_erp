@@ -8,7 +8,7 @@ created: 2026-12-20
 reporter: jinhu
 branch: JinhuW/wechat-ram-daily-wordcloud
 pr:
-version:
+version: 1.532.0
 related: []
 ---
 
@@ -30,12 +30,12 @@ The WeChat monitor stores each day's memory-module trading posts, but only as li
 
 ## Acceptance criteria
 
-- [ ] The Popular tab has DDR5 and DDR4 pages with their own addresses.
-- [ ] Words are sized by different traders, with buyers and sellers as options, and grouped by brand.
-- [ ] Posts missing speed or rank show as *not stated*.
-- [ ] It opens on the newest full day.
+- [x] The Popular tab has DDR5 and DDR4 pages with their own addresses.
+- [x] Words are sized by different traders, with buyers and sellers as options, and grouped by brand.
+- [x] Posts missing speed or rank show as *not stated*.
+- [x] It opens on the newest full day.
 - [ ] Every stored day has a Popular page.
-- [ ] The page says how many groups had 3+ buyers with a usable price in the last 7 days.
+- [x] The page says how many groups had 3+ buyers with a usable price in the last 7 days.
 
 ## Out of scope
 
