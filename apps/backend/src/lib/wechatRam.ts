@@ -66,7 +66,7 @@ export async function buildStaleRamDays(sql: Sql): Promise<number> {
       });
       if (did) built++;
     } catch (e) {
-      log.error('wechat ram day build failed', { date, error: e });
+      log.child({ date }).error('wechat ram day build failed', e);
     }
   }
   return built;

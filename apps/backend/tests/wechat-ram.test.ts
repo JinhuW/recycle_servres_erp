@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WechatDayPush, WechatPoint } from '@recycle-erp/shared';
 import { WECHAT_RAM_RULES } from '@recycle-erp/shared';
 import { createOAuthClient } from '../src/oauth/clients';
@@ -143,5 +143,45 @@ describe('WeChat RAM quotes', () => {
     await pushDay(0);
     expect(await buildStaleRamDays(getTestDb())).toBe(1);
     expect(await rulesOf()).toBe(WECHAT_RAM_RULES);
+  });
+
+  describe('when building fails', () => {
+    const breakBuild = () => getTestDb().unsafe(`
+      CREATE FUNCTION wechat_ram_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'ram build broke'; END $$;
+      CREATE TRIGGER wechat_ram_test_fail BEFORE INSERT ON wechat_ram_quotes FOR EACH ROW EXECUTE FUNCTION wechat_ram_test_fail();
+    `);
+    const fixBuild = () => getTestDb().unsafe(`
+      DROP TRIGGER IF EXISTS wechat_ram_test_fail ON wechat_ram_quotes; DROP FUNCTION IF EXISTS wechat_ram_test_fail();
+    `);
+    afterEach(async () => { vi.restoreAllMocks(); await fixBuild(); });
+
+    it('fails the push, rolls the batch back, and a retry builds the day', async () => {
+      await pushDay(1);
+      await breakBuild();
+      const failed = await pushPoints([point()]);
+      expect(failed.status).toBe(500);
+      const [day] = await getTestDb()<{ stored: number; points: number }[]>`
+        SELECT stored_points AS stored, (SELECT COUNT(*)::int FROM wechat_market_points) AS points
+          FROM wechat_market_days WHERE report_date = ${STORED}`;
+      expect(day).toEqual({ stored: 0, points: 0 });
+      await fixBuild();
+      const retried = await pushPoints([point()]);
+      expect(retried.status).toBe(200);
+      expect(await rows()).toHaveLength(1);
+      expect(await rulesOf()).toBe(WECHAT_RAM_RULES);
+    });
+
+    it('logs the date, message and stack when the back-fill skips a day', async () => {
+      await pushDay(1);
+      await pushPoints([point()]);
+      await getTestDb()`UPDATE wechat_market_days SET ram_rules = NULL`;
+      await breakBuild();
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(await buildStaleRamDays(getTestDb())).toBe(0);
+      const line = JSON.parse(String(spy.mock.calls[0]![0]));
+      expect(line).toMatchObject({ message: 'wechat ram day build failed', date: STORED });
+      expect(line.error).toContain('ram build broke');
+      expect(line.stack).toContain('ram build broke');
+    });
   });
 });
