@@ -82,11 +82,13 @@ Read from production on 2026-12-19 (reports since 2026-10-21).
 ## Owner's decisions
 
 - A **group** is brand + short code + speed + rank. Capacity and DDR
-  generation are always part of it too, as on the vendor bid sheet.
+  generation are always part of it too, as on the vendor bid sheet. So is
+  server or desktop/laptop (my call): the bid sheet splits them, and on Dec 18
+  one buyer bid ¥340 for 16G AFR server and ¥300 for desktop/laptop.
 - DDR5 and DDR4 are separate pages; more sub-pages are welcome.
 
 Still to confirm with this document: prices are **suggested and applied by a
-manager's click**, not automatic.
+manager's click**, not automatic, and Apply sets **max buy only** (see *Apply*).
 
 ## Pages
 
@@ -160,6 +162,10 @@ Target margin 30%
    the group over the last 7 full days, within one price basis (the one with
    the most buyers). Bids 2.5 times off the middle are dropped. At least
    **3 different buyers**, or the page says *Not enough bids* and offers none.
+   Left out of the price, though still counted as buyers (my calls):
+   tax-included (含税) bids, because our sales line up with bids that state no
+   tax; masked prices ("7XX"); and bids for faulty or factory-new modules,
+   because we sell tested used stock.
 2. **Normal price.** Market bid × the cushion. The cushion is 90%, the percent
    *Sync to Market* starts from, so a steady market gives the price the team
    would set today.
@@ -181,14 +187,21 @@ the page's Settings tab by a manager.
 
 ### Apply
 
-*Review* opens a dialog listing every Market values part in the group, its
-current price and max buy, and the new ones. The manager can untick parts or
-change the price, then confirms. It records the **expected sale price** (the
-figure before the target margin), so Market values works out max buy as it
-does now and the purchase form shows it with no other change. Each part's
-history names WeChat as the source, and one click undoes the whole Apply,
-restoring each part's previous price unless something newer has replaced it.
-If the figures changed since the dialog opened, it refuses and reloads.
+*Review* opens a dialog listing every Market values part in the group, with its
+current and new max buy. The manager can untick parts or change the price, then
+confirms. If the figures changed since the dialog opened, it refuses and reloads.
+
+Apply sets the part's **max buy** and nothing else (recommended, to confirm).
+Today max buy is worked out from the market price, and that same price is the
+suggested sell price on a purchase, which projected profit and commission use.
+Writing a cautious price there would lower those too, and the next finished sale
+could overwrite it. So the WeChat max buy is stored on its own:
+
+- Market values and the purchase form show it as max buy, marked *WeChat* with
+  its date. The market price and suggested sell price stay as they are.
+- It lasts 14 days (my call), then max buy goes back to the usual calculation,
+  so an old price can't linger in a moving market. A new Apply replaces it.
+- One click undoes the whole Apply.
 
 ## Putting a post in a group
 
@@ -200,9 +213,12 @@ If the figures changed since the dialog opened, it refuses and reloads.
 3. **Generation:** as stated; else from speed (up to 3200 DDR4, 4800 and up
    DDR5). memtrade's merged line is never used for it.
 4. **A missing detail is filled in only when there is one possibility:** the
-   last 30 days' posts that state everything show one value for that code and
+   last 30 days' complete posts agree, nine in ten or more, for that code and
    capacity. Otherwise the post goes under the code as *not stated*: it counts
    for the code on the group page, and never toward a group's price or rank.
+   *Popular* shows it as its own word, marked *speed or rank not stated*, so a
+   wanted code is never missing. Condition, tax and masking are kept from
+   release 1.
 5. A post naming several speeds or codes counts once for each.
 6. Posts with no short code stay on the price board as today.
 
@@ -238,6 +254,14 @@ Before release 3, replay the finished rule over every stored day and group and
 add the result here: how close market bids were to our sales, and the margin
 the rule would have left. If it does worse than the normal price, the falling
 price ships as information only and the suggestion is the normal price.
+"Worse" is judged on how far each price sat from the bid at the time of sale,
+since the lower price always leaves more margin: the falling price must cut the
+average error by at least a fifth (my call). The replay also reports how often
+it would have offered less than needed to keep the target margin, as those are
+purchases we could have lost.
+
+Release 1 also counts how many groups reach three priced buyers a week. If few
+do, the owner sees that count before release 2 is built.
 
 Done means: the six sales above, grouped the new way, are shown with their new
 bids; CB1 no longer mixes makers; a re-pushed day replaces its records; Apply
