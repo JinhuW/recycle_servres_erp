@@ -18,6 +18,7 @@ import { startBankSyncLoop } from './banktx/sync';
 import { startEbaySyncLoop } from './ebay/sync';
 import { startSoldPriceLoop } from './ebay/soldPrices';
 import { startWebSubmissionPurgeLoop } from './lib/webSubmissionPurge';
+import { startWechatRamLoop } from './lib/wechatRam';
 import { attachVncBridge, closeVncBridges } from './vncBridge';
 import { startMailInboxLoop } from './mail/inbox';
 import { freezeLegacySellNumbers } from './services/sellOrderNumbers';
@@ -58,6 +59,7 @@ const loops = [
   startEbaySyncLoop(env),
   startSoldPriceLoop(env),
   startWebSubmissionPurgeLoop(getDb(env), env),
+  startWechatRamLoop(getDb(env)),
   startMailInboxLoop(getDb(env), env),
   startPoAiReviewLoop(getDb(env), env),
   startFbPoolAliveCheckLoop(getDb(env), env),

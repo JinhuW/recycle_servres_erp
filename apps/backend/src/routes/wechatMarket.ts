@@ -21,6 +21,7 @@ import { isReportDate, isUuid, parseDayPush, parsePointsPush, parseRerunFinish, 
 import {
   EVIDENCE_LIMIT, HISTORY_DAYS_MAX, listDays, readActivity, readDay, readHistory, readPoints,
 } from '../lib/wechatMarketRead';
+import { buildRamDayTx } from '../lib/wechatRam';
 import { expireStale, latestRerun, queueRerun } from '../lib/wechatMarketRerun';
 import { bearerGuard } from '../oauth/guard';
 import type { Env, OAuthCtx, User } from '../types';
@@ -228,12 +229,14 @@ wechat.post('/push/days/:date/points', async (c) => {
         ON CONFLICT (report_date, post_key, item_index) DO NOTHING
       `;
     }
-    const [{ n }] = await tx<{ n: number }[]>`
+    const [{ n, total }] = await tx<{ n: number; total: number }[]>`
       UPDATE wechat_market_days
          SET stored_points = (SELECT COUNT(*) FROM wechat_market_points WHERE report_date = ${date})
        WHERE report_date = ${date}
-      RETURNING stored_points AS n
+      RETURNING stored_points AS n, point_count AS total
     `;
+    // A throw here rolls the batch back and fails the push, so memtrade retries it.
+    if (n >= total) await buildRamDayTx(tx, date);
     return n;
   });
   if (stored === 'missing') return c.json({ error: 'day_not_found', detail: 'push the day before its points' }, 404);
