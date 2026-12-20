@@ -2,12 +2,12 @@
 id: RS-740
 title: WeChat popular RAM by day, DDR5 and DDR4 pages
 type: story
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-20
 reporter: jinhu
 branch: JinhuW/wechat-ram-daily-wordcloud
-pr:
+pr: 1428
 version: 1.532.0
 related: []
 ---
@@ -34,7 +34,7 @@ The WeChat monitor stores each day's memory-module trading posts, but only as li
 - [x] Words are sized by different traders, with buyers and sellers as options, and grouped by brand.
 - [x] Posts missing speed or rank show as *not stated*.
 - [x] It opens on the newest full day.
-- [ ] Every stored day has a Popular page.
+- [x] Every stored day has a Popular page.
 - [x] The page says how many groups had 3+ buyers with a usable price in the last 7 days.
 
 ## Out of scope

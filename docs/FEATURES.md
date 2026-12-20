@@ -4077,8 +4077,9 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
       price. A module missing only server or PC is a group of its own, with
       its speed, rank and prices, marked *server or PC not stated*. Two part
       numbers that disagree settle nothing; the post's own word is used.
-    - Ranks of stacked modules stay apart: 4DRx4 and 2S2Rx4 are not 4Rx4 or
-      2Rx4. A rank the ERP can't read is kept as posted.
+    - 4DRx4 and 4Rx4 count as one rank, since traders write the same module
+      both ways (v1.532.1); a stacked 2S2Rx4 is not 2Rx4. A rank the ERP can't
+      read is kept as posted.
     - Tax-included, approximate and currency-less prices, and those for faulty
       or factory-new modules, count toward popularity but not toward a price.
       The foot lists all of these but the currency-less ones.
