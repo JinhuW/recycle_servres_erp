@@ -35,7 +35,9 @@ beforeEach(async () => {
   await db.sql`DELETE FROM subreddits`;
   await db.sql`UPDATE vendor_sync_state
                   SET monitor_id = NULL, requested_at = NULL, last_run_at = NULL,
-                      last_ok_at = NULL, last_error = NULL, failing_since = NULL`;
+                      last_ok_at = NULL, last_error = NULL, failing_since = NULL,
+                      health = NULL, health_at = NULL, health_tried_at = NULL, health_error = NULL,
+                      health_failing_since = NULL, feeds_behind_since = NULL`;
   resetLlmHealth();
   await db.sql`UPDATE settings SET value = to_jsonb(60) WHERE key = 'eval_stall_alert_min'`;
   await db.sql`UPDATE settings SET value = to_jsonb('reddit'::text) WHERE key = 'poll_source'`;
@@ -685,5 +687,108 @@ describe('a refused provider key in the digest', () => {
     await refused(15);
     await watch();
     expect(digests().at(-1)!.lines).toEqual(['2× evaluate · provider key refused: HTTP 401 — w-1']);
+  });
+});
+
+describe('vendor health', () => {
+  const healthAlerts = () => posted.filter((a) => a.title.startsWith('Reddit: redditapis.com'));
+  const HEALTHY = {
+    active: true, pausedReason: null, destination: 'ok', destinationDetail: null,
+    delivered24h: 273, failed24h: 0, feeds: 'live', feedsLive: 12, feedsExpected: 12, feedsBehind: [],
+  };
+  async function stored(over: Record<string, unknown>, opts: {ageMin?: number; behindMin?: number} = {}) {
+    await db.sql`
+      UPDATE vendor_sync_state
+         SET health = ${db.sql.json({...HEALTHY, ...over} as never)},
+             health_at = NOW() - make_interval(mins => ${opts.ageMin ?? 1}),
+             feeds_behind_since = NOW() - make_interval(mins => ${opts.behindMin ?? null}::int)`;
+  }
+
+  beforeEach(async () => {
+    await db.sql`UPDATE settings SET value = to_jsonb('webhook'::text) WHERE key = 'poll_source'`;
+    await db.sql`INSERT INTO webhook_deliveries (delivery_id, items, inserted) VALUES ('d-health', 1, 1)`;
+  });
+
+  it('says nothing while the monitor is healthy', async () => {
+    await stored({});
+    await watch();
+    expect(posted).toEqual([]);
+  });
+
+  it('pages a paused monitor once, then says it is back', async () => {
+    await stored({active: false, pausedReason: 'payment_failed'});
+    await watch();
+    await watch();
+    expect(healthAlerts()).toHaveLength(1);
+    expect(healthAlerts()[0]).toMatchObject({
+      topic: 'reddit_workers', status: 'firing', title: 'Reddit: redditapis.com monitor stopped',
+    });
+    expect(healthAlerts()[0]!.lines[0]).toBe('The monitor is paused: payment_failed.');
+
+    await stored({});
+    await watch();
+    expect(healthAlerts()[1]).toMatchObject({
+      status: 'resolved', title: 'Reddit: redditapis.com monitor delivering again',
+    });
+  });
+
+  it('pages an active monitor whose webhook is off', async () => {
+    await stored({destination: 'no_live_webhook', destinationDetail: 'every webhook is disabled'});
+    await watch();
+    expect(healthAlerts()[0]!.lines[0]).toBe('Its webhook is not being delivered to: every webhook is disabled.');
+  });
+
+  it('pages stalled feeds only once they have lasted', async () => {
+    const behind = {feeds: 'degraded', feedsLive: 11, feedsBehind: [{subreddit: 'homelab', state: 'stalled'}]};
+    await stored(behind, {behindMin: 20});
+    await watch();
+    expect(posted).toEqual([]);
+
+    await stored(behind, {behindMin: 31});
+    await watch();
+    expect(healthAlerts()[0]!.lines.slice(0, 2)).toEqual([
+      '11 of 12 feeds polled on time, for 31 min now.', 'Behind: r/homelab (stalled)',
+    ]);
+  });
+
+  it('allows a few failed deliveries and pages many', async () => {
+    await stored({failed24h: 10});
+    await watch();
+    expect(posted).toEqual([]);
+    await stored({failed24h: 11});
+    await watch();
+    expect(healthAlerts()[0]!.lines[0]).toBe('11 deliveries failed and 273 arrived in the last 24 hours.');
+  });
+
+  it('neither raises nor clears from a stale snapshot', async () => {
+    await stored({active: false}, {ageMin: 20});
+    await watch();
+    expect(posted).toEqual([]);
+
+    await stored({active: false});
+    await watch();
+    await stored({}, {ageMin: 20});
+    await watch();
+    expect(healthAlerts()).toHaveLength(1);
+  });
+
+  it('pages a health that stays unreadable, unless the sync alert already covers it', async () => {
+    await db.sql`UPDATE vendor_sync_state
+                    SET health_error = 'GET health → HTTP 500', last_error = 'GET list → HTTP 401',
+                        health_failing_since = NOW() - INTERVAL '50 minutes'`;
+    await watch();
+    expect(healthAlerts()).toEqual([]);
+
+    await db.sql`UPDATE vendor_sync_state SET last_error = NULL`;
+    await watch();
+    expect(healthAlerts()[0]!.title).toBe("Reddit: redditapis.com health can't be read");
+    expect(healthAlerts()[0]!.lines[0]).toContain('GET health → HTTP 500');
+  });
+
+  it('stays quiet while the tracker polls Reddit itself', async () => {
+    await db.sql`UPDATE settings SET value = to_jsonb('reddit'::text) WHERE key = 'poll_source'`;
+    await stored({active: false});
+    await watch();
+    expect(healthAlerts()).toEqual([]);
   });
 });

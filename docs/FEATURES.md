@@ -3857,7 +3857,15 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   with Remove and Retry sync as on Settings ▸ AI models. Remove is refused
   while the tracker polls by webhook (v1.511.9, RS-701), since the webhook needs
   the key; switch the poll source to Reddit first. Without a key the
-  tracker's sync idles and the bar says so. A tracker older than the sync
+  tracker's sync idles and the bar says so. Since v1.526.0 (RS-730) a second
+  line gives the monitor's own health, read every 5 minutes: running or
+  paused, how many subreddit feeds are live, posts delivered, failed and
+  withheld in 24 hours, any estimate of missed posts, and how much of the
+  plan's subreddit limit is used. A subreddit whose feed the vendor is behind
+  on says so in its row and counts as *erroring*. The tracker sends the same
+  trouble to the ops Telegram group (*Reddit · Workers*): a stopped monitor at
+  once, feeds behind for 30 minutes, more than 10 failed deliveries in a day,
+  and health that can't be read for 45 minutes. A tracker older than the sync
   shows the page as before. The nightly prod→dev copy empties the key.
   Fleet shows the worker legend, workers table and recent matches.
   The workers toolbar matches

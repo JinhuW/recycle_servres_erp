@@ -2089,6 +2089,10 @@ tr.rt-off td:not(:nth-last-child(-n + 2)) {
   border-bottom: 1px solid var(--border);
   background: var(--bg-soft);
 }
+.rt-vendor-health {
+  gap: 4px 14px;
+  font-size: 12px;
+}
 .rt-add-name {
   position: relative;
   flex: 1 1 180px;
