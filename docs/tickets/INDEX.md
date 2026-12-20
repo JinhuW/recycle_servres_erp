@@ -6,6 +6,7 @@ See [README.md](./README.md) for what the fields mean.
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
 | [RS-739](./RS-739-found-stock-is-not-added-twice-after-a-reload-or-ret.md) | in-review | bug | P1 | Found stock is not added twice after a reload or retry | 1.529.1 |
+| [RS-738](./RS-738-record-and-link-sell-order-fees.md) | done | story | P2 | Record and link sell order fees | 1.530.0 |
 | [RS-737](./RS-737-a-warehouse-role-that-moves-stock-without-seeing-cos.md) | done | story | P2 | A warehouse role that moves stock without seeing costs | 1.529.0 |
 | [RS-735](./RS-735-a-dropped-database-connection-no-longer-crashes-the.md) | in-review | bug | P1 | A dropped database connection no longer crashes the backend | 1.529.1 |
 | [RS-734](./RS-734-watch-the-erp-from-outside-railway.md) | in-review | task | P1 | Watch the ERP from outside Railway | 1.529.1 |

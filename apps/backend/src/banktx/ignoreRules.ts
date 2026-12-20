@@ -30,7 +30,8 @@ export function ignoreRuleMatchFrag(sql: Db, legAlias: string, rule: IgnoreRuleI
 function eligibleFrag(sql: Db, legAlias: string) {
   const bt = sql(legAlias);
   return sql`
-    ${openRowFrag(sql, legAlias)} AND NOT ${bt}.no_auto_ignore
+    -- A bill partly filed as fees is in a person's hands.
+    ${openRowFrag(sql, legAlias)} AND ${unlinkedFrag(sql, legAlias)} AND NOT ${bt}.no_auto_ignore
     AND NOT EXISTS (
       SELECT 1 FROM bank_transactions sib
       WHERE sib.payment_id = ${bt}.payment_id AND sib.id <> ${bt}.id

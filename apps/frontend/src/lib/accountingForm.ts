@@ -1,6 +1,7 @@
 import {
   KIND_DEFAULT_DIRECTION, KIND_TARGET, isIsoDate, recordMismatch,
   type AccountingCurrency, type AccountingMismatch, type AccountingDirection, type AccountingKind, type AccountingMethod, type IsoDate,
+  type SellOrderFeeType,
 } from '@recycle-erp/shared';
 import type { AcctEntry, AcctEntryBody, AcctTarget } from './accounting';
 
@@ -34,6 +35,9 @@ export type EntryForm = {
   counterparty: string;
   counterpartyTouched: boolean;
   note: string;
+  // Read only while the kind is `fee`.
+  feeType: SellOrderFeeType;
+  feeName: string;
 };
 
 export type EntryPreset = {
@@ -43,6 +47,10 @@ export type EntryPreset = {
   managerId?: string;
   amount?: number;
 };
+
+// Whom a record says the money was with. A fee goes to a carrier or a broker,
+// not to the order's customer.
+const partyOf = (kind: AccountingKind, t: FormTarget | null | undefined): string => kind === 'fee' ? '' : t?.party ?? '';
 
 // The record's own payer, as the form picks it: the person, or nothing to say.
 const payerOf = (t: FormTarget | null | undefined): string | undefined => t?.payerId ?? undefined;
@@ -74,6 +82,7 @@ export function initialForm(opts: { meId: string; today: IsoDate; preset?: Entry
       fxRate: entry.fxRate === null ? '' : String(entry.fxRate),
       method: entry.method, occurredOn: entry.occurredOn, managerId: entry.manager.id, managerTouched: true,
       counterparty: entry.counterparty ?? '', counterpartyTouched: true, note: entry.note ?? '',
+      feeType: entry.feeType ?? 'shipping', feeName: entry.feeName ?? '',
     };
   }
   const kind = preset?.kind ?? 'other';
@@ -86,7 +95,7 @@ export function initialForm(opts: { meId: string; today: IsoDate; preset?: Entry
     amount: (preset?.amount ?? preset?.target?.amount) ? Number(preset?.amount ?? preset?.target?.amount).toFixed(2) : '',
     amountSource: 'order',
     orderAmountOverride: preset?.amount,
-    currency: preset?.target?.currency ?? 'CNY',
+    currency: (preset?.target?.amount != null ? preset.target.currency : null) ?? 'CNY',
     fxRate: '',
     method: 'bank',
     occurredOn: opts.today,
@@ -95,9 +104,11 @@ export function initialForm(opts: { meId: string; today: IsoDate; preset?: Entry
     // list is swapped for the recorder by the hook.
     managerId: preset?.managerId ?? payerOf(preset?.target) ?? opts.meId,
     managerTouched: preset?.managerId !== undefined,
-    counterparty: preset?.target?.party ?? '',
+    counterparty: partyOf(kind, preset?.target),
     counterpartyTouched: false,
     note: '',
+    feeType: 'shipping',
+    feeName: '',
   };
 }
 
@@ -123,8 +134,9 @@ export function pickTarget(f: EntryForm, t: FormTarget | null): EntryForm {
     ...f,
     target: t,
     orderAmountOverride: undefined,
-    ...(f.amountSource === 'order' ? { amount: t?.amount ? t.amount.toFixed(2) : '', currency: t?.currency ?? f.currency } : {}),
-    counterparty: f.counterpartyTouched ? f.counterparty : t?.party ?? '',
+    ...(f.amountSource === 'order' ? { amount: t?.amount ? t.amount.toFixed(2) : '', // A record with no figure says nothing about the currency paid in.
+      currency: t?.amount != null ? t.currency ?? f.currency : f.currency } : {}),
+    counterparty: f.counterpartyTouched ? f.counterparty : partyOf(f.kind, t),
     // The record's payer, unless one was picked by hand (or the entry is
     // being edited, which counts as picked).
     managerId: f.managerTouched ? f.managerId : payerOf(t) ?? f.managerId,
@@ -154,6 +166,13 @@ export function previewCny(f: EntryForm, latestRate: number | null): number | nu
   return rate && Number.isFinite(rate) && rate > 0 ? Math.round(amount * rate * 100) / 100 : null;
 }
 
+/** What a fee comes to on its sell order, which reads in dollars. */
+export function previewFeeUsd(f: EntryForm, latestRate: number | null): number | null {
+  const amount = Number(f.amount);
+  if (f.kind !== 'fee' || f.currency !== 'CNY' || !f.amount || !(amount > 0)) return null;
+  return convertAmount(amount, 'CNY', 'USD', latestRate);
+}
+
 // What the book would hold against the record once this entry is saved, and
 // the book's 2% flag on it. The record's `recordedCny` already counts the
 // entry being edited, so its old figure comes out first. Signed the way the
@@ -173,7 +192,7 @@ export function formMismatch(
 }
 
 export type FormError =
-  | 'acctErrAmount' | 'acctErrRate' | 'acctErrTarget' | 'acctErrDate' | 'acctErrManager' | 'acctPaidFromBusiness';
+  | 'acctErrAmount' | 'acctErrRate' | 'acctErrTarget' | 'acctErrDate' | 'acctErrManager' | 'acctErrFeeName' | 'acctPaidFromBusiness';
 
 /** The request the form stands for, or the i18n key of what is missing. */
 export function toRequestBody(
@@ -190,6 +209,7 @@ export function toRequestBody(
     if (!Number.isFinite(fxRate) || fxRate <= 0 || fxRate > 100) return { error: 'acctErrRate' };
   }
   if (KIND_TARGET[f.kind] && !f.target && !opts.orphan) return { error: 'acctErrTarget' };
+  if (f.kind === 'fee' && f.feeType === 'other' && !f.feeName.trim()) return { error: 'acctErrFeeName' };
   if (!isIsoDate(f.occurredOn)) return { error: 'acctErrDate' };
   if (!f.managerId) return { error: 'acctErrManager' };
   const text = (s: string) => s.trim() || null;
@@ -199,6 +219,8 @@ export function toRequestBody(
       fxRate, method: f.method, occurredOn: f.occurredOn, managerId: f.managerId,
       targetId: KIND_TARGET[f.kind] ? f.target?.id ?? null : null,
       counterparty: text(f.counterparty), note: text(f.note),
+      feeType: f.kind === 'fee' ? f.feeType : null,
+      feeName: f.kind === 'fee' && f.feeType === 'other' ? text(f.feeName) : null,
     },
   };
 }

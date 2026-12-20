@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { isRealPhotoUrl, ramShortCode } from '@recycle-erp/shared';
+import { feesUsdFrag, sellOrderFees } from '../services/sellOrderFees';
 import { countsFrag } from '../banktx/payments';
 import { getDb, type SqlLike } from '../db';
 import { uploadAttachment, deleteAttachment, StorageUnavailableError } from '../r2';
@@ -128,6 +129,7 @@ sellOrders.get('/', requireAccess('sellorders.view'), async (c) => {
       c.id AS customer_id, c.name AS customer_name, c.short_name AS customer_short, c.region AS customer_region,
       ${paymentReceiverSql(sql, c.var.user)} AS payment_receiver_name,
            ${paidToBusinessSql(sql, c.var.user)} AS paid_to_business,
+      ${feesUsdFrag(sql, sql`so.id`)} AS fees_usd,
       -- Products, by #; a line not numbered yet counts on its own.
       COUNT(DISTINCT COALESCE(sol.product_no::text, sol.id::text))::int AS line_count,
       COALESCE(SUM(sol.qty), 0)::int                    AS qty,
@@ -162,6 +164,7 @@ sellOrders.get('/', requireAccess('sellorders.view'), async (c) => {
     // inbox sorts apples-to-apples regardless of each order's source currency.
     subtotal: r.subtotal,
     total: r.subtotal,
+    feesUsd: r.fees_usd as number,
     // What the row displays: the amount in the currency the order was sold in.
     nativeTotal: +(r.native_total as number).toFixed(2),
     adjusted: r.adjusted as boolean,
@@ -204,6 +207,7 @@ const SO_EXPORT_COLS: XlsxColumn[] = [
   { header: 'Products', key: 'lines',    width: 9,  numFmt: '#,##0' },
   { header: 'Units',    key: 'qty',      width: 8,  numFmt: '#,##0' },
   { header: 'Total',    key: 'total',    width: 14, numFmt: '#,##0.00' },
+  { header: 'Fees',     key: 'fees',     width: 12, numFmt: '#,##0.00' },
   { header: 'Status',   key: 'status',   width: 16 },
   { header: 'Notes',    key: 'notes',    width: 40 },
 ];
@@ -218,6 +222,7 @@ sellOrders.get('/export', requireAccess('sellorders.view'), async (c) => {
     SELECT
       so.id, so.status, so.notes, so.created_at,
       c.name AS customer_name, c.region AS customer_region,
+      ${feesUsdFrag(sql, sql`so.id`)} AS fees_usd,
       -- Products, by #; a line not numbered yet counts on its own.
       COUNT(DISTINCT COALESCE(sol.product_no::text, sol.id::text))::int AS line_count,
       COALESCE(SUM(sol.qty), 0)::int                    AS qty,
@@ -237,6 +242,7 @@ sellOrders.get('/export', requireAccess('sellorders.view'), async (c) => {
     lines: Number(r.line_count ?? 0),
     qty: Number(r.qty ?? 0),
     total: Number(r.total ?? 0),
+    fees: Number(r.fees_usd ?? 0),
     status: r.status ?? '',
     notes: r.notes ?? '',
   }));
@@ -262,6 +268,14 @@ sellOrders.get('/sellable', requireAccess('sellorders.view'), requireAccess('inv
     items: rows.slice(0, SELLABLE_PAGE),
     hasMore: rows.length > SELLABLE_PAGE,
   });
+});
+
+// What the sale cost us beyond the goods (services/sellOrderFees.ts).
+sellOrders.get('/:id/fees', requireAccess('sellorders.view'), async (c) => {
+  const out = await sellOrderFees(getDb(c.env), c.req.param('id'), {
+    rmb: canRead(c.var.user, 'rmb.view'), bank: canRead(c.var.user, 'payments.view'),
+  });
+  return out ? c.json(out) : c.json({ error: 'Not found' }, 404);
 });
 
 sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {

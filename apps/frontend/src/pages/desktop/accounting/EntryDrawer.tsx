@@ -3,7 +3,7 @@ import { Modal } from '../../../components/Modal';
 import { Icon } from '../../../components/Icon';
 import { RecordLink } from '../../../components/RecordLink';
 import { RouteLink } from '../../../components/RouteLink';
-import { HistoryLine, Yuan, recordPath } from '../../../components/AccountingBits';
+import { HistoryLine, Yuan, kindLabel, recordPath } from '../../../components/AccountingBits';
 import { AcctAttachments } from '../../../components/AcctAttachments';
 import { useHeld, useMayWork } from '../../../lib/access';
 import { mayFollow } from '../../../lib/desktopNav';
@@ -80,7 +80,7 @@ export function EntryDrawer({ id, onClose, onChanged, onToast }: Props) {
                 <div className="acct-banner">{t('acctVoidedBy', { name: entry.voided.by ?? '—', reason: entry.voided.reason })}</div>
               )}
               <div className="acct-hero">
-                <div className="acct-hero-dir">{t('acctDir_' + entry.direction)} · {t('acctKind_' + entry.kind)}</div>
+                <div className="acct-hero-dir">{t('acctDir_' + entry.direction)} · {kindLabel(entry, t)}</div>
                 <Yuan value={entry.amountCny} locale={locale} className={entry.direction === 'in' ? 'acct-in' : undefined} />
                 {entry.currency === 'USD' && entry.fxRate !== null && (
                   <div className="acct-sub">{t('acctUsdOriginal', { usd: fmtMoney(entry.amount, 'USD', locale), rate: entry.fxRate.toFixed(4) })}</div>

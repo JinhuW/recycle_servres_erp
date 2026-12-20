@@ -50,6 +50,8 @@ import { peekSellOrderPrefill, clearSellOrderPrefill } from '../../lib/sellOrder
 import { missingSigners, signoffSig } from '../../lib/sellOrderSignoff';
 import type { SellOrderSignoff } from '../../lib/types';
 import { SellOrderSignoffCard } from './SellOrderSignoff';
+import { SellOrderFeesCard } from './order/SellOrderFeesCard';
+import { useSellOrderFees } from '../../lib/sellOrderFees';
 import { SellOrderPaymentCard } from './order/SellOrderPaymentCard';
 import { productCount } from '../../lib/productNo';
 import { useEscapeKey } from '../../lib/useEscapeKey';
@@ -92,6 +94,7 @@ type SellOrderSummary = {
   archivedAt: string | null;
   currency: Currency;
   customer: { id: string; name: string; short: string; region: string };
+  feesUsd?: number;
   lineCount: number;
   qty: number;
   subtotal: number;
@@ -645,6 +648,11 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
                       </span>
                     )}
                     {fmtOrderTotal0(o.nativeTotal, o.currency, o.total, locale)}
+                    {!!o.feesUsd && (
+                      <span style={{ display: 'block', fontSize: 11.5, fontWeight: 400, color: 'var(--fg-subtle)' }}>
+                        {t('feesInList', { amount: fmtUSD(o.feesUsd, locale) })}
+                      </span>
+                    )}
                   </td>
                   <td><span className={'chip dot ' + toneFor(o.status)}>{o.status}</span></td>
                   <td className="col-actions" onClick={e => e.stopPropagation()}>
@@ -1498,6 +1506,8 @@ function SellOrderDetail({ id, onToast }: {
       setNotesSaving(false);
     }
   };
+
+  const { fees, reload: reloadFees } = useSellOrderFees(id);
 
   // One card per warehouse or per source PO. Edit groups keep each line's
   // flat index so qty / price / remove still address draft.lines.
@@ -2460,6 +2470,20 @@ function SellOrderDetail({ id, onToast }: {
                     <span className="mono">{t('soUsdEquiv', { usd: fmtUSD(summaryUsd, locale) })}</span>
                   </div>
                 )}
+                {!!fees?.fees.length && (
+                  <>
+                    <div className="so-row muted" style={{ marginTop: 4 }}>
+                      <span>{t('feesTitle')}</span>
+                      <span className="mono">{fmtUSD(-fees.totalUsd, locale)}</span>
+                    </div>
+                    {summaryUsd != null && (
+                      <div className="so-row" style={{ fontWeight: 600 }}>
+                        <span>{t('feesNet')}</span>
+                        <span className="mono">{fmtUSD(summaryUsd - fees.totalUsd, locale)}</span>
+                      </div>
+                    )}
+                  </>
+                )}
                 {summary.pending && (
                   <div style={{ textAlign: 'right', fontSize: 11, color: 'var(--fg-subtle)', marginTop: 2 }}>
                     {t('soAdjustAppliesOnSave')}
@@ -2517,6 +2541,16 @@ function SellOrderDetail({ id, onToast }: {
                 locale={locale}
                 version={`${refreshKey}:${historyKey}`}
               />
+
+              {fees && (
+                <SellOrderFeesCard
+                  sellOrderId={order.id}
+                  party={order.customer.name}
+                  archived={order.archivedAt !== null}
+                  fees={fees}
+                  onChanged={() => { reloadFees(); setHistoryKey(k => k + 1); }}
+                />
+              )}
 
               <ActionsPanel {...recActions.panel} className="so-page-card" />
               {recActions.overlay}

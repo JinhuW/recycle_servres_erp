@@ -1,6 +1,7 @@
 import { AccountingAmountSources } from './AccountingAmountSources';
 import { useState } from 'react';
 import { ACCOUNTING_KINDS, ACCOUNTING_METHODS, KIND_TARGET, type AccountingKind, type AccountingMethod } from '@recycle-erp/shared';
+import { FeeTypeField } from './FeeTypeField';
 import { PhSheet } from './PhSheet';
 import { FIGURE_KEY, MismatchWarn, Yuan, recordActionKey, targetStatusLabel } from './AccountingBits';
 import { useT } from '../lib/i18n';
@@ -104,6 +105,7 @@ export function PhAccountingSheet({ preset, entry, onClose, onSaved, onAttachmen
             )}
           </div>
         ))}
+        {form.kind === 'fee' && <FeeTypeField type={form.feeType} name={form.feeName} onChange={f.set} phone />}
         {f.orphan && <div className="acct-banner">{t('acctOrphanNote')}</div>}
 
         <div className="ph-field">
@@ -133,6 +135,8 @@ export function PhAccountingSheet({ preset, entry, onClose, onSaved, onAttachmen
           </div>
         )}
 
+        {f.feeUsd != null && <div className="acct-hint">{t('feeOnOrder', { usd: fmtMoney(f.feeUsd, 'USD', locale) })}</div>}
+
         <div className="ph-field-row">
           <div className="ph-field">
             <label htmlFor={id('date')}>{t('acctFieldDate')}</label>
@@ -158,7 +162,7 @@ export function PhAccountingSheet({ preset, entry, onClose, onSaved, onAttachmen
         <div className="ph-field">
           <label htmlFor={id('party')}>{t('acctFieldCounterparty')}</label>
           <input id={id('party')} className="input" value={form.counterparty} maxLength={200}
-                 placeholder={t('acctCounterpartyPh')} onChange={e => f.setCounterparty(e.target.value)} />
+                 placeholder={t(form.kind === 'fee' ? 'feeCounterpartyPh' : 'acctCounterpartyPh')} onChange={e => f.setCounterparty(e.target.value)} />
         </div>
         {entry ? (
           <div className="ph-field">
@@ -171,6 +175,7 @@ export function PhAccountingSheet({ preset, entry, onClose, onSaved, onAttachmen
         <div className="ph-field">
           <label htmlFor={id('note')}>{t('acctFieldNote')}</label>
           <textarea id={id('note')} className="input" rows={2} value={form.note} maxLength={2000}
+                    placeholder={form.kind === 'fee' ? t('feeNotePh') : undefined}
                     onChange={e => f.set({ note: e.target.value })} style={{ resize: 'vertical', fontFamily: 'inherit' }} />
         </div>
         {f.error && <div className="acct-error" role="alert">{t(f.error)}</div>}

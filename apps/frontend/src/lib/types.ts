@@ -364,7 +364,10 @@ export type SellOrderEventKind =
   | 'signed_off'
   | 'signoff_withdrawn'
   | 'stock_found'
-  | 'lines_moved';
+  | 'lines_moved'
+  | 'fee_linked'
+  | 'fee_edited'
+  | 'fee_unlinked';
 
 // Done needs a current sign-off from every manager marked `required` (every
 // active one). `stale`: signed, but the order changed since.
