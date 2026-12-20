@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { WechatRamDdr, WechatRamPopular, WechatRamPrice, WechatRamWord, WechatSide } from '@recycle-erp/shared';
 import { Icon } from '../../components/Icon';
 import { Skeleton } from '../../components/Skeleton';
@@ -34,6 +34,8 @@ export function PopularTab({ date, ddr, onDdr }: {
 }) {
   const { t, locale } = useT();
   const [data, setData] = useState<WechatRamPopular | null>(null);
+  const [failed, setFailed] = useState<'noReport' | 'error' | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [by, setBy] = useState<CloudMeasure>('traders');
   const [view, setView] = useState<'cloud' | 'list'>('cloud');
 
@@ -41,14 +43,17 @@ export function PopularTab({ date, ddr, onDdr }: {
     if (!date) return;
     let alive = true;
     setData(null);
+    setFailed(null);
     wechatApi.popular(date, ddr)
       .then(d => { if (alive) setData(d); })
       .catch(err => {
-        // The page itself says when a date has no report.
-        if (alive && !(err instanceof ApiError && (err.status === 404 || err.status === 400))) handleFetchError(err);
+        if (!alive) return;
+        const noReport = err instanceof ApiError && (err.status === 404 || err.status === 400);
+        setFailed(noReport ? 'noReport' : 'error');
+        if (!noReport) handleFetchError(err);
       });
     return () => { alive = false; };
-  }, [date, ddr]);
+  }, [date, ddr, attempt]);
 
   const ready = data?.ready ? data : null;
   const blocks = useMemo(() => cloudWords(ready?.words ?? [], by), [ready, by]);
@@ -56,7 +61,15 @@ export function PopularTab({ date, ddr, onDdr }: {
   const href = (d: WechatRamDdr) => `${readPath()}?view=popular&ddr=${d.toLowerCase()}`;
 
   let body;
-  if (!data) {
+  if (failed === 'noReport') {
+    body = <Note icon="info" title={t('wxDayMissing', { date: date ?? '' })} />;
+  } else if (failed) {
+    body = (
+      <Note icon="alert" title={t('wxPopFailed')}>
+        <button type="button" className="btn sm" onClick={() => setAttempt(n => n + 1)}>{t('wxPopRetry')}</button>
+      </Note>
+    );
+  } else if (!data) {
     body = <div className="wx-pop-body"><Skeleton width="100%" height={320} /></div>;
   } else if (!data.ready) {
     body = <Note icon="clock" title={t('wxPopNotReady')} text={t('wxPopNotReadyBody')} />;
@@ -126,11 +139,17 @@ export function PopularTab({ date, ddr, onDdr }: {
   );
 }
 
-function Note({ icon, title, text }: { icon: 'clock' | 'chats' | 'info'; title: string; text: string }) {
+function Note({ icon, title, text, children }: {
+  icon: 'alert' | 'clock' | 'chats' | 'info';
+  title: string;
+  text?: string;
+  children?: ReactNode;
+}) {
   return (
     <div className="wx-pop-body wx-empty" role="status">
       <Icon name={icon} size={18} />
-      <div><b>{title}</b><p>{text}</p></div>
+      <div><b>{title}</b>{text && <p>{text}</p>}</div>
+      {children}
     </div>
   );
 }

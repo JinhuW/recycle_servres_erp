@@ -3413,6 +3413,8 @@ const zh: Record<string, string> = {
   wxPopUnplaced: "{n} 人的帖子没写 DDR4 还是 DDR5，未计入。",
   wxPopUnplacedOne: "{n} 人的帖子没写 DDR4 还是 DDR5，未计入。",
   wxPopPriceSort: "只在同一税口径和币种内排序",
+  wxPopFailed: "排行加载失败",
+  wxPopRetry: "重试",
   wxPopNotReady: "这一天的帖子还在接收中",
   wxPopNotReadyBody: "全部收到后，排行会显示在这里。请稍后刷新页面查看。",
   wxPopNone: "这一天没有 {ddr} 帖子",

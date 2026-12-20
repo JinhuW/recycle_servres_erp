@@ -4406,6 +4406,8 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     wxPopUnplaced: "{n} traders' posts don't say DDR4 or DDR5, so they are not counted here.",
     wxPopUnplacedOne: "{n} trader's posts don't say DDR4 or DDR5, so they are not counted here.",
     wxPopPriceSort: "Sorts within each tax basis and currency",
+    wxPopFailed: "The ranking couldn't load",
+    wxPopRetry: "Try again",
     wxPopNotReady: "This day's posts are still arriving",
     wxPopNotReadyBody: "The ranking shows here once they are all in. Reload the page to check.",
     wxPopNone: "No {ddr} posts this day",

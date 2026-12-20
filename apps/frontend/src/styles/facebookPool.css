@@ -3836,6 +3836,12 @@ tr.wx-quiet td {
 .wx-pop-body {
   padding: var(--space-5) var(--space-4);
 }
+.wx-pop-body.wx-empty {
+  align-items: flex-start;
+}
+.wx-pop-body.wx-empty > .btn {
+  margin-block: calc(var(--space-1) * -1);
+}
 .wx-pop-foot {
   font-size: var(--text-xs);
   color: var(--fg-muted);
