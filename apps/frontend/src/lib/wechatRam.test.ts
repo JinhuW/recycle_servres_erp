@@ -125,6 +125,15 @@ describe('readRamQuotes', () => {
     it('prefers the number whose scheme names the code', () =>
       expect(readRamQuotes(point({ ...silent, partCodes: ['HMCG88CB2RA102N', 'M393A4K40CB2-CTD'], rowKeys: ['code:32G CB2'] }))[0])
         .toMatchObject({ brand: 'Samsung', ddr: 'DDR4', speed: 2666, rank: '2Rx4' }));
+    it('drops a decoded speed its own generation rules out, and keeps the generation', () => {
+      const yf = { ...silent, partCodes: ['M393AAG40M3B-CYF'], rowKeys: ['code:128G M3B'] };
+      expect(readRamQuotes(point(yf))[0]).toMatchObject({ brand: 'Samsung', ddr: 'DDR4', speed: null });
+      expect(readRamQuotes(point({ ...yf, speed: 2933 }))[0]).toMatchObject({ ddr: 'DDR4', speed: 2933 });
+      expect(readRamQuotes(point({ ...yf, speed: 1600 }))[0]).toMatchObject({ ddr: 'DDR4', speed: null });
+      expect(readRamQuotes(point({ ...yf, speed: 6400, ddr: 'DDR5' }))[0]).toMatchObject({ ddr: 'DDR4', speed: null });
+      expect(readRamQuotes(point({ ...silent, partCodes: ['M321R8GA0PB0-CXN'], rowKeys: ['code:64G PB0'] }))[0])
+        .toMatchObject({ ddr: 'DDR5', speed: 6400 });
+    });
     it('uses the post where two numbers for one code disagree, and null where it is silent', () => {
       const two = { partCodes: ['M393A4K40CB2-CTD', 'M393A4K40CB2-CVF'], rowKeys: ['code:32G CB2'] };
       expect(readRamQuotes(point({ ...silent, ...two }))[0])

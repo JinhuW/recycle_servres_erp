@@ -59,6 +59,10 @@ function mtsOf(speed: string | number | null | undefined, label: string | null |
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/** Whether a speed is one the generation is sold at. */
+const speedFits = (speed: number, generation: string | null | undefined): boolean =>
+  generation === 'DDR4' ? speed >= 2133 && speed <= 3200 : generation === 'DDR5' ? speed >= 4800 : true;
+
 /** Whether a number with no short-code scheme carries the code where its maker puts one. */
 function codeInPlace(pn: string, code: string, spec: RamPartSpec, familyLength: number): boolean {
   return spec.brand === 'SK Hynix' ? pn.startsWith(code, 6) : pn.includes(code, familyLength);
@@ -67,6 +71,7 @@ function codeInPlace(pn: string, code: string, spec: RamPartSpec, familyLength: 
 type PartFacts = {
   brand: WechatRamBrand | null; generation: string | null; speed: number | null;
   rank: string | null; form: 'server' | 'pc' | null;
+  misread: boolean; // a speed code decoded to one its own generation rules out
 };
 
 /** What the part numbers say, for the code they name only; it overrides the post. */
@@ -92,10 +97,13 @@ function partFacts(p: WechatPoint, code: string, capacityGb: number, manyCodes: 
     const values = new Set(specs.map(read).filter((v): v is V & {} => v != null));
     return values.size === 1 ? [...values][0]! : null;
   };
+  const speedOf = (s: RamPartSpec) => mtsOf(s.speed, s.generation);
+  const misreads = (s: RamPartSpec) => { const v = speedOf(s); return v != null && !speedFits(v, s.generation); };
   return {
+    misread: specs.some(misreads),
     brand: agreed(s => BRAND_WORDS.find(([, b]) => b === s.brand)?.[1] ?? null),
     generation: agreed(s => s.generation ?? null),
-    speed: agreed(s => mtsOf(s.speed, s.generation)),
+    speed: agreed(s => (misreads(s) ? null : speedOf(s))),
     rank: agreed(s => rankOf(s.rank)),
     form: agreed(s => (s.type ? (s.type === 'Server' ? 'server' : 'pc') : null)),
   };
@@ -121,7 +129,9 @@ export function readRamQuotes(p: WechatPoint): WechatRamQuote[] {
   for (const { capacityGb, code } of codes.values()) {
     const part = partFacts(p, code, capacityGb, manyCodes);
     const label = part.generation ?? p.ddr;
-    const speed = part.speed ?? mtsOf(p.speed, label);
+    const posted = mtsOf(p.speed, label);
+    // The speed decides the generation below, so one that fights the part's can't stand in for a misread.
+    const speed = part.speed ?? (part.misread && posted != null && !speedFits(posted, part.generation) ? null : posted);
 
     let ddr: WechatRamDdr | null;
     if (speed != null && speed >= 4800) ddr = 'DDR5';
