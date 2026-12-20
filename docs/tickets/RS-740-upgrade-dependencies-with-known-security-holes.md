@@ -33,7 +33,7 @@ and test tools. The weekly `dependency-audit` run had been red on `main` since
 - [x] The same for the mail packages
 - [x] The same for the build and test tools
 - [ ] The same for the Reddit tracker
-- [ ] No application code changes and no forced versions
+- [x] No application code changes and no forced versions
 
 ## Out of scope
 
