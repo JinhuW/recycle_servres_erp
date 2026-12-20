@@ -15,17 +15,18 @@ import type { EntryPreset } from '../../../lib/accountingForm';
 import { EntryDialog } from './EntryDialog';
 import '../../../styles/accounting.css';
 
-const EMPTY_KEY: Record<Exclude<AccountingKind, 'other'>, string> = {
+// A sell order's fees have a card of their own.
+type CardKind = Exclude<AccountingKind, 'other' | 'fee'>;
+
+const EMPTY_KEY: Record<CardKind, string> = {
   purchase: 'acctCardEmptyPurchase',
   commission: 'acctCardEmptyCommission',
   sale: 'acctCardEmptySale',
   after_sales: 'acctCardEmptyAs',
 };
 
-export const scopeKind = (s: AcctScope): Exclude<AccountingKind, 'other'> =>
+export const scopeKind = (s: AcctScope): CardKind =>
   'orderId' in s ? s.kind : 'sellOrderId' in s ? 'sale' : 'after_sales';
-
-type CardKind = Exclude<AccountingKind, 'other'>;
 
 /** What a new entry on the record starts as. */
 export function recordPreset({ target, entries }: AcctLedger, kind: CardKind): EntryPreset {

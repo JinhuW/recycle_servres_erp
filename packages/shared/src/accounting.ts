@@ -6,7 +6,7 @@ export type AccountingDirection = typeof ACCOUNTING_DIRECTIONS[number];
 
 // Named after the record an entry is for. The link each one carries is
 // KIND_TARGET; `other` is money that belongs to no record.
-export const ACCOUNTING_KINDS = ['purchase', 'commission', 'sale', 'after_sales', 'other'] as const;
+export const ACCOUNTING_KINDS = ['purchase', 'commission', 'sale', 'after_sales', 'fee', 'other'] as const;
 export type AccountingKind = typeof ACCOUNTING_KINDS[number];
 
 export const ACCOUNTING_METHODS = ['bank', 'alipay', 'wechat', 'cash', 'other'] as const;
@@ -23,6 +23,7 @@ export const KIND_TARGET: Record<AccountingKind, AccountingTargetType | null> = 
   commission: 'po',
   sale: 'so',
   after_sales: 'as',
+  fee: 'so',
   other: null,
 };
 
@@ -33,8 +34,19 @@ export const KIND_DEFAULT_DIRECTION: Record<AccountingKind, AccountingDirection>
   commission: 'out',
   sale: 'in',
   after_sales: 'out',
+  fee: 'out',
   other: 'out',
 };
+
+// What a sale cost us, beyond the goods. A `fee` entry and a bank payment's
+// fee share both carry one; `other` carries a name as well.
+export const SELL_ORDER_FEE_TYPES = [
+  'shipping', 'processing', 'marketplace', 'packing', 'customs', 'insurance', 'testing', 'other',
+] as const;
+export type SellOrderFeeType = typeof SELL_ORDER_FEE_TYPES[number];
+export const SELL_ORDER_FEE_NAME_MAX = 60;
+export const isSellOrderFeeType = (v: unknown): v is SellOrderFeeType =>
+  typeof v === 'string' && (SELL_ORDER_FEE_TYPES as readonly string[]).includes(v);
 
 export const isAccountingKind = (v: unknown): v is AccountingKind =>
   typeof v === 'string' && (ACCOUNTING_KINDS as readonly string[]).includes(v);

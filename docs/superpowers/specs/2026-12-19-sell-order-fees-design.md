@@ -1,6 +1,6 @@
 # Sell order fees
 
-Status: proposed. Not approved, no ticket filed, nothing built.
+Status: approved by the owner on 2026-12-19, built as RS-732.
 
 ## Ask
 
@@ -69,9 +69,9 @@ dollar amount, full note and payment number. It has two buttons:
 *Edit* opens whichever form the fee came from. The summary gains *Fees* and *Net
 after fees* once there is a fee, in USD.
 
-**Payments drawer.** A bill covering several orders is split from its own side: pick
-an order and fee type, enter its share and a note, repeat. *Ignore the rest* closes a
-bill whose remainder isn't for a sell order.
+**Payments.** A bill filed as fees names its orders and what is left of it, in the list and
+the drawer. Shares are added, edited and removed on each order. *Ignore* closes a bill whose
+remainder isn't for a sell order.
 
 **Order list.** Fees in muted text under the total, and a Fees column in the Excel
 export.
@@ -132,17 +132,24 @@ with every share also written out.
 - `mergePaymentsTx` moves shares to the kept payment. Leaving a payment is refused if
   what remains wouldn't cover its shares.
 - The MCP tools' kind list (`mcp/tools/bridged.ts`), `GATE_RULES`, sell order history,
-  `docs/DATABASE.md`, `docs/FEATURES.md`, both i18n files, and `mcp_reader_grants()`.
+  `docs/DATABASE.md`, `docs/FEATURES.md` and both i18n files. `bank_payment_fees` stays off
+  `mcp_reader_grants()`, so `erp:sql` can't read it.
 
-## Decisions for the owner
+## The owner's decisions
 
-1. **Profit.** Proposed: fees show on the order only. Dashboard and PO realized profit
-   stay as they are.
-2. **Commission.** Proposed: unchanged.
-3. **Who pays.** Proposed: fees are always our cost, never charged to the customer.
+> 1. Only in so
+> 2. This update only in the sell order
+> 3. yes
+
+1. **Profit.** Fees show on the sell order only. Dashboard and PO realized profit stay as
+   they are.
+2. **Commission.** Unchanged. The answer also narrows the change to the sell order, so the
+   draft's bill-splitting screen on the Payments drawer was dropped.
+3. **Who pays.** Fees are always our cost, never charged to the customer.
 
 ## Out of scope
 
+- Splitting a bill from the Payments page.
 - A fee with no payment of its own: one expected but not yet paid, or one PayPal kept
   back from the customer's payment. The previous draft had both; a fee is now always
   a payment.

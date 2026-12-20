@@ -9,7 +9,7 @@
 
 import type { TransactionSql } from 'postgres';
 import { getDb } from '../db';
-import { countsFrag, paymentTotalFrag } from './payments';
+import { countsFrag, feesCoverFrag, hasFeesFrag, paymentTotalFrag } from './payments';
 
 type SqlClient = ReturnType<typeof getDb>;
 
@@ -220,11 +220,12 @@ export function commissionLinkedFrag(sql: SqlClient | TransactionSql, orderAlias
 }
 
 // A row links to one target — a purchase order (cost or commission) or a sell
-// order — so "not linked" is both columns empty. One fragment and one
-// predicate, so a guard that reads `order_id` alone cannot creep back in.
+// order — or is filed as sell order fees, so "not linked" is both columns
+// empty and no fee on its payment. One fragment and one predicate, so a guard
+// that reads `order_id` alone cannot creep back in.
 export function unlinkedFrag(sql: SqlClient | TransactionSql, legAlias: string) {
   const a = sql(legAlias);
-  return sql`${a}.order_id IS NULL AND ${a}.sell_order_id IS NULL`;
+  return sql`${a}.order_id IS NULL AND ${a}.sell_order_id IS NULL AND NOT ${hasFeesFrag(sql, legAlias)}`;
 }
 
 // A row a taught counterparty (bank_transfer_counterparties) may turn into a
@@ -259,7 +260,10 @@ export function isLinked(leg: { order_id: string | null; sell_order_id: string |
 // Also runs inside a sync transaction (banktx/ignoreRules.ts), hence the union.
 export function openRowFrag(sql: SqlClient | TransactionSql, legAlias: string) {
   const a = sql(legAlias);
-  return sql`${unlinkedFrag(sql, legAlias)} AND NOT ${a}.ignored AND ${a}.category = 'external'
+  // Not `unlinkedFrag`: a bill only part of which is filed as fees still has
+  // the rest to answer for.
+  return sql`${a}.order_id IS NULL AND ${a}.sell_order_id IS NULL AND NOT ${feesCoverFrag(sql, legAlias)}
+    AND NOT ${a}.ignored AND ${a}.category = 'external'
     -- Every PO is in USD; a row in another currency has nothing to be
     -- reconciled against, and its number would match the wrong payment.
     AND ${a}.currency = 'USD'
@@ -330,7 +334,9 @@ function pairEligibleFrag(sql: SqlClient, legAlias: string, candAlias: string) {
     AND ${c}.amount = ${l}.amount
     AND (${c}.order_id IS NULL OR ${l}.order_id IS NULL OR ${c}.order_id = ${l}.order_id)
     AND (${c}.sell_order_id IS NULL OR ${l}.sell_order_id IS NULL
-         OR ${c}.sell_order_id = ${l}.sell_order_id)`;
+         OR ${c}.sell_order_id = ${l}.sell_order_id)
+    -- A payment is linked or filed as fees, never both.
+    AND NOT (${hasFeesFrag(sql, candAlias)} AND (${l}.order_id IS NOT NULL OR ${l}.sell_order_id IS NOT NULL))`;
 }
 
 // The suggestion mirrors autoPair's window because it is the same claim made

@@ -4,7 +4,7 @@ import { Icon } from '../components/Icon';
 import { RouteLink } from '../components/RouteLink';
 import { RecordLink } from '../components/RecordLink';
 import { ViewOnlyNote } from '../components/ViewOnlyNote';
-import { HistoryLine, Yuan, recordPath } from '../components/AccountingBits';
+import { HistoryLine, Yuan, kindLabel, recordPath } from '../components/AccountingBits';
 import { AcctAttachments } from '../components/AcctAttachments';
 import { PhAccountingSheet, PhVoidSheet } from '../components/PhAccountingSheet';
 import { useMayWork } from '../lib/access';
@@ -145,7 +145,7 @@ function BookScreen({ showToast }: Props) {
               {d.rows.map(r => (
                 <RouteLink key={r.id} to={accountingEntryPath(r.id)} className="acct-ph-row">
                   <span className="acct-ph-row-what">
-                    {t('acctKind_' + r.kind)}{r.target ? ' · ' + r.target.id : ''}
+                    {kindLabel(r, t)}{r.target ? ' · ' + r.target.id : ''}
                   </span>
                   <Yuan value={signedCny(r)} locale={locale} signed className={r.direction === 'in' ? 'acct-in' : undefined} />
                   <span className="acct-ph-row-sub">
@@ -262,7 +262,7 @@ function EntryScreen({ id, showToast }: { id: string } & Props) {
               </div>
             )}
             <div className="acct-ph-hero">
-              <div className="acct-hero-dir">{t('acctDir_' + entry.direction)} · {t('acctKind_' + entry.kind)}</div>
+              <div className="acct-hero-dir">{t('acctDir_' + entry.direction)} · {kindLabel(entry, t)}</div>
               <Yuan value={entry.amountCny} locale={locale} className={entry.direction === 'in' ? 'acct-in' : undefined} />
               {entry.currency === 'USD' && entry.fxRate !== null && (
                 <div className="acct-sub">{t('acctUsdOriginal', { usd: fmtMoney(entry.amount, 'USD', locale), rate: entry.fxRate.toFixed(4) })}</div>

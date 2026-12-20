@@ -23,6 +23,7 @@ import { deleteAttachment, StorageUnavailableError, uploadAttachment } from '../
 import { getUploadLimits } from '../lib/settings';
 import { shrinkImageToFit } from '../lib/image-shrink';
 import { buildReceiptName, maybeRenameReceipt, readReceipt } from '../ai/receipt';
+import { parseFeeType } from '../services/sellOrderFees';
 import { createRateLimiter } from '../lib/rate-limit';
 import { log } from '../lib/log';
 import type { Env, User } from '../types';
@@ -34,6 +35,7 @@ import {
   type AccountingChanges, type AccountingCurrency, type AccountingDirection, type AccountingKind,
   type AccountingMethod, type AccountingReviewAction, type AccountingReviewFacts, type AccountingReviewRefusal,
   type AccountingReviewState, type AccountingReviewSubject, type AccountingReviewTab, type AccountingTargetType,
+  type SellOrderFeeType,
 } from '@recycle-erp/shared';
 
 // The RMB Flow: the managers' book of money received and paid outside the
@@ -92,6 +94,7 @@ type EntryRow = {
   manager_id: string; manager_name: string;
   order_id: string | null; sell_order_id: string | null; after_sales_id: string | null;
   counterparty: string | null; reference: string | null; note: string | null;
+  fee_type: SellOrderFeeType | null; fee_name: string | null;
   created_at: string; updated_at: string; created_by: string | null; created_by_name: string | null;
   voided_at: string | null; void_reason: string | null; voided_by_name: string | null;
   author_id: string | null; author_name: string | null;
@@ -117,7 +120,7 @@ function entryCols(sql: SqlLike) {
     e.id, e.direction, e.kind, e.amount::float AS amount, e.currency, e.fx_rate::float AS fx_rate,
     e.amount_cny::float AS amount_cny, e.method, to_char(e.occurred_on, 'YYYY-MM-DD') AS occurred_on,
     e.manager_id, m.name AS manager_name, e.order_id, e.sell_order_id, e.after_sales_id,
-    e.counterparty, e.reference, e.note, e.created_at, e.updated_at,
+    e.counterparty, e.reference, e.note, e.fee_type, e.fee_name, e.created_at, e.updated_at,
     e.created_by, cb.name AS created_by_name, e.voided_at, e.void_reason, vb.name AS voided_by_name,
     e.author_id, au.name AS author_name, e.reviewed_by, rv.name AS reviewed_by_name, e.reviewed_at,
     e.review_cleared_at, e.query_by, qb.name AS query_by_name, e.query_text, e.query_at,
@@ -232,6 +235,7 @@ function shapeEntry(r: EntryRow) {
     manager: { id: r.manager_id, name: r.manager_name },
     target: targetOf(r),
     counterparty: r.counterparty, reference: r.reference, note: r.note,
+    feeType: r.fee_type, feeName: r.fee_name,
     createdAt: r.created_at, updatedAt: r.updated_at,
     createdBy: r.created_by ? { id: r.created_by, name: r.created_by_name } : null,
     voided: r.voided_at ? { at: r.voided_at, by: r.voided_by_name, reason: r.void_reason } : null,
@@ -264,15 +268,16 @@ type TargetFacts = {
   owner?: { id: string; name: string };
 };
 
-type TargetLens = 'purchase' | 'commission' | 'so' | 'as';
+type TargetLens = 'purchase' | 'commission' | 'so' | 'fee' | 'as';
 
 const LENS_OF: Record<Exclude<AccountingKind, 'other'>, TargetLens> = {
-  purchase: 'purchase', commission: 'commission', sale: 'so', after_sales: 'as',
+  purchase: 'purchase', commission: 'commission', sale: 'so', after_sales: 'as', fee: 'fee',
 };
 
 // What the book has against a record, signed the way the record reads it: a
 // PO and a case are paid, a sell order is received. A sell order's figure
-// takes in its cases' refunds too — that money went back to the same buyer.
+// takes in its cases' refunds too — that money went back to the same buyer —
+// and leaves its fees out: those were paid to a carrier or a broker.
 export function recordedFrag(sql: SqlLike, lens: TargetLens, idCol: Frag) {
   const live = sql`e.voided_at IS NULL`;
   switch (lens) {
@@ -282,8 +287,11 @@ export function recordedFrag(sql: SqlLike, lens: TargetLens, idCol: Frag) {
                   WHERE e.order_id = ${idCol} AND e.kind = ${lens} AND ${live})`;
     case 'so':
       return sql`(SELECT COALESCE(SUM(${signedCny(sql)}), 0)::float FROM accounting_entries e
-                  WHERE ${live} AND (e.sell_order_id = ${idCol}
+                  WHERE ${live} AND ((e.sell_order_id = ${idCol} AND e.kind = 'sale')
                     OR e.after_sales_id IN (SELECT id FROM after_sales_cases WHERE sell_order_id = ${idCol})))`;
+    case 'fee':
+      return sql`(SELECT COALESCE(SUM(-${signedCny(sql)}), 0)::float FROM accounting_entries e
+                  WHERE e.sell_order_id = ${idCol} AND e.kind = 'fee' AND ${live})`;
     case 'as':
       return sql`(SELECT COALESCE(SUM(-${signedCny(sql)}), 0)::float FROM accounting_entries e
                   WHERE e.after_sales_id = ${idCol} AND ${live})`;
@@ -348,17 +356,21 @@ async function findTargets(
       owner: { id: owner_id, name: owner_name },
     }));
   }
-  if (lens === 'so') {
+  if (lens === 'so' || lens === 'fee') {
     const scope = opts.ids ? sql`so.id = ANY(${opts.ids})`
       : opts.id ? sql`so.id = ${opts.id}`
       : like ? sql`so.archived_at IS NULL AND (so.id ILIKE ${like} OR cu.name ILIKE ${like})`
+      // A fee can fall at any point, before shipping or after it closed.
+      : lens === 'fee' ? sql`so.archived_at IS NULL`
       // Where a buyer's money arrives: shipped and waiting, or already done.
       : sql`so.archived_at IS NULL AND so.status IN ('Shipped', 'Awaiting payment', 'Done')`;
     const rows = await sql<{
-      id: string; status: string; party: string | null; amount: number; currency: AccountingCurrency; recorded: number;
+      id: string; status: string; party: string | null; amount: number | null; currency: AccountingCurrency; recorded: number;
     }[]>`
-      SELECT so.id, so.status, cu.name AS party, t.total AS amount, so.currency_code AS currency,
-             ${recordedFrag(sql, 'so', sql`so.id`)} AS recorded
+      SELECT so.id, so.status, cu.name AS party,
+             -- Nothing on the order says what a fee should come to.
+             ${lens === 'fee' ? sql`NULL::float` : sql`t.total`} AS amount, so.currency_code AS currency,
+             ${recordedFrag(sql, lens, sql`so.id`)} AS recorded
       FROM sell_orders so
       JOIN customers cu ON cu.id = so.customer_id
       JOIN LATERAL (
@@ -626,6 +638,7 @@ type EntryFields = {
   direction: AccountingDirection; kind: AccountingKind; amount: number; currency: AccountingCurrency;
   fxRate: number | null; method: AccountingMethod; occurredOn: string; managerId: string;
   targetId: string | null; counterparty: string | null; reference: string | null; note: string | null;
+  feeType: SellOrderFeeType | null; feeName: string | null;
 };
 
 const optText = (v: unknown, max: number): string | null | undefined => {
@@ -676,11 +689,13 @@ function validateFields(
   if (counterparty === undefined || reference === undefined || note === undefined) {
     return { error: 'counterparty and reference take up to 200 characters, a note up to 2000' };
   }
+  const fee = b.kind === 'fee' ? parseFeeType(b.feeType, b.feeName) : { type: null, name: null };
+  if ('error' in fee) return fee;
   return {
     fields: {
       direction: b.direction, kind: b.kind, amount: Math.round(amount * 100) / 100, currency: b.currency,
       fxRate, method: b.method, occurredOn: b.occurredOn, managerId: b.managerId,
-      targetId: targetId as string | null, counterparty, reference, note,
+      targetId: targetId as string | null, counterparty, reference, note, feeType: fee.type, feeName: fee.name,
     },
   };
 }
@@ -705,10 +720,11 @@ type CostRow = { payment: 'company' | 'self'; paid_by: string | null; user_id: s
 
 type Prepared =
   | { kind: 'missing'; what: AccountingTargetType }
+  | ({ kind: 'refused' } & Refusal)
   // `owner`: a purchase entry's PO purchaser, who may be its Paid by.
   | { kind: 'ok'; payer: PayerRow | null; cost: CostRow | null; owner?: string };
 
-const NO_PO: Prepared = { kind: 'ok', payer: null, cost: null };
+const NO_PO: Prepared & { kind: 'ok' } = { kind: 'ok', payer: null, cost: null };
 
 // Confirms the record exists and holds it until commit, so a delete can't
 // slip between the check and the insert's FK. A paid commission or cost
@@ -730,6 +746,13 @@ async function prepareTargetTx(tx: SqlLike, f: EntryFields): Promise<Prepared> {
     const po = (await tx<{ user_id: string }[]>`
       SELECT user_id FROM orders WHERE id = ${f.targetId} LIMIT 1 FOR KEY SHARE`)[0];
     return po ? { kind: 'ok', payer: null, cost: null, owner: po.user_id } : { kind: 'missing', what: 'po' };
+  }
+  if (f.kind === 'fee') {
+    const so = (await tx<{ archived_at: string | null }[]>`
+      SELECT archived_at FROM sell_orders WHERE id = ${f.targetId} LIMIT 1 FOR KEY SHARE`)[0];
+    if (!so) return { kind: 'missing', what: 'so' };
+    return so.archived_at
+      ? { kind: 'refused', status: 409, error: 'the sell order is archived — unarchive it first' } : NO_PO;
   }
   const table = type === 'po' ? tx`orders` : type === 'so' ? tx`sell_orders` : tx`after_sales_cases`;
   const found = await tx`SELECT 1 FROM ${table} WHERE id = ${f.targetId} LIMIT 1 FOR KEY SHARE`;
@@ -824,7 +847,7 @@ accounting.post('/entries', async (c) => {
   const outcome = await sql.begin(async (tx): Promise<Outcome> => {
     await actAsTx(tx, u.id);
     const prepared = await prepareTargetTx(tx, f);
-    if (prepared.kind === 'missing') return prepared;
+    if (prepared.kind !== 'ok') return prepared;
     // Who may pay is judged against the PO, so after it is read and held.
     const refused = await payerAllowedTx(tx, f, prepared, true);
     if (refused) return { kind: 'refused', ...refused };
@@ -834,7 +857,8 @@ accounting.post('/entries', async (c) => {
         id, direction: f.direction, kind: f.kind, amount: f.amount, currency: f.currency, fx_rate: fxRate,
         method: f.method, occurred_on: f.occurredOn, manager_id: f.managerId,
         ...targetColumns(f.kind, f.targetId),
-        counterparty: f.counterparty, reference: f.reference, note: f.note, created_by: u.id, author_id: u.id,
+        counterparty: f.counterparty, reference: f.reference, note: f.note,
+        fee_type: f.feeType, fee_name: f.feeName, created_by: u.id, author_id: u.id,
       })}`;
     await writeEvent(tx, id, u.id, 'created', {
       direction: f.direction, kind: f.kind, amount: f.amount, currency: f.currency, targetId: f.targetId,
@@ -851,7 +875,7 @@ accounting.post('/entries', async (c) => {
 
 const EDITABLE = [
   'direction', 'kind', 'amount', 'currency', 'fxRate', 'method', 'occurredOn', 'managerId',
-  'targetId', 'counterparty', 'reference', 'note',
+  'targetId', 'counterparty', 'reference', 'note', 'feeType', 'feeName',
 ] as const;
 
 accounting.patch('/entries/:id', async (c) => {
@@ -893,6 +917,7 @@ accounting.patch('/entries/:id', async (c) => {
       direction: cur.direction, kind: cur.kind, amount: cur.amount, currency: cur.currency, fxRate: cur.fxRate,
       method: cur.method, occurredOn: cur.occurredOn, managerId: cur.manager.id,
       targetId: cur.target?.id ?? null, counterparty: cur.counterparty, reference: cur.reference, note: cur.note,
+      feeType: cur.feeType, feeName: cur.feeName,
     };
     const merged = { ...was };
     for (const k of EDITABLE) if (body[k] !== undefined) merged[k] = body[k];
@@ -918,7 +943,7 @@ accounting.patch('/entries/:id', async (c) => {
     const linkChanged = 'kind' in changes || 'targetId' in changes || 'direction' in changes;
     const payerChanged = 'managerId' in changes;
     const prepared = linkChanged || payerChanged ? await prepareTargetTx(tx, f) : NO_PO;
-    if (prepared.kind === 'missing') return prepared;
+    if (prepared.kind !== 'ok') return prepared;
     if (linkChanged || payerChanged) {
       const refused = await payerAllowedTx(tx, f, prepared, payerChanged, body.onlyUnlinked === true && !cur.target);
       if (refused) return { kind: 'refused', ...refused };
@@ -936,6 +961,7 @@ accounting.patch('/entries/:id', async (c) => {
         method: f.method, occurred_on: f.occurredOn, manager_id: f.managerId,
         ...targetColumns(f.kind, f.targetId),
         counterparty: f.counterparty, reference: f.reference, note: f.note,
+        fee_type: f.feeType, fee_name: f.feeName,
       })}, updated_at = NOW()
       ${covered ? tx`, author_id = ${u.id}, reviewed_by = NULL, reviewed_at = NULL` : tx``}
       ${clearsReview ? tx`, review_cleared_at = NOW()` : tx``}
@@ -1353,7 +1379,7 @@ function reviewFactCols(sql: SqlLike) {
 
 type FactRow = ClearedRow & { ledger_rate: number | null; duplicate_of: string | null; business_received: boolean };
 
-const lensOpen = (lens: TargetLens, sees: FactsFor) => (lens === 'so' ? sees.so : lens === 'as' ? sees.as : true);
+const lensOpen = (lens: TargetLens, sees: FactsFor) => (lens === 'so' || lens === 'fee' ? sees.so : lens === 'as' ? sees.as : true);
 
 // A commission reads as the company's when a bank row is linked as it.
 function shownFacts(t: TargetFacts, lens: TargetLens, sees: FactsFor): TargetFacts {
@@ -1364,7 +1390,7 @@ function shownFacts(t: TargetFacts, lens: TargetLens, sees: FactsFor): TargetFac
 
 // Every record a page of rows names, looked up once per lens.
 async function targetsByRow(sql: SqlLike, rows: EntryRow[], sees: FactsFor) {
-  const ids: Record<TargetLens, Set<string>> = { purchase: new Set(), commission: new Set(), so: new Set(), as: new Set() };
+  const ids: Record<TargetLens, Set<string>> = { purchase: new Set(), commission: new Set(), so: new Set(), fee: new Set(), as: new Set() };
   for (const r of rows) {
     const t = targetOf(r);
     if (t && r.kind !== 'other') ids[LENS_OF[r.kind]].add(t.id);
@@ -1565,7 +1591,7 @@ accounting.get('/by-order/:id', async (c) => {
 accounting.get('/by-sell-order/:id', requireAccess('sellorders.view'), async (c) => {
   const sql = getDb(c.env);
   const id = c.req.param('id');
-  const out = await ledgerFor(sql, 'so', id, sql`(e.sell_order_id = ${id}
+  const out = await ledgerFor(sql, 'so', id, sql`((e.sell_order_id = ${id} AND e.kind = 'sale')
     OR e.after_sales_id IN (SELECT ac.id FROM after_sales_cases ac WHERE ac.sell_order_id = ${id}))`, factsFor(c.var.user));
   return out ? c.json(out) : c.json({ error: 'Not found' }, 404);
 });

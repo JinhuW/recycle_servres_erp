@@ -33,6 +33,25 @@ export function paymentTotalFrag(sql: Frag, legAlias: string) {
     ${a}.amount)`;
 }
 
+// What of a payment is filed as sell order fees (bank_payment_fees), in
+// dollars. A carrier's bill is shared between the orders it covers.
+export function feeSumFrag(sql: Frag, legAlias: string) {
+  const a = sql(legAlias);
+  return sql`(SELECT COALESCE(SUM(pf.amount_usd), 0) FROM bank_payment_fees pf
+              WHERE pf.payment_id = ${a}.payment_id)`;
+}
+
+export function hasFeesFrag(sql: Frag, legAlias: string) {
+  const a = sql(legAlias);
+  return sql`EXISTS (SELECT 1 FROM bank_payment_fees pf WHERE pf.payment_id = ${a}.payment_id)`;
+}
+
+// Nothing of the payment is left to file.
+export function feesCoverFrag(sql: Frag, legAlias: string) {
+  return sql`(${hasFeesFrag(sql, legAlias)}
+    AND ${feeSumFrag(sql, legAlias)} >= ABS(${paymentTotalFrag(sql, legAlias)}))`;
+}
+
 // Whether transaction `legAlias` counts toward what its payment paid: it is
 // not passthrough, or nothing in its payment is and it is the one the payment
 // is shown by. The same fallback paymentTotalFrag reads, so a PO's paid figure
@@ -127,6 +146,7 @@ export async function mergePaymentsTx(
     SELECT id FROM bank_payments WHERE id IN (${pa}, ${pb})
     ORDER BY (id = ${keepId}::uuid) DESC NULLS LAST, payment_no`;
   await tx`UPDATE bank_transactions SET payment_id = ${keep.id} WHERE payment_id = ${drop.id}`;
+  await tx`UPDATE bank_payment_fees SET payment_id = ${keep.id} WHERE payment_id = ${drop.id}`;
   await tx`UPDATE bank_payments SET merged_into = ${keep.id} WHERE id = ${drop.id}`;
   await spreadPaymentStateTx(tx, keep.id, actorId);
   return keep.id;

@@ -1,5 +1,6 @@
 import { AccountingAmountSources } from '../../../components/AccountingAmountSources';
 import { ACCOUNTING_KINDS, ACCOUNTING_METHODS, KIND_TARGET, type AccountingKind, type AccountingMethod } from '@recycle-erp/shared';
+import { FeeTypeField } from '../../../components/FeeTypeField';
 import { Modal } from '../../../components/Modal';
 import { Icon } from '../../../components/Icon';
 import { FIGURE_KEY, MismatchWarn, Yuan, recordActionKey, targetStatusLabel } from '../../../components/AccountingBits';
@@ -118,6 +119,7 @@ function EntryFields({ f, entry, onAttachmentsChanged }: {
       )}
 
       {f.targetType && <TargetPicker f={f} />}
+      {form.kind === 'fee' && <FeeTypeField type={form.feeType} name={form.feeName} onChange={f.set} />}
       {f.orphan && <div className="acct-banner">{t('acctOrphanNote')}</div>}
 
       <div className="field-row">
@@ -151,6 +153,10 @@ function EntryFields({ f, entry, onAttachmentsChanged }: {
         <PreviewLine value={f.preview} />
       )}
 
+      {f.feeUsd != null && (
+        <div className="acct-hint" style={{ marginTop: -6 }}>{t('feeOnOrder', { usd: fmtMoney(f.feeUsd, 'USD', locale) })}</div>
+      )}
+
       <div className="field-row">
         <div className="field">
           <label className="label" htmlFor={id('date')}>{t('acctFieldDate')}</label>
@@ -178,7 +184,7 @@ function EntryFields({ f, entry, onAttachmentsChanged }: {
         <div className="field">
           <label className="label" htmlFor={id('party')}>{t('acctFieldCounterparty')}</label>
           <input id={id('party')} className="input" value={form.counterparty} maxLength={200}
-                 placeholder={t('acctCounterpartyPh')} onChange={e => f.setCounterparty(e.target.value)} />
+                 placeholder={t(form.kind === 'fee' ? 'feeCounterpartyPh' : 'acctCounterpartyPh')} onChange={e => f.setCounterparty(e.target.value)} />
         </div>
       </div>
 
@@ -193,6 +199,7 @@ function EntryFields({ f, entry, onAttachmentsChanged }: {
       <div className="field">
         <label className="label" htmlFor={id('note')}>{t('acctFieldNote')}</label>
         <textarea id={id('note')} className="input" rows={2} value={form.note} maxLength={2000}
+                  placeholder={form.kind === 'fee' ? t('feeNotePh') : undefined}
                   onChange={e => f.set({ note: e.target.value })}
                   style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5, width: '100%' }} />
       </div>
