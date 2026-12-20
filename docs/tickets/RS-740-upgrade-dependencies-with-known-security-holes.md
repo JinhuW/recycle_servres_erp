@@ -1,5 +1,5 @@
 ---
-id: RS-732
+id: RS-740
 title: Upgrade dependencies with known security holes
 type: chore
 status: in-review
@@ -7,8 +7,8 @@ priority: P1
 created: 2026-12-19
 reporter: jinhu
 branch: fix/deps-http-websocket
-pr:
-version: 1.527.1
+pr: 1419
+version: 1.527.2
 related: []
 ---
 
