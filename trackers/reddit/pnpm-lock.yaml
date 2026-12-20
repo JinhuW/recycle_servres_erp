@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  postgres@3.4.9: d5214ac0d7fb5cd942fbc189f6b9337087e8dbd5b1a18477a5a137672a072de7
+
 importers:
 
   .:
@@ -25,7 +28,7 @@ importers:
         version: 7.62.0
       postgres:
         specifier: ^3.4.5
-        version: 3.4.9
+        version: 3.4.9(patch_hash=d5214ac0d7fb5cd942fbc189f6b9337087e8dbd5b1a18477a5a137672a072de7)
       telegram:
         specifier: 2.26.22
         version: 2.26.22
@@ -1337,7 +1340,7 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.1
 
-  postgres@3.4.9: {}
+  postgres@3.4.9(patch_hash=d5214ac0d7fb5cd942fbc189f6b9337087e8dbd5b1a18477a5a137672a072de7): {}
 
   railway@3.17.0:
     dependencies:

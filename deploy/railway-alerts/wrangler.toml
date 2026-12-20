@@ -24,6 +24,9 @@ workers_dev = true
 enabled = true
 
 [vars]
+# The Railway origin, not the public hostname: the uptime monitor on Railway
+# already covers the Cloudflare side.
+ERP_HEALTH_URL = "https://backend-production-7b10.up.railway.app/api/health"
 # The "Homelab Alerts" forum group.
 TELEGRAM_CHAT_ID = "-1004378564833"
 # message_thread_id of each topic in that group, from createForumTopic. An
@@ -31,3 +34,12 @@ TELEGRAM_CHAT_ID = "-1004378564833"
 # group's other topics (Homelab · Prometheus 12, Facebook · Fleet ops 13,
 # Facebook · Releases 14) belong to senders that post with their own bots.
 TOPICS = { deploy_failed = 2, crashed = 3, monitor = 4, volume = 5, erp_uptime = 15, reddit_workers = 16, reddit_errors = 17, wechat_report = 28 }
+
+# The check on the ERP that doesn't depend on Railway (checkErp in worker.js).
+[triggers]
+crons = ["*/5 * * * *"]
+
+# When the ERP went down and when that was last said. Empty while it is up.
+[[kv_namespaces]]
+binding = "STATE"
+id = "30666cc2c1e2450abcb3ec61d1f4fce9"

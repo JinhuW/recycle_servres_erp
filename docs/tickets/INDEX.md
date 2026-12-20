@@ -5,6 +5,16 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-739](./RS-739-found-stock-is-not-added-twice-after-a-reload-or-ret.md) | done | bug | P1 | Found stock is not added twice after a reload or retry | 1.529.1 |
+| [RS-738](./RS-738-record-and-link-sell-order-fees.md) | done | story | P2 | Record and link sell order fees | 1.530.0 |
+| [RS-737](./RS-737-a-warehouse-role-that-moves-stock-without-seeing-cos.md) | done | story | P2 | A warehouse role that moves stock without seeing costs | 1.529.0 |
+| [RS-736](./RS-736-after-sales-moves-to-a-sidebar-subpage-of-sell-order.md) | done | story | P2 | After-sales moves to a sidebar subpage of Sell orders | 1.531.0 |
+| [RS-735](./RS-735-a-dropped-database-connection-no-longer-crashes-the.md) | done | bug | P1 | A dropped database connection no longer crashes the backend | 1.529.1 |
+| [RS-734](./RS-734-watch-the-erp-from-outside-railway.md) | done | task | P1 | Watch the ERP from outside Railway | 1.529.1 |
+| [RS-733](./RS-733-closing-two-ebay-orders-on-one-listing-puts-back-onl.md) | done | bug | P2 | Closing two eBay orders on one listing puts back only what came back | 1.529.1 |
+| [RS-732](./RS-732-sell-orders-remove-the-payment-receiver-field-and-co.md) | done | story | P2 | Sell orders: remove the Payment receiver field and column | 1.527.1 |
+| [RS-731](./RS-731-reddit-monitor-status-page-and-its-key-on-a-settings.md) | done | story | P2 | Reddit monitor status page, and its key on a Settings tab | 1.527.0 |
+| [RS-730](./RS-730-show-the-redditapis-com-monitor-s-health-in-the-erp.md) | done | story | P2 | Show the redditapis.com monitor's health in the ERP and alert on it in Telegram | 1.526.0 |
 | [RS-729](./RS-729-closing-an-ebay-order-puts-back-only-the-units-still.md) | done | bug | P2 | Closing an eBay order puts back only the units still on it | 1.525.3 |
 | [RS-728](./RS-728-fix-the-findings-of-the-v1-524-1-release-review.md) | done | bug | P1 | Fix the findings of the v1.524.1 release review | 1.525.2 |
 | [RS-727](./RS-727-market-sold-prices-instead-of-ebay-asking-prices.md) | done | story | P2 | Market: sold prices instead of eBay asking prices | 1.525.0 |

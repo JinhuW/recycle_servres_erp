@@ -4,6 +4,7 @@ import { afterSalesCasePath } from '../lib/route';
 import { poStageName, type Translate } from '../lib/orderPresentation';
 import { sellOrderStatusShort } from '../lib/lookups';
 import { fmtDate } from '../lib/format';
+import { feeLabel } from '../lib/sellOrderFees';
 
 // The few pieces of the RMB book both shells draw the same way.
 
@@ -42,9 +43,14 @@ export function MismatchWarn({ m, t, locale }: { m: AccountingMismatch | null; t
   );
 }
 
+/** What an entry is for; a fee says which. */
+export const kindLabel = (e: Pick<AcctEntry, 'kind' | 'feeType' | 'feeName'>, t: Translate): string =>
+  e.kind === 'fee' && e.feeType ? t('acctFeeKind', { type: feeLabel(e.feeType, e.feeName, t) }) : t('acctKind_' + e.kind);
+
 /** The verb a Record button carries: what the money does for that record. */
 export function recordActionKey(kind: AccountingKind, direction: AccountingDirection): string {
   if (direction === 'in') return 'acctRecordReceipt';
+  if (kind === 'fee') return 'acctRecordFee';
   return kind === 'after_sales' ? 'acctRecordRefund' : 'acctRecordPayment';
 }
 
@@ -64,6 +70,7 @@ export const FIGURE_KEY: Record<Exclude<AccountingKind, 'other'>, string> = {
   commission: 'acctFigureCommission',
   sale: 'acctFigureSale',
   after_sales: 'acctFigureAs',
+  fee: 'acctFigureSale',
 };
 
 // The i18n key of what a record's side of the book comes to.
@@ -72,6 +79,7 @@ export const NET_KEY: Record<Exclude<AccountingKind, 'other'>, string> = {
   commission: 'acctNetPaid',
   sale: 'acctNetReceived',
   after_sales: 'acctNetRefunded',
+  fee: 'acctNetPaid',
 };
 
 /** A record's stage in the words its own page uses. */
@@ -85,6 +93,7 @@ export const FIELD_KEY: Record<string, string> = {
   direction: 'acctFieldDirection', kind: 'acctFieldKind', amount: 'acctFieldAmount', currency: 'acctFieldCurrency',
   fxRate: 'acctFieldRate', method: 'acctFieldMethod', occurredOn: 'acctFieldDate', managerId: 'acctFieldPaidBy',
   targetId: 'acctFieldRecord', counterparty: 'acctFieldCounterparty', reference: 'acctFieldReference', note: 'acctFieldNote',
+  feeType: 'feeType', feeName: 'feeName',
 };
 
 const BACKFILL_KEY: Record<NonNullable<AcctEvent['detail']['backfilled']>, string> = {

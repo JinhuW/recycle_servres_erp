@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyKind, convertAmount, formMismatch, orderAmount, initialForm, payerLock, pickTarget, previewCny, toRequestBody } from './accountingForm';
+import { applyKind, convertAmount, formMismatch, orderAmount, initialForm, payerLock, pickTarget, previewCny, previewFeeUsd, toRequestBody } from './accountingForm';
 import { markDayStarts, owedOnSale, phonePeriod, reviewActions, splitYuan, fmtCny, fmtSignedCny, type AcctEntry, type AcctReview } from './accounting';
 
 const ME = '11111111-1111-1111-1111-111111111111';
@@ -98,6 +98,7 @@ describe('the entry form', () => {
       body: {
         direction: 'out', kind: 'purchase', amount: 12.35, currency: 'CNY', fxRate: null, method: 'bank',
         occurredOn: TODAY, managerId: ME, targetId: 'PO-1', counterparty: null, note: null,
+        feeType: null, feeName: null,
       },
     });
     // The form no longer asks for a reference: an edit leaves one already on
@@ -180,10 +181,12 @@ describe('the book\'s built labels', () => {
     const zh = (await import('./i18n.zh')).default;
     const {
       ACCOUNTING_KINDS, ACCOUNTING_METHODS, ACCOUNTING_DIRECTIONS, ACCOUNTING_REVIEW_STATES, ACCOUNTING_REVIEW_TABS,
+      SELL_ORDER_FEE_TYPES,
     } = await import('@recycle-erp/shared');
     const { PHONE_PERIODS } = await import('./accounting');
     const keys = [
       ...ACCOUNTING_KINDS.map(k => 'acctKind_' + k),
+      ...SELL_ORDER_FEE_TYPES.map(k => 'feeType_' + k),
       ...ACCOUNTING_METHODS.map(m => 'acctMethod_' + m),
       ...ACCOUNTING_DIRECTIONS.map(d => 'acctDir_' + d),
       ...PHONE_PERIODS.map(p => 'acctPhPeriod_' + p),
@@ -265,5 +268,30 @@ describe('formMismatch', () => {
     const f = pickTarget(applyKind(initialForm({ meId: ME, today: TODAY }), 'sale'), { id: 'SO-1', amount: 1000, currency: 'CNY', recordedCny: 0 });
     expect(formMismatch({ ...f, amount: '1000' }, 7)).toBeNull();
     expect(formMismatch({ ...f, amount: '1000', direction: 'out' }, 7)).toMatchObject({ recordedCny: -1000 });
+  });
+});
+
+describe('a fee on a sell order', () => {
+  const so = { id: 'SO-1', party: 'Buyer', amount: null, currency: 'USD' as const, recordedCny: 0 };
+  const fresh = () => initialForm({ meId: 'm', today: '2026-10-22', preset: { kind: 'fee', target: so } });
+
+  it('starts as money paid, without the customer as payee or the order total as amount', () => {
+    expect(fresh()).toMatchObject({ direction: 'out', amount: '', counterparty: '', feeType: 'shipping', targetLocked: true });
+    const picked = pickTarget(applyKind(initialForm({ meId: 'm', today: '2026-10-22' }), 'fee'), so);
+    expect(picked).toMatchObject({ amount: '', currency: 'CNY', counterparty: '' });
+  });
+
+  it('asks an Other fee for a name, and sends no fee on another kind', () => {
+    const f = { ...fresh(), amount: '71', feeType: 'other' as const };
+    expect(toRequestBody(f)).toEqual({ error: 'acctErrFeeName' });
+    expect(toRequestBody({ ...f, feeName: ' Storage ' })).toMatchObject({ body: { kind: 'fee', targetId: 'SO-1', feeType: 'other', feeName: 'Storage' } });
+    expect(toRequestBody({ ...f, feeName: 'Storage', feeType: 'packing' })).toMatchObject({ body: { feeType: 'packing', feeName: null } });
+    expect(toRequestBody({ ...f, kind: 'other' })).toMatchObject({ body: { feeType: null, feeName: null } });
+  });
+
+  it('shows the dollars the order will read', () => {
+    expect(previewFeeUsd({ ...fresh(), amount: '71' }, 7.1)).toBe(10);
+    expect(previewFeeUsd({ ...fresh(), amount: '71' }, null)).toBeNull();
+    expect(previewFeeUsd({ ...fresh(), amount: '71', currency: 'USD' }, 7.1)).toBeNull();
   });
 });

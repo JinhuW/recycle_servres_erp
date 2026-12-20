@@ -44,7 +44,7 @@ describe('a manager moving themself off Manager', () => {
   it('can’t give themself extras in the same save, and is told why', () => {
     const html = tab(managerNow, { self: true, roleId: 'purchaser' });
     const all = switches(html);
-    expect(all).toHaveLength(20);
+    expect(all).toHaveLength(21);
     for (const s of all) expect(s).toMatch(/disabled=""/);
     expect(html).toContain('You are moving yourself off Manager');
   });

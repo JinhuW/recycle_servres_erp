@@ -37,7 +37,7 @@ behaviour, edit the bullet here in the same PR and cite the new version.
 ## Roles and access
 
 **Roles are editable sets of tabs** (v1.522.0, RS-723). Every member has one
-role; a role is a named set of the 20 tab accesses, and a member can also hold
+role; a role is a named set of the 21 accesses (20 tabs, and one part of a tab), and a member can also hold
 **extras**, tabs given to them alone. The full description, with screenshots,
 is [access-control.md](access-control.md); the browser test guide is
 [qa/access-control-release-1.md](qa/access-control-release-1.md). The
@@ -53,11 +53,21 @@ been placed through it.
   affects and what they gain and lose.
 - **What a tab gives a non-Manager.** Seven tabs give the tab as purchasers
   have it (Analysis, Actions, Purchase orders, Clients, Leads ▸ Reddit, Market
-  value, Monitors ▸ Facebook) and eBay gives the operator's desk. The other
-  twelve give it **view only** in this release, costs included: the page says
+  value, Monitors ▸ Facebook) and eBay gives the operator's desk. Transfers
+  gives creating and receiving one (v1.529.0); discarding and re-opening stay
+  a Manager's. The other eleven give it **view only** in this release, costs
+  included except on Inventory ▸ Stock: the page says
   "View only. Ask a manager to make changes." and its write buttons are gone.
   Managing roles and members, the other workspace settings and Facebook
   fleet control are not switches: only the built-in Manager role has them.
+- **Costs and prices, under Inventory ▸ Stock** (v1.529.0, RS-737), is an
+  access of its own. Stock without it shows every lot with no unit cost, sell
+  price, profit or margin anywhere: list, item page, history, Activity, Excel
+  export and phone. The API leaves the keys out, ignores a sort by cost or
+  sell price and refuses the market price lookup. It counts for nothing
+  without Stock. A warehouse role is Stock, without Costs and prices, plus
+  Transfers. A purchaser's view of their own lots is unchanged: sell price yes,
+  cost no.
 - **Extras** are given on Settings ▸ Members ▸ edit ▸ **Access**; the list
   shows "+N extra". Changing a member's role clears their extras, and the
   Access tab says so before saving. A manager can't be given extras.
@@ -112,7 +122,7 @@ been placed through it.
 - **Not covered yet: file links.** Receipts and attachments are public file
   addresses outside the API, so a link saved earlier keeps working after the
   tab is lost. Working (not just viewing) in manager tabs, sign-off duties and
-  a costs switch come in later releases; see access-control.md.
+  a costs switch inside the other tabs come in later releases; see access-control.md.
 
 - **The API enforces every manager-only view, not just the UI.** A
   non-manager's JSON never carries a manager-only key — not even as `null`,
@@ -147,7 +157,8 @@ been placed through it.
   reaches the access gate for reads: a previewing manager is judged by the
   previewed role's tabs, while writes still use their own. The inventory
   reads (`/api/inventory`, `/products`, `/:id`, `/events/*`, `/export`) scope
-  rows and strip cost by the Inventory ▸ Stock tab rather than the role: a
+  rows by the Inventory ▸ Stock tab and strip money by Costs and prices
+  (v1.529.0) rather than by the role: a
   member or preview without it sees only their own lots (before v1.522.0 a
   previewing manager kept the whole inventory).
 - Auth is httpOnly cookies — a 60-minute `at` JWT plus a rotating `rt` refresh
@@ -1819,6 +1830,11 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     On a sell order the line's cap counts the found lot's own free units, so
     units already found aren't asked for again. The lot is never raised itself: one lot has one unit cost,
     and raising its qty would book units nobody paid for.
+  - **Never twice.** The units are stock at once, before the sell order is
+    saved. Its editor therefore also counts units on the product's found lots
+    that the order has no line for, and takes those first. A find sent from a
+    page that doesn't know of them (a retry, another tab) is refused, and the
+    page uses the units already there (v1.529.1).
   - **The PO is untouched.** Its goods total, projected profit, commission,
     realized profit and the purchaser's dashboard and contribution figures
     count what was bought and leave found lots out. The PO page shows them
@@ -1828,7 +1844,9 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     PO's stage and archive, transfer and sell like any lot, at $0 cost, so
     their sale shows its full margin. A found lot's unit cost can't be
     changed. `POST /api/inventory/:id/found` (managers; `qty`, `note`,
-    optional `sellOrderId`; returns the found lot's free qty as `foundFree`).
+    optional `sellOrderId`; returns the found lot's free qty as `foundFree`
+    and all of the product's as `foundLots`). `knownFree`, the free found units
+    the page shows, makes it answer 409 `found_changed` when they differ.
   - **Removing the source.** Removing a PO line also checks its found lots
     for open sell orders and live listings, and logs their removal;
     discarding a transfer moves its found lots back with the units
@@ -2019,8 +2037,8 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     there is no read-only page or Edit order button any more. The old
     `/:id/edit` address opens the same page. Done and Closed orders stay
     read-only, with Reopen. They keep the editor's brief as text: a Done
-    order shows the stepper with nothing clickable, and both show customer,
-    currency and payment receiver (v1.444.0).
+    order shows the stepper with nothing clickable, and both show customer
+    and currency (v1.444.0).
   - The line items and editing controls are on the left. The order summary,
     evidence and internal notes are on the right; under
     1100px everything stacks into one column.
@@ -2322,11 +2340,9 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     back to Done: it can't be Closed, and its page offers no Discard
     (v1.312.1). Taking its goods back is an after-sales return.
 - Creator-only reopen (v1.15.0).
-- **The payment receiver is read from what was paid** (v1.520.0): the manager on
-  the order's live Sale receipts in the RMB Flow, every one of them when several
-  took the money, first receipt first, then *Business Account* when a linked
-  bank payment stands (v1.523.0). The order page and the list's receiver column
-  show it; nobody picks it. An order with neither reads *No receipt yet*.
+- **Who was paid is read from the payments themselves** (v1.520.0); nobody picks
+  it. Only the order's Payment card shows it: the order page's *Payment
+  receiver* field and the list's column are gone (v1.527.1).
 - **One Payment card shows how the order was paid** (v1.523.0), in the side
   column: the bank payments linked to it and its RMB Flow entries (Sale entries
   and its cases' refunds), each with its own net received, and the order total.
@@ -2344,6 +2360,28 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     on the Payments page, and links are removed there.
   - Others see the sides their tabs open, with nothing to link. Linking never
     changes the order's status. See [RMB Flow](#rmb-flow).
+- **A Fees card holds what the sale cost us** (v1.530.0): shipping, payment
+  processing, marketplace, packing, customs and duty, insurance, testing and
+  repair, or another named fee, each with its dollar amount and note. A fee is
+  a payment, so there are two ways to add one:
+  - **Record fee** opens the RMB Flow's own form with **Fee** and this order
+    set, and writes an `AC-n` entry. A yuan amount reads here in dollars at the
+    rate on its date. Money received back lowers the total.
+  - **Link payment** files one already made. A Business Account payment can be
+    shared between orders: this order takes an amount, and the dialog shows what
+    other fees hold and what is left, which it can't exceed. An unlinked RMB
+    Flow entry of kind Other becomes the fee whole.
+  - *Edit* opens the form the fee came from. A share is unlinked there; an RMB
+    fee is voided on its entry. A payment that fails or is reversed stays listed
+    but isn't counted.
+  - The order summary adds *Fees* and *Net after fees*, the list shows fees
+    under the total, and the export has a Fees column. Nothing else reads them:
+    the customer's total, payments received, sign-offs, the dashboard, PO profit
+    and commission are unchanged.
+  - Fees can be added at any stage, Closed included, but not on an archived
+    order. Anyone who sees the order sees them; which payment it was needs that
+    book's tab, and only managers change them. A fee with no payment of its own
+    (not yet paid, or kept back by PayPal) can't be entered.
 - **The desktop list flags an order with internal notes** (v1.239.0): a note
   icon beside the customer on each row whose note isn't blank.  Hovering or
   tabbing to it shows the note in a card (line breaks kept, clamped at 14
@@ -2806,7 +2844,8 @@ shown.
   without growing the listing, so undoing it leaves the listing Sold); a published one is then
   checked against eBay by the next sync and ended if eBay no longer sells it
   (v1.490.0). Only units still on the order go back on the listing; any taken
-  off it by an edit are already in the lot's stock (v1.525.3). A closed
+  off it by an edit are already in the lot's stock (v1.525.3), and stay out
+  when a second order on the same listing closes later (v1.529.1). A closed
   eBay-sale order can't be reopened: restore the sale on
   the desk and confirm it again, which raises a new sell order (v1.491.4).
 - **Inventory list.** Every lot shows its eBay listings as chips (a Live chip
@@ -2855,7 +2894,9 @@ shown.
 Managers only. A case is the record of a customer coming back about goods
 on a sold order: what they report, which products and how many, and how it
 ends — the goods come back (**Return**) or the customer keeps them at a
-lower price (**Discount**). Purchasers never see the page or the API.
+lower price (**Discount**). Purchasers never see the page or the API. In the
+sidebar the page is **Sell orders ▸ After-sales**, beside **Orders**, the
+sell-order list (v1.531.0; a top-level entry before).
 
 - **Opening a case** (v1.251.0). `#/after-sales/new`, or the After-sales
   button on a sell order's page or its row in the list (v1.256.0). The form loads the order, refuses one that is
@@ -3074,7 +3115,11 @@ it.
   other way round: money in is the buyer's payment, money out our refund.
   Unlink, group, ignore, assign and transfer treat every link alike, and
   grouping carries a sell-order link onto the sibling leg. A closed or
-  archived sell order refuses the link. `#/payments/so/<id>` pins the page to
+  archived sell order refuses the link. Money out can instead be filed as sell
+  order fees, from each order's Fees card (v1.530.0): the row names the orders
+  and what is left, stays in Unlinked until its shares reach its total or
+  *Ignore* closes the rest, and can't be linked, marked a transfer or put in an
+  internal transaction meanwhile. `#/payments/so/<id>` pins the page to
   a sell order with its net received; a pinned PO shows its cost and
   commission rows together, the net still the cost net.
 - The queue **opens on money out**, and the Unlinked and Suggested tiles take
@@ -3293,6 +3338,10 @@ is who paid, below).
   screenshots that prove it. Entries are numbered `AC-1001`, `AC-1002`… from
   their own counter. The form no longer asks for a reference (v1.333.0); an
   entry that has one still shows it, and an edit keeps it.
+  - **Fee** (v1.530.0) is money a sell order cost us. It asks for the order and
+    a fee type, and shows the dollars the order will read. It has no expected
+    figure, so no amount is suggested and the 2% check doesn't apply, and it is
+    not counted as a receipt.
   - **The amount fills from the linked record or screenshot** (v1.345.0,
     RS-396). New entries open on the PO cost, what the purchaser earns
     (v1.427.1), or sell order's figure in its native currency. A CNY sale opened from its order
@@ -3850,14 +3899,29 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   reads **Last post**, and the Poll stage's *erroring* count is the refused
   ones. A bar above the table says whether the monitor is in step and when
   it was last checked, or the tracker's last error, with **Sync now**
-  (`POST /api/tracker/subreddits/vendor-sync`) and **Set key**. The
-  redditapis.com key is pasted there (`/api/tracker/secrets/redditapis_key`):
+  (`POST /api/tracker/subreddits/vendor-sync`).
+
+  The redditapis.com key is pasted on the **Settings** tab (v1.527.0, RS-731;
+  managers only, `/api/tracker/secrets/redditapis_key`):
   it is tested against the vendor, stored encrypted in `tracker_secrets`,
   pushed to the tracker, and shown again only as its last four characters,
   with Remove and Retry sync as on Settings ▸ AI models. Remove is refused
   while the tracker polls by webhook (v1.511.9, RS-701), since the webhook needs
   the key; switch the poll source to Reddit first. Without a key the
-  tracker's sync idles and the bar says so. A tracker older than the sync
+  tracker's sync idles, and Poll and Status say so with a link to Settings.
+
+  The **Status** tab (v1.527.0, RS-731) says whether the monitor is working.
+  It lists what is wrong now, then the redditapis.com monitor's own health,
+  read every 5 minutes (RS-730): running or stopped, subreddit feeds live,
+  posts delivered, failed and withheld in 24 hours, and how much of the
+  plan's subreddit limit is used. Below are live workers, posts waiting to be
+  judged and alerts sent, and each enabled subreddit's feed. **Check now**
+  asks the tracker for a sync and a fresh reading. A subreddit whose feed the
+  vendor is behind on also says so under Poll and counts as *erroring*. The
+  tracker sends the same trouble to the ops Telegram group (*Reddit ·
+  Workers*): a stopped monitor at once, feeds behind for 30 minutes, more than
+  10 failed deliveries in a day, and health that can't be read for 45 minutes.
+  A tracker older than the sync
   shows the page as before. The nightly prod→dev copy empties the key.
   Fleet shows the worker legend, workers table and recent matches.
   The workers toolbar matches
@@ -5816,7 +5880,9 @@ removed in v1.191.0.
   screen readers, and Submit order shows only its green `+` badge (v1.271.2).
 - **The sidebar has a second level** (v1.207.0). A parent entry opens while
   you are on one of its pages and is one row with a › caret everywhere else;
-  clicking it opens its first child. Two parents today: **Oversight ▸
+  clicking it opens the first child the viewer may open. The parents: **Leads**;
+  **Inventory**, holding Stock and Data; **Sell orders**, holding **Orders**
+  (`/sell-orders`) and **After-sales** (`/after-sales`) (v1.531.0); **Oversight ▸
   Accounting** (v1.317.0), holding **Payments** (`/payments`, lit on Internal
   transactions too) and **RMB Flow** (`/accounting`); and **Oversight ▸
   Monitors**, holding **Facebook** (`/fleet`), **Reddit** (`/tracker`) and, since
@@ -5925,6 +5991,9 @@ removed in v1.191.0.
   - all seven Railway projects: deploy failed, crashed, out of memory,
     CPU/RAM monitor and volume alerts, triggered and resolved (v1.322.0);
   - the ERP uptime probe;
+  - the relay's own check of the ERP from Cloudflare, every five minutes, for
+    when Railway is what stopped: down after two failed checks, a reminder
+    every six hours, and back (v1.529.1);
   - the reddit fleet: a worker down, a loop failing three times in a row,
     and every warn/error line as a minute digest. The watch's own failures
     to reach the relay stay out of that digest (v1.332.2). Since v1.481.0,

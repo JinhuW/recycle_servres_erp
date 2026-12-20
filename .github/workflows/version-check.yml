@@ -55,7 +55,7 @@ jobs:
             # then kills git with SIGPIPE, and under pipefail the 141 read as
             # "no code changes". A git error (not 0 or 1) falls through to the
             # bump check, which fails closed.
-            if git diff --quiet "$LAST_TAG"..HEAD -- apps packages deploy docker-compose.yml backup infra pnpm-lock.yaml package.json pnpm-workspace.yaml tsconfig.base.json .npmrc .nvmrc ':(exclude)*.md'; then
+            if git diff --quiet "$LAST_TAG"..HEAD -- apps packages deploy docker-compose.yml backup infra pnpm-lock.yaml package.json pnpm-workspace.yaml patches tsconfig.base.json .npmrc .nvmrc ':(exclude)*.md'; then
               echo "No code changes since $LAST_TAG — version bump not required."
               exit 0
             fi

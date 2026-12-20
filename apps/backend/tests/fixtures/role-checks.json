@@ -24,7 +24,7 @@
   "routes/fleet.ts": 20,
   "routes/fxRates.ts": 2,
   "routes/home.ts": 1,
-  "routes/inventory.ts": 10,
+  "routes/inventory.ts": 8,
   "routes/itemTypes.ts": 2,
   "routes/market.ts": 3,
   "routes/members.ts": 1,
