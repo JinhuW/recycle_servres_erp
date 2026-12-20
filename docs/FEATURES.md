@@ -2894,7 +2894,9 @@ shown.
 Managers only. A case is the record of a customer coming back about goods
 on a sold order: what they report, which products and how many, and how it
 ends — the goods come back (**Return**) or the customer keeps them at a
-lower price (**Discount**). Purchasers never see the page or the API.
+lower price (**Discount**). Purchasers never see the page or the API. In the
+sidebar the page is **Sell orders ▸ After-sales**, beside **Orders**, the
+sell-order list (v1.531.0; a top-level entry before).
 
 - **Opening a case** (v1.251.0). `#/after-sales/new`, or the After-sales
   button on a sell order's page or its row in the list (v1.256.0). The form loads the order, refuses one that is
@@ -5878,7 +5880,9 @@ removed in v1.191.0.
   screen readers, and Submit order shows only its green `+` badge (v1.271.2).
 - **The sidebar has a second level** (v1.207.0). A parent entry opens while
   you are on one of its pages and is one row with a › caret everywhere else;
-  clicking it opens its first child. Two parents today: **Oversight ▸
+  clicking it opens the first child the viewer may open. The parents: **Leads**;
+  **Inventory**, holding Stock and Data; **Sell orders**, holding **Orders**
+  (`/sell-orders`) and **After-sales** (`/after-sales`) (v1.531.0); **Oversight ▸
   Accounting** (v1.317.0), holding **Payments** (`/payments`, lit on Internal
   transactions too) and **RMB Flow** (`/accounting`); and **Oversight ▸
   Monitors**, holding **Facebook** (`/fleet`), **Reddit** (`/tracker`) and, since

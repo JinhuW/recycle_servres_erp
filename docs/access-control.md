@@ -63,8 +63,8 @@ member who is not a Manager gets from it today:
 | | Inventory › Stock | View only | Only with the next switch |
 | | – Costs and prices | View only | Yes |
 | | Inventory › Data | View only | Yes |
-| | Sell orders | View only | Yes |
-| | After-sales | View only | Yes |
+| | Sell orders › Orders | View only | Yes |
+| | Sell orders › After-sales | View only | Yes |
 | | eBay | Can work | |
 | | Transfers | Can work | |
 | Oversight | Activity | View only | Yes |

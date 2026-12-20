@@ -482,6 +482,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     nav_market: 'Market value',
     nav_inventory: 'Inventory',
     nav_sellorders: 'Sell orders',
+    nav_sellorders_list: 'Orders',
     nav_transfers: 'Transfers',
 
     // ── Accounting: the managers' RMB book ──

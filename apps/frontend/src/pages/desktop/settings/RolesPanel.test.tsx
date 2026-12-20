@@ -62,7 +62,7 @@ describe('the confirm on saving a role', () => {
     expect(lines.join(' ')).not.toMatch(/\.view/);
     expect(lines[0]).toBe('Ann and Bob hold this role.');
     expect(lines).toContain('They gain: Accounting › Payments and Accounting › RMB Flow.');
-    expect(lines).toContain('They lose: Sell orders.');
+    expect(lines).toContain('They lose: Sell orders › Orders.');
   });
 
   it('speaks of one member in the singular', () => {
@@ -147,7 +147,7 @@ describe('a line of history', () => {
 
   it('says what a role edit gave and took away', () => {
     expect(historyLine(t, 'en-US', event({ before: ['sellorders.view'], after: ['payments.view'] })))
-      .toBe('Gave Accounting › Payments. Took away Sell orders.');
+      .toBe('Gave Accounting › Payments. Took away Sell orders › Orders.');
   });
 
   it('says where a member moved, and which extras went', () => {

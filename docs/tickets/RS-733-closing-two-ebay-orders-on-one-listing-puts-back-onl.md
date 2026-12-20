@@ -2,7 +2,7 @@
 id: RS-733
 title: Closing two eBay orders on one listing puts back only what came back
 type: bug
-status: in-review
+status: done
 priority: P2
 created: 2026-12-19
 reporter: jinhu
