@@ -8,7 +8,7 @@ created: 2026-12-19
 reporter: jinhu
 branch: fix/deps-http-websocket
 pr: 1419
-version: 1.527.2
+version: 1.527.3
 related: []
 ---
 
@@ -31,7 +31,7 @@ and test tools. The weekly `dependency-audit` run had been red on `main` since
 - [x] The HTTP and WebSocket packages the backend runs on have no advisory
       with a fix inside their current major version
 - [x] The same for the mail packages
-- [ ] The same for the build and test tools
+- [x] The same for the build and test tools
 - [ ] The same for the Reddit tracker
 - [ ] No application code changes and no forced versions
 
