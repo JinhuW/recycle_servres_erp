@@ -5,6 +5,7 @@ RUN corepack enable && corepack prepare pnpm@11.0.9 --activate
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/fleet-agent/package.json apps/fleet-agent/
+COPY patches patches
 RUN pnpm install --frozen-lockfile --filter recycle-erp-fleet-agent
 COPY apps/fleet-agent/tsconfig.json apps/fleet-agent/tsconfig.build.json apps/fleet-agent/
 COPY apps/fleet-agent/src apps/fleet-agent/src

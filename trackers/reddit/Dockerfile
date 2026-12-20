@@ -8,6 +8,7 @@ WORKDIR /app
 
 # Dependencies first so source edits do not invalidate the install layer.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches ./patches
 RUN pnpm install --frozen-lockfile --prod
 
 COPY tsconfig.json ./

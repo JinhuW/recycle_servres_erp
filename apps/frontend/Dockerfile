@@ -5,6 +5,7 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/frontend/package.json apps/frontend/
 COPY packages/shared/package.json packages/shared/
+COPY patches patches
 RUN pnpm install --frozen-lockfile --filter recycle-erp-frontend...
 COPY packages/shared packages/shared
 COPY apps/frontend apps/frontend
