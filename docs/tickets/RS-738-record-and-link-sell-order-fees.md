@@ -1,14 +1,14 @@
 ---
-id: RS-732
+id: RS-738
 title: Record and link sell order fees
 type: story
-status: backlog
+status: done
 priority: P2
 created: 2026-12-19
 reporter: jinhu
 branch: JinhuW/sell-order-shipping-fees
 pr:
-version:
+version: 1.528.0
 related: []
 ---
 

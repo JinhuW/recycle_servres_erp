@@ -1,6 +1,6 @@
 # Sell order fees
 
-Status: approved by the owner on 2026-12-19, built as RS-732.
+Status: approved by the owner on 2026-12-19, built as RS-738.
 
 ## Ask
 
