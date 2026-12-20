@@ -15,14 +15,13 @@ import '../../../styles/accounting.css';
 // How a sell order was paid: the managers' RMB Flow receipts and the bank
 // payments linked to it. One order can have both, so the switch picks only
 // which kind to add; everything linked stays listed.
-export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version, onChanged }: {
+export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version }: {
   sellOrderId: string;
   /** False where the API refuses a bank link: a Closed or archived order. */
   takesBank: boolean;
   locale: string;
   /** Changes when the page changed the order, whose total the ledger carries. */
   version: string;
-  onChanged: () => void;
 }) {
   const { t } = useT();
   const can = useCan();
@@ -42,7 +41,6 @@ export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version, 
 
   if (!seesRmb && !seesBank) return null;
 
-  const rmbChanged = () => { reload(); onChanged(); };
   const empty = (!seesRmb || ledger?.entries.length === 0) && (!seesBank || bankCount === 0);
 
   return (
@@ -67,14 +65,14 @@ export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version, 
           </div>
           {linking && (
             <div>
-              <RmbReceiptLinkPicker sellOrderId={sellOrderId} onLinked={() => { setLinking(false); rmbChanged(); }} />
+              <RmbReceiptLinkPicker sellOrderId={sellOrderId} onLinked={() => { setLinking(false); reload(); }} />
             </div>
           )}
         </>
       )}
       {addsBank && source === 'business' && (
         <div>
-          <BankTxnLinkPicker orderId={sellOrderId} kind="sale" onLinked={() => { setBankGen(g => g + 1); onChanged(); }} />
+          <BankTxnLinkPicker orderId={sellOrderId} kind="sale" onLinked={() => setBankGen(g => g + 1)} />
         </div>
       )}
 
@@ -97,7 +95,7 @@ export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version, 
           onSaved={r => {
             setRecording(false);
             showSuccessToast(t('acctRecordedToast', { id: r.id }));
-            rmbChanged();
+            reload();
           }}
         />
       )}
