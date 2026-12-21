@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-21
 reporter: jinhu
 branch: JinhuW/molly
-pr:
+pr: 1431
 version: 1.533.0
 related: [RS-740]
 ---
