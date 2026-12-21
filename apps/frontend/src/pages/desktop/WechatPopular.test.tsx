@@ -42,9 +42,10 @@ const DATE = '2026-12-18';
 const word = (ddr: WechatRamDdr, code: string): WechatRamWord => ({
   key: code, detail: 'full', ddr, brand: 'Samsung', capacityGb: 32, code, speed: 5600, rank: '2Rx4', form: 'server',
   traders: 3, buyers: 2, sellers: 1, bid: null, ask: null,
+  daily: [...Array<null>(28).fill(null), 1, 3], trend: 'up',
 });
 const answer = (ddr: WechatRamDdr, code: string): WechatRamPopular => ({
-  date: DATE, ddr, ready: true, words: [word(ddr, code)], unplaced: 0, coverage: { groups: 1, priced: 0 },
+  from: '2026-11-19', date: DATE, ddr, ready: true, words: [word(ddr, code)], unplaced: 0, coverage: { groups: 1, priced: 0 },
 });
 
 let setDdr: (d: WechatRamDdr) => void = () => undefined;

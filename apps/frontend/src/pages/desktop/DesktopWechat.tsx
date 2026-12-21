@@ -135,9 +135,10 @@ export function DesktopWechat() {
     replaceHashQuery(q);
   }, [tab, ddr, path]);
 
-  // A ranking of a day still in progress misleads, so Popular opens on a full one.
-  const newest = (tab === 'popular' && days?.find(d => !d.partial)) || days?.[0];
-  const date = routed ?? newest?.date ?? null;
+  // Popular covers the 30 days to the newest full day whatever day is open:
+  // a day still in progress would end its window on half a day.
+  const newestFull = days?.find(d => !d.partial)?.date ?? null;
+  const date = (tab === 'popular' ? newestFull ?? routed : routed) ?? days?.[0]?.date ?? null;
 
   // One request per day and family while the page is open: the board and the
   // side panel both read a day's spec lines. A failed one is dropped so the
@@ -309,7 +310,7 @@ export function DesktopWechat() {
           {(day || (date === today && open)) && (
             <RerunControl rerun={rerun} asking={asking} onRerun={mayWork ? (date === today ? runNow : askRerun) : null} />
           )}
-          <DayNav days={days} date={date} prev={day?.prevDate ?? null} next={day?.nextDate ?? null} />
+          {tab !== 'popular' && <DayNav days={days} date={date} prev={day?.prevDate ?? null} next={day?.nextDate ?? null} />}
         </div>
       )}
     </div>

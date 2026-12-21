@@ -2,7 +2,7 @@ import type { Sql } from 'postgres';
 import {
   WECHAT_PRICE_BUCKETS, WECHAT_RAM_RULES, fillRamSpec, newestQuotes, ramSpecDetail, ramSpecKey, readRamQuotes, shiftDate,
   type WechatPoint, type WechatPriceBucket, type WechatRamDdr, type WechatRamDetail, type WechatRamFact, type WechatRamPopular,
-  type WechatRamPrice, type WechatRamSpec, type WechatRamWord,
+  type WechatRamPrice, type WechatRamSpec, type WechatRamTrend, type WechatRamWord,
 } from '@recycle-erp/shared';
 import type { SqlLike } from '../db';
 import { log } from './log';
@@ -98,7 +98,7 @@ type SpecRow = {
   speed: number | null; rank: string | null; form: WechatRamSpec['form'];
 };
 type DayQuote = SpecRow & {
-  senderId: string; side: 'buy' | 'sell'; bucket: WechatPriceBucket | null; usable: boolean;
+  day: string; senderId: string; side: 'buy' | 'sell'; bucket: WechatPriceBucket | null; usable: boolean;
   price: string | null; lastAt: Date;
 };
 type WindowRow = SpecRow & { senderId: string; bid: boolean; bucket: WechatPriceBucket | null };
@@ -107,6 +107,11 @@ const PRICE_OUTLIER = 2.5;
 const PRICED_BIDDERS = 3;
 const COVERAGE_DAYS = 7;
 const FILL_DAYS = 30;
+const WINDOW_DAYS = 30;
+const TREND_DAYS = 7;
+// A move smaller than a quarter, or than two people, is noise at these counts.
+const TREND_RATIO = 1.25;
+const TREND_MIN = 2;
 
 const specOf = (r: SpecRow): WechatRamSpec => ({
   ddr: r.ddr, brand: r.brand, capacityGb: r.capacityGb, code: r.code, speed: r.speed, rank: r.rank, form: r.form,
@@ -141,20 +146,27 @@ function priceOf(quotes: readonly DayQuote[]): WechatRamPrice | null {
 
 const countTraders = (qs: readonly { senderId: string }[]) => new Set(qs.map((q) => q.senderId)).size;
 
-/** One day's popular modules for a generation; a day not fully built answers `ready: false`. */
+function trendOf(recent: number, before: number): WechatRamTrend {
+  if (recent >= before * TREND_RATIO && recent - before >= TREND_MIN) return 'up';
+  if (before >= recent * TREND_RATIO && before - recent >= TREND_MIN) return 'down';
+  return 'flat';
+}
+
+/** A generation's popular modules over the 30 days to `date`; a `date` not fully built answers `ready: false`. */
 export async function readPopularRam(sql: Sql, date: string, ddr: WechatRamDdr): Promise<WechatRamPopular | null> {
   const [day] = await sql<{ ready: boolean }[]>`
     SELECT (ram_rules IS NOT DISTINCT FROM ${WECHAT_RAM_RULES} AND stored_points >= point_count) AS ready
       FROM wechat_market_days WHERE report_date = ${date}
   `;
   if (!day) return null;
+  const from = shiftDate(date, 1 - WINDOW_DAYS);
   const out: WechatRamPopular = {
-    date, ddr, ready: day.ready, words: [], unplaced: 0, coverage: { groups: 0, priced: 0 },
+    from, date, ddr, ready: day.ready, words: [], unplaced: 0, coverage: { groups: 0, priced: 0 },
   };
   if (!day.ready) return out;
 
   const from7 = shiftDate(date, 1 - COVERAGE_DAYS);
-  const from30 = shiftDate(date, 1 - FILL_DAYS);
+  const fromFill = shiftDate(date, 1 - Math.max(FILL_DAYS, WINDOW_DAYS));
   // Days built under older rules, or half pushed, are left out of every window.
   const built = sql`(
     SELECT d.report_date FROM wechat_market_days d
@@ -166,21 +178,22 @@ export async function readPopularRam(sql: Sql, date: string, ddr: WechatRamDdr):
       FROM wechat_ram_quotes q
      WHERE q.report_date BETWEEN ${from7} AND ${date} AND q.report_date IN ${built}
   `;
-  const dayQuotes = await sql<DayQuote[]>`
-    SELECT ddr, brand, capacity_gb AS "capacityGb", code, speed, rank, form, sender_id AS "senderId", side,
-           bucket, usable, price, last_at AS "lastAt"
-      FROM wechat_ram_quotes
-     WHERE report_date = ${date} AND (ddr IS NULL OR ddr = ${ddr})
+  const windowQuotes = await sql<DayQuote[]>`
+    SELECT to_char(q.report_date, 'YYYY-MM-DD') AS day, q.ddr, q.brand, q.capacity_gb AS "capacityGb", q.code,
+           q.speed, q.rank, q.form, q.sender_id AS "senderId", q.side, q.bucket, q.usable, q.price,
+           q.last_at AS "lastAt"
+      FROM wechat_ram_quotes q
+     WHERE q.report_date BETWEEN ${from} AND ${date} AND q.report_date IN ${built}
+       AND (q.ddr IS NULL OR q.ddr = ${ddr})
   `;
-  // Only the codes the 7 days use can need filling, so the 30-day facts stay small.
+  const builtDays = new Set((await sql<{ day: string }[]>`
+    SELECT to_char(report_date, 'YYYY-MM-DD') AS day FROM ${built} b WHERE report_date BETWEEN ${from} AND ${date}
+  `).map((r) => r.day));
   const factRows = await sql<WechatRamFact[]>`
     SELECT DISTINCT q.ddr, q.brand, q.capacity_gb AS "capacityGb", q.code, q.speed, q.rank, q.form,
            q.sender_id AS "senderId"
       FROM wechat_ram_quotes q
-      JOIN (SELECT DISTINCT capacity_gb, code FROM wechat_ram_quotes
-             WHERE report_date BETWEEN ${from7} AND ${date} AND report_date IN ${built}) c
-        ON c.capacity_gb = q.capacity_gb AND c.code = q.code
-     WHERE q.report_date BETWEEN ${from30} AND ${date} AND q.report_date IN ${built}
+     WHERE q.report_date BETWEEN ${fromFill} AND ${date} AND q.report_date IN ${built}
   `;
   // fillRamSpec only ever looks at one capacity and code, so hand it just those.
   const factsByCode = new Map<string, WechatRamFact[]>();
@@ -218,7 +231,7 @@ export async function readPopularRam(sql: Sql, date: string, ddr: WechatRamDdr):
 
   const words = new Map<string, { spec: WechatRamSpec; detail: WechatRamDetail; quotes: DayQuote[] }>();
   const unplaced = new Set<string>();
-  for (const q of dayQuotes) {
+  for (const q of windowQuotes) {
     const spec = fill(q);
     if (spec.ddr == null) { unplaced.add(q.senderId); continue; }
     if (spec.ddr !== ddr) continue;
@@ -230,14 +243,28 @@ export async function readPopularRam(sql: Sql, date: string, ddr: WechatRamDdr):
     words.set(key, w);
   }
   out.unplaced = unplaced.size;
+  const windowDays = Array.from({ length: WINDOW_DAYS }, (_, i) => shiftDate(from, i));
+  const recentFrom = shiftDate(date, 1 - TREND_DAYS);
+  const beforeFrom = shiftDate(date, 1 - 2 * TREND_DAYS);
   out.words = [...words].map(([key, w]): WechatRamWord => {
     const buys = w.quotes.filter((q) => q.side === 'buy');
     const sells = w.quotes.filter((q) => q.side === 'sell');
     const priced = w.detail !== 'partial';
+    const byDay = new Map<string, Set<string>>();
+    for (const q of w.quotes) {
+      const set = byDay.get(q.day) ?? new Set<string>();
+      set.add(q.senderId);
+      byDay.set(q.day, set);
+    }
+    const recent = w.quotes.filter((q) => q.day >= recentFrom);
+    const before = w.quotes.filter((q) => q.day >= beforeFrom && q.day < recentFrom);
     return {
       ...w.spec, key, detail: w.detail,
       traders: countTraders(w.quotes), buyers: countTraders(buys), sellers: countTraders(sells),
-      bid: priced ? priceOf(buys) : null, ask: priced ? priceOf(sells) : null,
+      bid: priced ? priceOf(buys.filter((q) => q.day >= from7)) : null,
+      ask: priced ? priceOf(sells.filter((q) => q.day >= from7)) : null,
+      daily: windowDays.map((d) => (builtDays.has(d) ? byDay.get(d)?.size ?? 0 : null)),
+      trend: trendOf(countTraders(recent), countTraders(before)),
     };
   }).sort((a, b) => b.traders - a.traders || b.buyers - a.buyers || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return out;

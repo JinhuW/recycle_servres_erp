@@ -3996,6 +3996,36 @@ tr.wx-quiet td {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.wx-word-card-trend {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: var(--space-2) 0 var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+.wx-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+.wx-trend.is-up { color: var(--pos); }
+.wx-trend.is-down { color: var(--neg); }
+.wx-trend-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.wx-trend-bars {
+  display: block;
+  flex: none;
+}
+.wx-trend-bars rect { fill: var(--accent); }
+.wx-trend-bars rect.is-zero { fill: var(--border-strong); }
+.wx-trend-bars rect.is-gap { fill: var(--border); }
 @media (prefers-reduced-motion: reduce) {
   .wx-word {
     transition: none;
