@@ -4059,15 +4059,21 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     Search and *Priced lines only* filter it. A quote with no brand reads
     *No brand given* and sorts last, whether memtrade wrote 未注明 or
     nothing (v1.312.2).
-  - **Popular** (v1.532.0, RS-740) is the day's RAM as a word cloud, DDR5 and
-    DDR4 on pages of their own (`?view=popular&ddr=ddr5`). With no day in the
-    address it opens on the newest full one, and it remembers the generation
+  - **Popular** (v1.532.0, RS-740) is the RAM of the past 30 days as a word
+    cloud, DDR5 and DDR4 on pages of their own (`?view=popular&ddr=ddr5`). The
+    30 days end on the newest full day, whatever day the address names, and
+    the tab has no day picker (v1.533.0, RS-741); it remembers the generation
     last used. A word is one module: brand, short code, capacity, speed, rank,
     and server or desktop/laptop (*PC*). Its size is the number of different
     people who posted it, or only buyers or sellers; each person counts once.
     Blue is mostly buyers (60% or more), green mostly sellers, black balanced.
     Pointing at a word shows its counts with the middle bid and ask in the one
-    price basis most traders used; a click keeps that open. The cloud holds up
+    price basis most traders used, from the last seven days only, and its
+    traders per day as bars, a day with no report left as a gap; a click keeps
+    that open. Each module is *Rising* or *Falling* when the last seven days
+    have at least a quarter and two more (or fewer) different traders than the
+    seven before, else *Steady*; **List** shows it as a sortable Trend column
+    (v1.533.0). The cloud holds up
     to 60 modules with two or more people, in blocks by brand; **List** has
     every module and sorts.
     - A full part number in a post wins over what the post says. A missing

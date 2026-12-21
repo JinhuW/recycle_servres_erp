@@ -327,7 +327,8 @@ describe('WeChat popular RAM', () => {
     ]);
     const { body } = await popular();
     expect(body.words).toHaveLength(1);
-    expect(body.words[0]).toMatchObject({ code: 'DM0', detail: 'full', traders: 1, brand: 'Samsung' });
+    // The three who stated it are in the 30 days too.
+    expect(body.words[0]).toMatchObject({ code: 'DM0', detail: 'full', traders: 4, brand: 'Samsung' });
     expect(body.unplaced).toBe(1);
     expect((await popular('DDR4')).body.unplaced).toBe(1);
   });
@@ -338,7 +339,7 @@ describe('WeChat popular RAM', () => {
     ]));
     await seed(D, [{ sender: 'x', code: 'DM0', ddr: null, brand: null, speed: null, rank: null, form: null }]);
     const { body } = await popular();
-    expect(body.words).toHaveLength(0);
+    expect(body.words.map((w) => [w.rank, w.traders]).sort()).toEqual([['1Rx4', 2], ['2Rx4', 2]]);
     expect(body.unplaced).toBe(1);
   });
 
@@ -371,6 +372,46 @@ describe('WeChat popular RAM', () => {
     token = (await loginAs(ALEX)).token;
     for (const { d, q } of bidders(['2026-10-20', '2026-10-18', '2026-10-13'])) await seed(d, [q]);
     expect((await popular()).body.coverage).toEqual({ groups: 1, priced: 0 });
+  });
+
+  it('counts the 30 days to the date, each trader once', async () => {
+    await seed(D, [{ sender: 'a', code: 'DM0' }, { sender: 'b', code: 'DM0' }]);
+    await seed('2026-10-01', [{ sender: 'a', code: 'DM0' }, { sender: 'c', side: 'sell', code: 'DM0' }]);
+    await seed('2026-09-21', [{ sender: 'd', code: 'DM0' }]);
+    await seed('2026-09-20', [{ sender: 'e', code: 'DM0' }]);
+    const { body } = await popular();
+    expect(body).toMatchObject({ from: '2026-09-21', date: D });
+    expect(body.words).toHaveLength(1);
+    expect(body.words[0]).toMatchObject({ traders: 4, buyers: 3, sellers: 1 });
+    const daily = body.words[0]!.daily;
+    expect(daily).toHaveLength(30);
+    expect([daily[0], daily[10], daily[29]]).toEqual([1, 2, 2]);
+    // A day with no report is not a day nobody posted.
+    expect(daily[1]).toBeNull();
+  });
+
+  it('leaves days not built under the current rules out of the window', async () => {
+    await seed(D, [{ sender: 'a', code: 'DM0' }]);
+    await seed('2026-10-19', [{ sender: 'b', code: 'DM0' }], { rules: null });
+    const [w] = await wordsOf();
+    expect(w).toMatchObject({ traders: 1 });
+    expect(w!.daily[28]).toBeNull();
+  });
+
+  it('prices from the last 7 days only', async () => {
+    await seed(D, [{ sender: 'a', code: 'DM0', price: 700 }]);
+    await seed('2026-10-10', [{ sender: 'b', code: 'DM0', price: 500 }, { sender: 'c', side: 'sell', code: 'DM0', price: 900 }]);
+    const [w] = await wordsOf();
+    expect(w).toMatchObject({ traders: 3, bid: { median: 700, traders: 1 }, ask: null });
+  });
+
+  it('marks a module rising, falling or steady against the week before', async () => {
+    const many = (code: string, n: number, tag: string): Q[] =>
+      Array.from({ length: n }, (_, i) => ({ sender: `${tag}${i}`, code }));
+    await seed(D, [...many('UP0', 5, 'u'), ...many('DN0', 1, 'd'), ...many('FL0', 3, 'f')]);
+    await seed('2026-10-12', [...many('UP0', 2, 'x'), ...many('DN0', 4, 'y'), ...many('FL0', 3, 'z')]);
+    const trend = Object.fromEntries((await wordsOf()).map((w) => [w.code, w.trend]));
+    expect(trend).toEqual({ UP0: 'up', DN0: 'down', FL0: 'flat' });
   });
 
   it('answers ready false for a half-pushed day, 404 for none, 400 for ddr=DDR3', async () => {

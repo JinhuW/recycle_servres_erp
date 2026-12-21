@@ -690,14 +690,14 @@ checks({
 });
 const wxWord = {
   key: 'DDR4|Samsung|32|CB2|2666|2Rx4|server', detail: 'full', ddr: 'DDR4', brand: 'Samsung', capacityGb: 32, code: 'CB2',
-  speed: 2666, rank: '2Rx4', form: 'server', traders: 3, buyers: 2, sellers: 1, bid: null, ask: null,
+  speed: 2666, rank: '2Rx4', form: 'server', traders: 3, buyers: 2, sellers: 1, bid: null, ask: null, daily: [2, 3], trend: 'flat',
 };
 checks({
   name: 'WeChat popular RAM', key: 'wechat.view', path: '/wechat/2026-12-15?view=popular&ddr=ddr4', page: Wechat,
   reads: {
     ...wxReads,
     '/api/wechat-market/days/2026-12-15/popular?ddr=DDR4': {
-      date: '2026-12-15', ddr: 'DDR4', ready: true, words: [wxWord], unplaced: 0, coverage: { groups: 1, priced: 0 },
+      from: '2026-11-16', date: '2026-12-15', ddr: 'DDR4', ready: true, words: [wxWord], unplaced: 0, coverage: { groups: 1, priced: 0 },
     },
   },
   writes: ['Run now', 'Re-run'], says: ['CB2 32G', '2666 · 2Rx4'],
