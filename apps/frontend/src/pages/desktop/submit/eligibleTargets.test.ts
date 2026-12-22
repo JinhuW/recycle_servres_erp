@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { eligibleDraftTargets } from './eligibleTargets';
+import { eligibleDraftTargets, resumableDraft } from './eligibleTargets';
 import type { OrderSummary } from '../../../lib/types';
 
 const base: OrderSummary = {
@@ -50,5 +50,22 @@ describe('eligibleDraftTargets', () => {
 
   it('returns [] when meId is undefined', () => {
     expect(eligibleDraftTargets([mk({})], { ...opts, meId: undefined })).toEqual([]);
+  });
+});
+
+describe('resumableDraft', () => {
+  it('picks the newest empty draft of the user’s own', () => {
+    const orders = [
+      mk({ id: 'OLD', lineCount: 0, createdAt: '2026-05-01T00:00:00Z' }),
+      mk({ id: 'NEW', lineCount: 0, createdAt: '2026-05-20T00:00:00Z' }),
+      mk({ id: 'FULL', lineCount: 3, createdAt: '2026-05-30T00:00:00Z' }),
+    ];
+    expect(resumableDraft(orders, 'me')?.id).toBe('NEW');
+  });
+
+  it('resumes nothing when every draft has lines, or the empty one is someone else’s', () => {
+    expect(resumableDraft([mk({ id: 'FULL' })], 'me')).toBeNull();
+    expect(resumableDraft([mk({ id: 'THEIRS', lineCount: 0, userId: 'someone' })], 'me')).toBeNull();
+    expect(resumableDraft([mk({ id: 'MOVED', lineCount: 0, lifecycle: 'in_transit' })], 'me')).toBeNull();
   });
 });

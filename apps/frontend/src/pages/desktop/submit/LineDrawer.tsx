@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../../components/Icon';
 import { ImageLightbox } from '../../../components/ImageLightbox';
 import { api } from '../../../lib/api';
@@ -36,7 +36,7 @@ import { cascadePatch } from '@recycle-erp/shared';
 export function LineDrawer({
   line, idx, newNo, onChange, onClose, onRemove, canRemove, editing = false,
   onConfirmLine, onConfirmError, duplicateOnLines, readOnly = false, readOnlyNote,
-  sellPriceEditable = false, onSavePrice, photoCtx, market, missingFields,
+  sellPriceEditable = false, onSavePrice, photoCtx, market, missingFields, missingKeys,
 }: {
   line: Line | EditLine;
   idx: number;
@@ -70,6 +70,9 @@ export function LineDrawer({
   // above Confirm while the line is being filled, so the gap is named where
   // it can be closed rather than on the submit bar three sections away.
   missingFields?: string | null;
+  // The same gaps by label key, marked on their fields once Confirm has
+  // been tried: before that a fresh line would open all in warning colour.
+  missingKeys?: readonly string[];
   // Where this line's photos live. `lineId` is null until the line is
   // persisted; while it is, the parent buffers picked files in `pending` and
   // uploads them once the id exists — the same deferral the order-level
@@ -238,6 +241,11 @@ export function LineDrawer({
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAiUpload(); }
   };
 
+  const [triedConfirm, setTriedConfirm] = useState(false);
+  const missing = useMemo(
+    () => new Set(triedConfirm ? missingKeys ?? [] : []),
+    [triedConfirm, missingKeys],
+  );
   const confirmLine = async (kept: string | null | undefined) => {
     if (line._confirmed) { onClose(); return; }
     // Brand before the gap list: confirming "Other" adds Chip # to what the
@@ -248,6 +256,7 @@ export function LineDrawer({
     // dialog: the fields are on screen and the drawer stays open on top of
     // them.
     if (missingFields) {
+      setTriedConfirm(true);
       showWarnToast(t('drawerStillNeeded', { fields: missingFields }));
       return;
     }
@@ -605,10 +614,10 @@ export function LineDrawer({
               );
             })()}
 
-            {cat === 'RAM' && <RamFields line={line} set={set} />}
-            {cat === 'SSD' && <SsdFields line={line} set={set} />}
-            {cat === 'HDD' && <HddFields line={line} set={set} />}
-            {cat === 'Other' && <OtherFields line={line} set={set} />}
+            {cat === 'RAM' && <RamFields line={line} set={set} missing={missing} />}
+            {cat === 'SSD' && <SsdFields line={line} set={set} missing={missing} />}
+            {cat === 'HDD' && <HddFields line={line} set={set} missing={missing} />}
+            {cat === 'Other' && <OtherFields line={line} set={set} missing={missing} />}
 
             {/* SSDs are received as anonymous bulk lots — nobody keys in
                 per-drive serials at purchase, so the field only invited
@@ -653,10 +662,11 @@ export function LineDrawer({
               gap: 14, alignItems: 'end',
               padding: 14, background: 'var(--bg-soft)', borderRadius: 10,
             }}>
-              <div className="field">
+              <div className={'field' + (missing.has('qty') ? ' is-missing' : '')}>
                 <label className="label" htmlFor={lineQtyInputId(idx)}>{t('qty')} <span className="req">*</span></label>
                 <input
                   id={lineQtyInputId(idx)}
+                  aria-invalid={missing.has('qty') || undefined}
                   className="input"
                   type="number"
                   // A line already on the PO may be counted down to 0.
@@ -665,9 +675,10 @@ export function LineDrawer({
                   onChange={e => set({ qty: e.target.value })}
                 />
               </div>
-              <div className="field">
+              <div className={'field' + (missing.has('unitCost') ? ' is-missing' : '')}>
                 <label className="label">{t('unitCost')} <span className="req">*</span></label>
                 <input
+                  aria-invalid={missing.has('unitCost') || undefined}
                   className="input mono"
                   type="number"
                   step="0.01"

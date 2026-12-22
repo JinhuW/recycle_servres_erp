@@ -313,7 +313,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
   // $0 lines must stay openable. Every line here is already on the PO, so it
   // may be set to 0.
   const editRequirements = (l: EditLine) =>
-    lineRequirements(l, { requireCost: !!l._dirty, allowZeroQty: true });
+    lineRequirements(l, { requireCost: !!l._dirty, requireSpecs: !!l._dirty, allowZeroQty: true });
 
   // Throws to keep the drawer open; the drawer shows the message.
   const confirmEdit = async (): Promise<void> => {
@@ -720,7 +720,9 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
       // label prints: a second click would try to approve it again.
       if (!approved) setBusy(null);
     }
-    // Finishing the review prints the box's label, before the page leaves.
+    // The result is said before the label prints: a print dialog or a slow
+    // printer would otherwise hold the only word that the approval landed.
+    showToast(t('bcApprovedToast', { id: order.id }));
     if (label.auto) await label.print([labelText()]);
     setBusy(null);
     onApproved();
@@ -859,8 +861,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
   const shown = projected ?? money;
   const unpriced = lines.filter(l => !isPricedSellPrice(priceOf(l)));
   const fillable = unpriced.filter(l => suggestionFor(l) !== null).length;
-  const earnsClass = 'mono' + (money.earns < 0 ? ' neg' : '');
-  const shownEarnsClass = 'mono' + (shown.earns < 0 ? ' neg' : '');
+  const commissionText = (c: number | null) => (c === null ? '—' : fmtUSD(c, locale));
 
   // The line PATCH any edit on this page sends, then the answer recorded; the
   // reload remounts the page on the edited line. The findings are read again
@@ -1157,13 +1158,13 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
               <i className="bc-m-open" style={{ flexGrow: money.total - money.priced - (plan?.incoming ?? 0) }} />
             </div>
             <div className="bc-earns">
-              <span className="bc-earns-k">{t('eoPurchaserEarns')}</span>
-              <b className={earnsClass}>{fmtUSD(money.earns, locale)}</b>
+              <span className="bc-earns-k">{t('eoCommissionOnProfit')}</span>
+              <b className="mono" title={money.commission === null ? t('eoCommissionUnpricedTip') : undefined}>{commissionText(money.commission)}</b>
               {projected && (
                 <>
                   <span className="bc-earns-arrow" aria-hidden="true">→</span>
-                  <b className={'bc-earns-next ' + shownEarnsClass} title={t('bcSheetProjected', { n: plan!.writes.length })}>
-                    {fmtUSD(projected.earns, locale)}
+                  <b className="bc-earns-next mono" title={t('bcSheetProjected', { n: plan!.writes.length })}>
+                    {commissionText(projected.commission)}
                   </b>
                 </>
               )}
@@ -1489,9 +1490,15 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
             <div className="card-body">
               {projected && <p className="bc-money-hint bc-money-projected">{t('bcSheetProjected', { n: plan!.writes.length })}</p>}
               <div className="bc-money-earn">
-                <span>{t('eoPurchaserEarns')}</span>
-                <b className={shownEarnsClass}>{fmtUSD(shown.earns, locale)}</b>
+                <span>{t('eoCommissionOnProfit')}</span>
+                <b className="mono" title={shown.commission === null ? t('eoCommissionUnpricedTip') : undefined}>{commissionText(shown.commission)}</b>
               </div>
+              {selfReimbursed && (
+                <div className="bc-money-earn bc-money-reimb">
+                  <span>{t('eoSelfPay')}</span>
+                  <b className="mono">{fmtUSD(shown.reimbursement, locale)}</b>
+                </div>
+              )}
               <p className="bc-money-hint">{t('bcMoneyEarnsHint', { name: order.userName })}</p>
               <div className="bc-money-rate">
                 <label htmlFor="bc-rate">{t('commissionRate')}</label>
@@ -1512,10 +1519,14 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
                 <dt>{t('eoProfitAllLines', { n: lines.length })}</dt>
                 <dd className={'mono' + (shown.profit < 0 ? ' neg' : '')}>{fmtUSD(shown.profit, locale)}</dd>
                 <dt>{t('eoRate')}</dt><dd className="mono">{(shown.rate * 100).toFixed(2)}%</dd>
-                <dt>{t('eoCommissionOnProfit')}</dt><dd className="mono">{fmtUSD(shown.commission, locale)}</dd>
-                {selfReimbursed && (<><dt>{t('eoSelfPay')}</dt><dd className="mono">{fmtUSD(shown.cost, locale)}</dd></>)}
-                <dt className="bc-kv-total">{t('eoTotal')}</dt>
-                <dd className={'bc-kv-total ' + shownEarnsClass}>{fmtUSD(shown.earns, locale)}</dd>
+                <dt>{t('eoCommissionOnProfit')}</dt><dd className="mono">{commissionText(shown.commission)}</dd>
+                {selfReimbursed && (<><dt>{t('eoSelfPay')}</dt><dd className="mono">{fmtUSD(shown.reimbursement, locale)}</dd></>)}
+                {selfReimbursed && shown.commission !== null && (
+                  <>
+                    <dt className="bc-kv-total">{t('eoTotal')}</dt>
+                    <dd className="bc-kv-total mono">{fmtUSD(shown.reimbursement + shown.commission, locale)}</dd>
+                  </>
+                )}
               </dl>
               {shown.lotPrice && <p className="bc-money-hint">{t('bcMoneyLotPrice')}</p>}
               {shown.total > shown.priced && <p className="bc-money-hint">{t('eoUnpricedLinesHint', { n: shown.total - shown.priced })}</p>}
@@ -1594,20 +1605,39 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
                   </ul>
                 </>
               )}
-              <div className="bc-finish-earn">
-                <span>{t('eoPurchaserEarns')}</span>
-                <b className={earnsClass}>{fmtUSD(money.earns, locale)}</b>
-              </div>
-              <div className="bc-finish-actions">
-                {atReviewing && (
-                  <button type="button" className="btn accent" disabled={!ready || busy !== null || takeover.asking || mismatch.asking || remaining > 0 || allAbsent} onClick={() => void approve()}>
-                    <Icon name="check" size={13} /> {busy === 'approve' ? '…' : toZero.length && !allAbsent ? t('bcApproveZeroing', { n: toZero.length }) : t('bcApprove')}
-                  </button>
-                )}
-              </div>
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Approve stays in reach however long the list runs: the Finish card
+          above explains, this bar acts. */}
+      <div className="bc-foot">
+        <div className="oe-foot-stat">
+          <div className="bc-foot-k">{t('bcFootChecked')}</div>
+          <div className="mono bc-foot-v">{ordered.done.length}<span className="muted"> / {lines.length}</span></div>
+        </div>
+        <div className="oe-foot-stat" title={money.commission === null ? t('eoCommissionUnpricedTip') : undefined}>
+          <div className="bc-foot-k">{t('eoCommissionFor', { name: order.userName.split(' ')[0] })}</div>
+          <div className={'mono bc-foot-v' + (money.commission ? ' pos' : ' muted')}>{commissionText(money.commission)}</div>
+        </div>
+        {selfReimbursed && (
+          <div className="oe-foot-stat">
+            <div className="bc-foot-k">{t('eoReimburseFor', { name: order.userName.split(' ')[0] })}</div>
+            <div className="mono bc-foot-v">{fmtUSD(money.reimbursement, locale)}</div>
+          </div>
+        )}
+        <div className="bc-foot-note">
+          {!atReviewing ? t('bcAllMatchNotReviewing', { n: lines.length, s: order.status })
+            : remaining > 0 ? t(remaining === 1 ? 'bcRemainingOne' : 'bcRemainingMany', { n: remaining })
+            : allAbsent ? t('bcAllAbsent')
+            : null}
+        </div>
+        {atReviewing && (
+          <button type="button" className="btn accent" disabled={!ready || busy !== null || takeover.asking || mismatch.asking || remaining > 0 || allAbsent} onClick={() => void approve()}>
+            <Icon name="check" size={13} /> {busy === 'approve' ? '…' : toZero.length && !allAbsent ? t('bcApproveZeroing', { n: toZero.length }) : t('bcApprove')}
+          </button>
+        )}
       </div>
 
       {undo && (
@@ -1638,6 +1668,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
           sellPriceEditable={ready && priceOnly}
           onSavePrice={saveDrawerPrice}
           missingFields={missingFieldNames(editRequirements(editing.line).missingKeys, t, lang)}
+          missingKeys={editRequirements(editing.line).missingKeys}
         />
       )}
       {serialIssues && <SerialCheckDialog issues={serialIssues} onClose={() => setSerialIssues(null)} />}

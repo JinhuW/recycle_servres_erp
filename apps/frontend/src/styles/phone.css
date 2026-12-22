@@ -621,6 +621,10 @@
 .ph-field label { font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--fg-muted); }
 /* tokens.css styles .req only under .label, which mobile labels don't carry. */
 .ph-field label .req { color: var(--neg); }
+/* A required field a save found blank: the toast names it, this finds it. */
+.ph-field.is-missing label { color: var(--warn-strong); }
+.ph-field.is-missing .input,
+.ph-field.is-missing .select { border-color: var(--warn-strong); }
 .ph-field .input,
 .ph-field .select {
   padding: 12px 14px;

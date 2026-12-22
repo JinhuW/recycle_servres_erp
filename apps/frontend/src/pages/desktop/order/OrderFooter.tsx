@@ -12,7 +12,10 @@ type Props = {
   fees: number;
   goodsOverridden: boolean;
   earnName: string;
-  earn: number;
+  /** Null until every product is priced. */
+  commission: number | null;
+  /** The cost owed back on a self-paid PO; null when there is none. */
+  reimbursement: number | null;
   /** Names of the sections with unsaved edits, already translated. */
   dirtySections: string[];
   retryablePhotos: number;
@@ -44,12 +47,18 @@ export function OrderFooter(p: Props) {
           </div>
         )}
       </div>
-      <div className="oe-foot-stat">
-        <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{t('eoEarns', { name: p.earnName })}</div>
-        <div className="mono" style={{ fontWeight: 600, fontSize: 17, color: p.earn >= 0 ? 'var(--pos)' : 'var(--neg)' }}>
-          {fmtUSD(p.earn, p.locale)}
+      <div className="oe-foot-stat" title={p.commission === null ? t('eoCommissionUnpricedTip') : undefined}>
+        <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{t('eoCommissionFor', { name: p.earnName })}</div>
+        <div className="mono" style={{ fontWeight: 600, fontSize: 17, color: p.commission ? 'var(--pos)' : 'var(--fg-subtle)' }}>
+          {p.commission === null ? '—' : fmtUSD(p.commission, p.locale)}
         </div>
       </div>
+      {p.reimbursement !== null && (
+        <div className="oe-foot-stat">
+          <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{t('eoReimburseFor', { name: p.earnName })}</div>
+          <div className="mono" style={{ fontWeight: 600, fontSize: 17 }}>{fmtUSD(p.reimbursement, p.locale)}</div>
+        </div>
+      )}
       <div className="oe-foot-state">
         {p.dirtySections.length > 0 && (
           <span className="oe-foot-dirty">

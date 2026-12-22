@@ -247,9 +247,9 @@ export function DesktopApp() {
           onExit={() => navigate('/purchase-orders/' + editingOrder.id)}
           onReload={reloadOrder}
           onApproved={() => {
-            // Leaving the check re-reads the order, so it opens at its new stage.
+            // Leaving the check re-reads the order, so it opens at its new
+            // stage. The check has already said it was approved.
             navigate('/purchase-orders/' + editingOrder.id);
-            showToast(t('bcApprovedToast', { id: editingOrder.id }));
           }}
           showToast={showToast}
         />
@@ -301,9 +301,10 @@ export function DesktopApp() {
             {shownView === 'actions'    && <DesktopActions showToast={showToast} />}
             {shownView === 'submit'     && (
               <DesktopSubmit
-                onDone={(toast) => {
+                onDone={(toast, orderId) => {
                   if (toast) showToast(toast.msg, toast.kind ?? 'success');
-                  navigate('/purchase-orders');
+                  // A saved PO opens on its own page, where its next step is.
+                  navigate(orderId ? '/purchase-orders/' + orderId : '/purchase-orders');
                 }}
               />
             )}

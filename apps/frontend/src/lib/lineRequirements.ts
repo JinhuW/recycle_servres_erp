@@ -1,3 +1,4 @@
+import { synthesizePartNumber } from '@recycle-erp/shared';
 import { missingRamFields, type RamRequiredLine } from './ramRequired';
 
 // What a purchase-order line still needs before it can be saved — one rule for
@@ -10,6 +11,9 @@ import { missingRamFields, type RamRequiredLine } from './ramRequired';
 
 export type RequirementLine = RamRequiredLine & {
   category: string;
+  interface?: string | null;
+  formFactor?: string | null;
+  rpm?: number | string | null;
   description?: string | null;
   itemType?: string | null;
   qty?: number | string | null;
@@ -34,22 +38,41 @@ export function ssdBrandRequired(capacity?: string | null): boolean {
   return gb != null && gb > SSD_BRAND_REQUIRED_OVER_GB;
 }
 
-/** Label keys of the identity fields a non-RAM category insists on. */
+// The identity fields of the drive and Other categories, label key → line
+// field, in form order. RAM has its own table (ramRequired.ts).
+//
+// An `Other` line is identified by its type and its part number. The
+// description is prose — helpful, but two people write it two ways, so it
+// can't be what the line is looked up by.
+const SPEC_FIELDS: Readonly<Record<string, readonly (readonly [string, keyof RequirementLine])[]>> = {
+  SSD: [['brand', 'brand'], ['capacity', 'capacity'], ['interfaceLbl', 'interface'], ['partNumber', 'partNumber']],
+  HDD: [['brand', 'brand'], ['capacity', 'capacity'], ['interfaceLbl', 'interface'], ['rpm', 'rpm'], ['partNumber', 'partNumber']],
+  Other: [['lfItemType', 'itemType'], ['lfPartSku', 'partNumber']],
+};
+
+/**
+ * Whether a drive or Other field, by its label key, must be filled on this
+ * line — the one answer the forms' `*` and the save's blockers share, so a
+ * starred field is one the save asks for and an unstarred one never is.
+ * Every submit already refused a line with no part number; asking here names
+ * it while the line is still open. A part number the specs can make (a
+ * Mixed-brand SSD) is offered at submit instead.
+ */
+export function specFieldRequired(line: RequirementLine, labelKey: string): boolean {
+  if (!SPEC_FIELDS[line.category]?.some(([k]) => k === labelKey)) return false;
+  if (line.category === 'SSD') {
+    if (labelKey === 'brand') return ssdBrandRequired(line.capacity);
+    if (labelKey === 'partNumber') return synthesizePartNumber('SSD', line) === null;
+  }
+  return true;
+}
+
+/** Label keys of the identity fields still blank, in form order. */
 function missingIdentityFields(line: RequirementLine): string[] {
   if (line.category === 'RAM') return missingRamFields(line);
-  // An `Other` line is identified by its type and its part number. The
-  // description is prose — helpful, but two people write it two ways, so it
-  // can't be what the line is looked up by. Both shells already refuse to
-  // submit a part-number-less line; asking here names it while the line is
-  // still open instead of at submit.
-  if (line.category === 'Other') {
-    return [
-      ...(!(line.itemType ?? '').trim() ? ['lfItemType'] : []),
-      ...(!(line.partNumber ?? '').trim() ? ['lfPartSku'] : []),
-    ];
-  }
-  if (line.category === 'SSD' && !ssdBrandRequired(line.capacity)) return [];
-  return (line.brand ?? '').trim() ? [] : ['brand'];
+  return (SPEC_FIELDS[line.category] ?? [])
+    .filter(([key, field]) => specFieldRequired(line, key) && !String(line[field] ?? '').trim())
+    .map(([key]) => key);
 }
 
 /**
@@ -64,17 +87,23 @@ function missingIdentityFields(line: RequirementLine): string[] {
  * when none of it arrived, which keeps the PO's line numbers where deleting it
  * would not. A blank qty is still missing. A new line needs at least 1.
  *
+ * `requireSpecs: false` is the same allowance for the identity fields: a
+ * saved line nobody touched predates today's rule, and the save doesn't
+ * write it.
+ *
  * `allowZeroCost` is the phone form's: a typed 0 is an answer, and the purchaser
  * is asked about it when the PO leaves Draft. A blank cost is still missing.
  */
 export function lineRequirements(
   line: RequirementLine,
-  { requireCost = true, allowZeroQty = false, allowZeroCost = false }: { requireCost?: boolean; allowZeroQty?: boolean; allowZeroCost?: boolean } = {},
+  { requireCost = true, requireSpecs = true, allowZeroQty = false, allowZeroCost = false }: {
+    requireCost?: boolean; requireSpecs?: boolean; allowZeroQty?: boolean; allowZeroCost?: boolean;
+  } = {},
 ): {
   ready: boolean;
   missingKeys: string[];
 } {
-  const missingKeys = missingIdentityFields(line);
+  const missingKeys = requireSpecs ? missingIdentityFields(line) : [];
   const qtyOk = allowZeroQty
     ? line.qty !== '' && line.qty != null && Number.isInteger(Number(line.qty)) && Number(line.qty) >= 0
     : Number(line.qty) > 0;

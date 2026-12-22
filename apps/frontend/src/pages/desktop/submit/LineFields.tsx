@@ -6,7 +6,7 @@ import {
 } from '../../../lib/catalog';
 import { useT } from '../../../lib/i18n';
 import { ramFieldRequired } from '../../../lib/ramRequired';
-import { ssdBrandRequired, SSD_BRAND_REQUIRED_OVER_GB } from '../../../lib/lineRequirements';
+import { specFieldRequired, ssdBrandRequired, SSD_BRAND_REQUIRED_OVER_GB } from '../../../lib/lineRequirements';
 import { allowedOptions, chipMarkingCanon, synthesizePartNumber } from '@recycle-erp/shared';
 import { Combobox } from '../../../components/Combobox';
 import { PartNumberField } from '../../../components/PartNumberField';
@@ -134,37 +134,45 @@ export function RamFields({ line, set, missing }: FieldsProps) {
   );
 }
 
-export function SsdFields({ line, set }: FieldsProps) {
+// A star is the rule's own answer for the field (lib/lineRequirements), so
+// what is starred is what Confirm asks for.
+function specStar(line: Line) {
+  return (key: string) => specFieldRequired(line, key) && <span className="req">*</span>;
+}
+
+export function SsdFields({ line, set, missing }: FieldsProps) {
   const { t } = useT();
-  const brandRequired = ssdBrandRequired(line.capacity);
-  const brandMissing = brandRequired && !(line.brand ?? '').trim();
+  const { cls, bad } = gapMarks(missing);
+  const req = specStar(line);
+  const brandMissing = ssdBrandRequired(line.capacity) && !(line.brand ?? '').trim();
   return (
     <div className="grid-2">
-      <div className="field">
-        <label className="label">{t('brand')} {brandRequired && <span className="req">*</span>}</label>
-        <CatCombo value={line.brand} options={SSD_BRANDS} invalid={brandMissing || undefined} onChange={v => set({ brand: v })} />
+      <div className={cls('brand')}>
+        <label className="label">{t('brand')} {req('brand')}</label>
+        <CatCombo value={line.brand} options={SSD_BRANDS} invalid={bad('brand') ?? (brandMissing || undefined)} onChange={v => set({ brand: v })} />
         {brandMissing && (
           <div style={{ fontSize: 11, color: 'var(--neg)', marginTop: 4 }}>
             {t('ssdBrandNeededOverGb', { gb: SSD_BRAND_REQUIRED_OVER_GB })}
           </div>
         )}
       </div>
-      <div className="field">
-        <label className="label">{t('capacity')} <span className="req">*</span></label>
-        <CatSelect value={line.capacity} options={SSD_CAP} onChange={v => set({ capacity: v })} />
+      <div className={cls('capacity')}>
+        <label className="label">{t('capacity')} {req('capacity')}</label>
+        <CatSelect value={line.capacity} options={SSD_CAP} invalid={bad('capacity')} onChange={v => set({ capacity: v })} />
       </div>
-      <div className="field">
-        <label className="label">{t('interfaceLbl')} <span className="req">*</span></label>
-        <CatSelect value={line.interface} options={SSD_INTERFACE} onChange={v => set({ interface: v })} />
+      <div className={cls('interfaceLbl')}>
+        <label className="label">{t('interfaceLbl')} {req('interfaceLbl')}</label>
+        <CatSelect value={line.interface} options={SSD_INTERFACE} invalid={bad('interfaceLbl')} onChange={v => set({ interface: v })} />
       </div>
       <div className="field">
         <label className="label">{t('formFactor')}</label>
         <CatSelect value={line.formFactor} options={allowedOptions('SSD', 'formFactor', line, SSD_FORM)} onChange={v => set({ formFactor: v })} />
       </div>
-      <div className="field" style={{ gridColumn: 'span 2' }}>
-        <label className="label">{t('partNumber')}</label>
+      <div className={cls('partNumber')} style={{ gridColumn: 'span 2' }}>
+        <label className="label">{t('partNumber')} {req('partNumber')}</label>
         <PartNumberField
           value={line.partNumber}
+          invalid={bad('partNumber')}
           placeholder={synthesizePartNumber('SSD', line) ?? undefined}
           onChange={v => set({ partNumber: v })}
         />
@@ -177,31 +185,34 @@ export function SsdFields({ line, set }: FieldsProps) {
   );
 }
 
-export function HddFields({ line, set }: FieldsProps) {
+export function HddFields({ line, set, missing }: FieldsProps) {
   const { t } = useT();
+  const { cls, bad } = gapMarks(missing);
+  const req = specStar(line);
   return (
     <div className="grid-2">
-      <div className="field">
-        <label className="label">{t('brand')} <span className="req">*</span></label>
-        <CatCombo value={line.brand} options={HDD_BRANDS} onChange={v => set({ brand: v })} />
+      <div className={cls('brand')}>
+        <label className="label">{t('brand')} {req('brand')}</label>
+        <CatCombo value={line.brand} options={HDD_BRANDS} invalid={bad('brand')} onChange={v => set({ brand: v })} />
       </div>
-      <div className="field">
-        <label className="label">{t('capacity')} <span className="req">*</span></label>
-        <CatCombo value={line.capacity} options={HDD_CAP} onChange={v => set({ capacity: v })} />
+      <div className={cls('capacity')}>
+        <label className="label">{t('capacity')} {req('capacity')}</label>
+        <CatCombo value={line.capacity} options={HDD_CAP} invalid={bad('capacity')} onChange={v => set({ capacity: v })} />
       </div>
-      <div className="field">
-        <label className="label">{t('interfaceLbl')} <span className="req">*</span></label>
-        <CatSelect value={line.interface} options={HDD_INTERFACE} onChange={v => set({ interface: v })} />
+      <div className={cls('interfaceLbl')}>
+        <label className="label">{t('interfaceLbl')} {req('interfaceLbl')}</label>
+        <CatSelect value={line.interface} options={HDD_INTERFACE} invalid={bad('interfaceLbl')} onChange={v => set({ interface: v })} />
       </div>
       <div className="field">
         <label className="label">{t('formFactor')}</label>
         <CatSelect value={line.formFactor} options={HDD_FORM} onChange={v => set({ formFactor: v })} />
       </div>
-      <div className="field">
-        <label className="label">{t('rpm')} <span className="req">*</span></label>
+      <div className={cls('rpm')}>
+        <label className="label">{t('rpm')} {req('rpm')}</label>
         <CatSelect
           value={line.rpm == null ? undefined : String(line.rpm)}
           options={HDD_RPM}
+          invalid={bad('rpm')}
           onChange={v => set({ rpm: v === '' ? null : Number(v) })}
         />
       </div>
@@ -214,10 +225,11 @@ export function HddFields({ line, set }: FieldsProps) {
           onChange={e => set({ health: e.target.value === '' ? null : Number(e.target.value) })}
         />
       </div>
-      <div className="field" style={{ gridColumn: 'span 2' }}>
-        <label className="label">{t('partNumber')}</label>
+      <div className={cls('partNumber')} style={{ gridColumn: 'span 2' }}>
+        <label className="label">{t('partNumber')} {req('partNumber')}</label>
         <PartNumberField
           value={line.partNumber}
+          invalid={bad('partNumber')}
           onChange={v => set({ partNumber: v })}
         />
       </div>
@@ -229,14 +241,16 @@ export function HddFields({ line, set }: FieldsProps) {
   );
 }
 
-export function OtherFields({ line, set }: FieldsProps) {
+export function OtherFields({ line, set, missing }: FieldsProps) {
   const { t } = useT();
+  const { cls, bad } = gapMarks(missing);
+  const req = specStar(line);
   return (
     <div className="grid-2">
       {/* Type first, then the specific detail — the same broad-to-narrow order
           the spec'd categories read in (brand → capacity → …). */}
-      <div className="field" style={{ gridColumn: 'span 2' }}>
-        <label className="label">{t('lfItemType')} <span className="req">*</span></label>
+      <div className={cls('lfItemType')} style={{ gridColumn: 'span 2' }}>
+        <label className="label">{t('lfItemType')} {req('lfItemType')}</label>
         <ItemTypePicker value={line.itemType} onChange={v => set({ itemType: v })} />
         <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>{t('lfItemTypeHint')}</div>
       </div>
@@ -249,10 +263,11 @@ export function OtherFields({ line, set }: FieldsProps) {
           placeholder={t('lfItemDescriptionPh')}
         />
       </div>
-      <div className="field">
-        <label className="label">{t('lfPartSku')} <span className="req">*</span></label>
+      <div className={cls('lfPartSku')}>
+        <label className="label">{t('lfPartSku')} {req('lfPartSku')}</label>
         <PartNumberField
           value={line.partNumber}
+          invalid={bad('lfPartSku')}
           onChange={v => set({ partNumber: v })}
         />
       </div>

@@ -857,7 +857,7 @@ function Shell() {
       }
       setCapture({ phase: 'idle' });
       navigate('/purchase-orders/' + id);
-      showToast(t('orderSubmitted'));
+      showToast(t('subSavedAsDraft', { id }));
     } catch (e) {
       showToast(e instanceof Error ? e.message : t('subSubmitFailed'), 'error');
     }
