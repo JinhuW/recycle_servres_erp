@@ -534,3 +534,55 @@ describe('select-all past the grouped cap', () => {
     expect(tooMany.status).toBe(413);
   });
 });
+
+// A transfer stamps the destination on the moved lot straight away, but the
+// goods are on the road: the destination's pill and filter must not claim
+// them until the transfer order is received.
+describe('in-transit lots and the warehouse pills', () => {
+  beforeEach(async () => { await resetDb(); });
+
+  type Counts = Group & { transit_to: string[] };
+  type Body = {
+    products: Counts[];
+    warehouse_counts: Record<string, number>;
+    warehouse_in_transit: Record<string, number>;
+  };
+
+  it('counts a moved lot at its destination only once received', async () => {
+    const { token } = await loginAs(ALEX);
+    await po(token, { brand: 'TRANSITQZ', partNumber: 'TRQZ-1', qty: 4 });
+    const sql = getTestDb();
+    const [line] = await sql<{ id: string }[]>`
+      UPDATE order_lines SET status = 'Done' WHERE brand = 'TRANSITQZ' RETURNING id
+    `;
+    const before = await api<Body>('GET', '/api/inventory/products', { token });
+    const dalBefore = before.body.warehouse_counts['WH-DAL'] ?? 0;
+
+    const moved = await api<{ transferOrderId: string; lines: Array<{ destId: string }> }>(
+      'POST', '/api/inventory/transfer',
+      { token, body: { toWarehouseId: 'WH-DAL', lines: [{ id: line.id, qty: 1 }] } },
+    );
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    const clone = moved.body.lines[0].destId;
+
+    const during = await api<Body>('GET', '/api/inventory/products', { token });
+    expect(during.body.warehouse_counts['WH-DAL'] ?? 0).toBe(dalBefore);
+    expect(during.body.warehouse_in_transit['WH-DAL']).toBe(1);
+    const g = during.body.products.find((p) => p.lines.some((l) => l.id === clone))!;
+    expect(g.warehouses).toEqual(['LA1']);
+    expect(g.transit_to).toEqual(['DAL']);
+
+    const dal = await api<Body>('GET', '/api/inventory/products?warehouse=WH-DAL', { token });
+    expect(dal.body.products.flatMap((p) => p.lines.map((l) => l.id))).not.toContain(clone);
+    const flat = await api<{ items: Array<{ id: string }> }>('GET', '/api/inventory?warehouse=WH-DAL', { token });
+    expect(flat.body.items.map((i) => i.id)).not.toContain(clone);
+
+    const rec = await api('POST', `/api/inventory/transfer-orders/${moved.body.transferOrderId}/receive`, { token });
+    expect(rec.status).toBe(200);
+    const after = await api<Body>('GET', '/api/inventory/products', { token });
+    expect(after.body.warehouse_counts['WH-DAL']).toBe(dalBefore + 1);
+    expect(after.body.warehouse_in_transit['WH-DAL'] ?? 0).toBe(0);
+    const dalAfter = await api<Body>('GET', '/api/inventory/products?warehouse=WH-DAL', { token });
+    expect(dalAfter.body.products.flatMap((p) => p.lines.map((l) => l.id))).toContain(clone);
+  });
+});

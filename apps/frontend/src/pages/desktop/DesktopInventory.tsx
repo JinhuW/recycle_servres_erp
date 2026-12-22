@@ -77,13 +77,13 @@ type Props = {
 
 type ColId =
   | 'id' | 'date' | 'category' | 'partNumber' | 'warehouse' | 'condition'
-  | 'qty' | 'unitCost' | 'sellPrice' | 'profit' | 'margin' | 'submitter';
+  | 'qty' | 'unitCost' | 'totalCost' | 'sellPrice' | 'profit' | 'margin' | 'submitter';
 
 // Columns the grouped view can actually honor. The rest (id/date/profit/
 // margin/submitter) are lot-level only and have no grouped column, so the
 // Columns menu hides them while in grouped view instead of listing dead toggles.
 const GROUPED_COL_IDS = new Set<ColId>([
-  'category', 'partNumber', 'warehouse', 'condition', 'qty', 'unitCost', 'sellPrice',
+  'category', 'partNumber', 'warehouse', 'condition', 'qty', 'unitCost', 'totalCost', 'sellPrice', 'margin',
 ]);
 
 // Sub-filter facets per category. `key` doubles as the facets-response key the
@@ -164,7 +164,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
     usePersisted<Map<string, InventoryRow>>('desktop.inventory.selectedRows', new Map());
 
   // Persisted column visibility
-  const ALL_COLS: { id: ColId; label: string; managerOnly?: boolean }[] = useMemo(() => ([
+  const ALL_COLS: { id: ColId; label: string; managerOnly?: boolean; defaultOff?: boolean }[] = useMemo(() => ([
     { id: 'id',         label: 'ID' },
     { id: 'date',       label: 'Date' },
     { id: 'category',   label: 'Category' },
@@ -173,6 +173,8 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
     { id: 'condition',  label: 'Condition' },
     { id: 'qty',        label: 'Qty' },
     { id: 'unitCost',   label: 'Unit cost', managerOnly: true },
+    // Off until asked for: the table already runs past 1280 px wide.
+    { id: 'totalCost',  label: 'Total cost', managerOnly: true, defaultOff: true },
     { id: 'sellPrice',  label: 'Sell price' },
     { id: 'profit',     label: 'Profit',    managerOnly: true },
     { id: 'margin',     label: 'Margin',    managerOnly: true },
@@ -187,7 +189,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
   // that don't exist for purchasers.
   const colsKey = seesStock ? 'inventory.cols.manager' : 'inventory.cols.purchaser';
   const defaultCols = useMemo(
-    () => ALL_COLS.filter(c => !c.managerOnly || seesStock).map(c => c.id) as string[],
+    () => ALL_COLS.filter(c => (!c.managerOnly || seesStock) && !c.defaultOff).map(c => c.id) as string[],
     [ALL_COLS, seesStock],
   );
   const [products, setProducts] = useState<ProductGroup[]>([]);
@@ -212,6 +214,8 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
   const [whProductCounts, setWhProductCounts] =
     useState<Record<string, number>>({});
   const [whProductTotal, setWhProductTotal] = useState<number>(0);
+  // Products on their way to each warehouse: not counted there until received.
+  const [whInbound, setWhInbound] = useState<Record<string, number>>({});
 
   // `Other` carries no spec columns, so its item type is the only facet — and
   // the only one whose chips are localized, hence built here rather than in
@@ -339,6 +343,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
         products: ProductGroup[];
         facets?: Record<string, Record<string, number>>;
         warehouse_counts?: Record<string, number>;
+        warehouse_in_transit?: Record<string, number>;
         total?: number;
         sellable_ids?: string[];
       }>(`/api/inventory/products?${productsQuery}`)
@@ -348,6 +353,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
           setProductsLoaded(true);
           setFacets(r.facets ?? {});
           setWhProductCounts(r.warehouse_counts ?? {});
+          setWhInbound(r.warehouse_in_transit ?? {});
           setWhProductTotal(r.total ?? r.products.length);
           setSellableIds(r.sellable_ids ?? null);
         })
@@ -379,7 +385,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
   const warehouseCounts = useMemo(() => {
     if (Object.keys(whProductCounts).length) return whProductCounts;
     const m: Record<string, number> = {};
-    items.forEach(r => { if (r.warehouse_id) m[r.warehouse_id] = (m[r.warehouse_id] ?? 0) + 1; });
+    items.forEach(r => { if (r.warehouse_id && r.status !== 'In Transit') m[r.warehouse_id] = (m[r.warehouse_id] ?? 0) + 1; });
     return m;
   }, [whProductCounts, items]);
   const allWarehousesCount = whProductTotal || items.length;
@@ -755,6 +761,11 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               <Icon name="warehouse" size={13} />
               <span>{w.short ?? w.id}</span>
               <span className="wh-count">{warehouseCounts[w.id] ?? 0}</span>
+              {(whInbound[w.id] ?? 0) > 0 && (
+                <span className="wh-inbound" title={t('whInboundTitle', { n: whInbound[w.id]! })}>
+                  {t('whInboundN', { n: whInbound[w.id]! })}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -951,6 +962,8 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
                 warehouse:  isVis('warehouse'),
                 sellPrice:  shows.price && isVis('sellPrice'),
                 condition:  isVis('condition'),
+                totalCost:  isVis('totalCost'),
+                margin:     isVis('margin'),
               }}
               selected={selected}
               selectAllState={selectAllState}
@@ -977,6 +990,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               }}
               onEditLot={(lotId) => onEditItem(lotId)}
               onEbaySent={refetchInventory}
+              onLabelPrinted={(name) => showToast?.(t('pkLabelPrinted', { id: name }))}
             />
           )}
           {productsLoaded && products.length === 0 && (
@@ -1217,7 +1231,9 @@ function InventoryQuickView({
               <span className={'chip ' + (item.category === 'RAM' ? 'info' : item.category === 'SSD' ? 'pos' : item.category === 'HDD' ? 'cool' : 'warn')} style={{ fontSize: 10.5 }}>
                 {item.category}
               </span>
-              <span className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{item.id}</span>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
+                {item.po_line_no != null ? `${item.order_id} #${item.po_line_no}` : item.order_id}
+              </span>
             </div>
             <div style={{ fontSize: 16, fontWeight: 600 }}>{title}</div>
             <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginTop: 2 }}>{sub}</div>

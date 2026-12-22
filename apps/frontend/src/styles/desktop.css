@@ -1098,6 +1098,8 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   margin-left: 2px;
 }
 .wh-pill.active .wh-count { background: color-mix(in oklch, var(--fg-on-inverse) 15%, transparent); color: var(--fg-on-inverse); }
+.wh-pill .wh-inbound { font-size: var(--text-2xs); color: var(--info); font-variant-numeric: tabular-nums; }
+.wh-pill.active .wh-inbound { color: var(--fg-on-inverse); opacity: 0.8; }
 
 /* Selected row highlight */
 .table tr.row-selected td { background: var(--accent-soft); }

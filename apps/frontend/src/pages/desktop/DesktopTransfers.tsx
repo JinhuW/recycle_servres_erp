@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, discardTransferOrder } from '../../lib/api';
+import { api, discardTransferOrder, receiveTransferOrder } from '../../lib/api';
+import { fmtDate } from '../../lib/format';
 import { forEachKeysetPage } from '../../lib/keysetPages';
 import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
@@ -18,6 +19,11 @@ type TransferLine = {
   type: string | null;
   description: string | null;
   part_number: string | null;
+  // Absent from a backend that predates the dock manifest.
+  serial_number?: string | null;
+  order_id?: string;
+  product_no?: number;
+  status?: string;
   qty: number;
   from_wh: string | null;
   from_short: string | null;
@@ -52,6 +58,18 @@ export function lineLabel(l: TransferLine): string {
     .join(' ') || l.description || l.category;
 }
 
+/** The product without its part #, for a sheet that gives the part # a column. */
+export function lineItem(l: TransferLine): string {
+  return [l.brand, l.capacity, l.generation, l.type]
+    .filter(Boolean)
+    .join(' ') || l.description || l.category;
+}
+
+/** The lot as the PO page names it: "PO-1355 #1". */
+export function lineLot(l: TransferLine): string {
+  return l.order_id ? `${l.order_id}${l.product_no != null ? ` #${l.product_no}` : ''}` : '';
+}
+
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -83,7 +101,7 @@ function downloadOrderCsv(order: TransferOrder): void {
 }
 
 export function DesktopTransfers({ onToast }: Props = {}) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const mayWork = useMayWork('transfers.view');
   // Undoing a transfer, before or after it arrived, stays a Manager's.
   const mayUndo = useCan()('settings.manage');
@@ -92,6 +110,7 @@ export function DesktopTransfers({ onToast }: Props = {}) {
   const [busy, setBusy] = useState<string | null>(null);
   const [printing, setPrinting] = useState<TransferOrder | null>(null);
   const [discardId, setDiscardId] = useState<string | null>(null);
+  const [receiving, setReceiving] = useState<TransferOrder | null>(null);
 
   const filterRef = useRef(filter);
   filterRef.current = filter;
@@ -117,13 +136,13 @@ export function DesktopTransfers({ onToast }: Props = {}) {
 
   useEffect(() => { load(filter); }, [filter, load]);
 
-  const act = async (order: TransferOrder, kind: 'receive' | 'reopen') => {
+  const reopen = async (order: TransferOrder) => {
     setBusy(order.id);
     try {
       await api.post<{ ok: true; id: string }>(
-        `/api/inventory/transfer-orders/${order.id}/${kind}`, {},
+        `/api/inventory/transfer-orders/${order.id}/reopen`, {},
       );
-      onToast?.(t(kind === 'receive' ? 'transfersReceived' : 'transfersReopened', { id: order.id }));
+      onToast?.(t('transfersReopened', { id: order.id }));
       load(filterRef.current);
     } catch (e) {
       onToast?.(t('transfersActionError') + ': ' + errMsg(e), 'error');
@@ -192,7 +211,7 @@ export function DesktopTransfers({ onToast }: Props = {}) {
                 </span>
                 <span className={'chip ' + statusTone(o.status)} style={{ fontSize: 11 }}>{o.status}</span>
                 <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
-                  {t('transfersItems', { n: o.item_count })} · {new Date(o.created_at).toLocaleDateString()}
+                  {t('transfersItems', { n: o.item_count })} · {fmtDate(o.created_at, locale)}
                   {o.created_by_name ? ' · ' + o.created_by_name : ''}
                 </span>
               </div>
@@ -206,7 +225,7 @@ export function DesktopTransfers({ onToast }: Props = {}) {
                 {mayWork && o.status === 'Pending' && (
                   <>
                     <button className="btn accent" disabled={busy === o.id}
-                            onClick={() => act(o, 'receive')}>
+                            onClick={() => setReceiving(o)}>
                       <Icon name="check" size={13} /> {t('transfersConfirm')}
                     </button>
                     {mayUndo && (
@@ -220,7 +239,7 @@ export function DesktopTransfers({ onToast }: Props = {}) {
                 )}
                 {mayUndo && o.status === 'Received' && (
                   <button className="btn" disabled={busy === o.id}
-                          onClick={() => act(o, 'reopen')}>
+                          onClick={() => reopen(o)}>
                     <Icon name="refresh" size={13} /> {t('transfersReopen')}
                   </button>
                 )}
@@ -233,18 +252,30 @@ export function DesktopTransfers({ onToast }: Props = {}) {
               <thead>
                 <tr>
                   <th>{t('transfersColItem')}</th>
+                  <th>{t('transfersColLot')}</th>
                   <th style={{ textAlign: 'right' }}>{t('transfersColQty')}</th>
                   <th>{t('transfersColFrom')}</th>
                   <th>{t('transfersColDate')}</th>
+                  {o.status === 'Pending' && <th>{t('transfersColStatus')}</th>}
                 </tr>
               </thead>
               <tbody>
                 {o.lines.map((l) => (
                   <tr key={l.id}>
                     <td>{lineLabel(l)}</td>
+                    <td className="mono" style={{ whiteSpace: 'nowrap' }}>{lineLot(l)}</td>
                     <td style={{ textAlign: 'right' }}>{l.qty}</td>
                     <td>{l.from_short ?? l.from_wh ?? ''}</td>
-                    <td>{new Date(l.transferred_at).toLocaleDateString()}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(l.transferred_at, locale)}</td>
+                    {o.status === 'Pending' && (
+                      <td>
+                        {l.status && (
+                          <span className={'chip ' + statusTone(l.status)} style={{ fontSize: 11 }}>
+                            {l.status === 'In Transit' ? t('transfersLineInTransit') : t('transfersLineArrived')}
+                          </span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -258,6 +289,20 @@ export function DesktopTransfers({ onToast }: Props = {}) {
           order={printing}
           onClose={closeManifest}
           onReady={printManifest}
+        />
+      )}
+
+      {receiving && (
+        <ReceiveDialog
+          order={receiving}
+          onClose={() => setReceiving(null)}
+          onDone={(status, n) => {
+            onToast?.(status === 'Received'
+              ? t('transfersReceived', { id: receiving.id })
+              : t('transfersReceivedPartial', { id: receiving.id, n }));
+            setReceiving(null);
+            load(filterRef.current);
+          }}
         />
       )}
 
@@ -283,5 +328,102 @@ export function DesktopTransfers({ onToast }: Props = {}) {
         </Modal>
       )}
     </>
+  );
+}
+
+// Confirm received: the dock counts each line. What arrived lands at the
+// destination; a line counted short keeps the rest in transit.
+function ReceiveDialog({ order, onClose, onDone }: {
+  order: TransferOrder;
+  onClose: () => void;
+  onDone: (status: 'Pending' | 'Received', units: number) => void;
+}) {
+  const { t } = useT();
+  const moving = order.lines.filter((l) => (l.status ?? 'In Transit') === 'In Transit');
+  const [counts, setCounts] = useState<Record<string, string>>(
+    () => Object.fromEntries(moving.map((l) => [l.id, String(l.qty)])),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const parsed = moving.map((l) => {
+    const raw = counts[l.id]?.trim() ?? '';
+    const n = raw === '' ? NaN : Number(raw);
+    return { line: l, n, ok: Number.isInteger(n) && n >= 0 && n <= l.qty };
+  });
+  const invalid = parsed.some((p) => !p.ok);
+  const units = parsed.reduce((s, p) => s + (p.ok ? p.n : 0), 0);
+  const short = parsed.some((p) => p.ok && p.n < p.line.qty);
+
+  const submit = async () => {
+    if (invalid) { setError(t('transfersReceiveInvalid')); return; }
+    if (units === 0) { setError(t('transfersReceiveNothing')); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await receiveTransferOrder(order.id, parsed.map((p) => ({ id: p.line.id, qty: p.n })));
+      onDone(r.status, units);
+    } catch (e) {
+      setError(errMsg(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal onClose={() => { if (!busy) onClose(); }} shellStyle={{ maxWidth: 560 }}>
+      <div className="modal-head">
+        <div className="modal-title">{t('transfersReceiveTitle', { id: order.id })}</div>
+        <div className="modal-sub">{t('transfersReceiveBody', { to: order.to_short ?? order.to_warehouse_id })}</div>
+      </div>
+      <div className="modal-body" style={{ maxHeight: '55vh', overflowY: 'auto' }}>
+        <table className="data-table" style={{ width: '100%' }}>
+          <thead>
+            <tr>
+              <th>{t('transfersColItem')}</th>
+              <th>{t('transfersColLot')}</th>
+              <th style={{ textAlign: 'right' }}>{t('transfersColSent')}</th>
+              <th style={{ textAlign: 'right' }}>{t('transfersColArrived')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {parsed.map(({ line: l, ok }) => (
+              <tr key={l.id}>
+                <td>{lineLabel(l)}</td>
+                <td className="mono" style={{ whiteSpace: 'nowrap' }}>{lineLot(l)}</td>
+                <td style={{ textAlign: 'right' }}>{l.qty}</td>
+                <td style={{ textAlign: 'right' }}>
+                  <input
+                    type="number" className="input" min={0} max={l.qty} step={1}
+                    aria-label={t('transfersColArrived') + ' ' + lineLabel(l)}
+                    aria-invalid={!ok || undefined}
+                    value={counts[l.id] ?? ''}
+                    disabled={busy}
+                    onChange={(e) => { setCounts((c) => ({ ...c, [l.id]: e.target.value })); setError(null); }}
+                    style={{
+                      width: 72, textAlign: 'right', height: 28, padding: '4px 8px',
+                      borderColor: ok ? undefined : 'var(--neg)',
+                    }}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {short && !invalid && (
+          <div style={{ marginTop: 10, fontSize: 12.5, color: 'var(--warn-strong)' }}>
+            {t('transfersReceiveShortNote')}
+          </div>
+        )}
+        {error && (
+          <div role="alert" style={{ marginTop: 10, fontSize: 12.5, color: 'var(--neg)' }}>{error}</div>
+        )}
+      </div>
+      <div className="modal-foot">
+        <button className="btn" disabled={busy} onClick={onClose}>{t('cancel')}</button>
+        <button className="btn accent" disabled={busy} onClick={() => void submit()}>
+          <Icon name="check" size={13} /> {busy ? '…' : t('transfersReceiveSubmit', { n: units })}
+        </button>
+      </div>
+    </Modal>
   );
 }

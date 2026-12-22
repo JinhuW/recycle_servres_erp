@@ -402,6 +402,13 @@ export const deleteOrder = (orderId: string) =>
 export const discardTransferOrder = (id: string) =>
   api.delete<{ ok: true; id: string }>(`/api/inventory/transfer-orders/${id}`);
 
+// `lines` names what arrived per line; a line counted short stays in transit
+// with the rest, and the order stays Pending until nothing is left moving.
+export const receiveTransferOrder = (id: string, lines: Array<{ id: string; qty: number }>) =>
+  api.post<{ ok: true; id: string; status: 'Pending' | 'Received' }>(
+    `/api/inventory/transfer-orders/${id}/receive`, { lines },
+  );
+
 // ── After-sales cases (manager-only) ──
 export type { AfterSalesStatus, AfterSalesResolution } from '@recycle-erp/shared';
 // A case's amount is in its own currency, which defaults to the sell order's.
