@@ -12,11 +12,11 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-751](./RS-751-build-the-hidden-settings-general-notifications-dail.md) | backlog | story | P3 | Build the hidden Settings General notifications, daily FX and fiscal year | — |
 | [RS-750](./RS-750-offline-capture-queue-for-the-phone-app.md) | backlog | story | P3 | Offline capture queue for the phone app | — |
 | [RS-749](./RS-749-i18n-completeness-and-design-system-first-pass.md) | done | task | P2 | i18n completeness and design-system first pass | 1.538.0 |
-| [RS-748](./RS-748-phone-app-fixes-for-purchasers-and-managers.md) | in-progress | bug | P1 | Phone app fixes for purchasers and managers | — |
+| [RS-748](./RS-748-phone-app-fixes-for-purchasers-and-managers.md) | done | bug | P1 | Phone app fixes for purchasers and managers | — |
 | [RS-747](./RS-747-leads-and-monitors-plain-language-not-connected-and.md) | done | bug | P2 | Leads and Monitors: plain-language not-connected and empty states | 1.535.0 |
 | [RS-746](./RS-746-shell-home-analysis-activity-and-settings-clarity.md) | done | bug | P2 | Shell, Home, Analysis, Activity and Settings clarity | 1.534.0 |
 | [RS-745](./RS-745-inventory-transfers-and-market-honest-counts-and-den.md) | done | bug | P2 | Inventory, Transfers and Market: honest counts and denser tables | 1.537.0 |
-| [RS-744](./RS-744-sell-orders-money-state-stage-locking-after-sales-an.md) | done | bug | P1 | Sell orders: money state, stage locking, after-sales and eBay guards | — |
+| [RS-744](./RS-744-sell-orders-money-state-stage-locking-after-sales-an.md) | done | bug | P1 | Sell orders: money state, stage locking, after-sales and eBay guards | 1.540.0 |
 | [RS-743](./RS-743-payments-and-rmb-flow-correct-currency-guarded-links.md) | done | bug | P1 | Payments and RMB Flow: correct currency, guarded links and ignores | 1.539.0 |
 | [RS-742](./RS-742-po-lifecycle-box-check-honest-submit-enforced-fields.md) | done | bug | P1 | PO lifecycle: box check, honest Submit, enforced fields, clear earnings | 1.536.0 |
 | [RS-741](./RS-741-wechat-popular-ram-over-the-past-30-days-with-a-tren.md) | done | story | P2 | WeChat popular RAM over the past 30 days, with a trend per module | 1.533.0 |

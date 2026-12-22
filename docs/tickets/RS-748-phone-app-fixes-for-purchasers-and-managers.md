@@ -2,13 +2,13 @@
 id: RS-748
 title: Phone app fixes for purchasers and managers
 type: bug
-status: in-progress
+status: done
 priority: P1
 created: 2026-12-21
 reporter: jinhu
-branch: JinhuW/ui-review-tickets
+branch: JinhuW/rs-748-phone
 pr:
-version:
+version: 1.541.0
 related: []
 ---
 

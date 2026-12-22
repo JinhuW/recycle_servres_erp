@@ -7,7 +7,7 @@ priority: P1
 created: 2026-12-21
 reporter: jinhu
 branch: JinhuW/rs-744-sales
-pr:
+pr: 1439
 version: 1.540.0
 related: []
 ---

@@ -6225,13 +6225,13 @@ removed in v1.191.0.
   720px loads the phone shell, which has no sell-order routes.
 - The mobile shell is a **PWA** with install onboarding, a service worker and a
   share target, scoped to mobile only (v0.1.1).
-- **The phone makes no offline promise** (unreleased, RS-748). The install
+- **The phone makes no offline promise** (v1.541.0, RS-748). The install
   card no longer says the app works offline. A product, a submit or a draft
   that can't reach the server says **No connection** with a **Retry**; the
   product stays on the list unsaved until Retry sends it. Any other call that
   never landed says No connection too, not "Failed to fetch". A queue that
   saves offline is RS-750.
-- **Phone fixes for purchasers and managers** (unreleased, RS-748):
+- **Phone fixes for purchasers and managers** (v1.541.0, RS-748):
   - The Orders list leads each row with what the PO cost (goods plus fees)
     and labels the profit, which reads "—" until a line is priced. The whole
     card is one link; a purchaser's own list drops the owner coin.
