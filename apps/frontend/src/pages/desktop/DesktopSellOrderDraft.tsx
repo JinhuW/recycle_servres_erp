@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CurrencyPicker, type Currency } from '../../components/CurrencyPicker';
 import { Icon } from '../../components/Icon';
 import { Modal } from '../../components/Modal';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { handleFetchError, showErrorDialog } from '../../lib/errorToast';
 import { fmtUSD, fmtMoney, fmtDate } from '../../lib/format';
 import { fetchRateToUsd, type FxInfo } from '../../lib/fxRate';
 import { useT } from '../../lib/i18n';
 import { useEscapeKey } from '../../lib/useEscapeKey';
+import { conflictText, freeUnits, readConflict, signColor, type SellLineConflict } from '../../lib/sellOrderMoney';
 
 // Draft-sell-order modal: manager picks items off Inventory, the modal lets
 // them pick a customer, tweak qty / unit price per line, and save a Draft sell
@@ -21,7 +22,10 @@ export type DraftItem = {
   subLabel?: string | null;              // "RDIMM · 3200MHz" etc
   partNumber: string | null;
   shortCode?: string | null;
-  qty: number;                           // max sellable qty
+  qty: number;                           // the lot's qty on hand
+  // Units committed orders and live eBay listings hold; what is left is the
+  // most this order can take. Absent without the sell-orders view.
+  committedQty?: number;
   unitCost: number;
   sellPrice: number | null;              // suggested list price
   warehouseId: string | null;
@@ -45,6 +49,7 @@ type Line = {
   shortCode?: string | null;
   qty: number;
   maxQty: number;
+  held: number;
   unitCost: number;
   unitPrice: number;
   listPrice: number;
@@ -87,8 +92,9 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
       subLabel:    it.subLabel ?? null,
       partNumber:  it.partNumber,
       shortCode:   it.shortCode,
-      qty:         it.qty,
-      maxQty:      it.qty,
+      qty:         freeUnits(it.qty, it.committedQty),
+      maxQty:      freeUnits(it.qty, it.committedQty),
+      held:        Math.min(it.qty, it.committedQty ?? 0),
       unitCost:    it.unitCost,
       unitPrice:   it.sellPrice ?? +(it.unitCost * 1.35).toFixed(2),
       listPrice:   it.sellPrice ?? +(it.unitCost * 1.35).toFixed(2),
@@ -142,8 +148,12 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
     return [...map.values()];
   }, [lines]);
 
-  const setLine = (idx: number, patch: Partial<Line>) =>
+  // The save's refusal, kept on the line it names until that line changes.
+  const [conflict, setConflict] = useState<SellLineConflict | null>(null);
+  const setLine = (idx: number, patch: Partial<Line>) => {
+    if (conflict && lines[idx]?.inventoryId.toLowerCase() === conflict.inventoryId.toLowerCase()) setConflict(null);
     setLines(arr => arr.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
+  };
   const removeLine = (idx: number) =>
     setLines(arr => arr.filter((_, i) => i !== idx));
 
@@ -154,7 +164,8 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
   const saveBlockers: string[] = saving ? [] : [
     ...(lines.length === 0 ? [t('sodBlockedNoLines')] : []),
     ...(!customerId ? [t('sodBlockedNoCustomer')] : []),
-    ...(lines.some(l => l.qty <= 0) ? [t('sodBlockedQty')] : []),
+    ...(lines.some(l => l.maxQty <= 0) ? [t('sodBlockedNoneFree')]
+      : lines.some(l => l.qty <= 0) ? [t('sodBlockedQty')] : []),
     ...(rateMissing ? [t('sodBlockedRate')] : []),
   ];
 
@@ -187,6 +198,16 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
       });
       onSaved(r.id);
     } catch (e) {
+      const c = e instanceof ApiError ? readConflict(e.body) : null;
+      if (c) {
+        // The stock moved since the list was read: the line takes the new cap.
+        setConflict(c);
+        setLines(arr => arr.map(l => (l.inventoryId.toLowerCase() === c.inventoryId.toLowerCase()
+          ? { ...l, maxQty: c.free, held: c.committed, qty: Math.min(l.qty, c.free) }
+          : l)));
+        showErrorDialog(t('sodConflictMsg'), [], t('sodConflictTitle'));
+        return;
+      }
       showErrorDialog(e instanceof Error ? e.message : t('saveFailed'));
     } finally {
       setSaving(false);
@@ -280,8 +301,10 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
                       // warning only makes sense for USD orders.
                       const adjusted = currency === 'USD'
                         && l.unitPrice.toFixed(2) !== l.listPrice.toFixed(2);
+                      const lineConflict = conflict && conflict.inventoryId.toLowerCase() === l.inventoryId.toLowerCase()
+                        ? conflict : null;
                       return (
-                        <tr key={l.inventoryId}>
+                        <tr key={l.inventoryId} className={lineConflict ? 'so-line-conflict' : undefined}>
                           <td>
                             <div style={{ fontWeight: 500, fontSize: 13 }}>{l.label}</div>
                             <div style={{ fontSize: 11, color: 'var(--fg-subtle)', display: 'flex', gap: 8, alignItems: 'center', marginTop: 2 }}>
@@ -290,17 +313,23 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
                               <span>·</span>
                               <span>{l.condition}</span>
                             </div>
+                            {lineConflict && (
+                              <div role="alert" style={{ fontSize: 11.5, color: 'var(--neg)', marginTop: 4 }}>
+                                {conflictText(lineConflict, t)}
+                              </div>
+                            )}
                           </td>
                           <td className="num">
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end' }}>
                               <input
                                 className="so-mini-input"
                                 type="number"
-                                min={1}
+                                min={l.maxQty > 0 ? 1 : 0}
                                 max={l.maxQty}
                                 value={l.qty}
+                                disabled={l.maxQty <= 0}
                                 onChange={e => setLine(idx, {
-                                  qty: Math.max(1, Math.min(l.maxQty, Number(e.target.value) || 0)),
+                                  qty: Math.max(Math.min(1, l.maxQty), Math.min(l.maxQty, Number(e.target.value) || 0)),
                                 })}
                                 style={{ width: 64 }}
                               />
@@ -308,6 +337,12 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
                                 / {l.maxQty}
                               </span>
                             </div>
+                            {l.held > 0 && (
+                              <div style={{ fontSize: 10.5, whiteSpace: 'nowrap', marginTop: 2,
+                                            color: l.maxQty <= 0 ? 'var(--neg)' : 'var(--fg-subtle)' }}>
+                                {l.maxQty <= 0 ? t('sodNoneFree') : t('sodHeldElsewhere', { n: l.held })}
+                              </div>
+                            )}
                           </td>
                           <td className="num">
                             <input
@@ -383,11 +418,14 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
             <div className="so-divider" />
 
             <div className="so-row muted"><span>{t('sodCostBasis')}</span><span className="mono">{fmtUSD(totals.cost, locale)}</span></div>
-            <div className="so-row" style={{ color: 'var(--pos)' }}>
+            <div className="so-row" style={{ color: signColor(totals.profit) }}>
               <span>{t('profit')}</span>
               <span className="mono" style={{ fontWeight: 600 }}>{fmtUSD(totals.profit, locale)}</span>
             </div>
-            <div className="so-row muted"><span>{t('margin')}</span><span className="mono">{totals.margin == null ? '—' : totals.margin.toFixed(1) + '%'}</span></div>
+            <div className="so-row muted">
+              <span>{t('margin')}</span>
+              <span className="mono" style={{ color: signColor(totals.margin) }}>{totals.margin == null ? '—' : totals.margin.toFixed(1) + '%'}</span>
+            </div>
             {currency !== 'USD' && fx && (
               <div className="so-row muted" style={{ fontSize: 11, marginTop: 4 }}>
                 <span />

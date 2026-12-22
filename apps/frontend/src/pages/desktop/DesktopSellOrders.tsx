@@ -10,6 +10,7 @@ import {
   CloseSellOrderDialog, ReopenSellOrderDialog,
 } from '../../components/CloseSellOrderDialog';
 import { useCan, useMayWork } from '../../lib/access';
+import { balanceState, signColor, STAGE_LOCKED_STATUSES, type SellOrderMoney } from '../../lib/sellOrderMoney';
 import { useT } from '../../lib/i18n';
 import { sellStatusLabel } from '../../lib/orderPresentation';
 import { statusTone } from '../../lib/status';
@@ -72,6 +73,9 @@ type StatusMetaEntry = {
   note: string | null;
   when: string | null;
   attachments: StatusAttachment[];
+  // Awaiting payment's invoice; absent on the other steps.
+  invoiceAmount?: number | null;
+  dueDate?: string | null;
 };
 type StatusMetaMap = Record<MetaStatus, StatusMetaEntry>;
 
@@ -83,7 +87,7 @@ function evidenceEntries(meta: StatusMetaMap | null) {
   return sellOrderStatuses
     .filter(o => o.needsMeta)
     .map(o => [o.id as MetaStatus, (meta as Record<string, StatusMetaEntry>)[o.id]] as const)
-    .filter(([, m]) => m && (!!m.note || m.attachments.length > 0));
+    .filter(([, m]) => m && (!!m.note || m.attachments.length > 0 || m.invoiceAmount != null || !!m.dueDate));
 }
 
 type SellOrderSummary = {
@@ -102,6 +106,9 @@ type SellOrderSummary = {
   total: number;
   nativeTotal: number;
   adjusted: boolean;
+  // Absent from a backend older than this bundle.
+  money?: SellOrderMoney;
+  dueDate?: string | null;
 };
 
 // The lot's structured spec, read live from it — sell_order_lines keeps only
@@ -332,6 +339,8 @@ type SellOrderDetailType = {
     adjustedBy: { id: string; name: string } | null;
   } | null;
   statusMeta: StatusMetaMap;
+  // Absent from a backend older than this bundle.
+  money?: SellOrderMoney;
   // Absent from a backend older than this bundle; nothing waits on it then.
   signoff?: SellOrderSignoff;
   // The order's own files, apart from the per-status evidence. Absent from a
@@ -574,7 +583,7 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
 
         <div className="table-scroll">
           {!loadedOnce ? (
-            <TableSkeleton rows={8} cols={9} />
+            <TableSkeleton rows={8} cols={10} />
           ) : (
           <table className="table">
             <thead>
@@ -586,6 +595,7 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
                 <th className="num">{t('lines')}</th>
                 <th className="num">{t('sodUnits')}</th>
                 <th className="num">{t('eoTotal')}</th>
+                <th className="num">{t('soColDue')}</th>
                 <th>{t('status')}</th>
                 <th className="col-actions">{t('actions')}</th>
               </tr>
@@ -654,6 +664,7 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
                       </span>
                     )}
                   </td>
+                  <td className="num"><DueCell o={o} locale={locale} /></td>
                   <td><span className={'chip dot ' + toneFor(o.status)}>{sellStatusLabel(o.status, t, true)}</span></td>
                   <td className="col-actions" onClick={e => e.stopPropagation()}>
                     <div style={{ display: 'flex', gap: 4 }}>
@@ -671,7 +682,7 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
               ))}
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={9} style={{ padding: 40, textAlign: 'center', color: 'var(--fg-subtle)' }}>
+                  <td colSpan={10} style={{ padding: 40, textAlign: 'center', color: 'var(--fg-subtle)' }}>
                     No orders match these filters.
                   </td>
                 </tr>
@@ -684,6 +695,80 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
     </>
   );
 }
+
+// ─── Money rows ──────────────────────────────────────────────────────────────
+// Under the order's total: what the customer paid in the order's currency,
+// what is left, and the margin on the goods — coloured by sign, never by
+// default green.
+function MoneyRows({ money, currency, status, locale }: {
+  money: SellOrderMoney; currency: string; status: string; locale: string;
+}) {
+  const { t } = useT();
+  const b = money.balanceDue == null ? null : balanceState(money.balanceDue);
+  return (
+    <div className="so-money">
+      {money.received != null && (
+        <div className="so-row">
+          <span>{t('soMoneyReceived')}</span>
+          <span className="mono">{fmtMoney(money.received, currency, locale)}</span>
+        </div>
+      )}
+      {b ? (
+        <div className="so-row">
+          <span>{t('soMoneyBalanceDue')}</span>
+          {b.key === 'soMoneyRemaining'
+            ? <span className="chip warn mono" style={{ fontSize: 11.5 }}>{t(b.key, { amt: fmtMoney(b.amount, currency, locale) })}</span>
+            : <span className={'chip ' + b.tone} style={{ fontSize: 11.5 }}>{t(b.key, { amt: fmtMoney(b.amount, currency, locale) })}</span>}
+        </div>
+      ) : money.received != null && (status === 'Draft' || status === 'Packing') && (
+        <div className="so-row muted" style={{ fontSize: 11.5 }}>
+          <span>{t('soMoneyBalanceDue')}</span>
+          <span>{t('soMoneyNotDueYet')}</span>
+        </div>
+      )}
+      {money.marginPct != null && (
+        <div className="so-row" title={t('soMoneyMarginHint')}>
+          <span>{t('soMoneyMargin')}</span>
+          <span className="mono" style={{ color: signColor(money.profitUsd) }}>
+            {money.marginPct.toFixed(1)}% · {fmtUSD(money.profitUsd, locale)}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Due ─────────────────────────────────────────────────────────────────────
+// What the customer still owes, in the order's currency, and by when — so the
+// Awaiting payment filter reads as a collections list. A Done order nobody
+// recorded a receipt for says so here too.
+function DueCell({ o, locale }: { o: SellOrderSummary; locale: string }) {
+  const { t } = useT();
+  const m = o.money;
+  if (m?.doneUnpaid) {
+    return <span className="chip neg" title={t('soDoneUnpaid')} style={{ fontSize: 10.5 }}>{t('soNoReceiptChip')}</span>;
+  }
+  if (!m || m.balanceDue == null) return <span className="muted">—</span>;
+  const b = balanceState(m.balanceDue);
+  const overdue = !!o.dueDate && b.key === 'soMoneyRemaining' && o.dueDate < todayIso();
+  return (
+    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: 1 }}>
+      {b.key === 'soMoneyRemaining'
+        ? <span className="mono" style={{ fontWeight: 600 }}>{fmtMoney(b.amount, o.currency, locale)}</span>
+        : <span className={'chip ' + b.tone} style={{ fontSize: 10.5 }}>{t(b.key, { amt: fmtMoney(b.amount, o.currency, locale) })}</span>}
+      {o.dueDate && b.key === 'soMoneyRemaining' && (
+        <span style={{ fontSize: 11, color: overdue ? 'var(--neg)' : 'var(--fg-subtle)', whiteSpace: 'nowrap' }}>
+          {t(overdue ? 'soDueOverdue' : 'soDueBy', { date: fmtDateShort(o.dueDate + 'T00:00:00', locale) })}
+        </span>
+      )}
+    </span>
+  );
+}
+
+const todayIso = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 // ─── Note hint ───────────────────────────────────────────────────────────────
 // The order's internal notes behind an icon beside the customer, so a row
@@ -1331,6 +1416,7 @@ function SellOrderDetail({ id, onToast }: {
           lines: merged.lines,
         });
         setPendingAdjust(null);
+        setAmendReason(null);
       })
       .catch(handleFetchError)
       .finally(() => { if (alive) setRefreshing(false); });
@@ -1389,6 +1475,14 @@ function SellOrderDetail({ id, onToast }: {
   const locked = !!order && (order.status === 'Done' || order.status === 'Closed');
   // Someone who can only view reads any order the way a locked one reads.
   const editable = mayWork && !locked;
+  // From Shipped on, what was sold and for how much is what the customer was
+  // sent: the products, prices, customer and currency read as on a locked
+  // order until an amendment with a reason opens them. Status moves and notes
+  // stay open. The API refuses the change without the reason too.
+  const stageLocked = !!order && STAGE_LOCKED_STATUSES.has(order.status);
+  const [amendReason, setAmendReason] = useState<string | null>(null);
+  const [amendAsk, setAmendAsk] = useState<string | null>(null);
+  const editsCommercial = editable && (!stageLocked || amendReason !== null);
 
   const customerChanged = !!order && !!draft && draft.customerId !== order.customer.id;
   const currencyChanged = !!order && !!draft && draft.currency !== order.currency;
@@ -1445,16 +1539,16 @@ function SellOrderDetail({ id, onToast }: {
   // row, just the Total.
   const summary = useMemo(() => {
     if (!order) return null;
-    if (editable && pendingAdjust != null && editTotals) {
+    if (editsCommercial && pendingAdjust != null && editTotals) {
       return { subtotal: editTotals.subtotalNative, total: pendingAdjust, pending: true };
     }
-    const liveTotal = editable && editTotals ? editTotals.subtotalNative : order.nativeTotal;
+    const liveTotal = editsCommercial && editTotals ? editTotals.subtotalNative : order.nativeTotal;
     const saved = order.priceAdjustment;
-    if (saved && !(editable && (linesChanged || currencyChanged))) {
+    if (saved && !(editsCommercial && (linesChanged || currencyChanged))) {
       return { subtotal: saved.preAdjustNativeTotal, total: liveTotal, pending: false };
     }
     return { subtotal: null, total: liveTotal, pending: false };
-  }, [order, editable, editTotals, pendingAdjust, linesChanged, currencyChanged]);
+  }, [order, editsCommercial, editTotals, pendingAdjust, linesChanged, currencyChanged]);
 
   const adjustDelta = summary?.subtotal != null
     ? +(summary.total - summary.subtotal).toFixed(2)
@@ -1471,7 +1565,7 @@ function SellOrderDetail({ id, onToast }: {
   // is stale, so it's re-derived from the live summary at the draft's rate.
   const summaryUsd = !order || !summary
     ? null
-    : editable
+    : editsCommercial
       ? (draftRateToUsd != null ? +(summary.total * draftRateToUsd).toFixed(2) : null)
       : order.total;
 
@@ -1711,6 +1805,9 @@ function SellOrderDetail({ id, onToast }: {
       // requires the full line set alongside it — resend lines whenever either
       // the currency or the lines themselves changed.
       if (currencyChanged) patchBody.currency = draft.currency;
+      if (amendReason !== null && (customerChanged || currencyChanged || linesChanged)) {
+        patchBody.amendReason = amendReason;
+      }
       if (linesChanged || currencyChanged) {
         patchBody.lines = draft.lines.map(l => ({
           id:          l.id,
@@ -1738,6 +1835,7 @@ function SellOrderDetail({ id, onToast }: {
       if (pendingAdjust != null) {
         const adjusted = await api.post<{ linesVersion?: string }>(`/api/sell-orders/${order.id}/adjust-price`, {
           targetTotal: pendingAdjust,
+          ...(amendReason !== null ? { amendReason } : {}),
         });
         if (adjusted.linesVersion) linesBase.current = adjusted.linesVersion;
         setHistoryKey(k => k + 1);
@@ -1768,14 +1866,15 @@ function SellOrderDetail({ id, onToast }: {
       // would discard unsaved work.
       const code = e instanceof ApiError ? (e.body as { code?: unknown } | null)?.code : undefined;
       showErrorDialog(code === 'lines_changed' ? t('sodLinesChangedReload')
+        : code === 'amend_required' ? t('soAmendRequired')
         : e instanceof Error ? e.message : t('saveFailed'));
     } finally {
       setSaving(false);
     }
   };
 
-  const shownLines: readonly { qty: number; no?: number | null; warehouse: string | null; packWarehouse?: string | null }[] = editable ? (draft?.lines ?? []) : (order?.lines ?? []);
-  const shownGroups = editable ? editGroups : viewGroups;
+  const shownLines: readonly { qty: number; no?: number | null; warehouse: string | null; packWarehouse?: string | null }[] = editsCommercial ? (draft?.lines ?? []) : (order?.lines ?? []);
+  const shownGroups = editsCommercial ? editGroups : viewGroups;
   const shownUnits = shownLines.reduce((a, l) => a + l.qty, 0);
   const lineSummary = lineGroup === 'po'
     ? t('sodLineSummaryByPo', {
@@ -1863,7 +1962,6 @@ function SellOrderDetail({ id, onToast }: {
                 className="btn"
                 onClick={() => setConfirmArchive(true)}
                 title={t('soArchiveTooltip')}
-                style={{ color: 'var(--neg, #c0392b)', borderColor: 'var(--neg, #c0392b)' }}
               >
                 <Icon name="box" size={14} /> {t('archive')}
               </button>
@@ -1949,6 +2047,15 @@ function SellOrderDetail({ id, onToast }: {
                       {closedNote && (
                         <div style={{ marginTop: 2, color: 'var(--fg-subtle)' }}>{closedNote}</div>
                       )}
+                    </div>
+                  </div>
+                )}
+                {order.money?.doneUnpaid && (
+                  <div className="so-unpaid-banner" role="status">
+                    <Icon name="alert" size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <div>
+                      <div style={{ fontWeight: 600 }}>{t('soDoneUnpaid')}</div>
+                      <div>{t('soDoneUnpaidHint')}</div>
                     </div>
                   </div>
                 )}
@@ -2050,7 +2157,7 @@ function SellOrderDetail({ id, onToast }: {
                   }}>
                     <Icon name="user" size={12} /> {t('fieldCustomer')}
                   </div>
-                  {!editable ? (
+                  {!editsCommercial ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap', fontSize: 13 }}>
                       <div style={{ flex: '0 1 340px', minWidth: 240 }}>
                         <span style={{ fontWeight: 500 }}>{order.customer.name}</span>
@@ -2106,6 +2213,32 @@ function SellOrderDetail({ id, onToast }: {
                     <LineGroupSwitch value={lineGroup} onChange={setLineGroup} />
                   </div>
 
+                  {editable && stageLocked && (amendReason === null ? (
+                    <div className="so-amend-bar">
+                      <Icon name="lock" size={13} style={{ flexShrink: 0, marginTop: 2 }} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, color: 'var(--fg)' }}>{t('soStageLockedTitle', { status: order.status })}</div>
+                        <div>{t('soStageLockedBody')}</div>
+                      </div>
+                      <button type="button" className="btn sm" onClick={() => setAmendAsk('')}>
+                        <Icon name="edit" size={12} /> {t('soAmend')}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="so-amend-bar amending">
+                      <Icon name="edit" size={13} style={{ flexShrink: 0, marginTop: 2 }} />
+                      <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{t('soAmending', { reason: amendReason })}</div>
+                      <button
+                        type="button"
+                        className="btn sm ghost"
+                        // Stopping drops the amendment's edits with it.
+                        onClick={() => { if (editsUnsaved) refreshOrder(); else setAmendReason(null); }}
+                      >
+                        {t('soAmendCancel')}
+                      </button>
+                    </div>
+                  ))}
+
                   {/* Search and Add share the toolbar over the lines, so adding
                       never means scrolling past a long order to its foot. */}
                   <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 12 }}>
@@ -2140,7 +2273,7 @@ function SellOrderDetail({ id, onToast }: {
                         </button>
                       )}
                     </div>
-                    {editable && (
+                    {editsCommercial && (
                       <button
                         type="button"
                         className="btn accent"
@@ -2152,13 +2285,13 @@ function SellOrderDetail({ id, onToast }: {
                       </button>
                     )}
                   </div>
-                  {lineFilter && (editable ? listedEditGroups : listedViewGroups).length === 0 && (
+                  {lineFilter && (editsCommercial ? listedEditGroups : listedViewGroups).length === 0 && (
                     <div className="help" style={{ marginBottom: 12 }}>
                       {t('sodLineSearchNone', { q: lineFilter })}
                     </div>
                   )}
 
-                  {!editable && listedViewGroups.map(g => (
+                  {!editsCommercial && listedViewGroups.map(g => (
                     <div key={g.key} style={{ marginBottom: 14 }}>
                       {lineGroup !== 'none' && <LineGroupHead group={g} by={lineGroup} />}
                       <table className="so-line-table">
@@ -2203,7 +2336,7 @@ function SellOrderDetail({ id, onToast }: {
                     </div>
                   ))}
 
-                  {editable && listedEditGroups.map(g => (
+                  {editsCommercial && listedEditGroups.map(g => (
                     <div key={g.key} style={{ marginBottom: 14 }}>
                       {lineGroup !== 'none' && <LineGroupHead group={g} by={lineGroup} />}
                       <table className="so-line-table">
@@ -2321,14 +2454,14 @@ function SellOrderDetail({ id, onToast }: {
                     </div>
                   ))}
 
-                  {editable && prefillAllPresent && (
+                  {editsCommercial && prefillAllPresent && (
                     <div className="help" style={{ marginTop: 10 }}>
                       {t('soPrefillAllPresent', { id: order.id })}
                     </div>
                   )}
                 </div>
 
-                {editable && (
+                {editsCommercial && (
                   <div className="help" style={{ marginTop: 8 }}>
                     {t('soEditReplacesHint')}
                   </div>
@@ -2338,7 +2471,7 @@ function SellOrderDetail({ id, onToast }: {
             </div>
             <div className="so-page-side">
               {/* Above the summary: on a long order, under the lines was a scroll past every one. */}
-              {editable && (
+              {editsCommercial && (
                 <div className="card so-page-card">
                   <PriceImportSection
                     orderId={order.id}
@@ -2361,7 +2494,7 @@ function SellOrderDetail({ id, onToast }: {
                   style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}
                 >
                   <span>{t('soOrderSummary')}</span>
-                  {editable && !adjusting && (
+                  {editsCommercial && !adjusting && (
                     <button
                       className="btn ghost sm"
                       style={{ padding: '2px 8px', fontSize: 11, color: 'var(--fg-muted)' }}
@@ -2488,6 +2621,9 @@ function SellOrderDetail({ id, onToast }: {
                     {t('soAdjustAppliesOnSave')}
                   </div>
                 )}
+                {order.money && (order.money.received != null || order.money.marginPct != null) && (
+                  <MoneyRows money={order.money} currency={order.currency} status={order.status} locale={locale} />
+                )}
               </div>
               )}
 
@@ -2516,6 +2652,12 @@ function SellOrderDetail({ id, onToast }: {
                     {evidenceEntries(statusMeta).map(([status, m]) => (
                       <div key={status}>
                         <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--fg-subtle)', marginBottom: 6 }}>{status}</div>
+                        {(m.invoiceAmount != null || m.dueDate) && (
+                          <div style={{ fontSize: 12.5, marginBottom: 6, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                            {m.invoiceAmount != null && <span>{t('fieldInvoiceAmount')}: <b className="mono">{fmtMoney(m.invoiceAmount, order.currency, locale)}</b></span>}
+                            {m.dueDate && <span>{t('fieldDueDate')}: <b>{fmtDate(m.dueDate + 'T00:00:00', locale)}</b></span>}
+                          </div>
+                        )}
                         {m.note && (
                           <div style={{ fontSize: 13, lineHeight: 1.5, whiteSpace: 'pre-wrap', marginBottom: m.attachments.length ? 8 : 0 }}>
                             {m.note}
@@ -2669,11 +2811,21 @@ function SellOrderDetail({ id, onToast }: {
           currentStatus={draft.status}
           initialNote={statusMeta[pending].note ?? ''}
           initialAttachments={statusMeta[pending].attachments}
+          invoice={pending === 'Awaiting payment' ? {
+            amount: statusMeta[pending].invoiceAmount ?? null,
+            dueDate: statusMeta[pending].dueDate ?? null,
+            currency: draft.currency,
+            total: summary?.total ?? order.nativeTotal,
+            locale,
+          } : undefined}
           onCancel={() => setPending(null)}
-          onConfirm={({ note, attachments }) => {
+          onConfirm={({ note, attachments, invoice }) => {
             setStatusMeta(prev => prev && {
               ...prev,
-              [pending]: { note, attachments, when: new Date().toISOString() },
+              [pending]: {
+                note, attachments, when: new Date().toISOString(),
+                ...(invoice ? { invoiceAmount: invoice.amount, dueDate: invoice.dueDate } : {}),
+              },
             });
             setDraft({ ...draft, status: pending });
             setPending(null);
@@ -2689,6 +2841,40 @@ function SellOrderDetail({ id, onToast }: {
             />
           ) : undefined}
         />
+      )}
+      {amendAsk !== null && order && (
+        <Modal onClose={() => setAmendAsk(null)} shellStyle={{ maxWidth: 480, width: 'calc(100vw - 80px)' }}>
+          <div className="modal-head">
+            <div>
+              <div className="modal-title">{t('soAmendTitle', { id: order.id })}</div>
+              <div className="modal-sub" style={{ lineHeight: 1.5 }}>{t('soAmendSub', { status: order.status })}</div>
+            </div>
+          </div>
+          <div className="modal-body">
+            <label className="label" htmlFor="so-amend-reason">{t('soAmendReasonLabel')}</label>
+            <textarea
+              id="so-amend-reason"
+              className="input"
+              rows={3}
+              maxLength={500}
+              autoFocus
+              value={amendAsk}
+              placeholder={t('soAmendReasonPh')}
+              onChange={e => setAmendAsk(e.target.value)}
+              style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5, width: '100%' }}
+            />
+          </div>
+          <div className="modal-foot">
+            <button className="btn" onClick={() => setAmendAsk(null)}>{t('cancel')}</button>
+            <button
+              className="btn accent"
+              disabled={!amendAsk.trim()}
+              onClick={() => { setAmendReason(amendAsk.trim()); setAmendAsk(null); }}
+            >
+              {t('soAmendStart')}
+            </button>
+          </div>
+        </Modal>
       )}
       {doneSyncing && order && (
         <MarketSyncDialog
@@ -2722,6 +2908,7 @@ function SellOrderDetail({ id, onToast }: {
           packedIds={packedIds}
           orderId={order.id}
           linesVersion={linesBase.current}
+          amendReason={amendReason}
           currency={draft.currency}
           customerId={draft.customerId}
           customers={customers.length ? customers : [{
@@ -2913,8 +3100,10 @@ function ArchiveSellOrderDialog({
       </div>
       <div className="modal-foot">
         <button className="btn" onClick={onCancel} disabled={busy}>{t('cancel')}</button>
+        {/* Archiving only hides the order and Unarchive brings it back, so it
+            is not styled as a destructive action. */}
         <button
-          className="btn danger"
+          className="btn accent"
           onClick={submit}
           disabled={!matches || busy}
         >

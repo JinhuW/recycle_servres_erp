@@ -121,7 +121,7 @@ function LotStrip({ taken, mode }: { taken: readonly Taken<TakeLine>[]; mode: Ta
 }
 
 export function SellOrderTakeDialog({
-  mode, name, lines, wholeOrder, packedIds, orderId, linesVersion, currency, customerId, customers,
+  mode, name, lines, wholeOrder, packedIds, orderId, linesVersion, amendReason, currency, customerId, customers,
   onCustomerCreated, locale, onClose, onRemove, onMoved,
 }: {
   mode: TakeMode;
@@ -132,6 +132,8 @@ export function SellOrderTakeDialog({
   packedIds: ReadonlySet<string>;
   orderId: string;
   linesVersion: string | undefined;
+  // The reason an amendment of a Shipped or Awaiting payment order gave; null otherwise.
+  amendReason?: string | null;
   currency: Currency;
   customerId: string;
   customers: Customer[];
@@ -185,6 +187,7 @@ export function SellOrderTakeDialog({
         lines: going.map(x => ({ id: x.line.id, qty: x.take })),
         linesVersion,
         to: dest === 'existing' ? { orderId: picked!.id } : { customerId: newCustomer },
+        ...(amendReason ? { amendReason } : {}),
         ...(price === null ? {} : { unitPrice: price }),
       });
       onMoved(r.orderId, r.units);
@@ -192,6 +195,7 @@ export function SellOrderTakeDialog({
       setBusy(false);
       const code = e instanceof ApiError ? (e.body as { code?: unknown } | null)?.code : undefined;
       showErrorDialog(code === 'lines_changed' ? t('sodLinesChangedReload')
+        : code === 'amend_required' ? t('soAmendRequired')
         : e instanceof Error ? e.message : t('saveFailed'));
     }
   };

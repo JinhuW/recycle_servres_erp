@@ -9,6 +9,7 @@ import { Icon, type IconName } from './Icon';
 import { api, MAX_UPLOAD_BYTES } from '../lib/api';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import { useT } from '../lib/i18n';
+import { fmtMoney } from '../lib/format';
 import { AttachmentChip } from './AttachmentChip';
 import { AttachmentDropzone } from './AttachmentDropzone';
 import type { CommissionShots } from './CommissionPaymentFields';
@@ -23,9 +24,14 @@ type Preset = {
   sub: string;
   icon: IconName;
   tone: 'info' | 'warn' | 'pos' | 'accent';
+  // What the note is for at this step: shipping, the invoice, the payment.
+  noteLabel: string;
   placeholder: string;
   acceptHint: string;
 };
+
+/** The invoice a move to Awaiting payment records; in the order's currency. */
+export type InvoiceTerms = { amount: number | null; dueDate: string | null };
 
 type TFn = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -37,6 +43,7 @@ function poDonePreset(t: TFn): Preset {
     sub: t('poStatusDoneSub'),
     icon: 'check',
     tone: 'pos',
+    noteLabel: t('poStatusNoteLabel'),
     placeholder: t('poStatusDonePlaceholder'),
     acceptHint: t('poStatusDoneAcceptHint'),
   };
@@ -49,6 +56,7 @@ function presetsFor(t: TFn): Record<MetaStatus, Preset> {
       sub: t('statusShippedSub'),
       icon: 'truck',
       tone: 'info',
+      noteLabel: t('statusShippedNoteLabel'),
       placeholder: t('statusShippedPlaceholder'),
       acceptHint: t('statusShippedAcceptHint'),
     },
@@ -57,6 +65,7 @@ function presetsFor(t: TFn): Record<MetaStatus, Preset> {
       sub: t('statusAwaitingSub'),
       icon: 'invoice',
       tone: 'warn',
+      noteLabel: t('statusAwaitingNoteLabel'),
       placeholder: t('statusAwaitingPlaceholder'),
       acceptHint: t('statusAwaitingAcceptHint'),
     },
@@ -65,6 +74,7 @@ function presetsFor(t: TFn): Record<MetaStatus, Preset> {
       sub: t('statusDoneSub'),
       icon: 'check',
       tone: 'pos',
+      noteLabel: t('statusDoneNoteLabel'),
       placeholder: t('statusDonePlaceholder'),
       acceptHint: t('statusDoneAcceptHint'),
     },
@@ -80,7 +90,7 @@ type Props = {
   onCancel: () => void;
   // Called once the user confirms — parent stages the status change and
   // commits on Save. The dialog has already persisted note + attachments.
-  onConfirm: (next: { note: string; attachments: StatusAttachment[] }) => void;
+  onConfirm: (next: { note: string; attachments: StatusAttachment[]; invoice?: InvoiceTerms }) => void;
   // Fires after any internal mutation (attachment add/remove, note PUT) so
   // the parent can refresh views that depend on backend-emitted audit events.
   onMutated?: () => void;
@@ -96,14 +106,19 @@ type Props = {
   attachments?: CommissionShots;
   // Something the move needs said first, above the note.
   notice?: ReactNode;
+  // A sell order moving to Awaiting payment: the invoice's amount and due
+  // date, saved with the note. `total` is the order's, offered as the amount.
+  invoice?: InvoiceTerms & { currency: string; total: number; locale: string };
 };
 
 export function StatusChangeDialog({
   orderId, to, currentStatus, initialNote, initialAttachments, onCancel, onConfirm, onMutated,
-  apiBase = '/api/sell-orders', variant = 'sell', attachments: store, notice,
+  apiBase = '/api/sell-orders', variant = 'sell', attachments: store, notice, invoice,
 }: Props) {
   const { t } = useT();
   const [note, setNote] = useState(initialNote);
+  const [amountText, setAmountText] = useState(invoice?.amount == null ? '' : String(invoice.amount));
+  const [dueDate, setDueDate] = useState(invoice?.dueDate ?? '');
   const [ownAttachments, setAttachments] = useState<StatusAttachment[]>(initialAttachments);
   const [ownUploading, setUploading] = useState(false);
   const attachments = store ? store.atts : ownAttachments;
@@ -173,17 +188,26 @@ export function StatusChangeDialog({
     if (savingRef.current) return;
     savingRef.current = true;
     cancelled.current = false;
+    const amount = amountText.trim() === '' ? null : Number(amountText);
+    if (invoice && amount !== null && !(Number.isFinite(amount) && amount >= 0)) {
+      savingRef.current = false;
+      setError(t('statusInvoiceAmountBad'));
+      return;
+    }
+    const terms: InvoiceTerms | undefined = invoice
+      ? { amount: amount === null ? null : +amount.toFixed(2), dueDate: dueDate || null }
+      : undefined;
     setSaving(true);
     setError(null);
     try {
       await api.put<{ ok: true }>(
         `${apiBase}/${orderId}/status-meta/${encodeURIComponent(to)}`,
-        { note: note.trim() },
+        { note: note.trim(), ...(terms ? { invoiceAmount: terms.amount, dueDate: terms.dueDate } : {}) },
       );
       onMutated?.();
       // A Cancel pressed while the note was saving still cancels the move.
       if (cancelled.current) return;
-      onConfirm({ note: note.trim(), attachments });
+      onConfirm({ note: note.trim(), attachments, ...(terms ? { invoice: terms } : {}) });
     } catch (e) {
       if (!cancelled.current) setError(e instanceof Error ? e.message : t('saveFailed'));
     } finally {
@@ -230,9 +254,38 @@ export function StatusChangeDialog({
         {/* Body */}
         <div style={{ padding: 24, display: 'grid', gap: 18 }}>
           {notice}
+          {invoice && (
+            <div className="field-row" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label className="label" htmlFor="scd-invoice-amount">{t('statusInvoiceAmount', { cur: invoice.currency })}</label>
+                <input
+                  id="scd-invoice-amount"
+                  className="input mono"
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  step="0.01"
+                  value={amountText}
+                  onChange={e => setAmountText(e.target.value)}
+                />
+                {amountText.trim() === '' && invoice.total > 0 && (
+                  <button type="button" className="btn ghost sm" style={{ marginTop: 6, paddingLeft: 0 }}
+                          onClick={() => setAmountText(invoice.total.toFixed(2))}>
+                    {t('statusInvoiceUseTotal', { amt: fmtMoney(invoice.total, invoice.currency, invoice.locale) })}
+                  </button>
+                )}
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label className="label" htmlFor="scd-invoice-due">{t('statusInvoiceDue')}</label>
+                <input id="scd-invoice-due" className="input" type="date" value={dueDate}
+                       onChange={e => setDueDate(e.target.value)} />
+              </div>
+            </div>
+          )}
           <div className="field" style={{ marginBottom: 0 }}>
-            <label className="label">{variant === 'purchase' ? t('poStatusNoteLabel') : t('trackingNote')}</label>
+            <label className="label" htmlFor="scd-note">{cfg.noteLabel}</label>
             <textarea
+              id="scd-note"
               className="input"
               rows={4}
               value={note}
