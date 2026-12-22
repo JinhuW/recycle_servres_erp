@@ -34,16 +34,32 @@ Owner decisions, 2026-12-21: Ready to Pay with uncounted items asks to confirm (
 
 ## Acceptance criteria
 
-- [ ] In-transit units are not counted at the destination warehouse until received, or are labelled in transit (backend, with a test).
-- [ ] The Share menu stays inside the viewport.
-- [ ] Inventory rows keep part # on one line, omit unknown short codes, and pluralise correctly.
-- [ ] The unit cost column is labelled as such, with Total cost and Margin columns available.
-- [ ] A label can be printed from the stock list and the item page.
-- [ ] Lots are identified as PO-x #n, not by UUID.
-- [ ] Transfer validation is inline; Confirm received asks to confirm and accepts a per-line received quantity.
-- [ ] Transfers use the shared date format; the manifest has To, part #/serial and signature lines.
-- [ ] Market has a Needs price filter, sorts unpriced parts last, uses red only when materially over ceiling, prefills the price popover with a live max buy, and its help banner can be dismissed.
+- [x] In-transit units are not counted at the destination warehouse until received, or are labelled in transit (backend, with a test).
+- [x] The Share menu stays inside the viewport.
+- [x] Inventory rows keep part # on one line, omit unknown short codes, and pluralise correctly.
+- [x] The unit cost column is labelled as such, with Total cost and Margin columns available.
+- [x] A label can be printed from the stock list and the item page.
+- [x] Lots are identified as PO-x #n, not by UUID.
+- [x] Transfer validation is inline; Confirm received asks to confirm and accepts a per-line received quantity.
+- [x] Transfers use the shared date format; the manifest has To, part #/serial and signature lines.
+- [x] Market has a Needs price filter, sorts unpriced parts last, uses red only when materially over ceiling, prefills the price popover with a live max buy, and its help banner can be dismissed.
 
 ## Out of scope
 
 —
+
+## Notes
+
+- In-transit counting covers both kinds of In Transit lot: a transfer's and a
+  PO's own In Transit lines. Neither is on the shelf yet, so neither counts at
+  its warehouse pill or matches its warehouse filter; both show as "+N inbound".
+- A partial receive splits the line like a partial transfer; the counted half
+  copies the transfer's `transferred` event so the list, reopen and discard
+  still find it. Discarding a Pending order with some units already received
+  is refused by the existing guard.
+- Market's "materially over ceiling" threshold: red once the paid price is
+  above 85% of the sell price (more than half the 30% target margin gone);
+  between max buy and that, amber "slightly over". The banner's dismissal is a
+  per-user preference (`market.howToHidden`), not bare localStorage.
+- Purchasers have no Inventory or Transfers page on desktop, so those were
+  checked as the manager only; Market was checked as both.
