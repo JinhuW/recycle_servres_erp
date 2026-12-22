@@ -25,9 +25,11 @@ export const fmtUSD0 = (n: number | null | undefined, locale = 'en-US') =>
   n == null ? '—' : signed(Math.round(n), '$', fmt0(Math.abs(n), locale));
 
 // Signed money for bank ledgers, where the sign carries meaning (out vs back
-// in), so a plus is rendered too — fmtUSD shows only a minus.
-export function fmtSigned(n: number, locale: string): string {
-  return (n < 0 ? '−' : '+') + fmtUSD(Math.abs(n), locale);
+// in), so a plus is rendered too — fmtUSD shows only a minus. In the
+// transaction's own currency: a EUR payment shown as dollars reads as a
+// different amount.
+export function fmtSigned(n: number, locale: string, currency = 'USD'): string {
+  return (n < 0 ? '−' : '+') + fmtMoney(Math.abs(n), currency, locale);
 }
 
 export const fmtBytes = (n: number): string =>

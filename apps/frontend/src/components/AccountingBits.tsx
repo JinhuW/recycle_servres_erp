@@ -27,13 +27,27 @@ const mismatchVars = (m: AccountingMismatch, locale: string) => ({
   pct: (m.pct > 0 ? '+' : '−') + (Math.abs(m.pct) * 100).toFixed(1) + '%',
 });
 
+/** The book holds less than the record's figure: paid in part so far. */
+export const mismatchIsPartial = (m: AccountingMismatch): boolean => m.recordedCny < m.figureCny;
+
+const partialVars = (m: AccountingMismatch, locale: string) => ({
+  recorded: fmtCny(m.recordedCny, locale), figure: fmtCny(m.figureCny, locale),
+  left: fmtCny(m.figureCny - m.recordedCny, locale),
+});
+
 export function mismatchText(t: Translate, m: AccountingMismatch, locale: string): string {
-  return t('acctMismatchHint', mismatchVars(m, locale));
+  return mismatchIsPartial(m)
+    ? t('acctPartialHint', partialVars(m, locale))
+    : t('acctMismatchHint', mismatchVars(m, locale));
 }
 
-/** The form's red line under Amount: the book total after this entry is more than 2% off. */
+/** The form's line under Amount: red when the book total after this entry is
+ *  more than 2% over the record, a plain note when it is a part payment. */
 export function MismatchWarn({ m, t, locale }: { m: AccountingMismatch | null; t: Translate; locale: string }) {
   if (!m) return null;
+  if (mismatchIsPartial(m)) {
+    return <div className="acct-sub" role="status">{t('acctPartialWarn', partialVars(m, locale))}</div>;
+  }
   return (
     <div className="acct-mismatch-warn" role="alert">
       <span className="acct-mismatch" aria-hidden>!</span>

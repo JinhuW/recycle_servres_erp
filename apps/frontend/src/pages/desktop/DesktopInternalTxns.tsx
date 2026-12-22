@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../../components/Icon';
+import { Modal } from '../../components/Modal';
 import { ListSkeleton } from '../../components/Skeleton';
 import { forEachKeysetPage } from '../../lib/keysetPages';
 import { api } from '../../lib/api';
@@ -12,6 +13,7 @@ import { useDebouncedValue } from '../../lib/useDebouncedValue';
 import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
 import { RouteLink } from '../../components/RouteLink';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
+import { ConfirmDialog } from './settings/dialogs';
 
 // The records that explain internal money movement — a Mercury→PayPal
 // transfer, a card-funding chain — and the note that says why. A row expands in
@@ -31,6 +33,8 @@ type Leg = {
 };
 
 type Member = {
+  // Optional: an older API sent none, and only ever held USD.
+  currency?: string;
   id: string;
   source: 'mercury' | 'paypal' | 'paired';
   postedAt: string;
@@ -92,14 +96,11 @@ export function DesktopInternalTxns({ onToast }: { onToast: (msg: string) => voi
 
   useEffect(() => { reload(); }, [reload]);
 
-  const create = async () => {
-    setCreating(true);
-    try {
-      const r = await api.post<{ id: string }>('/api/internal-transactions', {});
-      setOpenId(r.id);
-      reload();
-    } catch (e) { handleFetchError(e); }
-    finally { setCreating(false); }
+  const created = (id: string) => {
+    setCreating(false);
+    setOpenId(id);
+    onToast(t('payIntCreatedToastNew'));
+    reload();
   };
 
   return (
@@ -116,7 +117,7 @@ export function DesktopInternalTxns({ onToast }: { onToast: (msg: string) => voi
             {t('payIntBack')}
           </RouteLink>
           {mayWork && (
-            <button type="button" className="btn primary" onClick={create} disabled={creating}>
+            <button type="button" className="btn primary" onClick={() => setCreating(true)}>
               <Icon name="plus" size={13} />
               {t('payIntNew')}
             </button>
@@ -185,7 +186,107 @@ export function DesktopInternalTxns({ onToast }: { onToast: (msg: string) => voi
           </div>
         )}
       </div>
+      {creating && <NewRecordDialog locale={locale} onClose={() => setCreating(false)} onCreated={created} />}
     </>
+  );
+}
+
+// A record is written only once it has a name. Saving on the button press
+// left an "Untitled" row behind every time someone clicked to look.
+function NewRecordDialog({ locale, onClose, onCreated }: {
+  locale: string;
+  onClose: () => void;
+  onCreated: (id: string) => void;
+}) {
+  const { t } = useT();
+  const [title, setTitle] = useState('');
+  const [note, setNote] = useState('');
+  const [picked, setPicked] = useState<Member[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [tried, setTried] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const nameMissing = !title.trim();
+
+  const save = async () => {
+    setTried(true);
+    if (nameMissing || saving) return;
+    setSaving(true);
+    try {
+      const r = await api.post<{ id: string }>('/api/internal-transactions', {
+        title: title.trim(), note: note.trim(), txnIds: picked.map(m => m.id),
+      });
+      onCreated(r.id);
+    } catch (e) { handleFetchError(e); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <Modal onClose={() => { if (!saving) onClose(); }} shellStyle={{ maxWidth: 560 }} ariaLabel={t('payIntNew')}>
+      <form onSubmit={e => { e.preventDefault(); void save(); }}>
+        <div className="modal-head">
+          <div className="modal-title">{t('payIntNew')}</div>
+          <button type="button" className="btn icon" onClick={onClose} aria-label={t('close')}><Icon name="x" size={14} /></button>
+        </div>
+        <div className="modal-body" style={{ display: 'grid', gap: 12 }}>
+          <div className="field">
+            <label className="label" htmlFor="int-new-name">{t('payIntName')}</label>
+            <input
+              id="int-new-name" className="input" value={title} autoFocus maxLength={200}
+              placeholder={t('payIntNamePh')}
+              aria-invalid={(tried && nameMissing) || undefined}
+              aria-describedby={tried && nameMissing ? 'int-new-name-err' : undefined}
+              style={tried && nameMissing ? { borderColor: 'var(--neg)' } : undefined}
+              onChange={e => setTitle(e.target.value)}
+            />
+            {tried && nameMissing && (
+              <div id="int-new-name-err" style={{ color: 'var(--neg)', fontSize: 12, marginTop: 4 }}>{t('payIntNeedName')}</div>
+            )}
+          </div>
+          <div className="field">
+            <label className="label" htmlFor="int-new-note">{t('payIntNote')}</label>
+            <textarea
+              id="int-new-note" className="input" value={note} rows={3}
+              placeholder={t('payIntNotePh')} style={{ resize: 'vertical' }}
+              onChange={e => setNote(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <span className="label">{t('payIntColMembers')}</span>
+            <div style={{ display: 'grid', gap: 6, fontSize: 12.5 }}>
+              {picked.length === 0 && <span className="muted">{t('payIntNewNoMembers')}</span>}
+              {picked.map(m => (
+                <div key={m.id} style={{ display: 'flex', gap: 10, alignItems: 'baseline' }}>
+                  <span className="mono muted">{fmtDateShort(m.postedAt, locale)}</span>
+                  <span className="mono">{fmtSigned(m.amount, locale, m.currency)}</span>
+                  <span>{m.counterparty ?? '—'}</span>
+                  <button
+                    type="button" className="btn sm ghost" style={{ marginLeft: 'auto' }}
+                    onClick={() => setPicked(p => p.filter(x => x.id !== m.id))}
+                  >
+                    {t('payIntRemoveMember')}
+                  </button>
+                </div>
+              ))}
+              {adding ? (
+                <TxnSearch
+                  locale={locale}
+                  onClose={() => setAdding(false)}
+                  onPick={(_, m) => { setPicked(p => p.some(x => x.id === m.id) ? p : [...p, m]); setAdding(false); }}
+                />
+              ) : (
+                <button type="button" className="btn sm ghost" style={{ justifySelf: 'start' }} onClick={() => setAdding(true)}>
+                  {t('payIntAddTxn')}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button type="button" className="btn" onClick={onClose} disabled={saving}>{t('cancel')}</button>
+          <button type="submit" className="btn primary" disabled={saving}>{t('payIntCreate')}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -252,6 +353,7 @@ function RecordDetailPanel({ id, locale, onChanged, onToast }: {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // `keepDraft`: a membership change reloads the record for its members, but
   // an unsaved title or note is the user's and stays — attaching a payment
@@ -301,6 +403,7 @@ function RecordDetailPanel({ id, locale, onChanged, onToast }: {
   };
 
   const destroy = async () => {
+    setConfirmDelete(false);
     try {
       await api.delete(`/api/internal-transactions/${id}`);
       onToast(t('payIntDeletedToast'));
@@ -354,7 +457,7 @@ function RecordDetailPanel({ id, locale, onChanged, onToast }: {
               {SOURCE_LABEL[m.source]}
             </span>
             <span className="mono muted">{fmtDate(m.postedAt, locale)}</span>
-            <span className="mono">{fmtSigned(m.amount, locale)}</span>
+            <span className="mono">{fmtSigned(m.amount, locale, m.currency)}</span>
             <span>{m.counterparty ?? '—'}</span>
             {m.description && <span className="muted">{m.description}</span>}
             {mayWork && (
@@ -371,12 +474,22 @@ function RecordDetailPanel({ id, locale, onChanged, onToast }: {
           <button type="button" className="btn sm ghost" onClick={() => setAdding(a => !a)}>
             {t('payIntAddTxn')}
           </button>
-          <button type="button" className="btn sm ghost" onClick={destroy}>
+          <button type="button" className="btn sm ghost" style={{ color: 'var(--neg)' }} onClick={() => setConfirmDelete(true)}>
             {t('payIntDelete')}
           </button>
         </div>
       )}
       {adding && <TxnSearch onPick={addMember} onClose={() => setAdding(false)} locale={locale} />}
+      {confirmDelete && (
+        <ConfirmDialog
+          title={t('payIntDeleteTitle', { name: rec.title || t('payIntUntitled') })}
+          message={t(rec.members.length === 0 ? 'payIntDeleteBodyNone' : 'payIntDeleteBody', { n: rec.members.length })}
+          confirmLabel={t('payIntDelete')}
+          danger
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => void destroy()}
+        />
+      )}
     </div>
   );
 }
@@ -385,7 +498,7 @@ function RecordDetailPanel({ id, locale, onChanged, onToast }: {
 // transfer has the opposite sign, which the existing pair matcher — built on
 // equal signed amounts — cannot rank.
 function TxnSearch({ onPick, onClose, locale }: {
-  onPick: (id: string) => void;
+  onPick: (id: string, row: Member) => void;
   onClose: () => void;
   locale: string;
 }) {
@@ -430,10 +543,10 @@ function TxnSearch({ onPick, onClose, locale }: {
           type="button"
           className="btn sm ghost"
           style={{ justifyContent: 'flex-start', gap: 10 }}
-          onClick={() => onPick(r.id)}
+          onClick={() => onPick(r.id, r)}
         >
           <span className="mono muted">{fmtDateShort(r.postedAt, locale)}</span>
-          <span className="mono">{fmtSigned(r.amount, locale)}</span>
+          <span className="mono">{fmtSigned(r.amount, locale, r.currency)}</span>
           <span>{r.counterparty ?? '—'}</span>
         </button>
       ))}

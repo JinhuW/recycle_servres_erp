@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { fmtMoney, fmtOrderTotal0, fmtUSD, fmtUSD0 } from './format';
+import { fmtMoney, fmtOrderTotal0, fmtSigned, fmtUSD, fmtUSD0 } from './format';
 
 describe('fmtOrderTotal0', () => {
   it('shows the order currency when the backend sends it', () => {
@@ -39,5 +39,18 @@ describe('fmtMoney', () => {
   });
   it('renders em dash for null', () => {
     expect(fmtMoney(null, 'USD')).toBe('—');
+  });
+});
+
+// A bank row is shown in the currency it moved in: "−$950.00" for a EUR
+// payment states a different amount.
+describe('fmtSigned', () => {
+  it('signs both ways, USD by default', () => {
+    expect(fmtSigned(-1499.99, 'en-US')).toBe('−$1,499.99');
+    expect(fmtSigned(18250.5, 'en-US')).toBe('+$18,250.50');
+  });
+  it('uses the row currency', () => {
+    expect(fmtSigned(-950, 'en-US', 'EUR')).toBe('−EUR 950.00');
+    expect(fmtSigned(-950, 'en-US', 'CNY')).toBe('−¥950.00');
   });
 });

@@ -1518,6 +1518,11 @@ history.
 
 ## Clients (the people we buy from)
 
+- **Add and Edit check the name in the form** (v1.539.0, RS-743): an
+  empty name is marked on the field with *A name is required.*, not in a
+  blocking dialog. Counts read right in the singular (*1 person you buy
+  from*, *1 PO*, *1 unit*), and the buttons use the design system's
+  `btn primary` / `sm` / `ghost`.
 - **A client link opens that client** (v1.258.7): `/#/clients/<id>` drives
   the drawer, a row click writes the id to the URL and closing returns to
   the list, so a copied link and Back/Forward land on the same client.
@@ -3062,6 +3067,28 @@ PO's commission, or to sell orders (v1.257.0). Everything the Business
 Account paid lives here; the RMB Flow is for money that did not go through
 it.
 
+- **Guarded links and ignores, amounts in their own currency** (v1.539.0,
+  RS-743).
+  - Every amount on the page (row, drawer, transactions, rule preview,
+    internal transactions) is printed in the payment's own currency: a EUR
+    payment reads `−EUR 950.00`, not `−$950.00`.
+  - The Link picker shows each candidate's difference from what the order still
+    expects (its figure less what is already linked): *Exact amount*, *Within
+    $1*, or *$221.19 over* / *short*. Candidates are ranked closest first; a
+    transaction-id match stays on top. Picking one more than $1 off asks to
+    confirm, naming both figures, and a short payment can be linked as a part
+    payment.
+  - A link raises a toast with **Undo**. Undo unlinks without leaving the
+    auto-link tombstone, and empties the PO transaction ID the link filled in,
+    if it still names this payment (`POST /:id/unlink` with `undo`,
+    `clearOrderTxn`).
+  - Ignore is no longer a hover button beside Link on the row; it is in the
+    payment's drawer, and raises an **Undo** toast.
+  - With no bank connected, the header shows *Not connected: Mercury, PayPal*
+    (`/stats` answers `notConfigured`), Sync now says so as a warning instead of
+    a green ✓, and an empty list says no bank is connected rather than
+    *Nothing left to reconcile*.
+
 - Transaction ingest with auto-pair and auto-link (v1.90.0), a background sync
   loop behind a manager-only API (v1.91.0), and a Payments page (v1.92.0).
   Search waits 200 ms after typing stops; filter chips apply at once
@@ -3154,6 +3181,14 @@ it.
   rule-ignored PayPal charge still pairs with its trailing Mercury settlement,
   which is then ignored with it. Everything still unlinked from before
   2026-08-01 was ignored once, by migration, in the same release.
+  - Since v1.539.0 (RS-743): a rule needs at least 3 characters (the editor
+    and the API both refuse a shorter one); a payment with a dispute on any of
+    its transactions, or still pending, is never ignored by a rule (a pending
+    one is taken by the first sync after it settles); and the preview, the
+    saved rule's *Ignored* count and the toasts all count payments, with the
+    same predicate, so the preview equals what saving ignores. It used to
+    count the display transaction only, and missed a payment that matched on
+    its settlement leg.
 - **The Mercury IO credit card is synced alongside checking and savings**
   (v1.176.0), so card charges appear, pending ones included. The card payoff
   from checking, like any move between our own Mercury accounts, is a transfer.
@@ -3221,6 +3256,10 @@ it.
   its record. Their totals read a transfer's two opposite-signed legs as two
   real movements (so a transfer nets to zero) while a payment pair — the same
   money seen twice — still counts once.
+  - **New internal transaction** opens a form (name required, note, and
+    transactions to file) and saves nothing until Save; it used to write an
+    *Untitled* record on the click. **Delete record** asks to confirm, saying
+    its transactions stay as transfers (v1.539.0, RS-743).
 - **A row states one verdict and offers one action** (v1.120.0). The Status
   column was folded into the Purchase order column — they answered the same
   question — so a row now reads a linked PO with its cost, a suggested PO with
@@ -3520,6 +3559,12 @@ is who paid, below).
     or *from the sell order's payment receiver*.
 - **The page** (`#/accounting`, the sidebar's **Accounting ▸ RMB Flow**,
   beside Accounting ▸ Payments; the page-sub prints the breadcrumb).
+  - Since v1.539.0 (RS-743): a USD entry's rate shows at 4 decimals, as
+    stored (it read `@ 6.70` for 6.7038); the book's money columns read
+    *Received (¥)*, *Paid (¥)*, *Balance (¥)*; and a record the book has paid
+    only part of reads *Part paid: ¥X of ¥Y, ¥Z to go* in the muted tone, in
+    the table and under the form's Amount. The red ! is kept for a book more
+    than 2% *over* the record.
   - The period (the dashboard's chip, Oct 31, 2026 → today by default since
     v1.400.0; *This month* before) and the manager (all, or one) are the
     band's scope.

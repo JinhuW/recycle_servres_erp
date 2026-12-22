@@ -48,7 +48,7 @@ function countedFrag(sql: SqlClient, alias: string) {
 // inside, exactly as the Payments feed serves them.
 async function membersOf(sql: SqlClient, recordId: string) {
   const rows = await sql`
-    SELECT bt.id, bt.source, bt.posted_at, bt.amount::float AS amount, bt.counterparty,
+    SELECT bt.id, bt.source, bt.posted_at, bt.amount::float AS amount, bt.currency, bt.counterparty,
            bt.description, bt.paypal_txn_id, bt.external_id,
            (SELECT COUNT(DISTINCT l.source) FROM bank_transactions l
             WHERE l.payment_id = bt.payment_id) > 1 AS mixed,
@@ -68,6 +68,7 @@ async function membersOf(sql: SqlClient, recordId: string) {
     source: r.mixed ? 'paired' : r.source,
     postedAt: r.posted_at,
     amount: Number(r.amount),
+    currency: r.currency,
     counterparty: r.counterparty,
     description: r.description,
     paypalTxnId: r.paypal_txn_id,

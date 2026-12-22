@@ -119,6 +119,12 @@ describe('bank ignore rules', () => {
     expect((await api('POST', '/api/bank-transactions/ignore-rules', { token, body: { pattern: '   ' } })).status).toBe(400);
     expect((await api('POST', '/api/bank-transactions/ignore-rules', { token, body: { pattern: 'x', source: 'venmo' } })).status).toBe(400);
     expect((await api('POST', '/api/bank-transactions/ignore-rules', { token, body: { pattern: 'x'.repeat(121) } })).status).toBe(400);
+    // Too short to mean one merchant.
+    for (const pattern of ['ab', ' a  ']) {
+      expect((await api('POST', '/api/bank-transactions/ignore-rules', { token, body: { pattern } })).status, pattern).toBe(400);
+    }
+    expect((await api('GET', '/api/bank-transactions/ignore-rules/preview?pattern=ab', { token })).status).toBe(400);
+    expect((await api('POST', '/api/bank-transactions/ignore-rules', { token, body: { pattern: 'aws' } })).status).toBe(201);
     expect((await api('PATCH', '/api/bank-transactions/ignore-rules/not-a-uuid', { token, body: { pattern: 'x' } })).status).toBe(404);
     expect((await api('DELETE', '/api/bank-transactions/ignore-rules/00000000-0000-0000-0000-000000000000', { token })).status).toBe(404);
   });
@@ -139,8 +145,8 @@ describe('bank ignore rules', () => {
     await api('POST', `/api/bank-transactions/${await idOf('P-B')}/link`, { token, body: { orderId: poId } });
 
     const rule = await addRule(token, { pattern: 'shell station' });
-    // One logical payment, two legs.
-    expect(rule.ignored).toBe(2);
+    // One logical payment, two legs: counted once.
+    expect(rule.ignored).toBe(1);
     const r = await rows();
     expect(r.get('P-A')?.pair_id).toBe(r.get('m-A')?.pair_id);
     expect(r.get('P-A')).toMatchObject({ ignored: true, ignore_rule_id: rule.rule.id });
@@ -287,6 +293,55 @@ describe('bank ignore rules', () => {
     expect(p.body.sample.map((s) => s.counterparty).sort()).toEqual(['Shell', 'Shell Station']);
     expect([...(await rows()).values()].every((x) => !x.ignored)).toBe(true);
     expect((await api('GET', '/api/bank-transactions/ignore-rules/preview', { token })).status).toBe(400);
+  });
+
+  it('the preview count is what saving the rule ignores, even when only the settlement leg matches', async () => {
+    await syncBankTransactions(testEnv, [
+      fakeProvider('paypal', [{ externalId: 'P-A', amount: -300, counterparty: 'Someone' }]),
+      fakeProvider('mercury', [
+        { externalId: 'm-A', amount: -300, paypalTxnId: 'P-A', counterparty: 'PayPal', description: 'PAYPAL *NONAME' },
+        { externalId: 'm-B', amount: -45, counterparty: 'Noname Cafe' },
+      ]),
+    ]);
+    const { token } = await loginAs(ALEX);
+    const p = await api<{ count: number; sample: { counterparty: string }[] }>(
+      'GET', '/api/bank-transactions/ignore-rules/preview?pattern=noname', { token });
+    expect(p.body.count).toBe(2);
+    expect(p.body.sample).toHaveLength(2);
+    const rule = await addRule(token, { pattern: 'noname' });
+    expect(rule.ignored).toBe(p.body.count);
+    expect(rule.rule.matched).toBe(p.body.count);
+    const r = await rows();
+    for (const k of ['P-A', 'm-A', 'm-B']) expect(r.get(k), k).toMatchObject({ ignored: true });
+  });
+
+  it('never takes a disputed or pending payment, and takes the pending one once it settles', async () => {
+    const seed = (pending: boolean) => syncBankTransactions(testEnv, [
+      fakeProvider('mercury', [
+        { externalId: 'm-shell', amount: -62.7, counterparty: 'Shell' },
+        { externalId: 'm-pend', amount: -80, counterparty: 'Shell', settleStatus: pending ? 'pending' : 'settled' },
+      ]),
+      fakeProvider('paypal', [{ externalId: 'p-disp', amount: -40, counterparty: 'Shell Station' }]),
+    ]);
+    await seed(true);
+    await getTestDb()`
+      UPDATE bank_transactions SET dispute = ${getTestDb().json([{ disputeId: 'PP-D-1' }] as never)}
+      WHERE external_id = 'p-disp'`;
+    const { token } = await loginAs(ALEX);
+
+    const p = await api<{ count: number }>('GET', '/api/bank-transactions/ignore-rules/preview?pattern=shell', { token });
+    expect(p.body.count).toBe(1);
+    const rule = await addRule(token, { pattern: 'shell' });
+    expect(rule.ignored).toBe(1);
+    let r = await rows();
+    expect(r.get('m-shell')).toMatchObject({ ignored: true });
+    expect(r.get('m-pend')).toMatchObject({ ignored: false });
+    expect(r.get('p-disp')).toMatchObject({ ignored: false });
+
+    await seed(false);
+    r = await rows();
+    expect(r.get('m-pend')).toMatchObject({ ignored: true, ignore_rule_id: rule.rule.id });
+    expect(r.get('p-disp')).toMatchObject({ ignored: false });
   });
 
   it('0136 ignores what was unlinked before Aug 2026, pairs whole', async () => {

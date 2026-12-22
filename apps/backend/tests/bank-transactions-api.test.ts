@@ -711,6 +711,37 @@ describe('bank transactions API', () => {
     expect(events[0].actor_id).toBe(user.id);
   });
 
+  it('an undone link leaves no tombstone and empties the transaction id it filled', async () => {
+    await seedPairedAndSingles();
+    const { token } = await loginAs(ALEX);
+    const poId = await createPO(token);
+    const db = getTestDb();
+    const legId = await idOf('m-settle');
+    await api('POST', `/api/bank-transactions/${legId}/link`, { token, body: { orderId: poId } });
+
+    const r = await api('POST', `/api/bank-transactions/${legId}/unlink`, { token, body: { undo: true, clearOrderTxn: true } });
+    expect(r.status).toBe(200);
+    const legs = await db`SELECT order_id, no_auto_link FROM bank_transactions WHERE external_id IN (${TXN_A}, 'm-settle')`;
+    expect(legs.every((l) => l.order_id === null && l.no_auto_link === false)).toBe(true);
+    expect((await db`SELECT paypal_txn_id FROM orders WHERE id = ${poId}`)[0].paypal_txn_id).toBeNull();
+    const events = await db`
+      SELECT detail FROM order_events WHERE order_id = ${poId} AND kind = 'meta_changed' ORDER BY created_at, id`;
+    expect(events.map((e) => (e.detail as { changes: { to: string | null }[] }).changes[0].to)).toEqual([TXN_A, null]);
+
+    // A transaction id someone typed since is theirs, and stays.
+    await api('POST', `/api/bank-transactions/${legId}/link`, { token, body: { orderId: poId } });
+    await db`UPDATE orders SET paypal_txn_id = 'TYPEDBYHAND' WHERE id = ${poId}`;
+    await api('POST', `/api/bank-transactions/${legId}/unlink`, { token, body: { undo: true, clearOrderTxn: true } });
+    expect((await db`SELECT paypal_txn_id FROM orders WHERE id = ${poId}`)[0].paypal_txn_id).toBe('TYPEDBYHAND');
+  });
+
+  it('stats says which sources have no bank connection', async () => {
+    const { token } = await loginAs(ALEX);
+    const r = await api<{ notConfigured: string[] }>('GET', '/api/bank-transactions/stats', { token });
+    expect(r.status).toBe(200);
+    expect(r.body.notConfigured.sort()).toEqual(['mercury', 'paypal']);
+  });
+
   it('linking never overwrites a transaction id the PO already names', async () => {
     await seedPairedAndSingles();
     const { token } = await loginAs(ALEX);
