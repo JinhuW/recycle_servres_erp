@@ -2,13 +2,13 @@
 id: RS-756
 title: UI review follow-ups found by the verification pass
 type: bug
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-21
 reporter: jinhu
 branch: JinhuW/rs-756-followups
 pr:
-version:
+version: 1.542.0
 related: [RS-742, RS-743, RS-744, RS-745, RS-746, RS-747, RS-748, RS-749]
 ---
 

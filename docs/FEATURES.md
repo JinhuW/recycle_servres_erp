@@ -1883,7 +1883,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
   spec, units), to the label printer when it is connected, else the print
   dialog. Lots are named PO-x #n on the item page and in the quick view, not
   by their uuid.
-- **Free stock reads the same as the take dialog** (unreleased, RS-756). A
+- **Free stock reads the same as the take dialog** (v1.542.0, RS-756). A
   product's quantity breakdown counts units committed sell orders and live
   eBay listings hold as "N held by orders", not as in stock or reviewing, and
   each lot shows its own held count, so the row agrees with the free figure
@@ -1892,10 +1892,10 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
   line with what is left ("Only 2 left in stock now", "No longer in stock")
   instead of the server's message. The quick view, the item page and the take
   dialog say nothing about a short code that isn't recorded.
-- **Two lots of one PO line read apart** (unreleased, RS-756). A partial
+- **Two lots of one PO line read apart** (v1.542.0, RS-756). A partial
   transfer receive leaves two lots that both carried "PO-x #1"; in the
   expanded product they read "#1a" (the older) and "#1b".
-- **The Product column stays put** (unreleased, RS-756):
+- **The Product column stays put** (v1.542.0, RS-756):
   scrolled sideways, the grouped table keeps the chevron, checkbox and product
   name pinned. A product's lots take their natural width, so the pinned
   Actions sit after Status instead of over it.
@@ -2472,7 +2472,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     on the Payments page, and links are removed there.
   - Others see the sides their tabs open, with nothing to link. Linking never
     changes the order's status. See [RMB Flow](#rmb-flow).
-  - **In the order's currency** (unreleased, RS-756). A dollar order's RMB
+  - **In the order's currency** (v1.542.0, RS-756). A dollar order's RMB
     Flow rows and net received read in dollars, the book's yuan beside them in
     small type, and *Record receipt* weighs a part payment or an overpayment in
     dollars too ("$3,000.00 (¥21,300.00) of the order's …"). When the form asks
@@ -3828,7 +3828,7 @@ over MCP.
   margin. The manual price dialog starts from the best known price and shows
   the resulting max buy as you type. The how-to banner can be dismissed per
   user and brought back.
-- **A saved price moves its row at once** (unreleased, RS-756): the max buy
+- **A saved price moves its row at once** (v1.542.0, RS-756): the max buy
   and the last-paid tone follow the new price without a reload. At 1440 the
   columns fit the screen, every header reads whole and the trend % stays on
   one line.
@@ -3925,7 +3925,7 @@ over MCP.
   fields are named in the reader's language, a PO stage move reads "Reviewing
   → Ready to Pay", and a change of manager or purchaser reads as the
   sentence the PO's own history uses.
-- **Statuses and price sources in words** (unreleased, RS-756). An inventory
+- **Statuses and price sources in words** (v1.542.0, RS-756). An inventory
   status change reads in the reader's language ("在途 → 已完成"), a sell order's
   in its own words, and a price row says where the price came from ("set by
   hand", "imported from a file", "from sale SO-4005", "synced from sell order
@@ -3941,7 +3941,7 @@ path said nothing and showed Home until v1.534.0; now it says
 lands on Home with a toast naming it ("Inventory › Stock isn't open to your
 role."). A page typed without the `#` (`/analysis`, `/settings`, any page
 root) opens that page instead of Home or the edge's 404. Any other plain path the shell is handed (a dev server, a stale cache) says
-*Page not found* too (unreleased, RS-756). The money figures moved to Analysis, below. One request,
+*Page not found* too (v1.542.0, RS-756). The money figures moved to Analysis, below. One request,
 `GET /api/home`, scoped by the effective role, so a manager previewing as a
 purchaser gets the purchaser's Home over their own work. Every count reads
 the predicate of the page it opens. Home re-reads on returning to the tab and
@@ -6295,7 +6295,7 @@ removed in v1.191.0.
     to Pay money row, open the Orders list filtered to that stage
     (`/purchase-orders?stage=`, the link the desktop list takes too). The
     manager's fifth tab is Inventory.
-- **Phone and purchaser follow-ups** (unreleased (RS-756)):
+- **Phone and purchaser follow-ups** (v1.542.0):
   - The profile sheets' Cancel / Save / Done / Close, the Part # chevron, the
     serial scan button, the tour card's buttons and the PO's stage steps are
     44px targets; on the PO a whole stage column opens what it recorded.

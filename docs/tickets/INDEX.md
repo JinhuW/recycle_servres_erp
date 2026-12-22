@@ -5,7 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-756](./RS-756-ui-review-follow-ups-found-by-the-verification-pass.md) | in-progress | bug | P2 | UI review follow-ups found by the verification pass | — |
+| [RS-756](./RS-756-ui-review-follow-ups-found-by-the-verification-pass.md) | done | bug | P2 | UI review follow-ups found by the verification pass | — |
 | [RS-755](./RS-755-sign-off-sell-orders-from-the-phone.md) | backlog | story | P3 | Sign off sell orders from the phone | — |
 | [RS-754](./RS-754-client-picker-on-submit-and-at-hand-off.md) | backlog | story | P3 | Client picker on Submit and at hand-off | — |
 | [RS-753](./RS-753-submit-order-as-one-flow-ending-at-in-transit.md) | backlog | story | P3 | Submit order as one flow ending at In Transit | — |
