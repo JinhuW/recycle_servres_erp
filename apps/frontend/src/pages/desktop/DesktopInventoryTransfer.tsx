@@ -4,7 +4,6 @@ import { api, ApiError } from '../../lib/api';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import type { Warehouse } from '../../lib/types';
 import { useT } from '../../lib/i18n';
-import { showErrorDialog } from '../../lib/errorToast';
 import { ConfirmDialog } from './settings/dialogs';
 
 // Bulk warehouse-to-warehouse transfer modal. Manager picks a single
@@ -49,6 +48,10 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
   const [submitting, setSubmitting] = useState(false);
   // Draft sell orders the server says a whole-line move would strand.
   const [draftsToConfirm, setDraftsToConfirm] = useState<string[] | null>(null);
+  // Problems show next to their field once Transfer has been tried, so the
+  // dialog never stacks a second modal on top of itself.
+  const [tried, setTried] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
 
   // Esc closes the modal (ignored mid-submit).
   useEscapeKey(() => { if (!submitting) onClose(); });
@@ -72,21 +75,12 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
   });
   const canSubmit = !!toWarehouseId && !anyInvalidQty && !submitting;
 
-  // What Transfer is waiting on. The button stays live so clicking it explains
-  // itself in a dialog instead of doing nothing.
-  const submitBlockers: string[] =
-    submitting                  ? []
-  : destinations.length === 0   ? []  // dedicated banner above already explains
-  : [
-      ...(!toWarehouseId ? [t('transferPickDestinationHint')] : []),
-      ...(anyInvalidQty ? [t('transferQtyOutOfRangeHint')] : []),
-    ];
+  const destMissing = tried && destinations.length > 0 && !toWarehouseId;
+  const qtyMissing = tried && anyInvalidQty;
 
   const onSubmitClick = () => {
-    if (submitBlockers.length) {
-      showErrorDialog(t('errCantSubmitMsg'), submitBlockers, t('errCantSubmitTitle'));
-      return;
-    }
+    setTried(true);
+    if (!canSubmit) return;
     void submit();
   };
 
@@ -98,6 +92,7 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
   const submit = async (confirmDrafts = false) => {
     if (!canSubmit) return;
     setSubmitting(true);
+    setServerError(null);
     try {
       const res = await api.post<{ ok: true; lines: { sourceId: string; destId: string; qty: number }[] }>(
         '/api/inventory/transfer',
@@ -115,7 +110,7 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
         // Empty for someone without Sell orders: the API keeps the numbers back.
         setDraftsToConfirm(body.drafts ?? []);
       } else {
-        showErrorDialog((e as { message?: string })?.message ?? t('transferFailed'));
+        setServerError((e as { message?: string })?.message || t('transferFailed'));
       }
     } finally {
       setSubmitting(false);
@@ -189,7 +184,8 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
                 value={toWarehouseId}
                 onChange={e => setToWarehouseId(e.target.value)}
                 disabled={submitting}
-                style={{ width: '100%' }}
+                aria-invalid={destMissing || undefined}
+                style={{ width: '100%', borderColor: destMissing ? 'var(--neg)' : undefined }}
               >
                 <option value="">{t('transferDestinationPlaceholder')}</option>
                 {destinations.map(w => (
@@ -198,6 +194,11 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
                   </option>
                 ))}
               </select>
+            )}
+            {destMissing && (
+              <div role="alert" style={{ marginTop: 6, fontSize: 12, color: 'var(--neg)' }}>
+                {t('transferPickDestinationHint')}
+              </div>
             )}
           </div>
 
@@ -268,6 +269,11 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
               );
             })}
           </div>
+          {qtyMissing && (
+            <div role="alert" style={{ marginTop: -10, fontSize: 12, color: 'var(--neg)' }}>
+              {t('transferQtyOutOfRangeHint')}
+            </div>
+          )}
 
           {/* Note */}
           <div>
@@ -289,6 +295,15 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
             />
           </div>
 
+          {serverError && (
+            <div role="alert" style={{
+              padding: '10px 12px', borderRadius: 8, fontSize: 12.5,
+              background: 'var(--neg-soft)', color: 'var(--neg)',
+              border: '1px solid color-mix(in oklch, var(--neg) 25%, transparent)',
+            }}>
+              {serverError}
+            </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -304,7 +319,6 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
             className="btn accent"
             onClick={onSubmitClick}
             disabled={submitting}
-            title={submitBlockers[0]}
           >
             <Icon name="truck" size={13} />
             {submitting ? t('transferring') : t('transferSubmit')}

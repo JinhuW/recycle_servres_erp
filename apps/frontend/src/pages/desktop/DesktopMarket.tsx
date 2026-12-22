@@ -13,7 +13,7 @@ import { staleness, STALE_DAYS } from '../../lib/marketStaleness';
 import { TARGET_MARGIN_FALLBACK } from '../../lib/useMarketLookup';
 import { usePreference } from '../../lib/preferences';
 import { MarketPriceImportDialog } from './MarketPriceImportDialog';
-import { parseManualPrice } from '../../lib/marketPrice';
+import { maxBuyAt, paidTone, parseManualPrice, priceHint } from '../../lib/marketPrice';
 
 // ─── Sparkline ───────────────────────────────────────────────────────────────
 function Sparkline({
@@ -145,6 +145,8 @@ export function DesktopMarket() {
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [editing, setEditing] = useState<null | { row: RefPrice & { maxBuy: number | null } }>(null);
   const [showStaleOnly, setShowStaleOnly] = usePreference('market.showStaleOnly', false);
+  const [needsPrice, setNeedsPrice] = useState(false);
+  const [howToHidden, setHowToHidden] = usePreference('market.howToHidden', false);
   const [total, setTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -187,9 +189,10 @@ export function DesktopMarket() {
     if (search.trim()) params.set('q', search.trim());
     params.set('sort', sort);
     if (showStaleOnly) params.set('staleOnly', '1');
+    if (needsPrice) params.set('needsPrice', '1');
     if (offset > 0) params.set('offset', String(offset));
     return params;
-  }, [filter, search, sort, showStaleOnly]);
+  }, [filter, search, sort, showStaleOnly, needsPrice]);
 
   // First page — refetched (debounced) whenever the query shape changes.
   useEffect(() => {
@@ -279,6 +282,7 @@ export function DesktopMarket() {
       </div>
 
       {/* How-to banner */}
+      {!howToHidden && (
       <div style={{
         display: 'flex', gap: 14, padding: '14px 16px',
         background: 'linear-gradient(135deg, var(--accent-soft), var(--bg-elev))',
@@ -299,7 +303,18 @@ export function DesktopMarket() {
             {t('mktHowToBody')}
           </div>
         </div>
+        <button
+          type="button"
+          className="btn sm ghost"
+          aria-label={t('mktHowToDismiss')}
+          title={t('mktHowToDismiss')}
+          onClick={() => setHowToHidden(true)}
+          style={{ alignSelf: 'flex-start', flexShrink: 0 }}
+        >
+          <Icon name="x" size={14} />
+        </button>
       </div>
+      )}
 
       <div className="card">
         <div className="card-head" style={{ flexWrap: 'wrap', gap: 12 }}>
@@ -336,6 +351,19 @@ export function DesktopMarket() {
               />
               {t('marketShowStaleOnly')}
             </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--fg-muted)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={needsPrice}
+                onChange={(e) => setNeedsPrice(e.target.checked)}
+              />
+              {t('mktNeedsPrice')}
+            </label>
+            {howToHidden && (
+              <button type="button" className="btn sm ghost" onClick={() => setHowToHidden(false)}>
+                <Icon name="info" size={12} /> {t('mktHowToShow')}
+              </button>
+            )}
           </div>
           <div style={{ position: 'relative' }}>
             <Icon name="search" size={13} style={{
@@ -388,8 +416,8 @@ export function DesktopMarket() {
                 const stale = staleness(r.lastPriceAt);
                 const trendColor = r.trend > 0.005 ? 'var(--pos)' : r.trend < -0.005 ? 'var(--neg)' : 'var(--fg-muted)';
                 // Null target = auto-tracked, never bought yet → no badge.
-                const onTarget = r.target != null && r.maxBuy != null && r.target <= r.maxBuy;
-                const hasTarget = r.target != null && r.maxBuy != null;
+                const tone = paidTone(r.target, r.maxBuy, targetMargin);
+                const toneColor = tone === 'on' ? 'var(--pos)' : tone === 'over' ? 'var(--warn)' : 'var(--neg)';
                 return (
                   <Fragment key={r.id}>
                     <tr
@@ -499,12 +527,12 @@ export function DesktopMarket() {
                       </td>
                       <td className="num"><EbaySoldCell sold={r.ebaySold} /></td>
                       <td className="num">
-                        <div className="mono" style={{ color: !hasTarget ? 'var(--fg-subtle)' : onTarget ? 'var(--fg)' : 'var(--neg)', fontWeight: 500 }}>
+                        <div className="mono" style={{ color: tone === 'none' ? 'var(--fg-subtle)' : tone === 'material' ? 'var(--neg)' : 'var(--fg)', fontWeight: 500 }}>
                           {fmtUSD(r.target, locale)}
                         </div>
-                        {hasTarget && (
-                          <div style={{ fontSize: 10.5, color: onTarget ? 'var(--pos)' : 'var(--neg)' }}>
-                            {onTarget ? `✓ ${t('mktOnTarget')}` : t('mktOverCeiling')}
+                        {tone !== 'none' && (
+                          <div style={{ fontSize: 10.5, color: toneColor }}>
+                            {tone === 'on' ? `✓ ${t('mktOnTarget')}` : tone === 'over' ? t('mktSlightlyOver') : t('mktOverCeiling')}
                           </div>
                         )}
                       </td>
@@ -561,6 +589,7 @@ export function DesktopMarket() {
         {editing && (
           <ManualPriceDialog
             row={editing.row}
+            targetMargin={targetMargin}
             onClose={() => setEditing(null)}
             onSaved={(price, atIso) => {
               setItems(prev => prev.map(it => it.id === editing.row.id
@@ -734,14 +763,16 @@ function DualLineChart({ sell, cost }: { sell: number[]; cost: number[] }) {
 }
 
 function ManualPriceDialog({
-  row, onClose, onSaved,
+  row, targetMargin, onClose, onSaved,
 }: {
   row: RefPrice & { maxBuy: number | null };
+  targetMargin: number;
   onClose: () => void;
   onSaved: (price: number, atIso: string) => void;
 }) {
-  const { t } = useT();
-  const [price, setPrice] = useState<string>(row.lastPrice == null ? '' : String(row.lastPrice));
+  const { t, locale } = useT();
+  const hint = priceHint(row);
+  const [price, setPrice] = useState<string>(hint == null ? '' : String(hint.price));
   const [note, setNote] = useState<string>('');
   const [saving, setSaving] = useState(false);
 
@@ -794,8 +825,25 @@ function ManualPriceDialog({
           autoFocus
           value={price}
           onChange={(e) => setPrice(e.target.value)}
-          style={{ width: '100%', fontSize: 16, marginBottom: 12 }}
+          style={{ width: '100%', fontSize: 16, marginBottom: 6 }}
         />
+        <div style={{ fontSize: 11, color: 'var(--fg-subtle)', marginBottom: 4 }}>
+          {hint == null ? t('mktPriceHintNone')
+            : hint.source === 'last' ? t('mktPriceHintLast')
+            : hint.source === 'avg' ? t('mktPriceHintAvg')
+            : hint.source === 'internal' ? t('mktPriceHintInternal')
+            : t('mktPriceHintEbay')}
+        </div>
+        <div style={{
+          display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
+          fontSize: 12, marginBottom: 12, padding: '6px 8px', borderRadius: 6,
+          background: 'color-mix(in oklch, var(--accent) 8%, transparent)',
+        }}>
+          <span style={{ color: 'var(--fg-muted)' }}>{t('mktLiveMaxBuy', { pct: (targetMargin * 100).toFixed(0) })}</span>
+          <span className="mono" style={{ fontWeight: 600, color: 'var(--accent-strong)' }}>
+            {parsed == null ? '—' : fmtUSD(maxBuyAt(parsed, targetMargin), locale)}
+          </span>
+        </div>
         <input
           className="input"
           type="text"

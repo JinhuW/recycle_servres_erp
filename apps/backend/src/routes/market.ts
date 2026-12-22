@@ -28,6 +28,7 @@ market.get('/', async (c) => {
   const category = c.req.query('category');
   const search = c.req.query('q')?.toLowerCase().trim();
   const staleOnly = c.req.query('staleOnly') === '1';
+  const needsPrice = c.req.query('needsPrice') === '1';
   const offset = Math.max(0, Number.parseInt(c.req.query('offset') ?? '0', 10) || 0);
 
   // Whitelisted sort → fragment; the default mirrors the old updated_at order.
@@ -71,6 +72,7 @@ market.get('/', async (c) => {
       OR rp.last_price_at IS NULL
       OR rp.last_price_at < NOW() - ${STALE_DAYS + 1} * INTERVAL '1 day'
     )
+    AND (${!needsPrice} OR (rp.last_price IS NULL AND rp.avg_sell IS NULL))
   `;
 
   // `internal_sales` (inside marketValueSelect) aggregates the team's last-30d
@@ -78,7 +80,10 @@ market.get('/', async (c) => {
   // The page query, the `total` count, and the target-margin lookup are
   // independent, so fire them together.
   const [rows, [{ total }], TARGET_MARGIN] = await Promise.all([
-    marketValueSelect(sql, where, sql`ORDER BY ${orderBy}, rp.id DESC LIMIT ${PAGE_SIZE} OFFSET ${offset}`),
+    // Parts with no price at all (auto-tracked, never priced) trail every
+    // sort: they carry no max buy, and the newest of them used to crowd out
+    // the priced rows a buyer actually reads.
+    marketValueSelect(sql, where, sql`ORDER BY (rp.last_price IS NULL AND rp.avg_sell IS NULL), ${orderBy}, rp.id DESC LIMIT ${PAGE_SIZE} OFFSET ${offset}`),
     sql<{ total: number }[]>`SELECT COUNT(*)::int AS total FROM ref_prices rp WHERE ${where}`,
     getWorkspaceSetting(sql, 'target_margin', 0.30),
   ]);

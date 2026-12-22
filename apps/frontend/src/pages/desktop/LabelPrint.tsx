@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../components/Icon';
 import { showWarnToast } from '../../lib/errorToast';
@@ -8,6 +8,8 @@ import {
 } from '../../lib/labelPrinter';
 import { usePreference, type PrefMap } from '../../lib/preferences';
 import { useEscapeKey } from '../../lib/useEscapeKey';
+import { fmtDate } from '../../lib/format';
+import { productLabel, productSpec } from '@recycle-erp/shared';
 
 // The labels the bench pages print: Pack mode one per product of a sell
 // order, Review mode one per PO box. A label is drawn once, as a picture. The
@@ -356,6 +358,63 @@ export function useLabelPrint(autoKey: 'pack.labelAuto' | 'review.labelAuto', on
   );
   const settings: Settings = { auto, size, language, onAuto: setAuto, onSize: setSize, onLanguage: setLanguage };
   return { printer, auto, print, printToPrinter, viaDialog, element, settings };
+}
+
+// A lot in stock, as the stock list and the item page hold it.
+export type StockLot = Parameters<typeof productLabel>[0] & {
+  order_id: string;
+  po_line_no?: number | null;
+  part_number?: string | null;
+  warehouse_short?: string | null;
+  qty: number;
+};
+
+// The same label Review mode prints for a checked product, so a relabelled
+// item on the shelf reads exactly like the one its box came in with.
+export function stockLabelText(l: StockLot, t: (k: string, v?: Record<string, string | number>) => string, locale: string): LabelText {
+  const ref = l.po_line_no != null ? `${l.order_id} #${l.po_line_no}` : l.order_id;
+  return {
+    name: ref,
+    top: [l.order_id, l.warehouse_short].filter(Boolean).join(' · '),
+    date: fmtDate(new Date(), locale),
+    title: l.po_line_no != null ? '#' + l.po_line_no : l.order_id,
+    caption: null,
+    body: l.part_number ?? '',
+    mono: true,
+    spec: [productLabel(l), productSpec(l)].filter(Boolean).join(' · '),
+    bodyLines: 2,
+    counts: [{ n: l.qty, word: t('pkLabelUnits', { n: l.qty }) }],
+    countsBesideTitle: true,
+  };
+}
+
+// One lot's label from a list or a record page: to the label printer when it
+// is on, else through the print dialog.
+export function PrintStockLabelButton({ lot, onPrinted, variant = 'icon' }: {
+  lot: StockLot;
+  onPrinted?: (name: string) => void;
+  variant?: 'icon' | 'full';
+}) {
+  const { t, locale } = useT();
+  const label = useLabelPrint('review.labelAuto', name => onPrinted?.(name));
+  const go = (e: MouseEvent) => {
+    e.stopPropagation();
+    void label.print([stockLabelText(lot, t, locale)]);
+  };
+  return (
+    <>
+      {variant === 'icon' ? (
+        <button type="button" className="btn icon sm" title={t('iptPrintLabel')} aria-label={t('iptPrintLabel')} onClick={go}>
+          <Icon name="printer" size={12} />
+        </button>
+      ) : (
+        <button type="button" className="btn" onClick={go}>
+          <Icon name="printer" size={14} /> {t('iptPrintLabel')}
+        </button>
+      )}
+      {label.element}
+    </>
+  );
 }
 
 type Settings = {

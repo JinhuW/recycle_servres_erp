@@ -12,6 +12,7 @@ import type { EbayLink } from '../../lib/api';
 import { EbayChips } from './ebay/EbayChips';
 import { SendToEbayButton } from './ebay/SendToEbayButton';
 import { lineSpecLabel } from '../../lib/lineGroups';
+import { PrintStockLabelButton } from './LabelPrint';
 import { isInventorySortCol, productLabel, productSpec, sortProductGroups, type InventorySortCol } from '@recycle-erp/shared';
 
 export type ProductLot = {
@@ -87,6 +88,9 @@ export type ProductGroup = {
   unit_cost_avg?: number;
   sell_price: number | null;
   warehouses: string[];
+  // Where its in-transit lots are headed; they count there only once received.
+  // Absent from a backend older than this bundle.
+  transit_to?: string[];
   created_at: string;
   // The newest of its lots' collected_at. Absent from a backend older than this bundle.
   collected_at?: string;
@@ -104,6 +108,8 @@ type GroupedColVis = {
   warehouse: boolean;
   sellPrice: boolean;
   condition: boolean;
+  totalCost: boolean;
+  margin: boolean;
 };
 
 type Props = {
@@ -125,6 +131,7 @@ type Props = {
   onEditLot: (lotId: string) => void;
   /** A lot went to eBay from this table: its chips and free qty changed. */
   onEbaySent?: () => void;
+  onLabelPrinted?: (name: string) => void;
 };
 
 const SELLABLE = new Set(['Reviewing', 'Done']);
@@ -132,12 +139,34 @@ const SELLABLE = new Set(['Reviewing', 'Done']);
 const DAY_MS = 86_400_000;
 const daysSince = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / DAY_MS));
 
+// Short codes the lots never recorded say nothing; the row shows the known ones only.
+export const knownShortCodes = (codes: readonly (string | null | undefined)[] | undefined): string[] =>
+  [...new Set((codes ?? []).filter((c): c is string => !!c))];
+
+// Margin on the sell price, against the average unit cost. Null when either is unknown.
+export function groupMargin(g: Pick<ProductGroup, 'sell_price' | 'unit_cost_avg'>): number | null {
+  if (g.sell_price == null || g.sell_price <= 0 || g.unit_cost_avg == null) return null;
+  return (g.sell_price - g.unit_cost_avg) / g.sell_price;
+}
+
+// A lot's own spec where it has one (a "Mixed" group spans unrelated parts),
+// else its group's.
+const lotLabelSource = (g: ProductGroup, l: ProductLot) => ({
+  category: g.category,
+  brand: l.brand ?? g.brand, capacity: l.capacity ?? g.capacity, generation: l.generation ?? g.generation,
+  type: l.type ?? g.type, classification: l.classification ?? g.classification, rank: l.rank ?? g.rank,
+  speed: l.speed ?? g.speed, interface: l.interface ?? g.interface, form_factor: l.form_factor ?? g.form_factor,
+  description: l.description ?? g.description, item_type: l.item_type ?? g.item_type, rpm: l.rpm ?? g.rpm,
+  order_id: l.order_id, po_line_no: l.po_line_no, part_number: l.part_number ?? g.part_number,
+  warehouse_short: l.warehouse_short, qty: l.qty,
+});
+
 const categoryChip = (c: string) =>
   c === 'RAM' ? 'info' : c === 'SSD' ? 'pos' : c === 'HDD' ? 'cool' : 'warn';
 
 export function InventoryProductTable({
   groups, showCost, seesStock, seesEbay, mayWork, sort, onSort, cols, selected, selectAllState, onToggleAll,
-  onToggleLot, onToggleGroup, onQuickView, onEditLot, onEbaySent,
+  onToggleLot, onToggleGroup, onQuickView, onEditLot, onEbaySent, onLabelPrinted,
 }: Props) {
   const { t, locale } = useT();
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -175,7 +204,9 @@ export function InventoryProductTable({
     + (cols.qty ? 1 : 0)
     + (cols.warehouse ? 1 : 0)
     + (showCost ? 1 : 0)
+    + (showCost && cols.totalCost ? 1 : 0)
     + (cols.sellPrice ? 1 : 0)
+    + (showCost && cols.margin ? 1 : 0)
     + (seesEbay ? 1 : 0);
 
   return (
@@ -203,8 +234,10 @@ export function InventoryProductTable({
           {cols.qty && sortableTh('qty', t('qty'), 'right')}
           {sortableTh('lots', t('iptLots'))}
           {cols.warehouse && sortableTh('warehouses', t('iptWarehouses'))}
-          {showCost && sortableTh('cost', t('eoCost'), 'right')}
+          {showCost && sortableTh('cost', t('unitCost'), 'right')}
+          {showCost && cols.totalCost && <th className="num">{t('totalCost')}</th>}
           {cols.sellPrice && sortableTh('sell', t('mktLegendSell'), 'right')}
+          {showCost && cols.margin && <th className="num" title={t('iptMarginTitle')}>{t('margin')}</th>}
           {sortableTh('collected', t('iptLastCollected'))}
           {seesEbay && <th style={{ minWidth: 220 }}>{t('ebColEbay')}</th>}
         </tr>
@@ -255,17 +288,17 @@ export function InventoryProductTable({
                       </span>
                     )}
                   </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--fg-subtle)', marginTop: 2 }}>
+                  <div style={{ fontSize: 11.5, color: 'var(--fg-subtle)', marginTop: 2, whiteSpace: 'nowrap' }}>
                     {productSpec(g)}
+                    {g.category === 'RAM' && knownShortCodes(g.short_codes).length > 0 && (
+                      <>
+                        {' · '}{t('ramShortCode')}: <span className="mono">{knownShortCodes(g.short_codes).join(', ')}</span>
+                      </>
+                    )}
                   </div>
-                  {g.category === 'RAM' && (
-                    <div style={{ fontSize: 11.5, marginTop: 3 }}>
-                      {t('ramShortCode')}: <span className="mono">{(g.short_codes ?? [null]).map(c => c ?? t('ramShortCodeUnknown')).join(', ')}</span>
-                    </div>
-                  )}
                 </td>
                 {cols.partNumber && (
-                  <td className="mono muted" style={{ fontSize: 11.5 }} title={manyPns ? pns.join('\n') : undefined}>
+                  <td className="mono muted" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }} title={manyPns ? pns.join('\n') : undefined}>
                     {g.part_number ?? '—'}
                     {manyPns && (
                       <div style={{ fontSize: 10.5, color: 'var(--fg-subtle)', marginTop: 2 }}>
@@ -277,18 +310,26 @@ export function InventoryProductTable({
                 {cols.qty && (
                   <td className="num">
                     <div className="mono" style={{ fontWeight: 600 }}>{g.qty}</div>
-                    <div style={{ fontSize: 10.5, color: 'var(--fg-subtle)', marginTop: 2 }}>
-                      {t('iptQtyBreakdown', { stock: g.qty_in_stock, transit: g.qty_in_transit })}
-                      {g.qty_reviewing ? ` · ${t('iptReviewingN', { n: g.qty_reviewing })}` : ''}
+                    <div style={{ fontSize: 10.5, color: 'var(--fg-subtle)', marginTop: 2, whiteSpace: 'nowrap' }}>
+                      {[
+                        g.qty_in_stock ? t('iptInStockN', { n: g.qty_in_stock }) : null,
+                        g.qty_in_transit ? t('iptInTransitN', { n: g.qty_in_transit }) : null,
+                        g.qty_reviewing ? t('iptReviewingN', { n: g.qty_reviewing }) : null,
+                      ].filter(Boolean).join(' · ')}
                     </div>
                   </td>
                 )}
-                <td className="muted" style={{ fontSize: 12 }}>
-                  {t('iptLotPoSummary', { lots: g.lot_count, pos: g.po_count })}
+                <td className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                  {t('iptLotsN', { n: g.lot_count })} · {t('iptPosN', { n: g.po_count })}
                 </td>
                 {cols.warehouse && (
                   <td className="muted" style={{ fontSize: 12 }}>
-                    {g.warehouses.length ? g.warehouses.join(', ') : '—'}
+                    {g.warehouses.length ? g.warehouses.join(', ') : (g.transit_to?.length ? null : '—')}
+                    {g.transit_to?.length ? (
+                      <div style={{ fontSize: 10.5, color: 'var(--fg-subtle)', marginTop: 2, whiteSpace: 'nowrap' }}>
+                        {t('iptTransitTo', { wh: g.transit_to.join(', ') })}
+                      </div>
+                    ) : null}
                   </td>
                 )}
                 {showCost && (
@@ -298,11 +339,22 @@ export function InventoryProductTable({
                       : `${fmtUSD0(g.unit_cost_min ?? 0, locale)}–${fmtUSD0(g.unit_cost_max ?? 0, locale)}`}
                   </td>
                 )}
+                {showCost && cols.totalCost && (
+                  <td className="num mono">{fmtUSD0((g.unit_cost_avg ?? 0) * g.qty, locale)}</td>
+                )}
                 {cols.sellPrice && (
                   <td className="num mono">
                     {g.sell_price == null ? <span className="muted">—</span> : fmtUSD(g.sell_price, locale)}
                   </td>
                 )}
+                {showCost && cols.margin && (() => {
+                  const m = groupMargin(g);
+                  return (
+                    <td className="num mono" style={{ color: m == null ? undefined : m < 0 ? 'var(--neg)' : undefined }}>
+                      {m == null ? <span className="muted">—</span> : `${(m * 100).toFixed(1)}%`}
+                    </td>
+                  );
+                })()}
                 <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
                   {g.collected_at ? (
                     <>
@@ -344,13 +396,13 @@ export function InventoryProductTable({
                           <th>{t('date')}</th>
                           <th>{t('iptCollected')}</th>
                           <th>{t('iptBy')}</th>
-                          {showCost && <th className="num">{t('eoCost')}</th>}
+                          {showCost && <th className="num">{t('unitCost')}</th>}
                           {cols.condition && <th>{t('condition')}</th>}
                           {cols.warehouse && <th>{t('warehouse')}</th>}
                           {cols.qty && <th className="num">{t('qty')}</th>}
                           <th>{t('status')}</th>
                           {seesEbay && <th>{t('ebColEbay')}</th>}
-                          <th className="col-actions" style={{ width: 90 }}>{t('actions')}</th>
+                          <th className="col-actions" style={{ width: 120 }}>{t('actions')}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -398,8 +450,8 @@ export function InventoryProductTable({
                                     )}
                                   </span>
                                 </span>
-                                {g.category === 'RAM' && (
-                                  <div style={{ marginTop: 4 }}>{t('ramShortCode')}: {l.short_code ?? t('ramShortCodeUnknown')}</div>
+                                {g.category === 'RAM' && l.short_code && (
+                                  <div style={{ marginTop: 4 }}>{t('ramShortCode')}: {l.short_code}</div>
                                 )}
                                 {l.serial_number && (
                                   <div style={{ marginTop: 5 }}>
@@ -462,6 +514,12 @@ export function InventoryProductTable({
                                   >
                                     <Icon name="eye" size={12} />
                                   </button>
+                                  {seesStock && (
+                                    <PrintStockLabelButton
+                                      lot={lotLabelSource(g, l)}
+                                      onPrinted={onLabelPrinted}
+                                    />
+                                  )}
                                   <button
                                     className="btn icon sm"
                                     title={mayWork ? t('edit') : t('invOpenDetails')}

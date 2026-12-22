@@ -37,6 +37,7 @@ const SCHEMA: Record<string, Validator> = {
   'analysis.collapsed':       isStringArray,
   'orders.cols':              isStringArray,
   'market.showStaleOnly':     isBoolean,
+  'market.howToHidden':       isBoolean,
   'submit.lastCategory':      isShortString,
   'scan.deskCamera':          isBoolean,
   // A camera's device label (e.g. "Jinhu's iPhone Camera"); deviceIds are

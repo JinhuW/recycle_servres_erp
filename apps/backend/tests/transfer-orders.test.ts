@@ -332,6 +332,122 @@ describe('POST /api/inventory/transfer-orders/:id/receive', () => {
   });
 });
 
+describe('POST /api/inventory/transfer-orders/:id/receive — counted per line', () => {
+  beforeEach(async () => { await resetDb(); });
+
+  // A whole move of an uncommitted sellable line holding at least 3 units.
+  async function moveMulti(token: string): Promise<Moved & { qty: number }> {
+    const inv = await api<{ items: InvRow[] }>('GET', '/api/inventory', { token });
+    const committed = await committedLineIds();
+    const line = inv.body.items.find(
+      (i) => (i.status === 'Reviewing' || i.status === 'Done') && i.warehouse_id && i.qty >= 3 && !committed.has(i.id),
+    );
+    if (!line) throw new Error('no multi-unit sellable line in seed');
+    const to = WAREHOUSES.find((w) => w !== line.warehouse_id)!;
+    const r = await api<{ transferOrderId: string }>('POST', '/api/inventory/transfer', {
+      token, body: { confirmDrafts: true, toWarehouseId: to, lines: [{ id: line.id, qty: line.qty }] },
+    });
+    expect(r.status).toBe(200);
+    return { id: line.id, from: line.warehouse_id!, to, orderId: r.body.transferOrderId, status: line.status, qty: line.qty };
+  }
+
+  it('a short count lands what arrived and leaves the rest in transit, order still Pending', async () => {
+    const { token } = await loginAs(ALEX);
+    const moved = await moveMulti(token);
+    const r = await api<{ ok: true; status: string }>(
+      'POST', `/api/inventory/transfer-orders/${moved.orderId}/receive`,
+      { token, body: { lines: [{ id: moved.id, qty: 2 }] } },
+    );
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('Pending');
+
+    const db = getTestDb();
+    const rows = await db`
+      SELECT id, qty, status, warehouse_id FROM order_lines WHERE transfer_order_id = ${moved.orderId} ORDER BY status
+    ` as unknown as Array<{ id: string; qty: number; status: string; warehouse_id: string }>;
+    expect(rows).toHaveLength(2);
+    const transit = rows.find((x) => x.status === 'In Transit')!;
+    const landed = rows.find((x) => x.status !== 'In Transit')!;
+    expect(transit.id).toBe(moved.id);
+    expect(transit.qty).toBe(moved.qty - 2);
+    expect(landed.qty).toBe(2);
+    expect(landed.status).toBe(moved.status);
+    expect(landed.warehouse_id).toBe(moved.to);
+    const ord = (await db`SELECT status FROM transfer_orders WHERE id = ${moved.orderId}`)[0] as { status: string };
+    expect(ord.status).toBe('Pending');
+
+    // Both halves still list under the order.
+    const list = await api<{ orders: Array<{ id: string; lines: Array<{ id: string; qty: number }> }> }>(
+      'GET', '/api/inventory/transfer-orders', { token },
+    );
+    const o = list.body.orders.find((x) => x.id === moved.orderId)!;
+    expect(o.lines.map((l) => l.qty).sort()).toEqual([2, moved.qty - 2].sort());
+
+    // Counting the rest closes the order.
+    const rest = await api<{ status: string }>(
+      'POST', `/api/inventory/transfer-orders/${moved.orderId}/receive`,
+      { token, body: { lines: [{ id: moved.id, qty: moved.qty - 2 }] } },
+    );
+    expect(rest.status).toBe(200);
+    expect(rest.body.status).toBe('Received');
+    const after = (await db`SELECT status FROM order_lines WHERE id = ${moved.id}`)[0] as { status: string };
+    expect(after.status).toBe(moved.status);
+  });
+
+  it('a full count per line behaves like receiving the whole order', async () => {
+    const { token } = await loginAs(ALEX);
+    const moved = await moveMulti(token);
+    const r = await api<{ status: string }>(
+      'POST', `/api/inventory/transfer-orders/${moved.orderId}/receive`,
+      { token, body: { lines: [{ id: moved.id, qty: moved.qty }] } },
+    );
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('Received');
+    const rows = await getTestDb()`SELECT qty, status FROM order_lines WHERE transfer_order_id = ${moved.orderId}`;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ qty: moved.qty, status: moved.status });
+  });
+
+  it('400 on a qty above what is in transit, a negative or fractional qty, a foreign line, or all zeros', async () => {
+    const { token } = await loginAs(ALEX);
+    const moved = await moveMulti(token);
+    const url = `/api/inventory/transfer-orders/${moved.orderId}/receive`;
+    for (const lines of [
+      [{ id: moved.id, qty: moved.qty + 1 }],
+      [{ id: moved.id, qty: -1 }],
+      [{ id: moved.id, qty: 1.5 }],
+      [{ id: '00000000-0000-4000-8000-000000000000', qty: 1 }],
+      [{ id: moved.id, qty: 0 }],
+    ]) {
+      const r = await api('POST', url, { token, body: { lines } });
+      expect(r.status).toBe(400);
+    }
+    const ln = (await getTestDb()`SELECT qty, status FROM order_lines WHERE id = ${moved.id}`)[0] as { qty: number; status: string };
+    expect(ln).toMatchObject({ qty: moved.qty, status: 'In Transit' });
+  });
+
+  it('discard after a reopen sends both halves of a split receipt home, units intact', async () => {
+    const { token } = await loginAs(ALEX);
+    const moved = await moveMulti(token);
+    const url = `/api/inventory/transfer-orders/${moved.orderId}`;
+    await api('POST', url + '/receive', { token, body: { lines: [{ id: moved.id, qty: 1 }] } });
+    await api('POST', url + '/receive', { token, body: { lines: [{ id: moved.id, qty: moved.qty - 1 }] } });
+    expect((await api('POST', url + '/reopen', { token })).status).toBe(200);
+    expect((await api('DELETE', url, { token })).status).toBe(200);
+    const db = getTestDb();
+    const ln = (await db`SELECT qty, status FROM order_lines WHERE id = ${moved.id}`)[0] as { qty: number; status: string };
+    expect(ln.status).toBe(moved.status);
+    const total = (await db`
+      SELECT COALESCE(SUM(qty),0)::int AS n,
+             COUNT(*) FILTER (WHERE status = 'In Transit' OR transfer_order_id IS NOT NULL)::int AS moving
+        FROM order_lines
+       WHERE order_id = (SELECT order_id FROM order_lines WHERE id = ${moved.id})
+         AND product_no = (SELECT product_no FROM order_lines WHERE id = ${moved.id})
+    `)[0] as { n: number; moving: number };
+    expect(total).toEqual({ n: moved.qty, moving: 0 });
+  });
+});
+
 describe('POST /api/inventory/transfer-orders/:id/reopen', () => {
   beforeEach(async () => { await resetDb(); });
 
