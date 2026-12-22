@@ -11,7 +11,7 @@ import {
   CITY_BUCKETS, cityBucket, cityRegions, cityStanding, EMPTY_CITY_FILTER, easternClock, filterCities, isSlug, lastDoneSearch,
   marketplaceUrl, normalizeSlug, openSearch, withCityNames, type CityBucket, type CityFilter,
 } from './fleetBoard';
-import { agoLabel, ConfirmDialogBody, EmptyRow, Legend, UnavailableCard, useFleetMirror, useFleetPoll } from './shared';
+import { agoLabel, ConfirmDialogBody, EmptyRow, Legend, FleetNotConnected, UnavailableCard, useFleetMirror, useFleetPoll } from './shared';
 
 // ─── Cities ───────────────────────────────────────────────────────────────────
 // The catalog the queue works from. A new city starts disabled with a
@@ -54,7 +54,7 @@ export function FleetCitiesTab() {
   const [rules, setRules] = useState(false);
   const [filter, setFilter] = useState<CityFilter>(EMPTY_CITY_FILTER);
 
-  if (data === 'unavailable') return <UnavailableCard text={t('fleetNotServed')} />;
+  if (data === 'unavailable') return <FleetNotConnected />;
   const items = data?.items.filter(i => i.enabled).map(i => i.name) ?? [];
   const cities = data?.cities ?? [];
   const by = (b: CityBucket) => cities.filter(c => cityBucket(c) === b).length;
@@ -72,7 +72,8 @@ export function FleetCitiesTab() {
       </div>
       <section className="card fleet-card" aria-label={t('fleetCitiesTitle')}>
         {data === null ? <TableSkeleton rows={6} cols={8} />
-          : <CitiesTable cities={cities} items={items} done={data.done} filter={filter} onFilter={setFilter} onChanged={reload} />}
+          : <CitiesTable cities={cities} items={items} done={data.done} filter={filter} onFilter={setFilter} onChanged={reload}
+              onAdd={() => setAdding(true)} />}
       </section>
       {adding && data && (
         <AddCityDialog cities={cities} onClose={() => setAdding(false)} onChanged={reload} />
@@ -82,9 +83,9 @@ export function FleetCitiesTab() {
   );
 }
 
-export function CitiesTable({ cities, items, done, filter, onFilter, onChanged, now = Date.now() }: {
+export function CitiesTable({ cities, items, done, filter, onFilter, onChanged, onAdd, now = Date.now() }: {
   cities: readonly FleetCity[]; items: readonly string[]; done: readonly FleetTask[];
-  filter: CityFilter; onFilter: (f: CityFilter) => void; onChanged: () => void; now?: number;
+  filter: CityFilter; onFilter: (f: CityFilter) => void; onChanged: () => void; onAdd?: () => void; now?: number;
 }) {
   const { t, locale } = useT();
   const mirror = useFleetMirror();
@@ -184,7 +185,13 @@ export function CitiesTable({ cities, items, done, filter, onFilter, onChanged, 
             </tr>
           </thead>
           <tbody>
-            {shown.length === 0 && <EmptyRow cols={cols}>{cities.length === 0 ? t('fleetCitiesNone') : t('fleetCitiesNoMatch')}</EmptyRow>}
+            {shown.length === 0 && <EmptyRow cols={cols}>{cities.length === 0 ? <>
+              <p>{t('fleetCitiesNone')}</p>
+              {onAdd && !mirror && <button type="button" className="btn primary sm" onClick={onAdd}>{t('fleetCityAdd')}</button>}
+            </> : <>
+              <p>{t('fleetCitiesNoMatch')}</p>
+              <button type="button" className="btn sm" onClick={() => onFilter(EMPTY_CITY_FILTER)}>{t('fpClear')}</button>
+            </>}</EmptyRow>}
             {shown.map(c => {
               const bucket = cityBucket(c);
               const standing = cityStanding(c);

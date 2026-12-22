@@ -49,7 +49,7 @@ const ACCOUNT: FbChatAccountRow = {
 const noop = () => undefined;
 const listProps = {
   failed: false, onRetry: noop, openId: null, oneAccount: false,
-  search: '', onSearch: noop, query: '', filter: 'all' as const, onFilter: noop, now: NOW,
+  search: '', onSearch: noop, query: '', filter: 'all' as const, onFilter: noop, onClear: noop, now: NOW,
 };
 const convoProps = {
   thread: THREAD, account: ACCOUNT, pacing: { pace: 1, gapSec: 20 }, onSend: async () => true, onUpload: async () => 'm',
@@ -111,6 +111,9 @@ describe('chat list', () => {
     expect(empty({ filter: 'unread', oneAccount: true })).toContain('fbcc_emptyUnreadAccount');
     expect(empty({ filter: 'failed' })).toContain('fbcc_emptyFailed');
     expect(empty({ filter: 'failed', query: 'ram' })).toContain('fbcc_emptySearch');
+    // A filtered or searched list offers the way back; the whole inbox has none to offer.
+    expect(empty({ filter: 'unread' })).toContain('fbcc_showAll');
+    expect(empty({})).not.toContain('fbcc_showAll');
     const failed = renderToString(<ChatList {...listProps} threads={null} failed />);
     expect(failed).toContain('fbcc_loadFailed');
     expect(failed).toContain('fbcc_tryAgain');

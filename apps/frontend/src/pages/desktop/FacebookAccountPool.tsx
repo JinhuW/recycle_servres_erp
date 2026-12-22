@@ -126,9 +126,9 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
   };
   const audit = (no: number, kind: 'copied' | 'revealed', field: FbPoolSecretField) =>
     void poolApi.event(no, kind, field).catch(() => undefined);
-  // A manager opens on the accounts free to hand out; a purchaser has no table
-  // to filter.
-  const [filter, setFilter] = useState<PoolStatus | 'all' | 'healthy'>(manager ? 'available' : 'all');
+  // Opens on every account: a status filter that starts pressed hid the whole
+  // pool whenever that status was empty.
+  const [filter, setFilter] = useState<PoolStatus | 'all' | 'healthy'>('all');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<{ col: number; dir: 'asc' | 'desc' }>({ col: 0, dir: 'asc' });
   const sortBy = (col: number) =>
@@ -237,7 +237,19 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
   // purchaser's picker, the one way to take a particular account.
   const rack = () => (
     <section className="fp-rack" aria-label={t('fpRack')}>
-      <div className="fp-legend">
+      <div className="fp-legend" role="group" aria-label={t('fpRack')}>
+        {manager && (
+          <button
+            type="button"
+            className="fp-legend-item fp-all"
+            aria-pressed={filter === 'all'}
+            onClick={() => setFilter('all')}
+          >
+            <i className="fp-dot" />
+            <span>{t('fpAll')}</span>
+            <b>{accounts.length}</b>
+          </button>
+        )}
         {manager && healthy && (
           <button
             type="button"
@@ -580,7 +592,29 @@ export function FacebookAccountPool({ snapshot, onSnapshot, showToast, fleet = n
                     {!visible.length && (
                       <tr>
                         <td colSpan={COLUMNS.length + 1} className="fp-empty">
-                          {t('fpNoMatch')}
+                          {accounts.length === 0 ? (
+                            <>
+                              <p>{t('fpEmptyPool')}</p>
+                              <button type="button" className="btn primary sm" onClick={() => setImporting(true)}>
+                                <Icon name="upload" size={12} />
+                                {t('fpImport')}
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <p>{t('fpNoMatch')}</p>
+                              <button
+                                type="button"
+                                className="btn sm"
+                                onClick={() => {
+                                  setFilter('all');
+                                  setQuery('');
+                                }}
+                              >
+                                {t('fpClear')}
+                              </button>
+                            </>
+                          )}
                         </td>
                       </tr>
                     )}

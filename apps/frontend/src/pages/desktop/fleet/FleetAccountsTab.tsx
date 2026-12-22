@@ -17,7 +17,7 @@ import { fleetWorkerPath, hrefFor, onLinkClick } from '../../../lib/route';
 import { ActivityAside } from '../FleetWorkers';
 import { dueLabel, easternClock, easternDateTime, easternDay, isQuarantined, maskUid } from './fleetBoard';
 import {
-  DEFAULT_FLEET_ROW_FILTER, EMPTY_FLEET_ROW_FILTER, FLEET_ROW_SORT_COLS, filterFleetRows, fleetRowCounts, fleetRowHosts, fleetRows, fleetRunning,
+  EMPTY_FLEET_ROW_FILTER, FLEET_ROW_SORT_COLS, filterFleetRows, fleetRowCounts, fleetRowHosts, fleetRows, fleetRunning,
   fleetCloakRoom, releasableRows, rowCloakSwitchable, rowOwnSlot, rowProxy, rowStockRevertible, rowRetirable, sortFleetRows,
   type FleetCloakRoom, type FleetPoolAccount, type FleetRow, type FleetRowFilter, type FleetRowSortCol,
 } from './fleetRows';
@@ -25,7 +25,7 @@ import { AccountBriefCell } from './accountBrief';
 import { AddHostDialog, FleetRack, ReleaseDialog } from './FleetHosts';
 import { STATE_CHIP as PROXY_CHIP, STATE_KEY as PROXY_KEY } from './FleetProxiesTab';
 import {
-  AcceptProfileButton, agoLabel, BudgetRing, ConfirmDialogBody, COORDINATOR_POLL_MS, EmptyRow, EngineChip, MarkHealthyButton, RestartWorkerButton, ParkDialog, ReleaseParkedDialog, RetireSlotDialog, resumeWaiting, UnavailableCard, useFleetMirror, useFleetPoll,
+  AcceptProfileButton, agoLabel, BudgetRing, ConfirmDialogBody, COORDINATOR_POLL_MS, EmptyRow, EngineChip, MarkHealthyButton, RestartWorkerButton, ParkDialog, ReleaseParkedDialog, RetireSlotDialog, resumeWaiting, FleetNotConnected, UnavailableCard, useFleetMirror, useFleetPoll,
   WorkerStateChip,
 } from './shared';
 
@@ -78,7 +78,7 @@ export function FleetAccountsTab() {
   const reload = useCallback(() => { reloadErp(); reloadCoordinator(); }, [reloadErp, reloadCoordinator]);
   const [adding, setAdding] = useState(false);
   const [releasing, setReleasing] = useState(false);
-  const [filter, setFilter] = useState<FleetRowFilter>(DEFAULT_FLEET_ROW_FILTER);
+  const [filter, setFilter] = useState<FleetRowFilter>(EMPTY_FLEET_ROW_FILTER);
   const table = useRef<HTMLElement>(null);
   const rows = useMemo(() => data && data !== 'unavailable' ? fleetRows(data) : [], [data]);
   const showWorker = useCallback((workerId: string) => {
@@ -86,7 +86,7 @@ export function FleetAccountsTab() {
     table.current?.scrollIntoView({ block: 'nearest' });
   }, []);
 
-  if (data === 'unavailable') return <UnavailableCard text={t('fleetNotServed')} />;
+  if (data === 'unavailable') return <FleetNotConnected />;
   const hosts = data?.hosts ?? [];
   const release = data?.release ?? null;
   const image = hosts.find(h => h.desired.image)?.desired.image || null;

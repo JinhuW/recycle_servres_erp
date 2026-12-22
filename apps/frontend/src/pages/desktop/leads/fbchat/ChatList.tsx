@@ -1,4 +1,5 @@
 import { FB_CHAT_THREAD_FILTERS, type FbChatThreadFilter, type FbChatThreadRow } from '@recycle-erp/shared';
+import { FilterChips } from '../../../../components/FilterChips';
 import { Icon } from '../../../../components/Icon';
 import { fmtDateShort } from '../../../../lib/format';
 import { useT } from '../../../../lib/i18n';
@@ -14,6 +15,9 @@ const LIST_CAP = 500;
 
 const FILTER_KEY: Record<FbChatThreadFilter, string> = {
   all: 'fbcc_filterAll', unread: 'fbcc_filterUnread', failed: 'fbcc_filterFailed',
+};
+const FILTER_TONE: Record<FbChatThreadFilter, string> = {
+  all: 'var(--fg-subtle)', unread: 'var(--accent)', failed: 'var(--neg)',
 };
 
 /** A clock time today, a weekday this week, a date before that. */
@@ -40,6 +44,8 @@ export type ChatListProps = {
   query: string;
   filter: FbChatThreadFilter;
   onFilter: (filter: FbChatThreadFilter) => void;
+  /** Back to every chat: no search, no filter. */
+  onClear: () => void;
   now: number;
 };
 
@@ -58,13 +64,8 @@ export function ChatList(p: ChatListProps) {
           />
         </label>
         <div className="fbcc-tools-row">
-          <div className="seg" role="group" aria-label={t('fbcc_show')}>
-            {FB_CHAT_THREAD_FILTERS.map(f => (
-              <button key={f} type="button" className={p.filter === f ? 'active' : ''} aria-pressed={p.filter === f} onClick={() => p.onFilter(f)}>
-                {t(FILTER_KEY[f])}
-              </button>
-            ))}
-          </div>
+          <FilterChips label={t('fbcc_show')} value={p.filter} onChange={p.onFilter}
+            chips={FB_CHAT_THREAD_FILTERS.map(f => ({ key: f, label: t(FILTER_KEY[f]), tone: FILTER_TONE[f] }))} />
           {p.threads && (
             <span className="fbcc-count">{t(n >= LIST_CAP ? 'fbcc_countCapped' : 'fbcc_count', { n: n.toLocaleString(locale) })}</span>
           )}
@@ -75,7 +76,10 @@ export function ChatList(p: ChatListProps) {
           ? <div className="fbcc-empty" role="alert">{t('fbcc_loadFailed')}<button type="button" className="btn sm" onClick={p.onRetry}>{t('fbcc_tryAgain')}</button></div>
           : <div className="fbcc-empty">{t('fbcc_loading')}</div>
       ) : n === 0 ? (
-        <div className="fbcc-empty">{emptyText(p, t)}</div>
+        <div className="fbcc-empty">
+          {emptyText(p, t)}
+          {(p.query || p.filter !== 'all') && <button type="button" className="btn sm" onClick={p.onClear}>{t('fbcc_showAll')}</button>}
+        </div>
       ) : (
         <ul className="fbcc-convs">
           {p.threads.map(c => <ChatRow key={c.id} chat={c} open={c.id === p.openId} oneAccount={p.oneAccount} now={p.now} />)}

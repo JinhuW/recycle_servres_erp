@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { FilterChips } from '../../../components/FilterChips';
 import { Icon } from '../../../components/Icon';
+import { NotConnectedCard } from '../../../components/NotConnectedCard';
 import { Modal } from '../../../components/Modal';
 import { ApiError } from '../../../lib/api';
 import { handleFetchError, showSuccessToast, showWarnToast } from '../../../lib/errorToast';
@@ -123,6 +125,14 @@ export function useFleetPoll<T>(load: () => Promise<T>, ms: number = FLEET_POLL_
 export const isNotServed = (err: unknown): boolean =>
   err instanceof ApiError && (err.status === 404 || err.status === 501 || err.status === 503);
 
+/** The fleet's routes aren't answering on this ERP: every tab but the pool
+ *  is empty until they do. */
+export function FleetNotConnected() {
+  const { t } = useT();
+  return <NotConnectedCard title={t('fleetNotConnectedTitle')} what={t('fleetNotConnectedWhat')} who={t('fleetNotConnectedWho')}
+    actions={[{ to: '/fleet/pool', label: t('fleetNotConnectedPool') }]} />;
+}
+
 export function UnavailableCard({ text }: { text: string }) {
   return (
     <div className="card">
@@ -201,16 +211,8 @@ export function Legend<K extends string>({ buckets, counts, value, onChange, lab
 }) {
   const all = ['all', ...buckets] as (K | 'all')[];
   return (
-    <div className="fp-legend fleet-legend" role="group">
-      {all.map(k => (
-        <button key={k} type="button" className={`fp-legend-item ${dotClass(k)}`} aria-pressed={value === k}
-          title={hint?.(k)} onClick={() => onChange(value === k && k !== 'all' ? 'all' : k)}>
-          <i className="fp-dot" />
-          <span>{label(k)}</span>
-          <b>{counts[k]}</b>
-        </button>
-      ))}
-    </div>
+    <FilterChips className="fleet-legend" value={value} onChange={onChange}
+      chips={all.map(k => ({ key: k, label: label(k), count: counts[k], hint: hint?.(k), className: dotClass(k) }))} />
   );
 }
 

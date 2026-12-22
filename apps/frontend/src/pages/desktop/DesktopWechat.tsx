@@ -24,7 +24,7 @@ import { Icon } from '../../components/Icon';
 import { RefinePanel } from '../../components/RefinePanel';
 import { Skeleton, TableSkeleton } from '../../components/Skeleton';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
-import { useMayWork } from '../../lib/access';
+import { useCan, useMayWork } from '../../lib/access';
 import { ApiError } from '../../lib/api';
 import { handleFetchError, showSuccessToast } from '../../lib/errorToast';
 import { relTime } from '../../lib/format';
@@ -65,6 +65,7 @@ import { ActivityTab } from './WechatActivity';
 import { PopularTab } from './WechatPopular';
 import { FlowCard, MoodChip, SentimentCard, TradersCard } from './WechatMarketCards';
 import { Hi } from './FleetAccounts';
+import { NotConnectedCard } from '../../components/NotConnectedCard';
 import '../../styles/facebookPool.css';
 
 // ─── Monitors ▸ WeChat ────────────────────────────────────────────────────────
@@ -105,6 +106,7 @@ const SIGNAL_CLASS: Record<'info' | 'accent' | 'muted', string> = {
 export function DesktopWechat() {
   const { t, locale } = useT();
   const mayWork = useMayWork('wechat.view');
+  const can = useCan();
   const { path } = useRoute();
   const routed = matchWechatDay(path)?.date ?? null;
 
@@ -347,19 +349,14 @@ export function DesktopWechat() {
     </nav>
   );
 
+  const canConnect = can('settings.manage');
   if (days && days.length === 0) {
     return (
       <>
         {head}
-        <div className="card">
-          <div className="card-body wx-empty">
-            <Icon name="chats" size={18} />
-            <div>
-              <b>{t('wxEmptyTitle')}</b>
-              <p>{t('wxEmptyBody')}</p>
-            </div>
-          </div>
-        </div>
+        <NotConnectedCard title={t('wxEmptyTitle')} what={t('wxEmptyBody')}
+          who={t(canConnect ? 'wxEmptyWhoManager' : 'wxEmptyWho')}
+          actions={canConnect ? [{ to: '/settings?section=connectors', label: t('wxEmptyOpenConnectors') }] : []} />
       </>
     );
   }
