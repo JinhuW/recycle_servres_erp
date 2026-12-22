@@ -2094,6 +2094,33 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 
 ## Sell orders
 
+- **Money state and stage locking** (unreleased (RS-744)).
+  - The order summary shows **Received** (RMB Flow receipts and linked bank
+    payments, converted into the order's currency), **Balance due** and
+    **Margin** (profit over cost, coloured by sign) under the total. A short
+    payment reads "Remaining $X" in amber, not as an error; a paid order
+    reads Paid in full. Received is shown to those who can read RMB Flow or
+    bank payments, margin to those who can read costs.
+  - The list has a **Due** column: what is still owed from Shipped on, with
+    the invoice due date ("by Dec 15"; "Overdue since Dec 15" in red once it passes). A Done order with
+    no receipt or payment linked reads **No receipt** there, and its page
+    opens with a red "Done, but no receipt is linked" banner.
+  - **From Shipped on, the products, prices, customer and currency are what
+    the customer was sent**: they read as on a Done order, behind an
+    **Amend…** button that asks why. The reason is stored as an `amended`
+    event in History. The API refuses the change without one (409
+    `amend_required`), for edits, Adjust total and Move lines alike. Status
+    moves, notes and evidence stay open.
+  - The status dialog names its note for the step (Shipping note, Invoice
+    note, Payment note). **Awaiting payment asks for the invoice amount and
+    due date** (Use order total fills the amount); both show with the step's
+    evidence. Mark shipped no longer says the customer is notified.
+  - Archive is a plain button: archiving only hides the order.
+  - Creating an order from inventory shows, per line, how many units other
+    orders hold, and caps the quantity at what is free. A lot taken by
+    someone else meanwhile is marked on its line with what is free and who
+    holds the rest (API: `code: committed_elsewhere` with the conflict).
+    Profit and margin there are coloured by sign.
 - **The list's Total is in the order's own currency** (v1.420.1): ¥ and the RMB
   amount on an RMB order, the same figure as the order's page, and $ on a USD
   order. The status tiles, the Excel export and the add-to-order picker stay in
@@ -2861,6 +2888,17 @@ manager, or a purchaser given the desk, v1.509.0) posts it, records what sold, a
 around checking inventory, not shipping: no buyer, shipping or fee details are
 shown.
 
+- **Publish waits for eBay** (unreleased (RS-744)): while eBay isn't set up
+  or connected, a listing's Publish to eBay is disabled and says why, with a
+  link to Settings ▸ eBay (or, for someone who can't open Settings, who to
+  ask). Pasting the eBay link still works. `GET /api/ebay/desk` answers
+  whether Publish can reach eBay and the fee rate recent confirmed sales
+  paid.
+- **Send to eBay estimates the net** (unreleased (RS-744)): under the rows
+  it shows the sales if every unit sells, eBay's fees at the rate of the last
+  180 days' confirmed sales (or that none are known yet), the units' cost
+  (for those who can read costs) and the estimated net and margin.
+
 - **Sending stock** (managers). Tick lots in Inventory and press **Send to
   eBay** in the selection bar to send them together, one listing per lot
   (v1.480.0). **Send to eBay** is also in each sellable lot's
@@ -2965,6 +3003,12 @@ ends — the goods come back (**Return**) or the customer keeps them at a
 lower price (**Discount**). Purchasers never see the page or the API. In the
 sidebar the page is **Sell orders ▸ After-sales**, beside **Orders**, the
 sell-order list (v1.531.0; a top-level entry before).
+
+- **Resolving asks for the settlement** (unreleased (RS-744)): moving a case
+  to Resolved opens a dialog with the resolution and amount, and Move stays
+  off until both are set. A new case's amount follows the picked products'
+  quantity × sale price (in dollars) until someone types one; the hint under
+  it says what it came from.
 
 - **Opening a case** (v1.251.0). `#/after-sales/new`, or the After-sales
   button on a sell order's page or its row in the list (v1.256.0). The form loads the order, refuses one that is
