@@ -651,6 +651,8 @@ bankTx.post('/:id/link', async (c) => {
   // the rows as this transaction holds them, not on a snapshot a rival
   // ignore, pair or link could have moved past.
   let done: { kind: string; orderTxnFilled: boolean };
+  // Set inside the transaction; read after it.
+  const seen: { payer: { payment: string; name: string | null } | null } = { payer: null };
   try {
     done = await sql.begin(async (tx) => {
       // A link can void or move the PO's RMB entries (0199), on this manager's behalf.
@@ -688,9 +690,12 @@ bankTx.post('/:id/link', async (c) => {
         // take turns. The Payments page links a second on purpose and sends
         // no such flag.
         const sole = body.sole === true && !commission;
-        const order = await tx<{ archived_at: Date | null }[]>`
-          SELECT archived_at FROM orders WHERE id = ${orderId} ${sole ? tx`FOR NO KEY UPDATE` : tx``}`;
+        const order = await tx<{ archived_at: Date | null; payment: string; payer_name: string | null }[]>`
+          SELECT o.archived_at, o.payment, u.name AS payer_name
+          FROM orders o LEFT JOIN users u ON u.id = o.paid_by
+          WHERE o.id = ${orderId} ${sole ? tx`FOR NO KEY UPDATE OF o` : tx``}`;
         if (order.length === 0) throw new BankRefusal(404, 'Order not found');
+        seen.payer = { payment: order[0].payment, name: order[0].payer_name };
         // The picker never offers an archived PO; a typed or stale id is refused
         // the same way, since an archived PO is out of every money reader and a
         // payment linked to it would vanish from both sides.
@@ -743,6 +748,10 @@ bankTx.post('/:id/link', async (c) => {
   return c.json({
     ok: true, orderId: orderId ?? null, sellOrderId: sellOrderId ?? null,
     linkKind: done.kind, orderTxnFilled: done.orderTxnFilled,
+    // The PO's payer, for a cost payment only: money from the company's
+    // account on a PO saved as self-paid is the Payments page's cue to ask
+    // whether the PO should say Business Account.
+    ...(seen.payer && done.kind === 'payment' ? { orderPayment: seen.payer.payment, orderPaidByName: seen.payer.name } : {}),
   });
 });
 

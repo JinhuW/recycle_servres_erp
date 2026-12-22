@@ -909,6 +909,8 @@ const zh: Record<string, string> = {
   paySelfShort: '自费',
   payBusinessShort: '公司',
   paySaveFirstRmb: '先保存，把此采购单的成本改为人民币流水，再在这里记录付款。',
+  payBankLinkedOnRmb: '公司账户的 {no} 已关联到此采购单。',
+  paySwitchToBusiness: '改为公司账户',
   payPayerLocked: '经理已记账此采购单的成本，只有经理可以更改付款人。',
 
   // ── Mobile OrderDetail ──
@@ -5737,6 +5739,12 @@ const zh: Record<string, string> = {
   payMatchSeller: '卖家 {name}',
   payMatchAffinity: '常用采购员',
   payLinkedToast: '已关联 {id}',
+  paySwitchTitle: '把采购单改为公司账户付款？',
+  paySwitchMsg: '{id} 记录为 {name} 付款。这笔款项来自公司账户，采购单也应如此记录。它的人民币流水记录会被作废，可以恢复。',
+  paySwitchMsgNoName: '{id} 记录为个人付款。这笔款项来自公司账户，采购单也应如此记录。它的人民币流水记录会被作废，可以恢复。',
+  paySwitchConfirm: '改为公司账户',
+  paySwitchKeep: '保持不变',
+  paySwitchedToast: '{id} 已改为公司账户付款',
   payLinkedFilledToast: '已关联 {id} —— 并已回填交易号',
   payLinkedCommissionToast: '已关联到 {id} 的佣金',
   payUnlinkedToast: '已取消关联',

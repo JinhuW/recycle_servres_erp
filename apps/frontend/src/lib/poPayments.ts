@@ -2,6 +2,7 @@
 
 export type LedgerLink = {
   linkKind: 'payment' | 'refund' | 'commission' | null;
+  paymentNo?: number;
   // Optional: absent from an API older than v1.127.0, where it means settled.
   settleStatus?: 'settled' | 'pending' | 'failed' | 'reversed';
 };
@@ -11,6 +12,11 @@ export type LedgerLink = {
  *  pending counts, as the money is on its way. */
 export function hasLiveCostPayment(payments: readonly LedgerLink[]): boolean {
   return payments.some(p => p.linkKind === 'payment' && p.settleStatus !== 'failed' && p.settleStatus !== 'reversed');
+}
+
+/** The first payment that still stands, for naming it. */
+export function liveCostPayment<T extends LedgerLink>(payments: readonly T[]): T | null {
+  return payments.find(p => hasLiveCostPayment([p])) ?? null;
 }
 
 /** What one read of the ledger said, and which read it was. */

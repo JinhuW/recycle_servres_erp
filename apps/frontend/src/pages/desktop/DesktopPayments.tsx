@@ -362,6 +362,10 @@ type ActResult = {
   orderTxnFilled?: boolean;
   // /join and /leave: the payment the transaction ended up in.
   paymentNo?: number;
+  // /link to a PO's cost: who the PO says paid.
+  orderId?: string | null;
+  orderPayment?: 'company' | 'self';
+  orderPaidByName?: string | null;
 };
 
 // Vertical padding is zeroed because the 32px height is smaller than
@@ -603,10 +607,31 @@ export function DesktopPayments({ onToast }: { onToast: Toast }) {
     }
   };
 
+  // Company money linked as the cost of a PO saved as self-paid: the PO
+  // names the wrong payer, so ask whether it should say Business Account.
+  // Asked here, where every link passes, rather than in the row and the drawer.
+  const [switchAsk, setSwitchAsk] = useState<{ orderId: string; payer: string | null } | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const switchToBusiness = async () => {
+    if (!switchAsk || switching) return;
+    setSwitching(true);
+    try {
+      await api.patch(`/api/orders/${encodeURIComponent(switchAsk.orderId)}`, { payment: 'company' });
+      onToast(t('paySwitchedToast', { id: switchAsk.orderId }));
+      setSwitchAsk(null);
+      afterMutation();
+    } catch (e) {
+      handleFetchError(e);
+    } finally {
+      setSwitching(false);
+    }
+  };
+
   const act = async (path: string, body?: unknown): Promise<ActResult | null> => {
     try {
       const r = await api.post<ActResult>(`/api/bank-transactions/${path}`, body ?? {});
       afterMutation();
+      if (r.orderPayment === 'self' && r.orderId) setSwitchAsk({ orderId: r.orderId, payer: r.orderPaidByName ?? null });
       return r;
     } catch (e) {
       handleFetchError(e);
@@ -946,6 +971,17 @@ export function DesktopPayments({ onToast }: { onToast: Toast }) {
           members={members}
           refresh={afterMutation}
           onClose={() => setDrawer(null)}
+        />
+      )}
+      {switchAsk && (
+        <ConfirmDialog
+          title={t('paySwitchTitle')}
+          message={t(switchAsk.payer ? 'paySwitchMsg' : 'paySwitchMsgNoName', { id: switchAsk.orderId, name: switchAsk.payer ?? '' })}
+          confirmLabel={t('paySwitchConfirm')}
+          cancelLabel={t('paySwitchKeep')}
+          busy={switching}
+          onCancel={() => setSwitchAsk(null)}
+          onConfirm={() => void switchToBusiness()}
         />
       )}
       {rulesOpen && (
