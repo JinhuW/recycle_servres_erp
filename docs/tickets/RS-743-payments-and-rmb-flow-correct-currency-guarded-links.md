@@ -7,7 +7,7 @@ priority: P1
 created: 2026-12-21
 reporter: jinhu
 branch: JinhuW/rs-743-payments
-pr:
+pr: 1438
 version: 1.539.0
 related: []
 ---

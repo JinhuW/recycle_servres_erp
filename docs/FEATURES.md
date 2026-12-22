@@ -2094,7 +2094,7 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 
 ## Sell orders
 
-- **Money state and stage locking** (unreleased (RS-744)).
+- **Money state and stage locking** (v1.540.0).
   - The order summary shows **Received** (RMB Flow receipts and linked bank
     payments, converted into the order's currency), **Balance due** and
     **Margin** (profit over cost, coloured by sign) under the total. A short
@@ -2888,13 +2888,13 @@ manager, or a purchaser given the desk, v1.509.0) posts it, records what sold, a
 around checking inventory, not shipping: no buyer, shipping or fee details are
 shown.
 
-- **Publish waits for eBay** (unreleased (RS-744)): while eBay isn't set up
+- **Publish waits for eBay** (v1.540.0): while eBay isn't set up
   or connected, a listing's Publish to eBay is disabled and says why, with a
   link to Settings ▸ eBay (or, for someone who can't open Settings, who to
   ask). Pasting the eBay link still works. `GET /api/ebay/desk` answers
   whether Publish can reach eBay and the fee rate recent confirmed sales
   paid.
-- **Send to eBay estimates the net** (unreleased (RS-744)): under the rows
+- **Send to eBay estimates the net** (v1.540.0): under the rows
   it shows the sales if every unit sells, eBay's fees at the rate of the last
   180 days' confirmed sales (or that none are known yet), the units' cost
   (for those who can read costs) and the estimated net and margin.
@@ -3004,7 +3004,7 @@ lower price (**Discount**). Purchasers never see the page or the API. In the
 sidebar the page is **Sell orders ▸ After-sales**, beside **Orders**, the
 sell-order list (v1.531.0; a top-level entry before).
 
-- **Resolving asks for the settlement** (unreleased (RS-744)): moving a case
+- **Resolving asks for the settlement** (v1.540.0): moving a case
   to Resolved opens a dialog with the resolution and amount, and Move stays
   off until both are set. A new case's amount follows the picked products'
   quantity × sale price (in dollars) until someone types one; the hint under

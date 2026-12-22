@@ -2,13 +2,13 @@
 id: RS-744
 title: Sell orders: money state, stage locking, after-sales and eBay guards
 type: bug
-status: in-progress
+status: done
 priority: P1
 created: 2026-12-21
 reporter: jinhu
-branch: JinhuW/ui-review-tickets
+branch: JinhuW/rs-744-sales
 pr:
-version:
+version: 1.540.0
 related: []
 ---
 
