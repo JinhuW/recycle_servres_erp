@@ -27,6 +27,7 @@ describe('PATCH /api/me/preferences allowlist', () => {
         'analysis.collapsed': ['ram'],
         'orders.cols': ['id'],
         'market.showStaleOnly': true,
+        'market.howToHidden': true,
         'submit.lastCategory': 'SSD',
         'scan.deskCamera': true,
         'scan.cameraLabel': "Jinhu's iPhone Camera",

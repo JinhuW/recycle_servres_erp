@@ -35,6 +35,8 @@ export type PrefMap = {
   'analysis.collapsed': string[];
   'orders.cols': string[];
   'market.showStaleOnly': boolean;
+  // The Market page's how-to banner, once a buyer has read it.
+  'market.howToHidden': boolean;
   // Category the PO submit form pre-selects for its first line. Every category
   // stays one click away in the add control — this only saves re-picking when
   // someone works through a pallet of one kind.
