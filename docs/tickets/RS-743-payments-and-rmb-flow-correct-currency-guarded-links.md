@@ -2,13 +2,13 @@
 id: RS-743
 title: Payments and RMB Flow: correct currency, guarded links and ignores
 type: bug
-status: in-progress
+status: done
 priority: P1
 created: 2026-12-21
 reporter: jinhu
-branch: JinhuW/ui-review-tickets
+branch: JinhuW/rs-743-payments
 pr:
-version:
+version: 1.539.0
 related: []
 ---
 

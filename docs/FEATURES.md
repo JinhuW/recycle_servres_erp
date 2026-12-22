@@ -1518,7 +1518,7 @@ history.
 
 ## Clients (the people we buy from)
 
-- **Add and Edit check the name in the form** (unreleased, RS-743): an
+- **Add and Edit check the name in the form** (v1.539.0, RS-743): an
   empty name is marked on the field with *A name is required.*, not in a
   blocking dialog. Counts read right in the singular (*1 person you buy
   from*, *1 PO*, *1 unit*), and the buttons use the design system's
@@ -3067,7 +3067,7 @@ PO's commission, or to sell orders (v1.257.0). Everything the Business
 Account paid lives here; the RMB Flow is for money that did not go through
 it.
 
-- **Guarded links and ignores, amounts in their own currency** (unreleased,
+- **Guarded links and ignores, amounts in their own currency** (v1.539.0,
   RS-743).
   - Every amount on the page (row, drawer, transactions, rule preview,
     internal transactions) is printed in the payment's own currency: a EUR
@@ -3181,7 +3181,7 @@ it.
   rule-ignored PayPal charge still pairs with its trailing Mercury settlement,
   which is then ignored with it. Everything still unlinked from before
   2026-08-01 was ignored once, by migration, in the same release.
-  - Since RS-743 (unreleased): a rule needs at least 3 characters (the editor
+  - Since v1.539.0 (RS-743): a rule needs at least 3 characters (the editor
     and the API both refuse a shorter one); a payment with a dispute on any of
     its transactions, or still pending, is never ignored by a rule (a pending
     one is taken by the first sync after it settles); and the preview, the
@@ -3259,7 +3259,7 @@ it.
   - **New internal transaction** opens a form (name required, note, and
     transactions to file) and saves nothing until Save; it used to write an
     *Untitled* record on the click. **Delete record** asks to confirm, saying
-    its transactions stay as transfers (unreleased, RS-743).
+    its transactions stay as transfers (v1.539.0, RS-743).
 - **A row states one verdict and offers one action** (v1.120.0). The Status
   column was folded into the Purchase order column — they answered the same
   question — so a row now reads a linked PO with its cost, a suggested PO with
@@ -3559,7 +3559,7 @@ is who paid, below).
     or *from the sell order's payment receiver*.
 - **The page** (`#/accounting`, the sidebar's **Accounting ▸ RMB Flow**,
   beside Accounting ▸ Payments; the page-sub prints the breadcrumb).
-  - Since RS-743 (unreleased): a USD entry's rate shows at 4 decimals, as
+  - Since v1.539.0 (RS-743): a USD entry's rate shows at 4 decimals, as
     stored (it read `@ 6.70` for 6.7038); the book's money columns read
     *Received (¥)*, *Paid (¥)*, *Balance (¥)*; and a record the book has paid
     only part of reads *Part paid: ¥X of ¥Y, ¥Z to go* in the muted tone, in
