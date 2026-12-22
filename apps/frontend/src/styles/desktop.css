@@ -850,6 +850,57 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 }
 .table .col-actions :is(button, a):focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
+/* The first column rides pinned to the left, so a row keeps its name while the
+   money columns scroll past; a soft edge on its right appears once anything
+   has slid under it. Both ride the same scroll timeline as the Actions edge:
+   at rest the cell stays transparent and keeps whatever its row is painted
+   (hover, selection), and only once content slides beneath does it fill. A
+   browser without scroll timelines leaves the column unpinned rather than
+   pinned over a see-through cell.
+   The far edge of a table with no pinned Actions column carries the hint
+   through the classic local/scroll background pair: the bg-elev cover travels
+   with the content and hides the scroll-attached shade at the end. Body cells
+   are transparent, so the shade shows through them. */
+.table-scroll {
+  background:
+    linear-gradient(to left, var(--bg-elev) 30%, transparent) right / 24px 100% no-repeat local,
+    linear-gradient(to left, color-mix(in oklch, var(--fg) 8%, transparent), transparent) right / 12px 100% no-repeat scroll;
+}
+@supports (animation-timeline: scroll()) {
+  .table-scroll .table > :is(thead, tbody) > tr > :first-child {
+    --pin-bg: var(--bg-elev);
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    animation: col-first-fill linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+  .table-scroll .table > thead > tr > th:first-child { --pin-rest: var(--bg-soft); --pin-bg: var(--bg-soft); z-index: 3; }
+  .table-scroll .table tr.row-hover:hover > td:first-child { --pin-rest: var(--bg-soft); --pin-bg: var(--bg-soft); }
+  .table-scroll .table tr.row-selected > td:first-child { --pin-rest: var(--accent-soft); --pin-bg: var(--accent-soft); }
+  .table-scroll .table > :is(thead, tbody) > tr > :first-child::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 100%;
+    width: 12px;
+    pointer-events: none;
+    background: linear-gradient(to right, color-mix(in oklch, var(--fg) 8%, transparent), transparent);
+    opacity: 0;
+    animation: col-first-edge linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+}
+@keyframes col-first-fill {
+  0%       { background-color: var(--pin-rest, transparent); }
+  1%, 100% { background-color: var(--pin-bg); }
+}
+@keyframes col-first-edge {
+  0%       { opacity: 0; }
+  6%, 100% { opacity: 1; }
+}
+
 /* ===== Layout helpers ===== */
 .divider { height: 1px; background: var(--border); margin: var(--space-4) 0; }
 .row { display: flex; gap: var(--gap, 16px); }

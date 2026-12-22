@@ -7,6 +7,7 @@ import type { AccessKey } from '@recycle-erp/shared';
 import { useCan, useHeld } from '../lib/access';
 import { usePhScrolled } from '../lib/usePhScrolled';
 import { useT } from '../lib/i18n';
+import { poStatusLabel } from '../lib/orderPresentation';
 import { useEffectiveUser } from '../lib/tweaks';
 import { fmtCalendarDayShort, fmtUSD0 } from '../lib/format';
 import { LIFECYCLE_STATUS, statusTone, WORKFLOW_STAGES } from '../lib/status';
@@ -128,7 +129,7 @@ function PurchaserRows({ p }: { p: PurchaserHome }) {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span className="mono" style={{ fontSize: 13, fontWeight: 600 }}>{o.id}</span>
-                  <span className={'chip dot ' + statusTone(label)} style={{ fontSize: 10 }}>{label}</span>
+                  <span className={'chip dot ' + statusTone(label)} style={{ fontSize: 10 }}>{poStatusLabel(label, t)}</span>
                 </div>
                 <div className="ph-home-next">{nextStep(o, t, locale)}</div>
               </div>

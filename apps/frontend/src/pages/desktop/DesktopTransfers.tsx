@@ -5,6 +5,7 @@ import { forEachKeysetPage } from '../../lib/keysetPages';
 import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { Icon } from '../../components/Icon';
+import { EmptyState } from '../../components/EmptyState';
 import { Modal } from '../../components/Modal';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { statusTone } from '../../lib/status';
@@ -194,7 +195,7 @@ export function DesktopTransfers({ onToast }: Props = {}) {
       </div>
 
       {orders.length === 0 ? (
-        <div className="page-sub" style={{ padding: 24 }}>{t('transfersEmpty')}</div>
+        <div className="card"><EmptyState icon="truck" title={t('transfersEmpty')} /></div>
       ) : (
         orders.map((o) => (
           <div key={o.id} className="card" style={{ marginBottom: 16, padding: 14 }}>

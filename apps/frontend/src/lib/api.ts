@@ -254,10 +254,18 @@ async function request<T>(
 // What the user reads when a call fails. `error` is often a machine code, with
 // the sentence in `detail`, and a status code means nothing to the person who
 // has to act on it. `status` stays on ApiError for code and the operator's log.
+//
+// A known `error` (lib/apiErrors.ts) is read in the viewer's language; in
+// English the backend's own `detail` sentence, being more specific, still wins.
 export function responseReason(json: unknown): string {
   if (json && typeof json === 'object') {
     const { detail, error } = json as { detail?: unknown; error?: unknown };
-    if (typeof detail === 'string' && detail) return detail;
+    const hasDetail = typeof detail === 'string' && !!detail;
+    if (typeof error === 'string' && error && typeof window !== 'undefined') {
+      const localized = window.__localizeApiError?.(error, hasDetail);
+      if (localized) return localized;
+    }
+    if (hasDetail) return detail as string;
     if (typeof error === 'string' && error) return error;
   }
   return (typeof window !== 'undefined' && window.__genericErrorMessage)

@@ -2,7 +2,7 @@ import { Icon } from '../../../components/Icon';
 import { fmtDate, fmtUSD } from '../../../lib/format';
 import { useT } from '../../../lib/i18n';
 import { lookbackFacts, type StageId } from '../../../lib/orderLookback';
-import { LIFECYCLE_LABEL } from '../../../lib/orderPresentation';
+import { poStageName } from '../../../lib/orderPresentation';
 import type { OrderEvent, OrderPackage } from '../../../lib/types';
 import { PackageJourney } from '../PackageJourney';
 
@@ -63,7 +63,7 @@ export function StageLookback(p: Props) {
                     <li key={i}>
                       {t('eoLookbackAdvanced', {
                         who: who(f.who), when: fmtDate(f.when, p.locale),
-                        to: LIFECYCLE_LABEL[f.to] ?? f.to,
+                        to: poStageName(f.to, t),
                       })}
                     </li>
                   );

@@ -3,6 +3,7 @@ import { Icon, type IconName } from '../../components/Icon';
 import { RouteLink } from '../../components/RouteLink';
 import { RecordLink, linkedSentence } from '../../components/RecordLink';
 import { useT } from '../../lib/i18n';
+import { sellStatusLabel } from '../../lib/orderPresentation';
 import type { Translate } from '../../lib/orderPresentation';
 import { foundQty } from '../../lib/foundStock';
 import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
@@ -827,7 +828,7 @@ function DetailsPanel({
                       <td><RouteLink to={'/sell-orders/' + so.id} className="mono rec-link" style={{ fontSize: 12.5 }}>{so.id}</RouteLink></td>
                       <td style={{ fontSize: 13 }}>{so.customer_name ?? '—'}</td>
                       <td>
-                        <span className={'chip ' + soTone(so.status)} style={{ fontSize: 10.5 }}>{so.status}</span>
+                        <span className={'chip ' + soTone(so.status)} style={{ fontSize: 10.5 }}>{sellStatusLabel(so.status, t, true)}</span>
                       </td>
                       <td className="mono" style={{ textAlign: 'right' }}>{so.qty}</td>
                       <td className="mono" style={{ textAlign: 'right' }}>{fmtUSD(so.unit_price, locale)}</td>
@@ -1379,8 +1380,7 @@ function SummaryColumn({
                 </div>
               </div>
               <button
-                className="btn"
-                style={{ color: 'var(--neg)', borderColor: 'color-mix(in oklch, var(--neg) 30%, var(--border))' }}
+                className="btn danger"
                 onClick={() => showErrorDialog(t('ieArchiveNotImpl'))}
               >
                 {t('archive')}

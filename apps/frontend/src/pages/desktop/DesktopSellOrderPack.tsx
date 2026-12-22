@@ -12,6 +12,7 @@ import {
 } from '../../lib/boxCheck';
 import { handleFetchError, showErrorDialog, showWarnToast } from '../../lib/errorToast';
 import { useT } from '../../lib/i18n';
+import { sellStatusLabel } from '../../lib/orderPresentation';
 import { sellOrderStatuses } from '../../lib/lookups';
 import { navigate, navigateBack } from '../../lib/route';
 import {
@@ -945,7 +946,7 @@ export default function DesktopSellOrderPack({ id, onToast }: Props) {
           <div className="bc-title-row">
             <h1 className="page-title">{t('pkTitle')}</h1>
             <span className="mono bc-id">{id}</span>
-            {order && <span className={'chip dot ' + toneFor(order.status)}>{order.status}</span>}
+            {order && <span className={'chip dot ' + toneFor(order.status)}>{sellStatusLabel(order.status, t, true)}</span>}
           </div>
           {order && (
             <div className="page-sub">
@@ -1270,7 +1271,6 @@ export default function DesktopSellOrderPack({ id, onToast }: Props) {
             <button
               className="btn danger"
               onClick={() => { unpacking.run(); setUnpacking(null); }}
-              style={{ background: 'var(--neg, #c0392b)', color: '#fff', borderColor: 'transparent' }}
             >
               {t('pkUnpackConfirm')}
             </button>

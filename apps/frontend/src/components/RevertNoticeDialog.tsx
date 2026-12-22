@@ -76,11 +76,11 @@ export function RevertNoticeDialog({ orderId, changes, onAcknowledged, onDismiss
       <div style={{ padding: 24, display: 'grid', gap: 20, maxHeight: '60vh', overflowY: 'auto' }}>
         {changes.map(ch => {
           const d = ch.detail;
-          const fields = (d.fields ?? []).map(c => changeLine(c, locale));
+          const fields = (d.fields ?? []).map(c => changeLine(c, locale, t));
           const added = (d.lines?.added ?? []).map(lineLabel);
           const removed = (d.lines?.removed ?? []).map(lineLabel);
           const edited = (d.lines?.edited ?? []).flatMap(l =>
-            l.changes.map(c => `${l.partNumber || '—'} · ${changeLine(c, locale)}`));
+            l.changes.map(c => `${l.partNumber || '—'} · ${changeLine(c, locale, t)}`));
           const empty = !fields.length && !added.length && !removed.length && !edited.length;
           return (
             <div key={ch.id} style={{ display: 'grid', gap: 10 }}>

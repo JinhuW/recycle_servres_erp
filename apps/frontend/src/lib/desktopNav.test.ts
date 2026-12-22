@@ -301,3 +301,12 @@ describe('viewLabelKeys', () => {
     expect(viewLabelKeys('internaltx')).toEqual(['nav_accounting', 'nav_payments']);
   });
 });
+
+describe('sidebar icons', () => {
+  it('gives every entry, parents included, an icon no other entry uses', () => {
+    const icons = DESKTOP_NAV.flatMap(g => g.items)
+      .flatMap(i => ('children' in i ? [i.icon, ...i.children.map(c => c.icon)] : [i.icon]));
+    const twice = icons.filter((n, i) => icons.indexOf(n) !== i);
+    expect(twice).toEqual([]);
+  });
+});

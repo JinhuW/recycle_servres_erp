@@ -4,7 +4,7 @@ import { fmtDate, relTime, fmtUSD } from '../lib/format';
 import { useT } from '../lib/i18n';
 import {
   createdEventParts, linePhotoEventDetail, managerChangedLine, ownerChangedLine, changeLine, renderValue,
-  LIFECYCLE_LABEL, productsCount, type Translate,
+  poStageName, productsCount, type Translate,
 } from '../lib/orderPresentation';
 import type { OrderEvent, OrderEventChange } from '../lib/types';
 import type { OrderEvents } from '../lib/useOrderEvents';
@@ -116,14 +116,14 @@ function summary(ev: OrderEvent, locale: string, t: Translate): { title: string;
       };
     }
     case 'advanced': {
-      const from = LIFECYCLE_LABEL[(d.from as string) ?? ''] ?? (d.from as string);
-      const to = LIFECYCLE_LABEL[(d.to as string) ?? ''] ?? (d.to as string);
+      const from = poStageName(String(d.from ?? ''), t);
+      const to = poStageName(String(d.to ?? ''), t);
       return { title: t('acAdvancedTitle', { from, to }), lines: [] };
     }
     case 'reverted': {
       // The change set itself is written out by the sibling meta/line events
       // sitting right beside this one — here it only needs to say what moved.
-      const from = LIFECYCLE_LABEL[(d.from as string) ?? ''] ?? (d.from as string);
+      const from = poStageName(String(d.from ?? ''), t);
       return { title: t('acReverted'), lines: from ? [t('acRevertFrom', { stage: from })] : [] };
     }
     case 'revert_ack': {
@@ -141,11 +141,11 @@ function summary(ev: OrderEvent, locale: string, t: Translate): { title: string;
     }
     case 'line_edited': {
       const changes = (d.changes as OrderEventChange[]) ?? [];
-      return { title: `${t('historyEditedLine')} ${productRef(d, t)}`, lines: changes.map(c => changeLine(c, locale)) };
+      return { title: `${t('historyEditedLine')} ${productRef(d, t)}`, lines: changes.map(c => changeLine(c, locale, t)) };
     }
     case 'meta_changed': {
       const changes = (d.changes as OrderEventChange[]) ?? [];
-      return { title: t('acMetaChangedTitle'), lines: changes.map(c => changeLine(c, locale)) };
+      return { title: t('acMetaChangedTitle'), lines: changes.map(c => changeLine(c, locale, t)) };
     }
     case 'handoff': {
       // The details are what the hand-off recorded: who collected it, or the

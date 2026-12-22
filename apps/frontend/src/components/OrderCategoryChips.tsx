@@ -1,4 +1,6 @@
 import { categoryTone } from '../lib/lookups';
+import { useT } from '../lib/i18n';
+import { categoryName } from '../lib/orderPresentation';
 import type { Category } from '../lib/types';
 
 // One chip per category an order holds. A PO may mix them, so the row is driven
@@ -15,6 +17,7 @@ type Props = {
 };
 
 export function OrderCategoryChips({ categories, max = 2, emptyLabel = '—', style }: Props) {
+  const { t } = useT();
   if (categories.length === 0) {
     return <span className="muted" style={{ fontSize: 12, ...style }}>{emptyLabel}</span>;
   }
@@ -23,11 +26,11 @@ export function OrderCategoryChips({ categories, max = 2, emptyLabel = '—', st
   return (
     <span
       style={{ display: 'inline-flex', alignItems: 'center', gap: 4, ...style }}
-      title={categories.join(' · ')}
+      title={categories.map(c => categoryName(c, t)).join(' · ')}
     >
       {shown.map(c => (
         <span key={c} className={'chip ' + categoryTone(c).chip} style={{ minWidth: 42, justifyContent: 'center' }}>
-          {c}
+          {categoryName(c, t)}
         </span>
       ))}
       {rest > 0 && <span className="chip">+{rest}</span>}

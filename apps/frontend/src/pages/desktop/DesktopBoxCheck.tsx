@@ -27,7 +27,7 @@ import { lineSpecLabel } from '../../lib/lineGroups';
 import { linePhotos } from '../../lib/linePhotos';
 import { lineRequirements, missingFieldNames } from '../../lib/lineRequirements';
 import { paymentGap, reviewApproveTotal } from '../../lib/paymentGap';
-import { costReimbursedToOwner, poStageName } from '../../lib/orderPresentation';
+import { costReimbursedToOwner, poStageName, poStatusLabel } from '../../lib/orderPresentation';
 import { lineShippedOn } from '../../lib/poPermissions';
 import { rateEq } from '../../lib/poTotals';
 import { precheckMessageKey, precheckPriceFile } from '../../lib/priceFilePrecheck';
@@ -1076,7 +1076,7 @@ export function DesktopBoxCheck({ order, onExit, onApproved, onReload, showToast
           <div className="bc-title-row">
             <h1 className="page-title">{t('bcTitle')}</h1>
             <span className="mono bc-id">{order.id}</span>
-            <span className={'chip dot ' + statusTone(order.status)}>{order.status}</span>
+            <span className={'chip dot ' + statusTone(order.status)}>{poStatusLabel(order.status, t)}</span>
             <OrderCategoryChips categories={order.categories} max={3} />
           </div>
           <div className="page-sub">

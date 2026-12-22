@@ -34,13 +34,35 @@ Owner decisions, 2026-12-21: Ready to Pay with uncounted items asks to confirm (
 
 ## Acceptance criteria
 
-- [ ] Status chips, "Other", Inventory and Activity strings and the backend error codes users see are translated; dates don't wrap at 1280 in either language.
-- [ ] A shared Button with primary, secondary and danger variants replaces the nonexistent classes and the inline danger styles.
-- [ ] A shared EmptyState component exists and the pages touched by this ticket use it.
-- [ ] Each sidebar item has a distinct icon.
-- [ ] Wide tables show a scroll-edge shadow and keep the first column sticky.
-- [ ] A lint rule rejects new off-scale font sizes and hex fallbacks.
+- [x] Status chips, "Other", Inventory and Activity strings and the backend error codes users see are translated; dates don't wrap at 1280 in either language.
+- [x] A shared Button with primary, secondary and danger variants replaces the nonexistent classes and the inline danger styles.
+- [x] A shared EmptyState component exists and the pages touched by this ticket use it.
+- [x] Each sidebar item has a distinct icon.
+- [x] Wide tables show a scroll-edge shadow and keep the first column sticky.
+- [x] A lint rule rejects new off-scale font sizes and hex fallbacks.
 
 ## Out of scope
 
 Migrating the existing ~1,600 off-scale font sizes and ~1,900 inline styles (RS-752).
+
+## Notes
+
+- Status chips go through `poStatusLabel` / `sellStatusLabel` and "Other" through
+  `categoryName` (`lib/orderPresentation.ts`); field names and enum values on
+  Activity and the PO history read `fld_*` / `fldv_*` keys. Backend refusals map
+  through `lib/apiErrors.ts` (the ~45 strings users meet most, not all 434); in
+  English a backend `detail` still wins, in Chinese the translation does.
+- Transfers' Pending/Received chips are left to RS-745, Activity's raw
+  change-kind column to RS-746.
+- Sell orders' Archive button keeps its inline red: RS-744 makes it neutral,
+  and touching the same lines would only conflict. Settings' `.btn.danger-ink`
+  (three uses, RS-746's files) reads the same as `.btn.danger` and is left for
+  the sweep.
+- The sticky first column and its edge ride a scroll timeline, so in browsers
+  without `animation-timeline` (Firefox, older Safari) the column scrolls
+  normally rather than pinning over a see-through cell. The far-edge shade
+  works everywhere.
+- The lint is a per-file ratchet (`apps/frontend/tests/designLint.baseline.json`):
+  972 inline and 729 stylesheet literal font sizes and 24 hex fallbacks remain
+  for RS-752. Re-run with `UPDATE_DESIGN_BASELINE=1` after a sweep lowers them.
+

@@ -7,6 +7,7 @@ import { poLinePath } from '../../lib/route';
 import { fmtUSD, fmtUSD0, fmtDateShort } from '../../lib/format';
 import { statusTone } from '../../lib/status';
 import { useT } from '../../lib/i18n';
+import { categoryName, poStatusLabel } from '../../lib/orderPresentation';
 import { SerialNumbers } from '../../components/SerialNumbers';
 import type { EbayLink } from '../../lib/api';
 import { EbayChips } from './ebay/EbayChips';
@@ -278,7 +279,7 @@ export function InventoryProductTable({
                   <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
                     {cols.category && (
                       <span className={'chip ' + categoryChip(g.category)} style={{ fontSize: 10.5 }}>
-                        {g.category}
+                        {categoryName(g.category, t)}
                       </span>
                     )}
                     {productLabel(g)}
@@ -462,7 +463,7 @@ export function InventoryProductTable({
                               {manyPns && (
                                 <td className="mono muted" style={{ fontSize: 11.5 }}>{l.part_number ?? '—'}</td>
                               )}
-                              <td className="muted">{fmtDateShort(l.created_at, locale)}</td>
+                              <td className="muted nowrap">{fmtDateShort(l.created_at, locale)}</td>
                               <td className="muted" style={{ whiteSpace: 'nowrap' }}>
                                 {l.collected_at ? fmtDateShort(l.collected_at, locale) : '—'}
                               </td>
@@ -496,7 +497,7 @@ export function InventoryProductTable({
                               {cols.qty && (
                                 <td className="num mono" style={{ fontWeight: 600 }}>{l.qty}</td>
                               )}
-                              <td><span className={'chip dot ' + statusTone(l.status)}>{l.status}</span></td>
+                              <td><span className={'chip dot ' + statusTone(l.status)}>{poStatusLabel(l.status, t)}</span></td>
                               {seesEbay && (
                                 <td>
                                   <div className="eb-cell">
