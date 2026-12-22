@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { isRealPhotoUrl, ramShortCode } from '@recycle-erp/shared';
 import { feesUsdFrag, sellOrderFees } from '../services/sellOrderFees';
+import { costUsdFrag, hasReceiptFrag, moneyState, receivedNativeFrag } from '../services/sellOrderMoney';
 import { countsFrag } from '../banktx/payments';
 import { getDb, type SqlLike } from '../db';
 import { uploadAttachment, deleteAttachment, StorageUnavailableError } from '../r2';
@@ -50,6 +51,7 @@ import {
 } from '../services/sellOrderSignoff';
 import {
   linesVersion, moveSellOrderLinesTx, MoveRefusal, STRUCTURE_LOCKED_STATUSES, type VersionedLine,
+  AMEND_STATUSES, amendRequiredMsg, parseAmendReason,
 } from '../services/sellOrderMove';
 import { prunePackRows } from './sellOrderPack';
 import { CLOSE_REASONS, KNOWN_STATUSES, moveSellOrderStatusTx } from '../services/sellOrderStatus';
@@ -120,6 +122,7 @@ sellOrders.get('/', requireAccess('sellorders.view'), async (c) => {
   const cursorFrag = afterTs && cursor
     ? sql`AND (so.created_at, so.id) < (${cursorTsParam(sql, afterTs)}, ${cursor.id})`
     : sql`AND TRUE`;
+  const listCost = costUsdFrag(sql, c.var.user, 'so');
 
   const rows = await sql`
     SELECT
@@ -130,6 +133,11 @@ sellOrders.get('/', requireAccess('sellorders.view'), async (c) => {
       ${paymentReceiverSql(sql, c.var.user)} AS payment_receiver_name,
            ${paidToBusinessSql(sql, c.var.user)} AS paid_to_business,
       ${feesUsdFrag(sql, sql`so.id`)} AS fees_usd,
+      ${receivedNativeFrag(sql, c.var.user, 'so')} AS received,
+      ${hasReceiptFrag(sql, c.var.user, 'so')} AS has_receipt,
+      ${listCost.cost} AS cost_usd, ${listCost.known} AS cost_known,
+      (SELECT to_char(m.due_date, 'YYYY-MM-DD') FROM sell_order_status_meta m
+       WHERE m.sell_order_id = so.id AND m.status = 'Awaiting payment') AS due_date,
       -- Products, by #; a line not numbered yet counts on its own.
       COUNT(DISTINCT COALESCE(sol.product_no::text, sol.id::text))::int AS line_count,
       COALESCE(SUM(sol.qty), 0)::int                    AS qty,
@@ -168,6 +176,12 @@ sellOrders.get('/', requireAccess('sellorders.view'), async (c) => {
     // What the row displays: the amount in the currency the order was sold in.
     nativeTotal: +(r.native_total as number).toFixed(2),
     adjusted: r.adjusted as boolean,
+    money: moneyState({
+      status: r.status as string, nativeTotal: r.native_total as number, totalUsd: r.subtotal as number,
+      received: r.received as number | null, hasReceipt: r.has_receipt as boolean | null,
+      costUsd: r.cost_usd as number | null, costKnown: r.cost_known as boolean | null,
+    }),
+    dueDate: (r.due_date as string | null) ?? null,
   }));
   return c.json({
     rows: shaped,
@@ -281,6 +295,7 @@ sellOrders.get('/:id/fees', requireAccess('sellorders.view'), async (c) => {
 sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
   const id = c.req.param('id');
   const sql = getDb(c.env);
+  const detailCost = costUsdFrag(sql, c.var.user, 'so');
 
   const head = (await sql<{
     id: string; status: string; notes: string | null; created_at: string;
@@ -293,9 +308,13 @@ sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
     pre_adjust_native_total: number | null; adjusted_at: string | null;
     adjusted_by: string | null; adjusted_by_name: string | null;
     next_product_no: number;
+    received: number | null; has_receipt: boolean | null; cost_usd: number | null; cost_known: boolean | null;
   }[]>`
     SELECT so.id, so.status, so.notes, so.created_at, so.updated_at, so.archived_at, so.close_reason_id,
            so.done_at, so.next_product_no,
+           ${receivedNativeFrag(sql, c.var.user, 'so')} AS received,
+           ${hasReceiptFrag(sql, c.var.user, 'so')} AS has_receipt,
+           ${detailCost.cost} AS cost_usd, ${detailCost.known} AS cost_known,
            so.currency_code, so.fx_rate_to_usd::float AS fx_rate_to_usd, so.fx_source,
            so.created_by, ${paymentReceiverSql(sql, c.var.user)} AS payment_receiver_name,
            ${paidToBusinessSql(sql, c.var.user)} AS paid_to_business,
@@ -374,7 +393,9 @@ sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
     // Per-status evidence (notes + attachments). The frontend expects a map
     // keyed by status with both fields flattened together.
     () => sql`
-      SELECT status, note, set_at FROM sell_order_status_meta
+      SELECT status, note, set_at, invoice_amount::float AS invoice_amount,
+             to_char(due_date, 'YYYY-MM-DD') AS due_date
+      FROM sell_order_status_meta
       WHERE sell_order_id = ${id}
     `,
     () => sql`
@@ -424,7 +445,10 @@ sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
     (a, l) => a + l.qty * (l.source_unit_price ?? l.unit_price), 0,
   );
 
-  const statusMeta: Record<string, { note: string | null; when: string | null; attachments: unknown[] }> = {};
+  const statusMeta: Record<string, {
+    note: string | null; when: string | null; attachments: unknown[];
+    invoiceAmount?: number | null; dueDate?: string | null;
+  }> = {};
   for (const s of metaStatusSet) statusMeta[s] = { note: null, when: null, attachments: [] };
   // Seed on demand as well as from needs_meta: a status can carry a meta row or
   // an attachment without being flagged needs_meta (the writer keys off the
@@ -432,7 +456,10 @@ sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
   // with no `attachments` array for the push below to reach.
   for (const r of metaRows) {
     statusMeta[r.status] ??= { note: null, when: null, attachments: [] };
-    statusMeta[r.status] = { ...statusMeta[r.status], note: r.note, when: r.set_at };
+    statusMeta[r.status] = {
+      ...statusMeta[r.status], note: r.note, when: r.set_at,
+      ...(r.status === 'Awaiting payment' ? { invoiceAmount: r.invoice_amount, dueDate: r.due_date } : {}),
+    };
   }
   for (const a of attRows) {
     statusMeta[a.status] ??= { note: null, when: null, attachments: [] };
@@ -507,6 +534,11 @@ sellOrders.get('/:id', requireAccess('sellorders.view'), async (c) => {
       nativeSubtotal: +nativeSubtotal.toFixed(2),
       nativeTotal:    +nativeSubtotal.toFixed(2),
       statusMeta,
+      money: moneyState({
+        status: head.status, nativeTotal: nativeSubtotal, totalUsd: subtotal,
+        received: head.received, hasReceipt: head.has_receipt,
+        costUsd: head.cost_usd, costKnown: head.cost_known,
+      }),
       marketSyncedParts,
       attachments: orderAttRows.map(orderAttachmentJson),
     },
@@ -760,7 +792,12 @@ sellOrders.post('/', async (c) => {
     actorUserId: u.id,
     source: 'manager',
   });
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) {
+    return c.json({
+      error: result.error,
+      ...(result.conflict ? { code: 'committed_elsewhere', conflict: result.conflict } : {}),
+    }, 400);
+  }
   return c.json({ ok: true, id: result.id }, 201);
 });
 
@@ -855,9 +892,11 @@ sellOrders.patch('/:id', async (c) => {
   const body = (await c.req.json().catch(() => null)) as
     | { status?: string; notes?: string;
         customerId?: string; lines?: SaveLineInput[]; currency?: string;
-        linesVersion?: unknown }
+        linesVersion?: unknown; amendReason?: unknown }
     | null;
   if (!body) return c.json({ error: 'invalid body' }, 400);
+  const amendReason = parseAmendReason(body.amendReason);
+  if (amendReason === undefined) return c.json({ error: 'amendReason must be text of at most 500 characters' }, 400);
   if (body.linesVersion !== undefined && typeof body.linesVersion !== 'string') {
     return c.json({ error: 'linesVersion must be a string' }, 400);
   }
@@ -899,6 +938,9 @@ sellOrders.patch('/:id', async (c) => {
   if (editsStructure && STRUCTURE_LOCKED_STATUSES.has(current.status)) {
     return c.json({ error: `cannot edit products or customer of a ${current.status} order` }, 409);
   }
+  if (editsStructure && AMEND_STATUSES.has(current.status) && !amendReason) {
+    return c.json({ error: amendRequiredMsg(current.status), code: 'amend_required' }, 409);
+  }
 
   // Resolve FX outside the transaction (a cold-cache frankfurter fetch must not
   // run while the sell_orders row lock is held). Only a line rewrite needs a
@@ -935,6 +977,9 @@ sellOrders.patch('/:id', async (c) => {
     // and here would otherwise let this rewrite the record of what was sold.
     if (editsStructure && STRUCTURE_LOCKED_STATUSES.has(beforeHead.status)) {
       return { code: 409, msg: `cannot edit products or customer of a ${beforeHead.status} order` };
+    }
+    if (editsStructure && AMEND_STATUSES.has(beforeHead.status) && !amendReason) {
+      return { code: 409, msg: amendRequiredMsg(beforeHead.status), errCode: 'amend_required' };
     }
     // A line rewrite re-snapshots every line's USD value at the current rate.
     // Currency is the explicit new one (validated above) or the order's
@@ -1044,6 +1089,9 @@ sellOrders.patch('/:id', async (c) => {
       afterHead as unknown as Record<string, unknown>,
       META_FIELDS_SO,
     );
+    if (editsStructure && AMEND_STATUSES.has(beforeHead.status)) {
+      await writeSellOrderEvent(tx, id, u.id, 'amended', { reason: amendReason });
+    }
     if (metaChanges.length > 0) {
       await writeSellOrderEvent(tx, id, u.id, 'meta_changed', { changes: metaChanges });
     }
@@ -1088,7 +1136,7 @@ sellOrders.patch('/:id', async (c) => {
 sellOrders.post('/:id/move-lines', readsOpenTo('sellorders.view'), async (c) => {
   const body = (await c.req.json().catch(() => null)) as {
     lines?: { id?: unknown; qty?: unknown }[]; linesVersion?: unknown; unitPrice?: unknown;
-    to?: { orderId?: unknown; customerId?: unknown };
+    to?: { orderId?: unknown; customerId?: unknown }; amendReason?: unknown;
   } | null;
   if (!body || !Array.isArray(body.lines) || body.lines.length === 0) {
     return c.json({ error: 'at least one product required' }, 400);
@@ -1109,6 +1157,8 @@ sellOrders.post('/:id/move-lines', readsOpenTo('sellorders.view'), async (c) => 
   if (customerId !== undefined && (typeof customerId !== 'string' || !UUID_RE.test(customerId))) {
     return c.json({ error: 'customerId must be a uuid' }, 400);
   }
+  const amendReason = parseAmendReason(body.amendReason);
+  if (amendReason === undefined) return c.json({ error: 'amendReason must be text of at most 500 characters' }, 400);
   const price = body.unitPrice ?? null;
   if (price !== null && (typeof price !== 'number' || !Number.isFinite(price) || price < 0)) {
     return c.json({ error: 'unitPrice must be ≥ 0' }, 400);
@@ -1133,6 +1183,7 @@ sellOrders.post('/:id/move-lines', readsOpenTo('sellorders.view'), async (c) => 
       to: orderId !== undefined ? { orderId: orderId as string } : { customerId: customerId as string },
       unitPrice: price === null ? null : +(price as number).toFixed(2),
       actorUserId: c.var.user.id,
+      amendReason,
     }, fx));
     return c.json({ ok: true, ...moved });
   } catch (e) {
@@ -1155,8 +1206,25 @@ sellOrders.put('/:id/status-meta/:status', async (c) => {
   if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
   const id = c.req.param('id');
   const status = c.req.param('status');
-  const body = (await c.req.json().catch(() => null)) as { note?: string | null } | null;
+  const body = (await c.req.json().catch(() => null)) as
+    | { note?: string | null; invoiceAmount?: unknown; dueDate?: unknown }
+    | null;
   if (!body) return c.json({ error: 'invalid body' }, 400);
+  // The invoice's terms belong to the step that sends the invoice; absent
+  // keeps what is stored, null clears it.
+  const terms = body.invoiceAmount !== undefined || body.dueDate !== undefined;
+  if (terms && status !== 'Awaiting payment') {
+    return c.json({ error: 'invoice amount and due date belong to Awaiting payment' }, 400);
+  }
+  const invoiceAmount = body.invoiceAmount;
+  if (invoiceAmount !== undefined && invoiceAmount !== null
+      && (typeof invoiceAmount !== 'number' || !Number.isFinite(invoiceAmount) || invoiceAmount < 0 || invoiceAmount >= 1e12)) {
+    return c.json({ error: 'invoiceAmount must be a number ≥ 0' }, 400);
+  }
+  const dueDate = body.dueDate;
+  if (dueDate !== undefined && dueDate !== null && !isIsoDay(dueDate)) {
+    return c.json({ error: 'dueDate must be YYYY-MM-DD' }, 400);
+  }
   const sql = getDb(c.env);
   // Ensure the order exists; otherwise the FK upsert silently inserts.
   const [metaStatusSet, exists] = await metaStatusAndOrder(sql, id);
@@ -1165,25 +1233,40 @@ sellOrders.put('/:id/status-meta/:status', async (c) => {
 
   const note = (body.note ?? '').trim() || null;
   await sql.begin(async (tx) => {
-    const before = (await tx<{ note: string | null }[]>`
-      SELECT note FROM sell_order_status_meta
+    const before = (await tx<{ note: string | null; invoice_amount: number | null; due_date: string | null }[]>`
+      SELECT note, invoice_amount::float AS invoice_amount, to_char(due_date, 'YYYY-MM-DD') AS due_date
+      FROM sell_order_status_meta
       WHERE sell_order_id = ${id} AND status = ${status} LIMIT 1
     `)[0];
+    const amount = invoiceAmount === undefined ? before?.invoice_amount ?? null
+      : invoiceAmount === null ? null : +(invoiceAmount as number).toFixed(2);
+    const due = dueDate === undefined ? before?.due_date ?? null : dueDate as string | null;
     await tx`
-      INSERT INTO sell_order_status_meta (sell_order_id, status, note, set_by)
-      VALUES (${id}, ${status}, ${note}, ${u.id})
+      INSERT INTO sell_order_status_meta (sell_order_id, status, note, invoice_amount, due_date, set_by)
+      VALUES (${id}, ${status}, ${note}, ${amount}, ${due}, ${u.id})
       ON CONFLICT (sell_order_id, status)
-      DO UPDATE SET note = EXCLUDED.note, set_at = NOW(), set_by = EXCLUDED.set_by
+      DO UPDATE SET note = EXCLUDED.note, invoice_amount = EXCLUDED.invoice_amount,
+                    due_date = EXCLUDED.due_date, set_at = NOW(), set_by = EXCLUDED.set_by
     `;
-    const fromNote = before?.note ?? null;
-    if (fromNote !== note) {
-      await writeSellOrderEvent(tx, id, u.id, 'status_meta_changed', {
-        status, field: 'note', from: fromNote, to: note,
-      });
+    const changes: [string, unknown, unknown][] = [
+      ['note', before?.note ?? null, note],
+      ['invoiceAmount', before?.invoice_amount ?? null, amount],
+      ['dueDate', before?.due_date ?? null, due],
+    ];
+    for (const [field, from, to] of changes) {
+      if (from !== to) {
+        await writeSellOrderEvent(tx, id, u.id, 'status_meta_changed', { status, field, from, to });
+      }
     }
   });
   return c.json({ ok: true });
 });
+
+function isIsoDay(v: unknown): v is string {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(v + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
 
 // Statuses whose attachments are payment receipts — eligible for AI rename.
 // 'Shipped' evidence is packing/label photos; those keep their name.
@@ -1423,17 +1506,20 @@ sellOrders.post('/:id/adjust-price', async (c) => {
   if (u.role !== 'manager') return c.json({ error: 'Forbidden' }, 403);
   const id = c.req.param('id');
   const body = (await c.req.json().catch(() => null)) as
-    | { targetTotal?: number }
+    | { targetTotal?: number; amendReason?: unknown }
     | null;
   if (!body || typeof body.targetTotal !== 'number') {
     return c.json({ error: 'targetTotal is required' }, 400);
   }
+  const amendReason = parseAmendReason(body.amendReason);
+  if (amendReason === undefined) return c.json({ error: 'amendReason must be text of at most 500 characters' }, 400);
   const targetTotal = body.targetTotal;
   const sql = getDb(c.env);
 
   type Outcome =
     | { kind: 'notFound' }
     | { kind: 'locked'; status: string }
+    | { kind: 'amendRequired'; status: string }
     | { kind: 'invalid'; msg: string }
     | { kind: 'done'; fromTotal: number; achievedTotal: number; linesVersion: string };
 
@@ -1447,6 +1533,9 @@ sellOrders.post('/:id/adjust-price', async (c) => {
     if (!cur) return { kind: 'notFound' };
     if (!ADJUSTABLE_STATUSES.has(cur.status)) {
       return { kind: 'locked', status: cur.status };
+    }
+    if (AMEND_STATUSES.has(cur.status) && !amendReason) {
+      return { kind: 'amendRequired', status: cur.status };
     }
 
     const lines = await tx<{
@@ -1494,6 +1583,9 @@ sellOrders.post('/:id/adjust-price', async (c) => {
     `;
 
     const pct = +((achievedTotal / fromTotal - 1) * 100).toFixed(2);
+    if (AMEND_STATUSES.has(cur.status)) {
+      await writeSellOrderEvent(tx, id, u.id, 'amended', { reason: amendReason, via: 'adjust' });
+    }
     await writeSellOrderEvent(tx, id, u.id, 'price_adjusted', {
       fromTotal, toTotal: achievedTotal, requestedTotal: targetTotal,
       currency: cur.currency_code, pct,
@@ -1510,6 +1602,8 @@ sellOrders.post('/:id/adjust-price', async (c) => {
     case 'notFound': return c.json({ error: 'Not found' }, 404);
     case 'locked':
       return c.json({ error: `cannot adjust price of a ${outcome.status} order` }, 409);
+    case 'amendRequired':
+      return c.json({ error: amendRequiredMsg(outcome.status), code: 'amend_required' }, 409);
     case 'invalid': return c.json({ error: outcome.msg }, 400);
     case 'done':
       return c.json({ ok: true, achievedTotal: outcome.achievedTotal, linesVersion: outcome.linesVersion });

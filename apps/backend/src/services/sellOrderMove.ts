@@ -27,6 +27,25 @@ export function linesVersion(rows: readonly VersionedLine[]): string {
 // Closed one is frozen until it is reopened to Draft.
 export const STRUCTURE_LOCKED_STATUSES = new Set(['Done', 'Closed']);
 
+// Once goods have left, what was sold and for how much is what the customer
+// was invoiced: a change is an amendment, and it carries its reason into the
+// history. Pack mode's counts stop at Packing, so only the editor, the price
+// adjust and a move reach these.
+export const AMEND_STATUSES = new Set(['Shipped', 'Awaiting payment']);
+export const AMEND_REASON_MAX = 500;
+
+/** The reason a request gave, trimmed; null when it gave none; undefined when it is unusable. */
+export function parseAmendReason(v: unknown): string | null | undefined {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'string') return undefined;
+  const reason = v.trim();
+  if (!reason) return null;
+  return reason.length > AMEND_REASON_MAX ? undefined : reason;
+}
+
+export const amendRequiredMsg = (status: string) =>
+  `this order is ${status}: say why you are amending it`;
+
 // Thrown, never returned: by the time most of these are known the source has
 // already given its units up, and a return would commit that.
 export class MoveRefusal extends Error {
@@ -45,6 +64,8 @@ export type MoveInput = {
   // keeps its own without it.
   unitPrice: number | null;
   actorUserId: string;
+  // Needed when either order is past Packing (AMEND_STATUSES).
+  amendReason?: string | null;
 };
 
 type Head = {
@@ -82,6 +103,14 @@ export async function moveSellOrderLinesTx(
       throw new MoveRefusal(409, `cannot move products on or off ${h.id}: it is ${h.status}`);
     }
     if (h.archived_at !== null) throw new MoveRefusal(409, `cannot move products on or off ${h.id}: it is archived`);
+    if (AMEND_STATUSES.has(h.status) && !input.amendReason) {
+      throw new MoveRefusal(409, amendRequiredMsg(h.status), 'amend_required');
+    }
+  }
+  for (const h of target ? [source, target] : [source]) {
+    if (AMEND_STATUSES.has(h.status)) {
+      await writeSellOrderEvent(tx, h.id, actorUserId, 'amended', { reason: input.amendReason, via: 'move' });
+    }
   }
 
   const rows = await tx<SourceLine[]>`

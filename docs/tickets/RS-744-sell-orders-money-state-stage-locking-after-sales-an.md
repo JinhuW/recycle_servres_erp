@@ -2,13 +2,13 @@
 id: RS-744
 title: Sell orders: money state, stage locking, after-sales and eBay guards
 type: bug
-status: in-progress
+status: done
 priority: P1
 created: 2026-12-21
 reporter: jinhu
-branch: JinhuW/ui-review-tickets
+branch: JinhuW/rs-744-sales
 pr:
-version:
+version: 1.540.0
 related: []
 ---
 
@@ -34,17 +34,35 @@ Owner decisions, 2026-12-21: Ready to Pay with uncounted items asks to confirm (
 
 ## Acceptance criteria
 
-- [ ] Receipts show in the order's currency, and the order shows Received, Balance due and Margin; the list has a Due column.
-- [ ] A Done order without a linked receipt is flagged.
-- [ ] Profit and margin are coloured by sign.
-- [ ] The take picker shows committed stock and caps quantity at what is free; a conflict error is shown on the line, translated.
-- [ ] From Shipped on, commercial fields are read-only behind an Amend action that asks for a reason.
-- [ ] The status dialog's field is named for its step; Awaiting payment has invoice amount and due date fields.
-- [ ] No copy claims the customer is notified.
-- [ ] A partial payment reads "Remaining $X", not an error; Archive is a neutral button.
-- [ ] After-sales cannot resolve without a resolution and amount; the amount is prefilled from qty × price.
-- [ ] eBay Publish is disabled with a Connect link until eBay is connected; Send to eBay shows cost and estimated net.
+- [x] Receipts show in the order's currency, and the order shows Received, Balance due and Margin; the list has a Due column.
+- [x] A Done order without a linked receipt is flagged.
+- [x] Profit and margin are coloured by sign.
+- [x] The take picker shows committed stock and caps quantity at what is free; a conflict error is shown on the line, translated.
+- [x] From Shipped on, commercial fields are read-only behind an Amend action that asks for a reason.
+- [x] The status dialog's field is named for its step; Awaiting payment has invoice amount and due date fields.
+- [x] No copy claims the customer is notified.
+- [x] A partial payment reads "Remaining $X", not an error; Archive is a neutral button.
+- [x] After-sales cannot resolve without a resolution and amount; the amount is prefilled from qty × price.
+- [x] eBay Publish is disabled with a Connect link until eBay is connected; Send to eBay shows cost and estimated net.
 
 ## Out of scope
 
 Signing off sell orders from the phone (RS-755).
+
+## Notes
+
+- Received, Balance due and the list's Due column are in the order's
+  currency. The Payment card's own ledger rows still show each receipt in the
+  currency it was booked in (a $ receipt keeps its ¥ figure there); that card
+  and the receipt dialog's red "more than 2% off" warning belong to the
+  accounting entry components RS-743 is reworking, so they were left alone.
+  The sell-order page itself shows a partial payment as "Remaining $X".
+- The amendment's reason is required by the API for edits to products,
+  prices, customer or currency on Shipped and Awaiting payment orders,
+  Adjust total and Move lines. Done and Closed stay locked behind Reopen as
+  before.
+- Invoice amount and due date are stored on the Awaiting payment step
+  (`sell_order_status_meta.invoice_amount`, `due_date`, migration 0310).
+- The fee estimate on Send to eBay uses the rate of the last 180 days'
+  confirmed eBay sales with fees recorded; with none it says the fees are
+  unknown rather than guessing.

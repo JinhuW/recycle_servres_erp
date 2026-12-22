@@ -44,6 +44,23 @@ async function markSold(token: string, id: string, qty: number, extra: Record<st
 describe('eBay listings', () => {
   beforeEach(async () => { await resetDb(); });
 
+  it('the desk says why Publish cannot reach eBay, and quotes fees from confirmed sales', async () => {
+    const { token } = await loginAs(ALEX);
+    const { token: op } = await loginAs(EBAY);
+    type Desk = { publish: { ready: boolean; reason: string | null }; fees: { rate: number; sales: number } | null };
+    const before = await api<Desk>('GET', '/api/ebay/desk', { token: op });
+    expect(before.status).toBe(200);
+    expect(before.body).toEqual({ publish: { ready: false, reason: 'not_configured' }, fees: null });
+
+    const line = await freeSellableLine(token, 2);
+    const { body: { ids: [id] } } = await list(token, line.id, [{ qty: 2, listPrice: 50 }]);
+    await linkItem(op, id!, '255012345600');
+    const sold = await markSold(op, id!, 2, { unitPrice: 50, fees: 13 });
+    expect(sold.status).toBe(201);
+    const after = await api<Desk>('GET', '/api/ebay/desk', { token: op });
+    expect(after.body.fees).toEqual({ rate: 0.13, sales: 1 });
+  });
+
   it('a listing reserves its qty; over-listing is a 400', async () => {
     const { token } = await loginAs(ALEX);
     const line = await freeSellableLine(token, 4);
@@ -408,7 +425,7 @@ describe('eBay listings', () => {
         inventoryId: line.id, category: 'RAM', label: 'x', qty, unitPrice: 39, warehouseId: null, condition: null,
       });
       expect((await api('PATCH', `/api/sell-orders/${sale.sellOrderId}`, {
-        token, body: { lines: [sellOrderLine(left)] },
+        token, body: { lines: [sellOrderLine(left)], amendReason: 'buyer cancelled part' },
       })).status).toBe(200);
 
       const sql = getTestDb();
@@ -465,7 +482,7 @@ describe('eBay listings', () => {
       expect((await api('PATCH', `/api/sell-orders/${first.sellOrderId}`, {
         token, body: { lines: [{
           inventoryId: line.id, category: 'RAM', label: 'x', qty: 0, unitPrice: 39, warehouseId: null, condition: null,
-        }] },
+        }], amendReason: 'buyer cancelled' },
       })).status).toBe(200);
       const read = async () => (await api<{
         listing: { status: string; qty: number; remaining: number; lot: { stock: { heldForEbay: number } } };
@@ -611,6 +628,7 @@ describe('eBay listings', () => {
       body: {
         lines: [{ id: d.body.order.lines[0].id, qty: 1 }], linesVersion: d.body.order.linesVersion,
         to: { customerId: d.body.order.customer.id },
+        amendReason: 'split the shipment',
       },
     });
     expect(r.status).toBe(409);

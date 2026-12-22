@@ -556,6 +556,12 @@ export const patchEbayListing = (id: string, body: {
   title?: string | null; spec?: string | null; condition?: string | null; notes?: string | null;
   listPrice?: number; ebayItemId?: string; ebayUrl?: string;
 }) => api.patch<{ ok: true; status: EbayListingStatus }>(ebayPath(id), body);
+/** Whether Publish can reach eBay, and the fee rate recent sales paid; any eBay desk user may read it. */
+export type EbayDesk = {
+  publish: { ready: boolean; reason: 'not_configured' | 'no_key' | 'not_connected' | 'token_unreadable' | null };
+  fees: { rate: number; sales: number } | null;
+};
+export const loadEbayDesk = () => api.get<EbayDesk>('/api/ebay/desk');
 export const publishEbayListing = (id: string) =>
   api.post<{ ok: true; status: 'Listed'; offerId: string; itemId: string; url: string; reusedOffer: boolean }>(
     ebayPath(id) + '/publish', {});

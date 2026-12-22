@@ -561,6 +561,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
           sellable={sellable}
           defaultSpec={itemTitle}
           defaultPrice={item.sell_price}
+          unitCost={item.unit_cost}
           onClose={() => setSendingToEbay(false)}
           onSent={(ids) => {
             setSendingToEbay(false);

@@ -190,8 +190,13 @@ describe('POST /api/sell-orders/:id/adjust-price', () => {
     await api('POST', `/api/sell-orders/${id}/status`, {
       token, body: { to: 'Shipped', note: 's' },
     });
-    const r = await api('POST', `/api/sell-orders/${id}/adjust-price`, {
+    const refused = await api<{ code?: string }>('POST', `/api/sell-orders/${id}/adjust-price`, {
       token, body: { targetTotal: 95 },
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('amend_required');
+    const r = await api('POST', `/api/sell-orders/${id}/adjust-price`, {
+      token, body: { targetTotal: 95, amendReason: 'damaged in transit' },
     });
     expect(r.status).toBe(200);
   });

@@ -182,10 +182,15 @@ checks({
 });
 checks({
   name: 'An open sell order', key: 'sellorders.view', path: '/sell-orders/SO-1', page: SellOrders, reads: soReads(soDetail), more: soMore,
-  writes: ['Record fee', 'Link payment', 'After-sales', 'Pack', 'Discard', 'Add inventory', 'Adjust total', 'Sign off', 'Awaiting payment', 'input: number', 'Tracking number'],
+  // Shipped: the products and prices sit behind Amend, which is itself a write.
+  writes: ['Record fee', 'Link payment', 'After-sales', 'Pack', 'Discard', 'Amend', 'Sign off', 'Awaiting payment', 'Tracking number'],
   keeps: ['Download', 'Combined'],
   says: ['Net after fees', '12.50', 'Two boxes', 'Shipped', 'Awaiting payment', 'UPS 1Z9', 'Leave at dock', 'invoice.pdf', 'From PO-9'],
   unsaid: ['Payment receiver', 'RMB Flow', 'After-sales cases', 'Editing replaces', 'Remove'],
+});
+checks({
+  name: 'A packing sell order', key: 'sellorders.view', path: '/sell-orders/SO-1', page: SellOrders,
+  reads: soReads({ ...soDetail, status: 'Packing' }), more: soMore, writes: ['Add inventory', 'Adjust total', 'input: number'],
 });
 checks({
   name: 'A finished sell order', key: 'sellorders.view', path: '/sell-orders/SO-1', page: SellOrders,

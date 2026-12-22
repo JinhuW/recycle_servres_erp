@@ -575,6 +575,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
     partNumber: r.part_number,
     shortCode: r.short_code,
     qty: r.qty,
+    committedQty: r.committed_qty,
     unitCost: r.unit_cost,
     sellPrice: r.sell_price,
     warehouseId: r.warehouse_id,

@@ -125,7 +125,13 @@ describe('moving sell order lines', () => {
     const to = await order([KIT]);
     await setStatus(from, 'Shipped');
     await setStatus(to, 'Shipped');
-    expect((await move(from, [[a.id, a.qty]], { orderId: to })).status).toBe(200);
+    const refused = await move(from, [[a.id, a.qty]], { orderId: to });
+    expect(refused.status).toBe(409);
+    expect((refused.body as { code?: string }).code).toBe('amend_required');
+    expect((await move(from, [[a.id, a.qty]], { orderId: to }, { amendReason: 'one truck' })).status).toBe(200);
+    for (const id of [from, to]) {
+      expect((await eventsOf(id)).find(e => e.kind === 'amended')?.detail).toMatchObject({ reason: 'one truck', via: 'move' });
+    }
     expect(lineOf(await detail(to), a.id)!.qty).toBe(a.qty);
   });
 

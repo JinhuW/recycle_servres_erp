@@ -40,11 +40,12 @@ async function createOrder(mgr: string, lines: object[]): Promise<string> {
 // with the row it was, then any lines added.
 function saveLines(
   mgr: string, id: string, lines: DetailLine[], edit: (l: DetailLine) => object = () => ({}),
-  added: object[] = [],
+  added: object[] = [], extra: object = {},
 ) {
   return api('PATCH', `/api/sell-orders/${id}`, {
     token: mgr,
     body: {
+      ...extra,
       lines: [
         ...lines.map(l => ({
           id: l.id, inventoryId: l.inventoryId, category: l.category, label: l.label, subLabel: l.sub,
@@ -58,8 +59,8 @@ function saveLines(
 }
 
 // Adds lines to the order as the editor does, everything already on it kept.
-async function addLines(mgr: string, id: string, added: object[], withIds = true) {
-  const r = await saveLines(mgr, id, await detailLines(mgr, id), withIds ? () => ({}) : () => ({ id: undefined }), added);
+async function addLines(mgr: string, id: string, added: object[], withIds = true, extra: object = {}) {
+  const r = await saveLines(mgr, id, await detailLines(mgr, id), withIds ? () => ({}) : () => ({ id: undefined }), added, extra);
   expect(r.status).toBe(200);
 }
 
@@ -407,7 +408,7 @@ describe('sell order #: an added product takes the next #, in any status', () =>
 
   it('on a Shipped order it appends too', async () => {
     const { id, d3 } = await packingOrder('Shipped');
-    await addLines(mgr, id, [lotLine(d3, 'NUM-D3', 'WH-LA1')]);
+    await addLines(mgr, id, [lotLine(d3, 'NUM-D3', 'WH-LA1')], true, { amendReason: 'customer added one' });
     expect(await numbers(mgr, id)).toEqual([['NUM-K4', 1], ['NUM-S4', 2], ['NUM-D3', 3]]);
   });
 
