@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ALL_ACCESS, builtInAccess, type AccessKey } from '@recycle-erp/shared';
-import { DESKTOP_NAV, desktopViewFor, mayFollow, mayOpen, shownNav, type NavLeaf, type ShownLeaf, type ShownParent } from './desktopNav';
+import { DESKTOP_NAV, desktopViewFor, mayFollow, mayOpen, shownNav, viewLabelKeys, type NavLeaf, type ShownLeaf, type ShownParent } from './desktopNav';
 import { I18N } from './i18n';
 import { DESKTOP_VIEW_TO_PATH, type DesktopViewId } from './route';
 import type { Role } from './types';
@@ -291,5 +291,13 @@ describe('mayFollow', () => {
   it('opens one the caller knows is the viewer\'s own, still only with the PO page', () => {
     expect(mayFollow(['orders.view'], '/purchase-orders/PO-1', true)).toBe(true);
     expect(mayFollow(['activity.view'], '/purchase-orders/PO-1', true)).toBe(false);
+  });
+});
+
+describe('viewLabelKeys', () => {
+  it('names a view as the sidebar does, its group first', () => {
+    expect(viewLabelKeys('analysis')).toEqual(['nav_analysis']);
+    expect(viewLabelKeys('inventorydata')).toEqual(['nav_inventory', 'nav_inventory_data']);
+    expect(viewLabelKeys('internaltx')).toEqual(['nav_accounting', 'nav_payments']);
   });
 });

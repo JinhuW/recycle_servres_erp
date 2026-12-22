@@ -196,3 +196,17 @@ export function desktopViewFor(held: readonly AccessKey[], view: DesktopViewId):
   if (mayOpen(held, view)) return view;
   return isEbayOnly(held) ? 'ebay' : 'home';
 }
+
+/** How the sidebar names a view: its group's entry, then its own. */
+export function viewLabelKeys(view: DesktopViewId): string[] {
+  if (view === 'internaltx') return viewLabelKeys('payments');
+  if (view === 'shipping') return ['nav_shipping'];
+  for (const group of DESKTOP_NAV) {
+    for (const item of group.items) {
+      if (!('children' in item)) { if (item.id === view) return [item.tKey]; continue; }
+      const child = item.children.find(c => c.id === view);
+      if (child) return [item.tKey, child.tKey];
+    }
+  }
+  return [];
+}

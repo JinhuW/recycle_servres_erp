@@ -21,6 +21,31 @@ export const SHELL_PATHS: readonly string[] = [
   '/submit',
   '/inventory',
   '/sell-orders',
+  // Each page's own address, typed or pasted without the `#`: it opens that
+  // page rather than a 404 (route.ts moves it into the hash). Only the page
+  // roots; a record's address still needs the hash.
+  '/analysis',
+  '/actions',
+  '/purchase-orders',
+  '/shipping',
+  '/clients',
+  '/market',
+  '/inventory/data',
+  '/after-sales',
+  '/ebay',
+  '/transfers',
+  '/activity',
+  '/payments',
+  '/payments/internal',
+  '/accounting',
+  '/tracker',
+  '/wechat',
+  '/fleet',
+  '/leads/reddit',
+  '/leads/website',
+  '/leads/facebook',
+  '/settings',
+  '/profile',
 ];
 
 // The public buyer catalog (ShopApp.tsx): one segment of link token, and

@@ -1,10 +1,11 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { SHELL_PATHS } from './shellPaths';
 import {
   navigateWechatDay,
   accountingEntryPath, afterSalesCasePath, ebayListingPath, matchEbayListing, afterSalesNewPath, FLEET_TABS, fleetRedirect, fleetTabPath, matchFleetTab, fleetWorkerPath, hrefFor, matchFleetWorker, matchPoCheck, matchPurchaseOrder, matchSellOrderPack, matchWebsiteLead, websiteLeadPath, navigate, navigateBack, onLinkClick,
   knownDesktopView, parseShippingRoute, paymentPath, transactionPath, pathToDesktopView, pathToMobileView, poCheckPath, poLinePath, readPath, readPoLineQuery, readSafeNext,
   replaceRoute, sellOrderPackPath, splitHash, fbChatTabPath, fbChatThreadPath, matchFbChatRoute,
-  type LinkClick,
+  DESKTOP_VIEW_TO_PATH, MOBILE_VIEW_TO_PATH, type LinkClick,
 } from './route';
 
 // The PWA's shortcuts and the share-target landing are real document paths.
@@ -20,6 +21,15 @@ describe('real-path launches', () => {
     at('/sell-orders'); expect(readPath()).toBe('/sell-orders');
     at('/submit'); expect(readPath()).toBe('/submit');
     at('/share-target'); expect(readPath()).toBe('/share-target');
+  });
+
+  it('reads a page typed without the hash as that page', () => {
+    at('/analysis'); expect(readPath()).toBe('/analysis');
+    at('/settings'); expect(readPath()).toBe('/settings');
+    // Every page root the sidebar links to is one, on both shells.
+    for (const p of [...Object.values(DESKTOP_VIEW_TO_PATH), ...Object.values(MOBILE_VIEW_TO_PATH)]) {
+      if (p !== '/') expect(SHELL_PATHS).toContain(p);
+    }
   });
 
   it('still reads any other real path as home, and the hash first', () => {

@@ -4,8 +4,10 @@ import { useT } from '../../lib/i18n';
 import { fmtUSD0 } from '../../lib/format';
 import { useElementWidth } from '../../lib/useElementWidth';
 
-// Sales in above the baseline, spend out below it, and the gross profit on
-// what sold as a line — one dollar axis, so the three read against each other.
+// Two charts on one frame. `cash`: sales in above the baseline, spend out
+// below it. `profit`: the gross profit on what sold, a loss below the line.
+// They were one chart, but spend is counted when a PO is bought and profit
+// when the stock sells, so a profit line drawn over spend bars read as a loss.
 
 type SeriesPoint = { start: IsoDate; revenue: number; cost: number; profit: number };
 
@@ -37,8 +39,13 @@ function barPath(x: number, y0: number, y1: number, w: number, roundTop: boolean
   return `M${x},${top} V${bottom - r} a${r},${r} 0 0 0 ${r},${r} H${x + w - r} a${r},${r} 0 0 0 ${r},-${r} V${top} Z`;
 }
 
-export function CashflowChart({ series, bucket, from, to, locale }: {
+export type ChartShow = 'cash' | 'profit';
+
+export function CashflowChart({ series, bucket, from, to, locale, show, label }: {
   series: SeriesPoint[]; bucket: Bucket; from: IsoDate; to: IsoDate; locale: string;
+  show: ChartShow;
+  /** The chart's title, for its accessible name. */
+  label: string;
 }) {
   const { t } = useT();
   const wrap = useRef<HTMLDivElement>(null);
@@ -49,9 +56,10 @@ export function CashflowChart({ series, bucket, from, to, locale }: {
   const innerW = Math.max(0, width - PAD.l - PAD.r);
   const innerH = H - PAD.t - PAD.b;
 
+  const cash = show === 'cash';
   const { yMin, yMax, ticks } = useMemo(() => {
-    const up = Math.max(0, ...series.map(s => Math.max(s.revenue, s.profit)));
-    const down = Math.max(0, ...series.map(s => Math.max(s.cost, -s.profit)));
+    const up = Math.max(0, ...series.map(s => (cash ? s.revenue : s.profit)));
+    const down = Math.max(0, ...series.map(s => (cash ? s.cost : -s.profit)));
     const step = niceStep((up + down) / 4 || 1);
     const yMax = Math.max(step, Math.ceil(up / step) * step);
     const yMin = -Math.ceil(down / step) * step;
@@ -59,7 +67,7 @@ export function CashflowChart({ series, bucket, from, to, locale }: {
     // `-0` would print as "-$0"; a tick that close to zero is zero.
     for (let v = yMin; v <= yMax + 1e-9; v += step) ticks.push(Math.abs(v) < 1e-9 ? 0 : v);
     return { yMin, yMax, ticks };
-  }, [series]);
+  }, [series, cash]);
 
   const y = (v: number) => PAD.t + ((yMax - v) / (yMax - yMin)) * innerH;
   const slot = n ? innerW / n : 0;
@@ -93,11 +101,10 @@ export function CashflowChart({ series, bucket, from, to, locale }: {
 
   // Nothing in the window: say so rather than draw a flat line against a
   // made-up "$1" axis.
-  if (n === 0 || series.every(s => s.revenue === 0 && s.cost === 0 && s.profit === 0)) {
+  if (n === 0 || series.every(s => (cash ? s.revenue === 0 && s.cost === 0 : s.profit === 0))) {
     return <div className="dash-chart-empty">{t('dashNoDataYet')}</div>;
   }
 
-  const linePath = series.map((s, i) => `${i === 0 ? 'M' : 'L'}${cx(i)},${y(s.profit)}`).join(' ');
   const h = hover;
   const hp = h == null ? null : series[h];
   const tipLeft = h == null ? 0 : (cx(h) + 160 > width ? cx(h) - 172 : cx(h) + 12);
@@ -111,12 +118,16 @@ export function CashflowChart({ series, bucket, from, to, locale }: {
   return (
     <div className="dash-chart" ref={wrap}>
       <div className="dash-chart-legend" aria-hidden="true">
-        <span><i style={{ background: 'var(--info)' }} />{t('revenue')}</span>
-        <span><i style={{ background: 'var(--chart-out)' }} />{t('cost')}</span>
-        <span><i className="is-line" style={{ background: 'var(--accent)' }} />{t('profit')}</span>
+        {cash ? <>
+          <span><i style={{ background: 'var(--info)' }} />{t('chartCashIn')}</span>
+          <span><i style={{ background: 'var(--chart-out)' }} />{t('chartCashOut')}</span>
+        </> : <>
+          <span><i style={{ background: 'var(--accent)' }} />{t('profit')}</span>
+          <span><i style={{ background: 'var(--neg)' }} />{t('chartLoss')}</span>
+        </>}
       </div>
       <svg viewBox={`0 0 ${Math.max(1, width)} ${H}`} width={Math.max(1, width)} height={H} role="img"
-           aria-label={`${t('chartCashflow')}: ${t('revenue')}, ${t('cost')}, ${t('profit')}`}>
+           aria-label={cash ? `${label}: ${t('chartCashIn')}, ${t('chartCashOut')}` : `${label}: ${t('profit')}`}>
         {ticks.map(v => (
           <g key={v}>
             <line className={v === 0 ? 'dash-chart-zero' : 'dash-chart-grid'}
@@ -126,18 +137,20 @@ export function CashflowChart({ series, bucket, from, to, locale }: {
         ))}
         {series.map((s, i) => (
           <g key={s.start} className={'dash-chart-bar' + (h === i ? ' is-hover' : '')}>
-            {s.revenue > 0 && (
+            {cash && s.revenue > 0 && (
               <path className="dash-chart-in" d={barPath(cx(i) - bw / 2, y(s.revenue), y(0) - 1, bw, true)} />
             )}
-            {s.cost > 0 && (
+            {cash && s.cost > 0 && (
               <path className="dash-chart-out" d={barPath(cx(i) - bw / 2, y(0) + 1, y(-s.cost), bw, false)} />
+            )}
+            {!cash && s.profit > 0 && (
+              <path className="dash-chart-profit" d={barPath(cx(i) - bw / 2, y(s.profit), y(0) - 1, bw, true)} />
+            )}
+            {!cash && s.profit < 0 && (
+              <path className="dash-chart-loss" d={barPath(cx(i) - bw / 2, y(0) + 1, y(s.profit), bw, false)} />
             )}
           </g>
         ))}
-        <path className="dash-chart-line" d={linePath} />
-        {series.map((s, i) => (n <= 16 || h === i) ? (
-          <circle key={s.start} className="dash-chart-dot" cx={cx(i)} cy={y(s.profit)} r={4} />
-        ) : null)}
         {series.map((s, i) => (i % labelEvery === 0 || i === n - 1) && (i % labelEvery === 0 || n - 1 - i >= labelEvery / 2) ? (
           <text key={s.start} className="dash-chart-xlabel" x={cx(i)} y={H - 8} textAnchor="middle">{xLabel(s, i)}</text>
         ) : null)}
@@ -154,9 +167,15 @@ export function CashflowChart({ series, bucket, from, to, locale }: {
       {hp && (
         <div className="dash-chart-tip" style={{ left: tipLeft }} role="status">
           <div className="dash-chart-tip-title">{spanLabel(hp)}</div>
-          <div className="dash-chart-tip-row"><i style={{ background: 'var(--info)' }} /><b>{fmtUSD0(hp.revenue, locale)}</b><span>{t('revenue')}</span></div>
-          <div className="dash-chart-tip-row"><i style={{ background: 'var(--chart-out)' }} /><b>{fmtUSD0(hp.cost, locale)}</b><span>{t('cost')}</span></div>
-          <div className="dash-chart-tip-row"><i style={{ background: 'var(--accent)' }} /><b>{fmtUSD0(hp.profit, locale)}</b><span>{t('profit')}</span></div>
+          {cash ? <>
+            <div className="dash-chart-tip-row"><i style={{ background: 'var(--info)' }} /><b>{fmtUSD0(hp.revenue, locale)}</b><span>{t('chartCashIn')}</span></div>
+            <div className="dash-chart-tip-row"><i style={{ background: 'var(--chart-out)' }} /><b>{fmtUSD0(hp.cost, locale)}</b><span>{t('chartCashOut')}</span></div>
+          </> : (
+            <div className="dash-chart-tip-row">
+              <i style={{ background: hp.profit < 0 ? 'var(--neg)' : 'var(--accent)' }} />
+              <b>{fmtUSD0(hp.profit, locale)}</b><span>{t('profit')}</span>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -145,6 +145,30 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 }
 .avatar-name { font-size: var(--text-sm); font-weight: var(--weight-semibold); line-height: var(--leading-tight); }
 .avatar-role { font-size: var(--text-2xs); color: var(--fg-subtle); }
+.user-menu-btn {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 10px;
+  padding: 4px 6px; margin: -4px -6px;
+  border: none; background: transparent; border-radius: var(--radius-md);
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.user-menu-btn:hover, .user-menu-btn[aria-expanded="true"] { background: color-mix(in oklch, var(--fg) 4%, transparent); }
+.user-menu-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.user-menu-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.user-menu-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu-cog { color: var(--fg-subtle); flex-shrink: 0; }
+
+/* First stop for the keyboard: straight past the sidebar to the page. */
+.skip-link {
+  position: fixed; top: 8px; left: 8px; z-index: 200;
+  padding: 8px 14px;
+  border: 1px solid var(--fg); border-radius: var(--radius-md);
+  background: var(--fg); color: var(--fg-on-inverse);
+  font: inherit; font-size: var(--text-sm); font-weight: var(--weight-medium);
+  transform: translateY(-160%);
+}
+.skip-link:focus-visible { transform: none; outline: none; box-shadow: var(--focus-ring); }
+.main:focus { outline: none; }
 
 /* ===== Main content =====
    .main is a fixed-height flex column (topbar, role banner, then .page).
@@ -212,30 +236,13 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 .role-preview-banner .role-preview-leave { margin-left: auto; flex-shrink: 0; }
 .role-preview-select { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); color: var(--fg-subtle); }
 
-/* ===== Tweaks floating panel ===== */
-.tweaks-fab {
-  position: fixed;
-  bottom: 18px;
-  right: 18px;
-  z-index: 90;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--bg-elev);
-  border: 1px solid var(--border-strong);
-  color: var(--fg-muted);
-  display: grid;
-  place-items: center;
-  box-shadow: var(--shadow-md);
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-}
-.tweaks-fab:focus-visible { outline: none; box-shadow: var(--shadow-md), var(--focus-ring); }
-.tweaks-fab:hover { color: var(--fg); border-color: var(--fg-muted); }
+/* ===== Tweaks, from the user menu =====
+   Opens above the name at the foot of the sidebar; fixed, so the folded rail
+   doesn't clip it. */
 .tweaks-pop {
   position: fixed;
   bottom: 64px;
-  right: 18px;
+  left: 12px;
   z-index: 95;
   width: 280px;
   background: var(--bg-elev);
@@ -264,6 +271,7 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   text-transform: uppercase;
   letter-spacing: var(--tracking-caps);
 }
+.tweak-hint { font-size: var(--text-xs); color: var(--fg-subtle); }
 
 /* ===== Sticky save bar =====
    Anchored at the bottom of an edit page; visible while the draft is dirty.
@@ -568,8 +576,6 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 .oe-foot-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; font-size: var(--text-xs); }
 .oe-foot-dirty { display: inline-flex; align-items: center; gap: 6px; color: var(--info); }
 .oe-foot-actions { display: flex; gap: 8px; justify-content: flex-end; }
-/* The Tweaks gear floats at the page's bottom-right corner; keep Save clear of it. */
-.oe-foot { padding-right: 64px; }
 
 /* Narrow window: one column — items, then status/details/Save, then what the
    side held (payment detail, ledger, activity). The stepper keeps every stage
@@ -1044,7 +1050,8 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   .sidebar .brand > div:not(.brand-mark),
   .sidebar .nav-section,
   .sidebar .nav-item > span:not(.badge),
-  .sidebar .sidebar-foot > div:not(.avatar) { display: none; }
+  .sidebar .sidebar-foot :is(.user-menu-text, .user-menu-cog) { display: none; }
+  .sidebar .user-menu-btn { flex: none; margin: 0; padding: 2px; }
   .sidebar .nav-item { justify-content: center; padding: 10px 0; }
   .sidebar .nav-item .badge { margin-left: 0; }
   /* Submit order's icon is a plus too; two pluses in a 64px column read as a glitch. */
@@ -1421,8 +1428,7 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.06);
-  /* The Tweaks gear floats at the page's bottom-right corner; keep Save clear of it. */
-  padding: 12px 64px 12px 16px;
+  padding: 12px 16px;
   gap: 12px;
 }
 @media (max-width: 1100px) {
@@ -2579,7 +2585,7 @@ span.so-step:not(.active):hover { border-color: var(--border); }
    column head and the rows can't drift apart. */
 .ac-lanes, .ac-row {
   display: grid;
-  grid-template-columns: 3px 74px 148px 126px 132px minmax(240px, 1fr);
+  grid-template-columns: 3px 74px minmax(110px, 148px) minmax(96px, 126px) minmax(100px, 132px) minmax(200px, 1fr);
   align-items: center;
   gap: 0 14px;
 }
@@ -2640,40 +2646,20 @@ span.so-step:not(.active):hover { border-color: var(--border); }
 }
 .ac-reset:hover { color: var(--fg); }
 
-/* Activity page variant — page-head, filter deck and the legend stay put;
-   only the register's inner .ac-scroll moves. Same shape as .page-history.
-
-   This is also what makes the column head pin. `.ac-scroll` sets overflow-x,
-   which forces overflow-y to `auto` too, so it is already a scroll container
-   and `position: sticky` inside it clamps to ITS box — with the page doing
-   the scrolling, the head just rode away with the register. Giving the
-   register a bounded height makes .ac-scroll the real scroller, and the head
-   and day rules stick where you'd expect. */
-.page.page-activity {
-  overflow: hidden;
-  padding-bottom: 8px;
-}
-.page.page-activity > .ac-register {
-  flex: 1;
-  min-height: 0;
-}
+/* The page is the one scroller: the register grows with its rows and the
+   filter deck pins above them. A register with its own scroll box under a
+   page that also scrolled left two scrollbars and a few rows of list at
+   1280. The lane head is not sticky: the deck already holds the top. */
 .ac-register {
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  overflow: hidden;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  flex-shrink: 0;
 }
-.ac-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.ac-inner { min-width: 900px; }
+.ac-scroll { border-radius: var(--radius) var(--radius) 0 0; overflow: clip; }
 
 .ac-lanes {
   padding: 9px 16px 9px 0;
@@ -2683,7 +2669,6 @@ span.so-step:not(.active):hover { border-color: var(--border); }
   font-size: 10px; font-weight: var(--weight-medium);
   text-transform: uppercase; letter-spacing: 0.09em;
   color: var(--fg-subtle);
-  position: sticky; top: 0; z-index: 5;
 }
 
 /* Day break — a full-bleed hairline carrying the date in the rule itself, the
@@ -3048,12 +3033,11 @@ span.so-step:not(.active):hover { border-color: var(--border); }
   z-index: 2;
 }
 
-/* Shortcut down to the commit bar once it has scrolled out of view. Sits to
-   the left of the tweaks fab, which owns the corner. */
+/* Shortcut down to the commit bar once it has scrolled out of view. */
 .jump-bottom-fab {
   position: fixed;
   bottom: 18px;
-  right: 64px;
+  right: 18px;
   z-index: 90;
   width: 36px;
   height: 36px;
@@ -4135,9 +4119,11 @@ span.so-step:not(.active):hover { border-color: var(--border); }
 .dash-chart .dash-chart-xlabel { font-size: 10.5px; fill: var(--fg-subtle); }
 .dash-chart .dash-chart-in { fill: var(--info); }
 .dash-chart .dash-chart-out { fill: var(--chart-out); }
+.dash-charts { display: grid; grid-template-columns: 2fr 1fr; gap: var(--gap); align-items: start; }
+.dash-charts-col { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.dash-chart .dash-chart-profit { fill: var(--accent); }
+.dash-chart .dash-chart-loss { fill: var(--neg); }
 .dash-chart .dash-chart-bar.is-hover { opacity: 0.8; }
-.dash-chart .dash-chart-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.dash-chart .dash-chart-dot { fill: var(--accent); stroke: var(--bg-elev); stroke-width: 2; }
 .dash-chart .dash-chart-crosshair { stroke: var(--fg-subtle); stroke-width: 1; }
 .dash-chart .dash-chart-hit { fill: transparent; }
 .dash-chart .dash-chart-hit:focus { outline: none; }
@@ -4674,8 +4660,6 @@ button.rsheet-box:hover { background: color-mix(in oklch, var(--accent) 10%, tra
    fold a 1080-wide iPad in landscape. Shares the Review mode shell
    (`.app-focus`) and its meter, legend, table and scan box. */
 .app.app-focus .main { height: 100dvh; }
-/* Nobody changes density mid-pack. */
-body:has(.pk-page) .tweaks-fab, body:has(.pk-page) .tweaks-pop { display: none; }
 .pk-page { display: flex; flex-direction: column; gap: 16px; max-width: 1400px; width: 100%; margin: 0 auto; }
 .pk-page > .page-head { margin-bottom: 0; }
 .pk-page button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
@@ -5038,6 +5022,9 @@ body:has(.pk-page) .tweaks-fab, body:has(.pk-page) .tweaks-pop { display: none; 
 .home-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap, 16px); align-items: start; }
 .home-col { display: flex; flex-direction: column; gap: var(--gap, 16px); }
 .home-card .card-head { align-items: flex-start; }
+/* A narrow window scrolls the table inside its card rather than cutting it off. */
+.home-card .card-body:has(> .home-table) { overflow-x: auto; }
+.home-body > .home-clear { padding: 2px 0; }
 .home-more { font-size: var(--text-xs); color: var(--fg-subtle); text-decoration: none; white-space: nowrap; }
 .home-more:hover { color: var(--accent-strong); }
 
