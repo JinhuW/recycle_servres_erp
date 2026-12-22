@@ -2140,7 +2140,7 @@ function SellOrderDetail({ id, onToast }: {
                       }}>
                         <Icon name="info" size={13} />
                         <span>
-                          {t('sodStatusChangePre')}<strong>{order.status}</strong>
+                          {t('sodStatusChangePre')}<strong>{sellStatusLabel(order.status, t)}</strong>
                           {t('sodStatusChangeMid')}<strong>{draft.status}</strong>
                           {t('sodStatusChangePost')}
                         </span>

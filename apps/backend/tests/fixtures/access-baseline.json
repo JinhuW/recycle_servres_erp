@@ -48,6 +48,7 @@
   "GET /api/customers": ["reached","denied","denied","denied"],
   "GET /api/dashboard": ["reached","reached","reached","denied"],
   "GET /api/ebay/connection": ["reached","denied","denied","denied"],
+  "GET /api/ebay/desk": ["reached","denied","reached","reached"],
   "GET /api/ebay/listings": ["reached","denied","reached","reached"],
   "GET /api/ebay/listings/:id": ["reached","denied","reached","reached"],
   "GET /api/ebay/oauth/start": ["reached","denied","denied","denied"],
