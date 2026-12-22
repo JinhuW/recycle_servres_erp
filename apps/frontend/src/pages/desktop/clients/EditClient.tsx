@@ -32,9 +32,13 @@ export function EditClient({ client, onClose, onSaved }: {
     notes: client.notes ?? '',
   });
   const [saving, setSaving] = useState(false);
+  const [tried, setTried] = useState(false);
+  const nameMissing = !f.name.trim();
   const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
 
   const submit = async () => {
+    setTried(true);
+    if (nameMissing) return;
     setSaving(true);
     try {
       await api.patch(`/api/suppliers/${client.id}`, {
@@ -82,7 +86,11 @@ export function EditClient({ client, onClose, onSaved }: {
 
         <div className="cli-field-row">
           <label className="cli-field"><span>{t('cliFieldName')}</span>
-            <input className="input" value={f.name} onChange={(e) => set('name')(e.target.value)} /></label>
+            <input className="input" value={f.name} onChange={(e) => set('name')(e.target.value)}
+              aria-invalid={(tried && nameMissing) || undefined}
+              aria-describedby={tried && nameMissing ? 'cli-edit-name-err' : undefined} />
+            {tried && nameMissing && <small id="cli-edit-name-err" className="cli-field-err">{t('cliNeedName')}</small>}
+          </label>
           <label className="cli-field"><span>{t('cliFieldPhone')}</span>
             <input className="input" value={f.phone} onChange={(e) => set('phone')(e.target.value)} inputMode="tel" /></label>
         </div>

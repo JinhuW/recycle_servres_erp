@@ -3,7 +3,7 @@ import { Icon } from '../../components/Icon';
 import { Modal } from '../../components/Modal';
 import { api } from '../../lib/api';
 import { handleFetchError } from '../../lib/errorToast';
-import { fmtUSD } from '../../lib/format';
+import { fmtSigned } from '../../lib/format';
 import { useT } from '../../lib/i18n';
 import { ConfirmDialog } from './settings/dialogs';
 
@@ -25,7 +25,11 @@ type Rule = {
 
 type Preview = {
   count: number;
-  sample: { id: string; source: string; amount: number; counterparty: string | null; description: string | null }[];
+  sample: {
+    id: string; source: string; amount: number; counterparty: string | null; description: string | null;
+    // Optional: an older API sent none, and only ever held USD.
+    currency?: string;
+  }[];
 };
 
 type Draft = { id: string | null; label: string; source: RuleSource; pattern: string };
@@ -33,6 +37,10 @@ type Draft = { id: string | null; label: string; source: RuleSource; pattern: st
 const EMPTY: Draft = { id: null, label: '', source: null, pattern: '' };
 
 const SOURCE_NAME: Record<Exclude<RuleSource, null>, string> = { mercury: 'Mercury', paypal: 'PayPal' };
+
+// The server's floor too: shorter than a merchant name, a "contains" sweeps
+// up payments nobody meant.
+const PATTERN_MIN = 3;
 
 export function PaymentIgnoreRules({ readOnly = false, onClose, onChanged, onToast }: {
   readOnly?: boolean;
@@ -60,8 +68,9 @@ export function PaymentIgnoreRules({ readOnly = false, onClose, onChanged, onToa
   // is a scan of the open queue, and the answer to the last one is the only
   // one that matters.
   const pattern = draft.pattern.trim();
+  const tooShort = pattern.length > 0 && pattern.length < PATTERN_MIN;
   useEffect(() => {
-    if (!pattern) { setPreview(null); return; }
+    if (pattern.length < PATTERN_MIN) { setPreview(null); return; }
     let live = true;
     const h = setTimeout(() => {
       const qs = new URLSearchParams({ pattern });
@@ -74,7 +83,7 @@ export function PaymentIgnoreRules({ readOnly = false, onClose, onChanged, onToa
   }, [pattern, draft.source]);
 
   const save = async () => {
-    if (!pattern || saving) return;
+    if (pattern.length < PATTERN_MIN || saving) return;
     setSaving(true);
     try {
       const body = { label: draft.label.trim(), source: draft.source, pattern };
@@ -146,6 +155,8 @@ export function PaymentIgnoreRules({ readOnly = false, onClose, onChanged, onToa
                     className="input" value={draft.pattern} maxLength={120}
                     onChange={e => setDraft(d => ({ ...d, pattern: e.target.value }))}
                     placeholder={t('payRulePatternPh')}
+                    aria-invalid={tooShort || undefined}
+                    style={tooShort ? { borderColor: 'var(--neg)' } : undefined}
                     autoFocus
                   />
                 </div>
@@ -153,13 +164,14 @@ export function PaymentIgnoreRules({ readOnly = false, onClose, onChanged, onToa
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, minHeight: 28 }}>
                 <span style={{ fontSize: 12.5, color: 'var(--fg-subtle)', flex: 1 }}>
                   {!pattern ? null
+                    : tooShort ? <span style={{ color: 'var(--neg)' }}>{t('payRuleTooShort', { n: PATTERN_MIN })}</span>
                     : !preview ? '…'
                     : preview.count === 0 ? t('payRulePreviewNone')
                     : (
                       <>
                         {t('payRulePreview', { n: preview.count })}
                         {' — '}
-                        {preview.sample.map(s => `${s.counterparty || s.description || s.source} ${fmtUSD(s.amount, locale)}`).join(', ')}
+                        {preview.sample.map(s => `${s.counterparty || s.description || s.source} ${fmtSigned(s.amount, locale, s.currency)}`).join(', ')}
                         {preview.count > preview.sample.length ? ', …' : ''}
                       </>
                     )}
@@ -167,7 +179,7 @@ export function PaymentIgnoreRules({ readOnly = false, onClose, onChanged, onToa
                 {draft.id && (
                   <button type="button" className="btn sm ghost" onClick={() => setDraft(EMPTY)}>{t('cancel')}</button>
                 )}
-                <button type="submit" className="btn sm primary" disabled={!pattern || saving}>
+                <button type="submit" className="btn sm primary" disabled={pattern.length < PATTERN_MIN || saving}>
                   {draft.id ? t('payRuleSave') : t('payRuleAdd')}
                 </button>
               </div>
