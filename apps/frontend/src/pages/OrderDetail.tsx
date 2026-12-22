@@ -12,6 +12,8 @@ import { useManagerTakeover } from '../components/ManagerTakeoverDialog';
 import { StatusChangeDialog } from '../components/StatusChangeDialog';
 import { PhHandoffSheet } from '../components/PhHandoffSheet';
 import { ZeroCostConfirmDialog } from '../components/ZeroCostConfirmDialog';
+import { UncountedApproveDialog } from '../components/UncountedApproveDialog';
+import { CommissionUnpaidNotice } from '../components/CommissionUnpaidNotice';
 import { zeroCostLines } from '../lib/lineRequirements';
 import { PhScrollJump } from '../components/PhScrollJump';
 import { AttachmentChip } from '../components/AttachmentChip';
@@ -44,7 +46,7 @@ import { FMT_HINT_KEY } from '../lib/useAddPackageForm';
 import { refreshPackage } from '../lib/packages';
 import { lookbackFacts, type StageId } from '../lib/orderLookback';
 import { LIFECYCLE_LABEL, poStageName } from '../lib/orderPresentation';
-import { readStageMoved } from '../lib/boxCheck';
+import { checkProgress, readStageMoved, type ChecksResponse } from '../lib/boxCheck';
 import { PackageJourney } from './desktop/PackageJourney';
 import { PhAccountingSection } from '../components/PhAccountingSection';
 import { PhAccountingSheet } from '../components/PhAccountingSheet';
@@ -256,6 +258,10 @@ export function OrderDetail({
   const [zeroCostAsk, setZeroCostAsk] = useState<ReadonlyArray<Order['lines'][number]> | null>(null);
   const [zeroCostConfirmed, setZeroCostConfirmed] = useState(false);
   const [commissionOpen, setCommissionOpen] = useState(false);
+  // The box check as it stood when the sheet was asked for: the sheet reads it
+  // back, and fewer ticked than products asks first.
+  const [boxProgress, setBoxProgress] = useState<{ checked: number; total: number } | null>(null);
+  const [uncountedAsk, setUncountedAsk] = useState(false);
   const takeover = useManagerTakeover();
   // The mover's answer to the takeover question, carried through the
   // commission sheet or the Done dialog to the move it confirms. Cleared when
@@ -612,7 +618,17 @@ export function OrderDetail({
     if (answer === null) return;
     // Ready to Pay fixes the commission, so the manager confirms it on the
     // way in — the sheet saves the fields and then advances.
-    if (nextStatus === 'Ready to Pay') { setTakeoverAnswer(answer); setCommissionOpen(true); return; }
+    if (nextStatus === 'Ready to Pay') {
+      let progress: { checked: number; total: number };
+      try {
+        progress = checkProgress(order.lines, (await api.get<ChecksResponse>(`/api/orders/${order.id}/checks`)).lines);
+      } catch (e) { handleFetchError(e); return; }
+      setBoxProgress(progress);
+      setTakeoverAnswer(answer);
+      if (progress.checked < progress.total) setUncountedAsk(true);
+      else setCommissionOpen(true);
+      return;
+    }
     // A linked payment or legacy screenshot settles the evidence prompt.
     if (nextStatus === 'Done' && proof.commissionAtts.length === 0) {
       try {
@@ -1915,8 +1931,17 @@ export function OrderDetail({
           }}
         />
       )}
+      {uncountedAsk && boxProgress && (
+        <UncountedApproveDialog
+          checked={boxProgress.checked}
+          total={boxProgress.total}
+          onCancel={() => { setUncountedAsk(false); setTakeoverAnswer(null); }}
+          onConfirm={() => { setUncountedAsk(false); setCommissionOpen(true); }}
+        />
+      )}
       {commissionOpen && (
         <PhCommissionSheet
+          boxCheck={boxProgress}
           ownerId={ownerId} onOwner={pickOwner}
           ownerOptions={ownerOptions}
           commissionPct={commissionPct} onCommissionPct={v => setMeta({ commissionPct: v })}
@@ -1940,7 +1965,7 @@ export function OrderDetail({
           attachments={commissionShots}
           apiBase="/api/orders"
           variant="purchase"
-          notice={commissionPayments.hidden && t('cpHiddenInPreview')}
+          notice={<CommissionUnpaidNotice hidden={commissionPayments.hidden} />}
           // The note live-saves inside the dialog, so a cancel still needs a
           // refetch for the read-only block to reflect it.
           onCancel={() => { setDoneDialogOpen(false); setTakeoverAnswer(null); refetchOrder(); }}

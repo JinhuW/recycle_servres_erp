@@ -229,6 +229,45 @@ the event written when it leaves Draft, not a stage). Sold
 is not a stage but a flag beside one, set once every line has sold
 (v1.246.0).
 
+**PO lifecycle tightened** (v1.536.0, RS-742):
+
+- **Ready to Pay asks when the box isn't counted.** Moving a Reviewing PO to
+  Ready to Pay from the PO page (header or stage panel) or the phone reads the
+  box check first. With fewer products ticked than the PO has, it asks
+  *N of M counted — approve anyway?* (desktop also offers *Open Review mode*).
+  The phone's Ready to Pay sheet shows a Box check row. Review mode's Approve
+  still waits for every product.
+- **Submit saves a Draft, and says so.** The desktop button reads *Save as
+  Draft*; the toast on both shells reads *Saved as Draft PO-x*, and the app
+  opens that PO, where *Mark as In Transit* is the next step. Opening Submit
+  while one of your own Drafts has no products yet continues that Draft
+  (with *Start a new PO* until a product is saved), so visits no longer leave
+  empty Drafts behind. A resumed Draft is never deleted by the merge picker.
+- **Starred fields are the enforced ones.** One rule (`lib/lineRequirements`)
+  drives the stars and the blockers on the desktop drawer and the phone form:
+  SSD needs capacity, interface and part # (brand over 800GB; a Mixed lot's
+  part # is made from its specs), HDD needs brand, capacity, interface, RPM
+  and part #, Other needs type and part #. After a Confirm or Save that
+  stops, each blank field is outlined on the form. A saved line nobody has
+  edited isn't held to the rule.
+- **Commission and reimbursement are shown apart.** The PO footer, Commission
+  tab, Review mode and the phone show *‹name› · commission* and, on a
+  self-paid PO, *‹name› · reimbursement*. Commission reads *—* until every
+  product with units is priced and is never negative (profit is floored at 0,
+  as the server books it).
+- **Done says when commission is unpaid.** The Done dialog (opened only when
+  no commission payment is on the PO) carries a warning saying so.
+- **PO list:** Status sits next to Order ID; Submitter is hidden for
+  purchasers; the stage rail's first chip reads *Open* while Done is hidden;
+  dates stay on one line.
+- **PO page header** shows the stage chip and, when the viewer can make it,
+  the next-step button.
+- **Review mode** keeps Approve in a sticky footer with products checked and
+  the commission, and says *PO-x moved to Ready to Pay* before the box label
+  prints.
+- **A purchaser opening a Reviewing PO** sees it read-only with *Request
+  change*; editing (which returns it to Draft) starts from that button.
+
 **The PO list as a board** (v1.469.0, RS-597). A List / Board switch on
 Purchase orders (remembered per user) shows the same POs as cards in one
 column per stage, with the list's category, search, warehouse, payment, Show

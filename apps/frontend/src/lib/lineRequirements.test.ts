@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
-  lineRequirements, missingFieldNames, zeroCostLines, capacityGb, ssdBrandRequired,
+  lineRequirements, missingFieldNames, zeroCostLines, capacityGb, ssdBrandRequired, specFieldRequired,
   type RequirementLine,
 } from './lineRequirements';
+
+const SSD_OK = { category: 'SSD', brand: 'Intel', capacity: '960GB', interface: 'SATA', partNumber: 'SSDSC2KB960G8' };
+const HDD_OK = { category: 'HDD', brand: 'Seagate', capacity: '8TB', interface: 'SAS', rpm: 7200, partNumber: 'ST8000NM0075' };
 
 // Capture, the editor and the phone form all gate on this. A disagreement here
 // is what let a line be blocked on one screen and saved on another.
@@ -56,23 +59,55 @@ describe('lineRequirements', () => {
     expect(lineRequirements(ram({ chipNumber: '' })).ready).toBe(true);
   });
 
-  it('wants only a brand from an HDD', () => {
-    expect(lineRequirements({ category: 'HDD', qty: 4, unitCost: 5 }).missingKeys).toEqual(['brand']);
-    expect(lineRequirements({ category: 'HDD', brand: 'Seagate', qty: 4, unitCost: 5 }).ready).toBe(true);
+  it('wants brand, capacity, interface, RPM and part # from an HDD', () => {
+    expect(lineRequirements({ category: 'HDD', qty: 4, unitCost: 5 }).missingKeys)
+      .toEqual(['brand', 'capacity', 'interfaceLbl', 'rpm', 'partNumber']);
+    expect(lineRequirements({ ...HDD_OK, qty: 4, unitCost: 5 }).ready).toBe(true);
+  });
+
+  it('wants capacity, interface and part # from an SSD', () => {
+    expect(lineRequirements({ category: 'SSD', qty: 4, unitCost: 5 }).missingKeys)
+      .toEqual(['capacity', 'interfaceLbl', 'partNumber']);
+    expect(lineRequirements({ ...SSD_OK, qty: 4, unitCost: 5 }).ready).toBe(true);
+  });
+
+  // A Mixed lot has no label part number; Submit offers one made of its specs.
+  it('leaves the part # to the specs on a Mixed-brand SSD', () => {
+    const mixed = { category: 'SSD', brand: 'Mixed', capacity: '480GB', interface: 'SATA', qty: 4, unitCost: 5 };
+    expect(lineRequirements(mixed).ready).toBe(true);
+    expect(specFieldRequired(mixed, 'partNumber')).toBe(false);
   });
 
   // Small SSDs move as anonymous bulk lots; above 800GB the brand is part of
   // the line's identity and the form blocks until it's filled.
   it('asks an SSD for its brand only above 800GB', () => {
-    expect(lineRequirements({ category: 'SSD', capacity: '1.92TB', qty: 4, unitCost: 5 }).missingKeys)
-      .toEqual(['brand']);
-    expect(lineRequirements({ category: 'SSD', capacity: '960GB', qty: 4, unitCost: 5 }).missingKeys)
-      .toEqual(['brand']);
-    expect(lineRequirements({ category: 'SSD', capacity: '800GB', qty: 4, unitCost: 5 }).ready).toBe(true);
-    expect(lineRequirements({ category: 'SSD', capacity: '480GB', qty: 4, unitCost: 5 }).ready).toBe(true);
-    expect(lineRequirements({ category: 'SSD', qty: 4, unitCost: 5 }).ready).toBe(true);
-    expect(lineRequirements({ category: 'SSD', capacity: '960GB', brand: 'Intel', qty: 4, unitCost: 5 }).ready)
-      .toBe(true);
+    const drive = { category: 'SSD', interface: 'SATA', partNumber: 'X', qty: 4, unitCost: 5 };
+    expect(lineRequirements({ ...drive, capacity: '1.92TB' }).missingKeys).toEqual(['brand']);
+    expect(lineRequirements({ ...drive, capacity: '960GB' }).missingKeys).toEqual(['brand']);
+    expect(lineRequirements({ ...drive, capacity: '800GB' }).ready).toBe(true);
+    expect(lineRequirements({ ...drive, capacity: '480GB' }).ready).toBe(true);
+    expect(lineRequirements({ ...drive, capacity: '960GB', brand: 'Intel' }).ready).toBe(true);
+  });
+
+  // The star on a field is the rule's own answer, field by field.
+  it('stars exactly what it asks for', () => {
+    for (const [line, keys] of [
+      [{ category: 'SSD', capacity: '1.92TB' }, ['brand', 'capacity', 'interfaceLbl', 'partNumber']],
+      [{ category: 'SSD', capacity: '480GB' }, ['capacity', 'interfaceLbl', 'partNumber']],
+      [{ category: 'HDD' }, ['brand', 'capacity', 'interfaceLbl', 'rpm', 'partNumber']],
+      [{ category: 'Other' }, ['lfItemType', 'lfPartSku']],
+    ] as const) {
+      const all = ['brand', 'capacity', 'interfaceLbl', 'formFactor', 'rpm', 'partNumber', 'lfItemType', 'lfPartSku', 'condition'];
+      expect(all.filter(k => specFieldRequired(line, k))).toEqual(keys);
+      // Everything starred and blank is named; the capacity typed is not.
+      expect(lineRequirements({ ...line, qty: 1, unitCost: 1 }).missingKeys)
+        .toEqual(keys.filter(k => !('capacity' in line && k === 'capacity')));
+    }
+  });
+
+  // A saved line nobody opened predates the rule and isn't being written.
+  it('skips the identity fields only when asked', () => {
+    expect(lineRequirements({ category: 'SSD', qty: 4, unitCost: 5 }, { requireSpecs: false }).ready).toBe(true);
   });
 
   it('wants a type and a part number from an Other line', () => {
@@ -91,8 +126,8 @@ describe('lineRequirements', () => {
   // Blanks arrive as '' from the desktop form and null from the API, and a
   // field holding nothing but spaces is blank however it got there.
   it('treats whitespace, null and undefined alike', () => {
-    expect(lineRequirements({ category: 'SSD', capacity: '1.92TB', brand: '   ', qty: 1, unitCost: 5 }).missingKeys).toEqual(['brand']);
-    expect(lineRequirements({ category: 'SSD', capacity: '1.92TB', brand: null, qty: 1, unitCost: 5 }).missingKeys).toEqual(['brand']);
+    expect(lineRequirements({ ...SSD_OK, capacity: '1.92TB', brand: '   ', qty: 1, unitCost: 5 }).missingKeys).toEqual(['brand']);
+    expect(lineRequirements({ ...SSD_OK, capacity: '1.92TB', brand: null, qty: 1, unitCost: 5 }).missingKeys).toEqual(['brand']);
     expect(lineRequirements({ category: 'Other', itemType: ' ', partNumber: ' ', qty: 1, unitCost: 5 }).missingKeys)
       .toEqual(['lfItemType', 'lfPartSku']);
   });
@@ -100,15 +135,15 @@ describe('lineRequirements', () => {
   // The forms hold qty as a string while it is being typed, and an emptied
   // field is neither 0 nor a number.
   it('reads a typed qty, and rejects blank or zero', () => {
-    expect(lineRequirements({ category: 'SSD', brand: 'Intel', qty: '12', unitCost: 5 }).ready).toBe(true);
-    expect(lineRequirements({ category: 'SSD', brand: 'Intel', qty: '', unitCost: 5 }).missingKeys).toEqual(['qty']);
-    expect(lineRequirements({ category: 'SSD', brand: 'Intel', qty: 0, unitCost: 5 }).missingKeys).toEqual(['qty']);
+    expect(lineRequirements({ ...SSD_OK, qty: '12', unitCost: 5 }).ready).toBe(true);
+    expect(lineRequirements({ ...SSD_OK, qty: '', unitCost: 5 }).missingKeys).toEqual(['qty']);
+    expect(lineRequirements({ ...SSD_OK, qty: 0, unitCost: 5 }).missingKeys).toEqual(['qty']);
   });
 
   // A line already on a PO may be counted down to 0 when none of it arrived;
   // blank is still blank, and a new line still needs one.
   it('takes 0 for an existing line only when asked, never blank', () => {
-    const ssd = { category: 'SSD', brand: 'Intel', unitCost: 5 };
+    const ssd = { ...SSD_OK, unitCost: 5 };
     expect(lineRequirements({ ...ssd, qty: 0 }, { allowZeroQty: true }).ready).toBe(true);
     expect(lineRequirements({ ...ssd, qty: '0' }, { allowZeroQty: true }).ready).toBe(true);
     expect(lineRequirements({ ...ssd, qty: '' }, { allowZeroQty: true }).missingKeys).toEqual(['qty']);
@@ -120,14 +155,14 @@ describe('lineRequirements', () => {
   // One name per field, everywhere: "Qty" on capture and "Quantity" in the
   // editor were the same blank field described two ways.
   it('names the missing quantity with the label the drawer prints', () => {
-    expect(lineRequirements({ category: 'SSD', brand: 'Intel', qty: 0, unitCost: 5 }).missingKeys)
+    expect(lineRequirements({ ...SSD_OK, qty: 0, unitCost: 5 }).missingKeys)
       .toEqual(['qty']);
   });
 
   // The drawers hold the cost as a string while it is typed; the phone form
   // and the API hand over a number, and a blank arrives as '' or 0.
   it('wants a unit cost above zero, however the form spells it', () => {
-    const ssd = { category: 'SSD', brand: 'Intel', qty: 4 };
+    const ssd = { ...SSD_OK, qty: 4 };
     expect(lineRequirements({ ...ssd, unitCost: '12.5' }).ready).toBe(true);
     expect(lineRequirements({ ...ssd, unitCost: 3 }).ready).toBe(true);
     expect(lineRequirements({ ...ssd }).missingKeys).toEqual(['unitCost']);
@@ -139,14 +174,14 @@ describe('lineRequirements', () => {
   });
 
   it('lists the cost after the quantity, in form order', () => {
-    expect(lineRequirements({ category: 'HDD', qty: 0, unitCost: 0 }).missingKeys)
+    expect(lineRequirements({ ...HDD_OK, brand: '', qty: 0, unitCost: 0 }).missingKeys)
       .toEqual(['brand', 'qty', 'unitCost']);
   });
 
   // The editor holds hundreds of legacy $0 lines; one the user never touched
   // is not being re-submitted, so the page can ask the rule to skip the cost.
   it('skips the cost only when asked', () => {
-    const free = { category: 'HDD', brand: 'Seagate', qty: 4, unitCost: 0 };
+    const free = { ...HDD_OK, qty: 4, unitCost: 0 };
     expect(lineRequirements(free, { requireCost: false }).ready).toBe(true);
     expect(lineRequirements(free, { requireCost: true }).missingKeys).toEqual(['unitCost']);
     expect(lineRequirements(free, {}).missingKeys).toEqual(['unitCost']);

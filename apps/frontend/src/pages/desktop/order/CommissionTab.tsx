@@ -27,14 +27,16 @@ type Props = {
   selfReimbursed: boolean;
   /** Someone else paid it in person — named here, reimbursed apart. */
   reimbursedTo: string | null;
-  purchaserEarn: number;
+  /** Null until every product is priced. */
+  commission: number | null;
+  /** The cost owed back on a self-paid PO, 0 otherwise. */
+  reimbursement: number;
   effectiveTotalCost: number;
   revenue: number;
   fees: number;
   otherFeesNote: string;
   effectiveProfit: number;
   commissionRateApplied: number;
-  commissionOnProfit: number;
   lineCount: number;
   pricedCount: number;
   firstName: string;
@@ -50,6 +52,7 @@ type Props = {
 
 export function CommissionTab(p: Props) {
   const { t } = useT();
+  const money = (v: number | null) => (v === null ? '—' : fmtUSD(v, p.locale));
   const paid = !!p.commissionPayments.data && liveCommissionPayments(p.commissionPayments.data) > 0;
   return (
     <div className="oe-tabpad">
@@ -94,16 +97,22 @@ export function CommissionTab(p: Props) {
           />
         </div>
         <div className="field" style={{ marginBottom: 0 }}>
-          <label className="label">{t('eoPurchaserEarns')}</label>
+          <label className="label">{t('eoCommissionOnProfit')}</label>
           <div
             className="mono"
+            title={p.commission === null ? t('eoCommissionUnpricedTip') : undefined}
             style={{
               fontSize: 26, fontWeight: 600, lineHeight: 1.1, paddingTop: 2,
-              color: p.purchaserEarn >= 0 ? 'var(--pos)' : 'var(--neg)',
+              color: p.commission ? 'var(--pos)' : 'var(--fg-subtle)',
             }}
           >
-            {fmtUSD(p.purchaserEarn, p.locale)}
+            {money(p.commission)}
           </div>
+          {p.selfReimbursed && (
+            <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginTop: 4 }}>
+              {t('eoSelfPay')} <span className="mono" style={{ color: 'var(--fg)' }}>{fmtUSD(p.reimbursement, p.locale)}</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -124,11 +133,13 @@ export function CommissionTab(p: Props) {
           </div>
           <div className="mono" style={{ marginTop: 4, color: 'var(--fg)' }}>
             {p.selfReimbursed ? `${fmtUSD(p.effectiveTotalCost, p.locale)} + ` : ''}
-            ({fmtUSD(p.revenue, p.locale)} − {fmtUSD(p.effectiveTotalCost, p.locale)}) × {(p.commissionRateApplied * 100).toFixed(2)}%
+            max(0, {fmtUSD(p.revenue, p.locale)} − {fmtUSD(p.effectiveTotalCost, p.locale)}) × {(p.commissionRateApplied * 100).toFixed(2)}%
           </div>
-          <div className="mono" style={{ marginTop: 2, color: 'var(--fg-subtle)' }}>
-            = {p.selfReimbursed ? `${fmtUSD(p.effectiveTotalCost, p.locale)} + ` : ''}{fmtUSD(p.commissionOnProfit, p.locale)} = <span style={{ color: 'var(--fg)', fontWeight: 600 }}>{fmtUSD(p.purchaserEarn, p.locale)}</span>
-          </div>
+          {p.commission !== null && (
+            <div className="mono" style={{ marginTop: 2, color: 'var(--fg-subtle)' }}>
+              = {p.selfReimbursed ? `${fmtUSD(p.reimbursement, p.locale)} + ` : ''}{fmtUSD(p.commission, p.locale)} = <span style={{ color: 'var(--fg)', fontWeight: 600 }}>{fmtUSD(p.reimbursement + p.commission, p.locale)}</span>
+            </div>
+          )}
           <div style={{ marginTop: 8, fontSize: 11, color: 'var(--fg-subtle)' }}>
             {t('eoWhatEarnsOnPO', { name: p.firstName })}
           </div>
@@ -177,15 +188,17 @@ export function CommissionTab(p: Props) {
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span style={{ color: 'var(--fg-subtle)' }}>{t('eoCommissionOnProfit')}</span>
-            <span className="mono">{fmtUSD(p.commissionOnProfit, p.locale)}</span>
+            <span className="mono">{money(p.commission)}</span>
           </div>
-          <div style={{
-            display: 'flex', justifyContent: 'space-between',
-            paddingTop: 6, borderTop: '1px dashed var(--border)', fontWeight: 600,
-          }}>
-            <span>{t('eoTotal')}</span>
-            <span className="mono">{fmtUSD(p.purchaserEarn, p.locale)}</span>
-          </div>
+          {p.selfReimbursed && p.commission !== null && (
+            <div style={{
+              display: 'flex', justifyContent: 'space-between',
+              paddingTop: 6, borderTop: '1px dashed var(--border)', fontWeight: 600,
+            }}>
+              <span>{t('eoTotal')}</span>
+              <span className="mono">{fmtUSD(p.reimbursement + p.commission, p.locale)}</span>
+            </div>
+          )}
           {p.pricedCount < p.lineCount && (
             <div style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
               {t('eoUnpricedLinesHint', { n: p.lineCount - p.pricedCount })}

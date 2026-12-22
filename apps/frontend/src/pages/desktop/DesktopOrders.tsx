@@ -52,6 +52,9 @@ const totalCostFor = (o: OrderSummary) => (o.goodsTotal ?? o.totalCost ?? 0) + o
 // menu localises with the rest of the UI.
 const TOGGLEABLE_COLS = [
   { id: 'id',         tKey: 'orderId' },
+  // Next to the id: the stage is what a row is scanned for, and at the end
+  // it sat behind a horizontal scroll at 1280.
+  { id: 'status',     tKey: 'status' },
   { id: 'date',       tKey: 'date' },
   { id: 'category',   tKey: 'category' },
   { id: 'warehouse',  tKey: 'warehouse' },
@@ -63,7 +66,6 @@ const TOGGLEABLE_COLS = [
   { id: 'profit',     tKey: 'profit' },
   { id: 'realized',   tKey: 'realizedProfit' },
   { id: 'commission', tKey: 'colCommissionPayment' },
-  { id: 'status',     tKey: 'status' },
 ] as const;
 type ColId = typeof TOGGLEABLE_COLS[number]['id'];
 const DEFAULT_ORDERS_COLS: ColId[] = TOGGLEABLE_COLS.map(c => c.id);
@@ -370,9 +372,9 @@ export function DesktopOrders({ onToast }: Props) {
   }, [visible, stages]);
 
   // colSpan for a full-width row — every column this role can toggle +
-  // submitter + actions, regardless of which are currently hidden via
-  // display:none.
-  const totalCols = cols.length + 1 + 1;
+  // submitter (a manager's; a purchaser sees only their own POs) + actions,
+  // regardless of which are currently hidden via display:none.
+  const totalCols = cols.length + (isManager ? 1 : 0) + 1;
 
   return (
     <>
@@ -535,7 +537,9 @@ export function DesktopOrders({ onToast }: Props) {
               aria-pressed={stageFilter === 'all'}
               onClick={() => setStageFilter('all')}
             >
-              {t('all')}
+              {/* Done is left out until Show done is on, so this is the open
+                  work, and says so. */}
+              {showDone || soldPicked ? t('all') : t('poRailOpen')}
               <span className="mono sc-n">{activeVisible.length}</span>
             </button>
             {stages.map(s => {
@@ -642,8 +646,9 @@ export function DesktopOrders({ onToast }: Props) {
             <thead>
               <tr>
                 {isVis('id') && <SortTh col="id" sort={sort} onSort={cycleSort} className="col-id">{t('orderId')}</SortTh>}
+                {isVis('status') && <SortTh col="status" sort={sort} onSort={cycleSort}>{t('status')}</SortTh>}
                 {isVis('date') && <SortTh col="date" sort={sort} onSort={cycleSort}>{t('date')}</SortTh>}
-                <SortTh col="submitter" sort={sort} onSort={cycleSort}>{t('submitter')}</SortTh>
+                {isManager && <SortTh col="submitter" sort={sort} onSort={cycleSort}>{t('submitter')}</SortTh>}
                 {isVis('category') && <SortTh col="category" sort={sort} onSort={cycleSort}>{t('category')}</SortTh>}
                 {isVis('warehouse') && <SortTh col="warehouse" sort={sort} onSort={cycleSort}>{t('warehouse')}</SortTh>}
                 {isVis('lines') && <SortTh col="lines" sort={sort} onSort={cycleSort} align="right">{t('lines')}</SortTh>}
@@ -657,7 +662,6 @@ export function DesktopOrders({ onToast }: Props) {
                 {isVis('profit') && <SortTh col="profit" sort={sort} onSort={cycleSort} align="right">{isManager ? t('unrealizedShort') : t('profit')}</SortTh>}
                 {isManager && isVis('realized') && <SortTh col="realized" sort={sort} onSort={cycleSort} align="right">{t('realizedShort')}</SortTh>}
                 {isVis('commission') && <SortTh col="commission" sort={sort} onSort={cycleSort}>{t('colCommissionPayment')}</SortTh>}
-                {isVis('status') && <SortTh col="status" sort={sort} onSort={cycleSort}>{t('status')}</SortTh>}
                 <th className="col-actions" style={{ width: isManager ? 122 : 90 }}>{t('actions')}</th>
               </tr>
             </thead>
@@ -714,13 +718,49 @@ export function DesktopOrders({ onToast }: Props) {
                           )}
                         </span>
                       </td>
-                      <td className="muted" style={{ display: isVis('date') ? undefined : 'none' }}>{fmtDateShort(o.createdAt, locale)}</td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <div className="avatar">{o.userInitials}</div>
-                          <span>{o.userName.split(' ')[0]}</span>
-                        </div>
+                      <td style={{ display: isVis('status') ? undefined : 'none' }}>
+                        {(() => {
+                          // In Transit says how the goods are coming: the
+                          // carrier, as a link to its tracking page, or Local.
+                          const d = inTransitDetail(o, t);
+                          const cls = 'chip dot ' + statusTone(o.status);
+                          const sold = <SoldBadge sold={o.sold} style={{ marginLeft: 4 }} />;
+                          if (!d) return <><span className={cls}>{o.status}</span>{sold}</>;
+                          const trk = o.tracking;
+                          if (!trk?.trackingUrl) return <><span className={cls}>{o.status} | {d.text}</span>{sold}</>;
+                          // The row's own click opens the PO, hence
+                          // the stop — same as the payment chip-link beside it.
+                          const link = {
+                            href: trk.trackingUrl, target: '_blank', rel: 'noopener noreferrer',
+                            onClick: (e: { stopPropagation(): void }) => e.stopPropagation(),
+                          };
+                          const note = trackingNote(trk, t, locale);
+                          return (
+                            <>
+                              <a className={cls + ' chip-link'} {...link} title={t('shipTrackOnCarrier', { carrier: d.text })}>
+                                {o.status} | {d.text}
+                              </a>
+                              {sold}
+                              {/* The number itself, and where the box stands:
+                                  the ETA, or delivered / failed once the
+                                  carrier says so. */}
+                              <div className="muted" style={{ fontSize: 10.5, fontWeight: 500, marginTop: 3, whiteSpace: 'nowrap' }}>
+                                <a className="mono" {...link}>{trk.trackingNumber}</a>
+                                {note && ` · ${note}`}
+                              </div>
+                            </>
+                          );
+                        })()}
                       </td>
+                      <td className="muted" style={{ display: isVis('date') ? undefined : 'none', whiteSpace: 'nowrap' }}>{fmtDateShort(o.createdAt, locale)}</td>
+                      {isManager && (
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <div className="avatar">{o.userInitials}</div>
+                            <span>{o.userName.split(' ')[0]}</span>
+                          </div>
+                        </td>
+                      )}
                       <td style={{ display: isVis('category') ? undefined : 'none' }}>
                         <OrderCategoryChips categories={o.categories} max={2} />
                       </td>
@@ -788,40 +828,6 @@ export function DesktopOrders({ onToast }: Props) {
                           amount={fmtUSD(commission, locale)}
                           bankLinked={paidByLocked(o.commissionPaidBy ?? null)}
                         />
-                      </td>
-                      <td style={{ display: isVis('status') ? undefined : 'none' }}>
-                        {(() => {
-                          // In Transit says how the goods are coming: the
-                          // carrier, as a link to its tracking page, or Local.
-                          const d = inTransitDetail(o, t);
-                          const cls = 'chip dot ' + statusTone(o.status);
-                          const sold = <SoldBadge sold={o.sold} style={{ marginLeft: 4 }} />;
-                          if (!d) return <><span className={cls}>{o.status}</span>{sold}</>;
-                          const trk = o.tracking;
-                          if (!trk?.trackingUrl) return <><span className={cls}>{o.status} | {d.text}</span>{sold}</>;
-                          // The row's own click opens the PO, hence
-                          // the stop — same as the payment chip-link beside it.
-                          const link = {
-                            href: trk.trackingUrl, target: '_blank', rel: 'noopener noreferrer',
-                            onClick: (e: { stopPropagation(): void }) => e.stopPropagation(),
-                          };
-                          const note = trackingNote(trk, t, locale);
-                          return (
-                            <>
-                              <a className={cls + ' chip-link'} {...link} title={t('shipTrackOnCarrier', { carrier: d.text })}>
-                                {o.status} | {d.text}
-                              </a>
-                              {sold}
-                              {/* The number itself, and where the box stands:
-                                  the ETA, or delivered / failed once the
-                                  carrier says so. */}
-                              <div className="muted" style={{ fontSize: 10.5, fontWeight: 500, marginTop: 3, whiteSpace: 'nowrap' }}>
-                                <a className="mono" {...link}>{trk.trackingNumber}</a>
-                                {note && ` · ${note}`}
-                              </div>
-                            </>
-                          );
-                        })()}
                       </td>
                       <td className="col-actions">
                         <div style={{ display: 'inline-flex', gap: 4 }}>

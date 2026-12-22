@@ -19,3 +19,14 @@ export function eligibleDraftTargets(
     o.id !== excludeId,
   );
 }
+
+// The empty draft of the user's own a new submit resumes, newest first: one
+// with no lines yet has nothing to merge into, so the picker can't offer it,
+// and leaving it beside a fresh PO is how orphan drafts piled up.
+export function resumableDraft(
+  orders: ReadonlyArray<OrderSummary>,
+  meId: string | undefined,
+): OrderSummary | null {
+  const empty = eligibleDraftTargets(orders, { meId, excludeId: null }).filter(o => o.lineCount === 0);
+  return empty.reduce<OrderSummary | null>((a, o) => (!a || o.createdAt > a.createdAt ? o : a), null);
+}

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ApiError } from './api';
 import {
-  asksToMoveToReviewing, boughtForCount, boxCheckEventLines, checkBody, countOf, reviewedCounts, emptyCheck, entryAnswerFor, filterScan, isAbsentChecked, isShortChecked, lineState, matchScan, nextOpenAfter, orderLines, partsNamed, readStageMoved, shelfQty, stashEntryAnswer, tally,
+  asksToMoveToReviewing, boughtForCount, boxCheckEventLines, checkProgress, checkBody, countOf, reviewedCounts, emptyCheck, entryAnswerFor, filterScan, isAbsentChecked, isShortChecked, lineState, matchScan, nextOpenAfter, orderLines, partsNamed, readStageMoved, shelfQty, stashEntryAnswer, tally,
   type LineCheck,
 } from './boxCheck';
 
@@ -308,5 +308,15 @@ describe('readStageMoved', () => {
     expect(readStageMoved(new ApiError(409, 'x', {}, { code: 'stageMoved' }))).toBeNull();
     expect(readStageMoved(new ApiError(400, 'x', {}, { code: 'stageMoved', lifecycle: 'draft' }))).toBeNull();
     expect(readStageMoved(new Error('network'))).toBeNull();
+  });
+});
+
+describe('checkProgress', () => {
+  it('counts the products ticked, whatever their count, against every product on the PO', () => {
+    expect(checkProgress(lines, [C('a', 16, { checkedAt: AT }), C('b', 0, { checkedAt: AT }), C('c', 2)]))
+      .toEqual({ checked: 2, total: 4 });
+  });
+  it('ignores a check left on a line the PO no longer has', () => {
+    expect(checkProgress(lines.slice(0, 1), [C('zz', 1, { checkedAt: AT })])).toEqual({ checked: 0, total: 1 });
   });
 });

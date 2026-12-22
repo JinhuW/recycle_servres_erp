@@ -21,7 +21,7 @@ import { usePartQuestion } from '../../components/RamPartCheck';
 import { settlePartQuestion, settlePartQuestions } from '../../lib/ramPartQuestion';
 import { isPristineLine } from './submit/ramSheet';
 import { addableCategories, aiCaptureEnabled } from '../../lib/lookups';
-import { eligibleDraftTargets } from './submit/eligibleTargets';
+import { eligibleDraftTargets, resumableDraft } from './submit/eligibleTargets';
 import { DupPartDialog } from './submit/DupPartDialog';
 import { ProductNo } from './submit/ProductNo';
 import { lineRef, newOrdinals, productCount } from '../../lib/productNo';
@@ -55,8 +55,9 @@ import {
 // RAM lines get an AI label drop zone at the top of the right-side drawer
 // (LineDrawer): drop or click a photo, the scan patches the current line.
 
+// `orderId`: the PO the submit saved to, which the app opens next.
 type Props = {
-  onDone: (toast?: { msg: string; kind?: 'success' | 'error' }) => void;
+  onDone: (toast?: { msg: string; kind?: 'success' | 'error' }, orderId?: string) => void;
 };
 
 export function DesktopSubmit({ onDone }: Props) {
@@ -100,7 +101,7 @@ type OrderMeta = {
 function OrderForm({
   onDone,
 }: {
-  onDone: (toast?: { msg: string; kind?: 'success' | 'error' }) => void;
+  onDone: Props['onDone'];
 }) {
   const { t, lang, locale } = useT();
   const user = useEffectiveUser();
@@ -281,6 +282,29 @@ function OrderForm({
     () => eligibleDraftTargets(allDrafts, { meId: user?.id, excludeId: orderId }),
     [allDrafts, user?.id, orderId],
   );
+
+  // An empty draft of the user's own (a phone session that never saved a
+  // line, Shipping's Create PO) is where this submit goes, rather than
+  // beside it: every visit used to leave one more. Picked once, when the
+  // drafts arrive and nothing has been saved yet.
+  const [resumed, setResumed] = useState<OrderSummary | null>(null);
+  const resumeAsked = useRef(false);
+  useEffect(() => {
+    if (resumeAsked.current || allDrafts.length === 0 || orderIdRef.current) return;
+    resumeAsked.current = true;
+    const empty = resumableDraft(allDrafts, user?.id);
+    if (!empty) return;
+    orderIdRef.current = empty.id;
+    setOrderId(empty.id);
+    setResumed(empty);
+  }, [allDrafts, user?.id]);
+  // Back to a fresh PO, while nothing has been written to the resumed one.
+  const startFresh = () => {
+    if (!resumed || lines.some(l => l._dbId)) return;
+    orderIdRef.current = null;
+    setOrderId(null);
+    setResumed(null);
+  };
 
   // The warehouse follows the order's owner until it's picked by hand: the
   // on-behalf purchaser's home warehouse when filing for someone, else the
@@ -734,8 +758,8 @@ function OrderForm({
         return;
       }
       onDone(evidenceOk
-        ? { msg: t('orderSubmitted'), kind: 'success' }
-        : { msg: t('poSubmitUploadWarning'), kind: 'error' });
+        ? { msg: t('subSavedAsDraft', { id: finalId }), kind: 'success' }
+        : { msg: t('poSubmitUploadWarning'), kind: 'error' }, finalId);
     } catch (e) {
       showErrorDialog(e instanceof Error ? e.message : t('subSubmitFailed'));
     } finally {
@@ -762,8 +786,8 @@ function OrderForm({
       }
       if (unfinished) {
         onDone(evidenceOk
-          ? { msg: t('orderSubmitted'), kind: 'success' }
-          : { msg: t('poSubmitUploadWarning'), kind: 'error' });
+          ? { msg: t('subSavedAsDraft', { id: targetId }), kind: 'success' }
+          : { msg: t('poSubmitUploadWarning'), kind: 'error' }, targetId);
       }
     } finally {
       setSubmitting(false);
@@ -836,13 +860,16 @@ function OrderForm({
       // Best-effort cleanup of the throwaway draft IF one was created — lazy
       // creation means there may be none (user merged before confirming a
       // line). The merge already succeeded, so a failure here must not fail it.
-      if (orderId) { try { await deleteOrder(orderId); } catch { /* harmless */ } }
+      // A resumed draft was there before this visit, and may carry a linked
+      // package or payment screenshots: it is left alone.
+      if (orderId && orderId !== resumed?.id) { try { await deleteOrder(orderId); } catch { /* harmless */ } }
       onDone(
         photosLost > 0
           ? { msg: t('subMergePhotosLost', { id: target.id, n: photosLost }), kind: 'error' }
           : !evidenceOk
             ? { msg: t('poSubmitUploadWarning'), kind: 'error' }
-            : { msg: t('subLinesAddedToPo', { id: target.id }), kind: 'success' });
+            : { msg: t('subLinesAddedToPo', { id: target.id }), kind: 'success' },
+        target.id);
     } catch (e) {
       showErrorDialog(e instanceof Error ? e.message : t('subSubmitFailed'));
     } finally {
@@ -921,6 +948,19 @@ function OrderForm({
             {(orderId ?? t('subDrafting'))} · {t('lifecycleDraft')}
           </span>
         </div>
+        {resumed && (
+          <div style={{
+            borderTop: '1px solid var(--border)', padding: '10px 18px',
+            display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+            fontSize: 12.5, color: 'var(--fg-muted)', background: 'var(--bg-soft)',
+          }}>
+            <Icon name="refresh" size={13} />
+            <span style={{ flex: 1 }}>{t('subResumedDraft', { id: resumed.id })}</span>
+            {!lines.some(l => l._dbId) && (
+              <button type="button" className="btn sm" onClick={startFresh}>{t('subStartFresh')}</button>
+            )}
+          </div>
+        )}
 
         <div style={{
           borderTop: '1px solid var(--border)',
@@ -1239,7 +1279,7 @@ function OrderForm({
               title={submitBlockers[0]}
               onClick={onSubmitClick}
             >
-              {t('submitOrder')} <Icon name="check" size={14} />
+              {t('subSaveAsDraft')} <Icon name="check" size={14} />
             </button>
           </div>
         </div>
@@ -1270,6 +1310,7 @@ function OrderForm({
           onRemove={() => removeLine(activeIdx)}
           canRemove={lines.length > 1}
           missingFields={missingNamesFor(lines[activeIdx])}
+          missingKeys={missingFieldKeys(lines[activeIdx])}
           market={marketFor(lines[activeIdx].partNumber)}
           photoCtx={{
             orderId,
@@ -1319,8 +1360,10 @@ function OrderForm({
                   void doSubmit();
                 }}
               >
-                <div style={{ fontWeight: 600, fontSize: 14 }}>{t('subChoiceNewPo')}</div>
-                <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginTop: 2 }}>{t('subChoiceNewPoSub')}</div>
+                {/* Once a line is saved the products already sit on a draft,
+                    so this choice keeps them there rather than making one. */}
+                <div style={{ fontWeight: 600, fontSize: 14 }}>{orderId ? t('subChoiceKeepPo', { id: orderId }) : t('subChoiceNewPo')}</div>
+                <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginTop: 2 }}>{orderId ? t('subChoiceKeepPoSub') : t('subChoiceNewPoSub')}</div>
               </button>
 
               <div className="card" style={{ padding: 14, border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>

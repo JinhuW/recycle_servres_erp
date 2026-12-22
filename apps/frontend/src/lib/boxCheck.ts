@@ -145,6 +145,16 @@ export function tally(lines: readonly CheckableLine[], checks: ReadonlyMap<strin
   return t;
 }
 
+// How far the box check got: products ticked against the products on the PO.
+// Review mode's Approve waits for all of them; the PO page's own move to
+// Ready to Pay asks before going on with fewer.
+export function checkProgress(
+  lines: readonly { id: string }[], checks: readonly LineCheck[],
+): { checked: number; total: number } {
+  const ticked = new Set(checks.filter(c => c.checkedAt).map(c => c.lineId));
+  return { checked: lines.filter(l => ticked.has(l.id)).length, total: lines.length };
+}
+
 // What the PO's box label counts once the review is done: the products with
 // a unit counted, by # (a transfer's two rows of one product are one), and
 // those units. A line counted 0 arrived empty.

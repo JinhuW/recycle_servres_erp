@@ -2,13 +2,13 @@
 id: RS-742
 title: PO lifecycle: box check, honest Submit, enforced fields, clear earnings
 type: bug
-status: in-progress
+status: done
 priority: P1
 created: 2026-12-21
 reporter: jinhu
-branch: JinhuW/ui-review-tickets
+branch: JinhuW/rs-742-po
 pr:
-version:
+version: 1.536.0
 related: []
 ---
 
@@ -34,15 +34,25 @@ Owner decisions, 2026-12-21: Ready to Pay with uncounted items asks to confirm (
 
 ## Acceptance criteria
 
-- [ ] Ready to Pay with fewer items counted than lines asks "N of M counted — approve anyway?" on the desktop PO page and on the phone sheet; Review mode keeps its block.
-- [ ] Submit's toast reads "Saved as Draft PO-x" and the app opens that PO; opening Submit with an open empty draft resumes it instead of creating another.
-- [ ] Every field marked required is enforced and every enforced field is marked, for each category; errors are marked on the field.
-- [ ] The earnings line shows Commission and Reimbursement separately and shows "—" for commission until products are priced; never a negative earning.
-- [ ] The Done dialog states when commission is unpaid.
-- [ ] The PO list shows Status next to Order ID, hides Submitter for purchasers, labels the default rail "Open", and keeps dates on one line at 1280.
-- [ ] The PO page header shows the stage chip and the next-step button.
-- [ ] Review mode keeps Finish/Approve in a sticky footer and shows the approval result before any label printing.
-- [ ] A purchaser opening a Reviewing PO sees it read-only with a "Request change" action.
+- [x] Ready to Pay with fewer items counted than lines asks "N of M counted — approve anyway?" on the desktop PO page and on the phone sheet; Review mode keeps its block.
+- [x] Submit's toast reads "Saved as Draft PO-x" and the app opens that PO; opening Submit with an open empty draft resumes it instead of creating another.
+- [x] Every field marked required is enforced and every enforced field is marked, for each category; errors are marked on the field.
+- [x] The earnings line shows Commission and Reimbursement separately and shows "—" for commission until products are priced; never a negative earning.
+- [x] The Done dialog states when commission is unpaid.
+- [x] The PO list shows Status next to Order ID, hides Submitter for purchasers, labels the default rail "Open", and keeps dates on one line at 1280.
+- [x] The PO page header shows the stage chip and the next-step button.
+- [x] Review mode keeps Finish/Approve in a sticky footer and shows the approval result before any label printing.
+- [x] A purchaser opening a Reviewing PO sees it read-only with a "Request change" action.
+
+## Notes
+
+- The read-only Reviewing PO with *Request change* is on the desktop PO page.
+  The phone PO page already shows a Reviewing PO to a purchaser as view-only
+  (`lifecycleManagerLock`); the phone app belongs to the phone workstream.
+- *Request change* unlocks the page's edit fields; the first save still asks
+  the existing "This sends the order back to Draft" question.
+- Seed lines saved before the new SSD/HDD rule are not held to it until
+  someone edits them (`requireSpecs`), so old POs stay saveable.
 
 ## Out of scope
 

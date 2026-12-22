@@ -297,6 +297,14 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
   // (e.g. a Mixed-brand SSD) prompts the confirm sheet; an un-fillable blank is
   // a hard stop. RAM lines additionally require every spec field — the toast
   // names the blanks (which include Part #, so the synth path never fires).
+  // The blanks are marked on their fields once a save has asked for them,
+  // and each mark clears as its field is filled.
+  const [triedSave, setTriedSave] = useState(false);
+  const typedRule = () => lineRequirements(
+    { ...line, qty: qtyRaw.trim() === '' ? null : line.qty, unitCost: costRaw.trim() === '' ? null : line.unitCost },
+    { allowZeroQty, allowZeroCost: true },
+  );
+  const stillMissing: ReadonlySet<string> = new Set(triedSave ? typedRule().missingKeys : []);
   const attemptSave = (kept: string | null = partKept) => {
     // Brand first, ahead of the missing-field check: what they pick here can
     // change what else the line owes (an Other module has to carry a chip #),
@@ -306,11 +314,9 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
     // never one the editor then refuses to save — which used to lock the whole
     // order until someone reopened that line and filled in a brand.
     // The typed text, not the parsed number: a cleared field reads 0 there.
-    const { missingKeys } = lineRequirements(
-      { ...line, qty: qtyRaw.trim() === '' ? null : line.qty, unitCost: costRaw.trim() === '' ? null : line.unitCost },
-      { allowZeroQty, allowZeroCost: true },
-    );
+    const { missingKeys } = typedRule();
     const fields = missingFieldNames(missingKeys, t, lang);
+    setTriedSave(true);
     if (fields) {
       showWarnToast(t('drawerStillNeeded', { fields }));
       return;
@@ -551,7 +557,7 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
           );
         })()}
 
-        <PhCategoryFields category={category} value={line} onChange={set} aiFilled={aiFilled} aiLowConfFields={aiLowConfFields} />
+        <PhCategoryFields category={category} value={line} onChange={set} aiFilled={aiFilled} aiLowConfFields={aiLowConfFields} missing={stillMissing} />
 
         {/* SSDs are received as anonymous bulk lots — nobody keys in per-drive
             serials at purchase, so the field only invited count-mismatch
@@ -589,7 +595,7 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
         )}
 
         <div className="ph-field-row">
-          <div className="ph-field">
+          <div className={'ph-field' + (stillMissing.has('qty') ? ' is-missing' : '')}>
             <label>{t('quantity')}<span style={{ color: 'var(--neg)', marginLeft: 2 }}>*</span></label>
             <input
               className="input"
@@ -628,7 +634,7 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
             instead of computing per-unit). Sell price only appears in edit
             mode, matching the desktop drawer. */}
         <div className="ph-field-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
-          <div className="ph-field">
+          <div className={'ph-field' + (stillMissing.has('unitCost') ? ' is-missing' : '')}>
             <label>{t('unitCost')}<span style={{ color: 'var(--neg)', marginLeft: 2 }}>*</span></label>
             <input
               className="input mono"
