@@ -1,10 +1,12 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../../components/Icon';
 import { Modal } from '../../../components/Modal';
-import { createEbayListings, splitEbayListing } from '../../../lib/api';
+import { createEbayListings, loadEbayDesk, splitEbayListing, type EbayDesk } from '../../../lib/api';
 import { partInputs, partTotals, type PartRow } from '../../../lib/ebay';
 import { handleFetchError } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
+import { fmtMoney } from '../../../lib/format';
+import { ebayNet, signColor } from '../../../lib/sellOrderMoney';
 import '../../../styles/ebay.css';
 
 // One row per eBay listing: the spec shown on eBay, its units, its price each.
@@ -71,12 +73,14 @@ function useRows(initial: Omit<PartRow, 'key'>[]) {
 }
 
 /** Manager: send part or all of a lot to eBay as one listing or several. */
-export function SendToEbayDialog({ inventoryId, lotRef, sellable, defaultSpec, defaultPrice, onClose, onSent }: {
+export function SendToEbayDialog({ inventoryId, lotRef, sellable, defaultSpec, defaultPrice, unitCost, onClose, onSent }: {
   inventoryId: string;
   lotRef: string;
   sellable: number;
   defaultSpec: string;
   defaultPrice: number | null;
+  /** The lot's unit cost in dollars; null or absent for someone without costs. */
+  unitCost?: number | null;
   onClose: () => void;
   onSent: (ids: string[]) => void;
 }) {
@@ -115,6 +119,7 @@ export function SendToEbayDialog({ inventoryId, lotRef, sellable, defaultSpec, d
             {totals.over ? t('ebSendOver') : left > 0 ? t('ebSendLeft', { n: left }) : t('ebSendWhole')}
           </span>
         </div>
+        <NetEstimate rows={rows} unitCost={unitCost ?? null} />
         <label className="eb-field">
           {t('ebSendNote')}
           <textarea
@@ -130,6 +135,48 @@ export function SendToEbayDialog({ inventoryId, lotRef, sellable, defaultSpec, d
         </button>
       </div>
     </Modal>
+  );
+}
+
+/**
+ * What the rows would bring in if every unit sold at its price: eBay's fee at
+ * the rate recent sales paid, the units' cost, and what is left. A part it
+ * can't know is said rather than guessed.
+ */
+function NetEstimate({ rows, unitCost }: { rows: PartRow[]; unitCost: number | null }) {
+  const { t, locale } = useT();
+  const [fees, setFees] = useState<EbayDesk['fees'] | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    loadEbayDesk().then(d => { if (alive) setFees(d.fees); }).catch(() => { if (alive) setFees(null); });
+    return () => { alive = false; };
+  }, []);
+  const parts = rows.flatMap(r => {
+    const qty = Number(r.qty), price = Number(r.price);
+    return r.qty.trim() && r.price.trim() && Number.isFinite(qty) && Number.isFinite(price) && qty > 0 && price >= 0
+      ? [{ qty, price }] : [];
+  });
+  if (parts.length === 0 || fees === undefined) return null;
+  const qty = parts.reduce((a, p) => a + p.qty, 0);
+  const gross = parts.reduce((a, p) => a + p.qty * p.price, 0);
+  const est = ebayNet({ qty, price: gross / qty, unitCost, feeRate: fees?.rate ?? null });
+  const usd = (n: number) => fmtMoney(n, 'USD', locale);
+  return (
+    <div className="eb-net">
+      <div className="eb-net-title">{t('ebNetTitle')}</div>
+      <div className="eb-net-parts">
+        <span>{t('ebNetGross', { amt: usd(est.gross) })}</span>
+        <span>{fees && est.fees != null
+          ? t('ebNetFees', { pct: (fees.rate * 100).toFixed(1) + '%', n: fees.sales, amt: usd(est.fees) })
+          : t('ebNetFeesUnknown')}</span>
+        <span>{est.cost != null ? t('ebNetCost', { amt: usd(est.cost) }) : t('ebNetCostUnknown')}</span>
+      </div>
+      {est.net != null && est.marginPct != null && (
+        <div className="eb-net-line" style={{ color: signColor(est.net) }}>
+          {t('ebNetLine', { amt: usd(est.net), pct: est.marginPct.toFixed(1) + '%' })}
+        </div>
+      )}
+    </div>
   );
 }
 

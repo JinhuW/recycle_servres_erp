@@ -3,11 +3,13 @@ import { Icon } from '../../components/Icon';
 import { RouteLink } from '../../components/RouteLink';
 import {
   confirmEbaySale, dismissEbaySale, endEbayListing, getEbayListing, listEbayListings, listEbaySales,
-  patchEbayListing, publishEbayListing, recordEbaySale, restoreEbaySale,
+  loadEbayDesk, patchEbayListing, publishEbayListing, recordEbaySale, restoreEbaySale,
+  type EbayDesk,
   type EbayCounts, type EbayEndReason, type EbayEvent, type EbayListing, type EbayListingDetail,
   type EbayListingStatus, type EbaySaleWithListing,
 } from '../../lib/api';
 import { useEffectiveUser } from '../../lib/tweaks';
+import { useCan } from '../../lib/access';
 import {
   EBAY_TABS, ebayTabCount, firstTabWithWork, saleDrawsFrom, shelfBar, shortItemId, stockShortfall, tabForStatus,
   type EbayTab,
@@ -71,6 +73,14 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
   const [detail, setDetail] = useState<EbayListingDetail | null>(null);
   const refresh = useCallback(() => setReload(n => n + 1), []);
   const [conn, setConn] = useState<EbayConnection | null>(null);
+  // Whether Publish can reach eBay — for the operator too, who can't read the
+  // connection. Null until read, and after a failed read: Publish stays live.
+  const [desk, setDesk] = useState<EbayDesk | null>(null);
+  useEffect(() => {
+    let alive = true;
+    loadEbayDesk().then(d => { if (alive) setDesk(d); }).catch(() => { if (alive) setDesk(null); });
+    return () => { alive = false; };
+  }, [reload]);
   const [syncing, setSyncing] = useState(false);
   // Sales to confirm can show what was dismissed instead, to restore one.
   const [showDismissed, setShowDismissed] = useState(false);
@@ -489,6 +499,7 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
             key={detail.id + ':' + detail.updatedAt}
             l={detail}
             isManager={isManager}
+            publishBlocked={desk && !desk.publish.ready ? desk.publish.reason : null}
             onClose={close}
             onOpen={open}
             onDone={(msg, closePanel) => {
@@ -505,14 +516,17 @@ export function DesktopEbay({ onToast }: { onToast: Toast }) {
 
 // ── The listing panel ──────────────────────────────────────────────────────
 
-function ListingPanel({ l, isManager, onClose, onOpen, onDone }: {
+function ListingPanel({ l, isManager, publishBlocked, onClose, onOpen, onDone }: {
   l: EbayListingDetail;
   isManager: boolean;
+  /** Why Publish can't reach eBay; null when it can. */
+  publishBlocked: EbayDesk['publish']['reason'];
   onClose: () => void;
   onOpen: (id: string) => void;
   onDone: (msg: string, closePanel?: boolean) => void;
 }) {
   const { t, locale } = useT();
+  const mayConnect = useCan()('settings.manage');
   const [mode, setMode] = useState<'sold' | 'end' | null>(null);
   const [busy, setBusy] = useState(false);
   const [splitting, setSplitting] = useState(false);
@@ -684,9 +698,20 @@ function ListingPanel({ l, isManager, onClose, onOpen, onDone }: {
             <button type="button" className="btn" disabled={busy || !priceOk} onClick={saveDetails}>{t('ebSaveDetails')}</button>
           )}
           {l.ebay.offerId && <div className="help rt-help-invalid">{t('ebMaybeLive')}</div>}
-          <button type="button" className="btn accent" disabled={busy} onClick={publish} style={{ height: 40, justifyContent: 'center' }}>
+          <button type="button" className="btn accent" disabled={busy || publishBlocked !== null} onClick={publish}
+                  aria-describedby={publishBlocked ? 'eb-publish-blocked' : undefined}
+                  style={{ height: 40, justifyContent: 'center' }}>
             {t('ebPublish')}
           </button>
+          {publishBlocked && (
+            <div id="eb-publish-blocked" className="eb-publish-blocked">
+              <span>{t(publishBlocked === 'not_connected' ? 'ebPublishNotConnected'
+                : publishBlocked === 'token_unreadable' ? 'ebPublishReconnect' : 'ebPublishNotConfigured')}</span>
+              {mayConnect
+                ? <RouteLink to="/settings?section=ebay" className="rec-link">{t('ebConnectLink')}</RouteLink>
+                : <span>{t('ebConnectAskManager')}</span>}
+            </div>
+          )}
           <button type="button" className="btn" style={{ justifyContent: 'center' }} onClick={() => setSplitting(true)}>
             {t('ebSplit')}
           </button>

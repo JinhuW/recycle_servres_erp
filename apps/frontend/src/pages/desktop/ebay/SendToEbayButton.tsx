@@ -20,19 +20,21 @@ export function SendToEbayButton({ lotId, lotRef, spec, price, compact, onSent }
 }) {
   const { t } = useT();
   const [sellable, setSellable] = useState<number | null>(null);
+  const [unitCost, setUnitCost] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
 
   const open = async () => {
     if (loading) return;
     setLoading(true);
     try {
-      const r = await api.post<{ items: { qty: number; committed_qty?: number }[] }>('/api/inventory/rows', { ids: [lotId] });
+      const r = await api.post<{ items: { qty: number; committed_qty?: number; unit_cost?: number | null }[] }>('/api/inventory/rows', { ids: [lotId] });
       const row = r.items[0];
       const free = row ? Math.max(0, row.qty - (row.committed_qty ?? 0)) : 0;
       if (free === 0) {
         showWarnToast(t('ebSendNoneTip'));
         return;
       }
+      setUnitCost(row?.unit_cost ?? null);
       setSellable(free);
     } catch (err) {
       handleFetchError(err);
@@ -61,6 +63,7 @@ export function SendToEbayButton({ lotId, lotRef, spec, price, compact, onSent }
           sellable={sellable}
           defaultSpec={spec}
           defaultPrice={price}
+          unitCost={unitCost}
           onClose={() => setSellable(null)}
           onSent={(ids) => {
             setSellable(null);
