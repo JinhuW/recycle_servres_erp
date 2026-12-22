@@ -151,7 +151,6 @@ function IntroSheet({ ios, canNativeInstall, onInstall, onClose, onDismiss }: {
   const { t } = useT();
   const benefits: { icon: IconName; title: string; sub: string }[] = [
     { icon: 'zap',       title: t('pwa.intro.benefit.fast.title'),    sub: t('pwa.intro.benefit.fast.sub') },
-    { icon: 'refresh',   title: t('pwa.intro.benefit.offline.title'), sub: t('pwa.intro.benefit.offline.sub') },
     { icon: 'box',       title: t('pwa.intro.benefit.home.title'),    sub: t('pwa.intro.benefit.home.sub') },
     { icon: 'image',     title: t('pwa.intro.benefit.share.title'),   sub: t('pwa.intro.benefit.share.sub') },
   ];

@@ -39,7 +39,7 @@ import { useAuth } from './lib/auth';
 import { useT, translateIn } from './lib/i18n';
 import { api, ApiError, createDraftOrder, deleteOrder } from './lib/api';
 import { takeSharedFile } from './lib/sharedFile';
-import { handleFetchError, showErrorDialog } from './lib/errorToast';
+import { handleFetchError, isNetworkError, showErrorDialog } from './lib/errorToast';
 import {
   navigate, navigateBack, useRoute, match, matchPurchaseOrder, poProductsPath, parseShippingRoute,
   MOBILE_VIEW_TO_PATH, readSafeNext, isAuthorizePath,
@@ -166,7 +166,7 @@ function Shell() {
   // The draft order is created on demand by `ensureDraftId`, and its id lands
   // in `capture` a round trip later. Hold the in-flight POST here so a second
   // save awaits the same one instead of opening a second order.
-  const draftIdPromise = useRef<Promise<string | null> | null>(null);
+  const draftIdPromise = useRef<Promise<string> | null>(null);
   // Bumped whenever a capture session ends. An autosave that is mid-flight
   // across the draft-creation round trip reads this after the await to tell
   // whether the session it belongs to is still the live one.
@@ -498,7 +498,7 @@ function Shell() {
   // an empty order behind, and those pile up in everyone's draft picker.
   // Memoised in the ref so two quick saves share one POST; cleared on failure
   // so the next save retries instead of inheriting the rejection.
-  const ensureDraftId = (): Promise<string | null> => {
+  const ensureDraftId = (): Promise<string> => {
     // No category on the draft: it has no lines to derive one from yet, and the
     // first line will carry its own.
     draftIdPromise.current ??= createDraftOrder()
@@ -508,10 +508,9 @@ function Shell() {
         );
         return r.id;
       })
-      .catch(() => {
-        showToast(t('draftStartFailed'), 'error');
+      .catch((e: unknown) => {
         draftIdPromise.current = null;
-        return null;
+        throw e;
       });
     return draftIdPromise.current;
   };
@@ -536,7 +535,14 @@ function Shell() {
         originalLineIds: order.lines.map(l => l.id),
         lines: order.lines.map(toDraftLine),
       });
-    } catch {
+    } catch (e) {
+      if (isNetworkError(e)) {
+        pushErrorDialog({
+          title: t('noConnTitle'), msg: t('noConnOpenBody'),
+          action: { label: t('noConnRetry'), run: () => { void resumeDraft(summary); } },
+        });
+        return;
+      }
       showToast(t('draftOpenFailed'), 'error');
     }
   };
@@ -567,12 +573,20 @@ function Shell() {
     return fields ? t('drawerStillNeeded', { fields }) : null;
   };
 
-  const onSaveLine = async (line: DraftLine) => {
+  // A save that never reached the server for want of a signal. Nothing is
+  // queued for later (the app makes no offline promise): the line stays on the
+  // list unsaved, and Retry sends it again once there is a connection.
+  const noConnection = (retry: () => void) => pushErrorDialog({
+    title: t('noConnTitle'),
+    msg: t('noConnLineBody'),
+    action: { label: t('noConnRetry'), run: retry },
+  });
+
+  const onSaveLine = async (line: DraftLine, opts: { addAnother?: boolean } = {}) => {
     // Capture current state synchronously so we can read draftId and compute
     // the new lines array before the async PATCH.
     if (capture.phase !== 'form') return;
     const { draftId, editingLineIdx, category, editingId, returnTo, originalLineIds } = capture;
-    const gen = captureGen.current;
 
     // Build the updated lines array.
     // The form hands back the fields it edits; the qty the server last had
@@ -587,6 +601,36 @@ function Shell() {
     // refetch ahead of the write, and so a failure leaves the user somewhere
     // they can retry from rather than back on a screen with no save button.
     const backToDetail = returnTo === 'detail' && !!editingId;
+
+    if (!backToDetail) {
+      // Move on immediately (optimistic UI): to the list, or to a blank form
+      // of the same kind for the next one of a pile.
+      if (opts.addAnother) {
+        setCapture({
+          phase: 'form', category, detected: null, lines: newLines, draftId, originalLineIds,
+          editingLineIdx: null, returnTo: 'review',
+        });
+        showToast(t('phAddedNext', { cat: category }));
+      } else {
+        setCapture({ phase: 'review', detected: null, lines: newLines, draftId, originalLineIds });
+      }
+    }
+
+    await writeLine(line, { editingId, draftId, prior, backToDetail, gen: captureGen.current });
+  };
+
+  type LineWrite = {
+    editingId?: string | null;
+    draftId?: string;
+    prior?: DraftLine;
+    backToDetail: boolean;
+    gen: number;
+  };
+
+  // Sends one line to the server through the write queue. Its own function so
+  // a save that failed for want of a connection can be sent again as it was.
+  const writeLine = (line: DraftLine, w: LineWrite) => enqueueWrite(async () => {
+    const { editingId, draftId, prior, backToDetail, gen } = w;
     // Back to the products screen, the only place the form opens from.
     const doneToDetail = () => {
       // The session is over: a save queued behind this one (a second tap
@@ -596,134 +640,147 @@ function Shell() {
       if (editingId) navigate(poProductsPath(editingId));
       showToast(t('savedShort'));
     };
-
-    if (!backToDetail) {
-      // Move to review immediately (optimistic UI).
-      setCapture({ phase: 'review', detected: null, lines: newLines, draftId, originalLineIds });
-    }
-
-    await enqueueWrite(async () => {
-      // A line that already exists in the DB carries an id — an existing-order
-      // line opened for edit, or a draft line we autosaved earlier. Re-saving it
-      // must UPDATE that row so the edit syncs now, instead of sitting
-      // browser-only until final submit (or being dropped as a "confirmed" line).
-      if (line.id) {
-        const blocked = lineSyncBlock(line, !!editingId);
-        if (blocked) {
-          showToast(blocked, 'error');
-          // Review already shows the edit; it stays marked unsaved so Submit
-          // refuses with this reason rather than shipping the old row.
-          if (!backToDetail) markDirty(line, true);
-          return;
-        }
-        const orderId = editingId ?? draftId ?? await ensureDraftId();
-        if (!orderId) {
-          showToast(t('syncNoDraft'), 'error');
-          return;
-        }
-        // Cancelled while the draft POST was in flight — cancelCapture is already
-        // deleting that order, so writing to it now would resurrect a PO the user
-        // discarded.
-        if (gen !== captureGen.current) return;
-        try {
-          // Omit status: the backend COALESCEs it, so leaving it out preserves
-          // the line's lifecycle (Done, etc.) instead of forcing In Transit.
-          const { status, ...fields } = toAddLine(line);
-          void status;
-          // toAddLine reads a 0 qty as 1, as a new line must; an existing
-          // order's line may stand at 0.
-          const qty = editingId ? Number(line.qty) || 0 : fields.qty;
-          // An existing order's qty goes only when it changed, with the
-          // bought qty it was changed from: a line part of which has sold
-          // can't be read safely without it.
-          // A resumed draft's line counts too: a PO reverted to Draft can
-          // hold a partly sold one.
-          const loaded = prior?._savedQty ?? (editingId ? prior?.qty : undefined);
-          const { qty: _sent, ...rest } = fields;
-          void _sent;
-          const qtyPart = loaded === undefined ? { qty }
-            : qty === Number(loaded) ? {} : { qty, expectQty: Number(loaded) };
-          await api.patch('/api/orders/' + orderId, { lines: [{ id: line.id, ...rest, ...qtyPart }] });
-          await flushLinePhotos(line, orderId, line.id);
-          if (backToDetail) doneToDetail();
-          else markDirty(line, false, qty);
-        } catch (e) {
-          // A purchaser may edit until Done; past Draft it costs the order its
-          // stage, and the detail screen warns before it sends anyone here. What
-          // still refuses is a line an open sell or transfer order has claimed.
-          handleFetchError(e);
-          // The edit stays on the list, marked unsaved; Submit retries it by id.
-          if (!backToDetail) markDirty(line, true);
-        }
-        return;
+    // Sent again from the capture as it stands then, if this session is still
+    // the one on screen and still holds the line.
+    const retry = () => {
+      const c = captureRef.current;
+      if (c.phase === 'idle' || c.phase === 'draftPicker') return;
+      const same = (l: DraftLine) => (line._cid && l._cid === line._cid) || (line.id && l.id === line.id);
+      const now = c.lines.find(same);
+      if (!backToDetail && !now) return;
+      void writeLine(now ?? line, { ...w, draftId: c.draftId, gen: captureGen.current });
+    };
+    // The draft is created by the first line that needs it.
+    const targetOrder = async (): Promise<string | null> => {
+      try {
+        return editingId ?? draftId ?? await ensureDraftId();
+      } catch (e) {
+        if (isNetworkError(e)) noConnection(retry);
+        else showToast(t('draftStartFailed'), 'error');
+        return null;
       }
+    };
 
-      // Brand-new line (no DB id yet). Autosave it whether this is a fresh draft
-      // or an existing order opened for edit — both append via addLines. Without
-      // targeting editingId here, a line added to an existing order sat
-      // browser-only until final submit (the reported "Add item doesn't sync").
-
-      // Never skip silently: if the line isn't complete enough to persist, tell
-      // the user exactly which field is missing.
-      const blocked = lineSyncBlock(line);
+    // A line that already exists in the DB carries an id — an existing-order
+    // line opened for edit, or a draft line we autosaved earlier. Re-saving it
+    // must UPDATE that row so the edit syncs now, instead of sitting
+    // browser-only until final submit (or being dropped as a "confirmed" line).
+    if (line.id) {
+      const blocked = lineSyncBlock(line, !!editingId);
       if (blocked) {
         showToast(blocked, 'error');
+        // Review already shows the edit; it stays marked unsaved so Submit
+        // refuses with this reason rather than shipping the old row.
+        if (!backToDetail) markDirty(line, true);
         return;
       }
-
-      // The existing order being edited, or the new draft — whose creation is
-      // async, so on a fast Save await the in-flight POST instead of dropping the
-      // line to local-only.
-      const mintedHere = !editingId && !draftId;
-      const targetId = editingId ?? draftId ?? await ensureDraftId();
-      if (!targetId) {
-        showToast(t('syncNoDraft'), 'error');
+      const orderId = await targetOrder();
+      if (!orderId) {
+        if (!backToDetail) markDirty(line, true);
         return;
       }
+      // Cancelled while the draft POST was in flight — cancelCapture is already
+      // deleting that order, so writing to it now would resurrect a PO the user
+      // discarded.
       if (gen !== captureGen.current) return;
-
       try {
-        // Capture the inserted row's id so a later re-edit UPDATEs it in place
-        // (and the final submit updates rather than inserting a duplicate).
-        const res = await api.patch<{ addedLineIds?: string[]; addedLineNos?: number[] }>(
-          '/api/orders/' + targetId, { addLines: [toAddLine(line)] },
-        );
-        const newId = res.addedLineIds?.[0];
-        const newNo = res.addedLineNos?.[0];
-        if (newId) await flushLinePhotos(line, targetId, newId);
-        if (backToDetail) { doneToDetail(); return; }
-        // Match by stable client id, not array index: the user may have added,
-        // removed, or navigated past this line before the PATCH resolved.
-        setCapture(c => {
-          if (c.phase === 'idle' || c.phase === 'draftPicker') return c;
-          const updated = c.lines.map(l =>
-            l._cid === line._cid ? { ...l, _confirmed: true, id: newId ?? l.id, no: newNo ?? l.no } : l,
-          );
-          // Track what the draft holds server-side, not just what the screen
-          // shows: a line autosaved and then deleted here has to be named in
-          // removeLineIds at submit or it ships as stock nobody bought.
-          const known = c.originalLineIds ?? [];
-          const originalLineIds = newId && !known.includes(newId) ? [...known, newId] : known;
-          return { ...c, lines: updated, originalLineIds };
-        });
+        // Omit status: the backend COALESCEs it, so leaving it out preserves
+        // the line's lifecycle (Done, etc.) instead of forcing In Transit.
+        const { status, ...fields } = toAddLine(line);
+        void status;
+        // toAddLine reads a 0 qty as 1, as a new line must; an existing
+        // order's line may stand at 0.
+        const qty = editingId ? Number(line.qty) || 0 : fields.qty;
+        // An existing order's qty goes only when it changed, with the
+        // bought qty it was changed from: a line part of which has sold
+        // can't be read safely without it.
+        // A resumed draft's line counts too: a PO reverted to Draft can
+        // hold a partly sold one.
+        const loaded = prior?._savedQty ?? (editingId ? prior?.qty : undefined);
+        const { qty: _sent, ...rest } = fields;
+        void _sent;
+        const qtyPart = loaded === undefined ? { qty }
+          : qty === Number(loaded) ? {} : { qty, expectQty: Number(loaded) };
+        await api.patch('/api/orders/' + orderId, { lines: [{ id: line.id, ...rest, ...qtyPart }] });
+        await flushLinePhotos(line, orderId, line.id);
+        if (backToDetail) doneToDetail();
+        else markDirty(line, false, qty);
       } catch (e) {
-        // Keep the line locally unconfirmed; it will be sent on final submit.
-        // On the detail path there is no final submit, so the reason matters.
-        if (backToDetail) { handleFetchError(e); return; }
-        showToast(t('syncFailed'), 'error');
-        // The order was minted for this line and the line didn't land, so the
-        // order is empty and nothing points at it — take it back out. Submit
-        // creates it again, atomically, from the whole list.
-        if (mintedHere) {
-          deleteOrder(targetId).catch(() => {/* best-effort */});
-          draftIdPromise.current = null;
-          setCapture(c =>
-            c.phase === 'idle' || c.phase === 'draftPicker' ? c : { ...c, draftId: undefined },
-          );
-        }
+        // A purchaser may edit until Done; past Draft it costs the order its
+        // stage, and the detail screen warns before it sends anyone here. What
+        // still refuses is a line an open sell or transfer order has claimed.
+        if (isNetworkError(e)) noConnection(retry);
+        else handleFetchError(e);
+        // The edit stays on the list, marked unsaved; Submit retries it by id.
+        if (!backToDetail) markDirty(line, true);
       }
-    });
-  };
+      return;
+    }
+
+    // Brand-new line (no DB id yet). Autosave it whether this is a fresh draft
+    // or an existing order opened for edit — both append via addLines. Without
+    // targeting editingId here, a line added to an existing order sat
+    // browser-only until final submit (the reported "Add item doesn't sync").
+
+    // Never skip silently: if the line isn't complete enough to persist, tell
+    // the user exactly which field is missing.
+    const blocked = lineSyncBlock(line);
+    if (blocked) {
+      showToast(blocked, 'error');
+      return;
+    }
+
+    // The existing order being edited, or the new draft — whose creation is
+    // async, so on a fast Save await the in-flight POST instead of dropping the
+    // line to local-only.
+    const mintedHere = !editingId && !draftId;
+    const targetId = await targetOrder();
+    if (!targetId) return;
+    if (gen !== captureGen.current) return;
+
+    try {
+      // Capture the inserted row's id so a later re-edit UPDATEs it in place
+      // (and the final submit updates rather than inserting a duplicate).
+      const res = await api.patch<{ addedLineIds?: string[]; addedLineNos?: number[] }>(
+        '/api/orders/' + targetId, { addLines: [toAddLine(line)] },
+      );
+      const newId = res.addedLineIds?.[0];
+      const newNo = res.addedLineNos?.[0];
+      if (newId) await flushLinePhotos(line, targetId, newId);
+      if (backToDetail) { doneToDetail(); return; }
+      // Match by stable client id, not array index: the user may have added,
+      // removed, or navigated past this line before the PATCH resolved.
+      setCapture(c => {
+        if (c.phase === 'idle' || c.phase === 'draftPicker') return c;
+        const updated = c.lines.map(l =>
+          l._cid === line._cid ? { ...l, _confirmed: true, id: newId ?? l.id, no: newNo ?? l.no } : l,
+        );
+        // Track what the draft holds server-side, not just what the screen
+        // shows: a line autosaved and then deleted here has to be named in
+        // removeLineIds at submit or it ships as stock nobody bought.
+        const known = c.originalLineIds ?? [];
+        const originalLineIds = newId && !known.includes(newId) ? [...known, newId] : known;
+        return { ...c, lines: updated, originalLineIds };
+      });
+    } catch (e) {
+      // Keep the line locally unconfirmed; it will be sent on final submit.
+      // On the detail path there is no final submit, so the reason matters.
+      if (isNetworkError(e)) noConnection(retry);
+      else if (backToDetail) handleFetchError(e);
+      else showToast(t('syncFailed'), 'error');
+      if (backToDetail) return;
+      // The order was minted for this line and the line didn't land, so the
+      // order is empty and nothing points at it — take it back out. Submit
+      // creates it again, atomically, from the whole list.
+      if (mintedHere) {
+        deleteOrder(targetId).catch(() => {/* best-effort */});
+        draftIdPromise.current = null;
+        setCapture(c =>
+          c.phase === 'idle' || c.phase === 'draftPicker' ? c : { ...c, draftId: undefined },
+        );
+      }
+    }
+  });
 
   // `cat` comes from the four-button row on the review screen, so adding a
   // different kind of item is one tap and the PO is never in a category mode.
@@ -859,6 +916,13 @@ function Shell() {
       navigate('/purchase-orders/' + id);
       showToast(t('subSavedAsDraft', { id }));
     } catch (e) {
+      if (isNetworkError(e)) {
+        pushErrorDialog({
+          title: t('noConnTitle'), msg: t('noConnSubmitBody'),
+          action: { label: t('noConnRetry'), run: () => { void submitOrder(); } },
+        });
+        return;
+      }
       showToast(e instanceof Error ? e.message : t('subSubmitFailed'), 'error');
     }
   };
@@ -932,6 +996,9 @@ function Shell() {
     return (
       <>
         <SubmitForm
+          // A fresh form per line: Save & add another stays on this screen,
+          // and a kept instance would carry the saved line's fields over.
+          key={(capture.editingLineIdx ?? 'new') + ':' + capture.lines.length}
           category={capture.category}
           detected={capture.detected}
           lineCount={capture.lines.length}
@@ -942,6 +1009,7 @@ function Shell() {
           existingLine={existing}
           allowZeroQty={!!capture.editingId && !!existing?.id}
           onSaveLine={onSaveLine}
+          canAddAnother={capture.returnTo === 'review' && capture.editingLineIdx == null}
           // Only an existing order's form waits on its write; a draft's moves
           // on to the review list at once.
           saving={capture.returnTo === 'detail' && !!capture.editingId && pendingWrites > 0}

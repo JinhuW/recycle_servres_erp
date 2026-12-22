@@ -335,8 +335,8 @@ A purchaser can drag only their own Draft.
   that existed with no rate keep NULL (read as 0%), and a manager clearing
   the rate still lands on NULL.
 - **On the phone a PO is two screens** (v1.154.0). The Orders list no longer
-  unfolds a row in place: tapping the card, or the pencil on its right (an
-  eye once the PO is Ready to Pay, Done or archived), opens
+  unfolds a row in place: tapping the card (marked with a pencil, or an eye
+  once the PO is Ready to Pay, Done or archived) opens
   `/purchase-orders/:id` — the order itself: the id as the title with the
   stage under it, the stepper, on a Draft a *Before you submit* list of what
   still blocks the hand-off (products and their cost, then whichever of
@@ -6225,6 +6225,41 @@ removed in v1.191.0.
   720px loads the phone shell, which has no sell-order routes.
 - The mobile shell is a **PWA** with install onboarding, a service worker and a
   share target, scoped to mobile only (v0.1.1).
+- **The phone makes no offline promise** (unreleased, RS-748). The install
+  card no longer says the app works offline. A product, a submit or a draft
+  that can't reach the server says **No connection** with a **Retry**; the
+  product stays on the list unsaved until Retry sends it. Any other call that
+  never landed says No connection too, not "Failed to fetch". A queue that
+  saves offline is RS-750.
+- **Phone fixes for purchasers and managers** (unreleased, RS-748):
+  - The Orders list leads each row with what the PO cost (goods plus fees)
+    and labels the profit, which reads "—" until a line is priced. The whole
+    card is one link; a purchaser's own list drops the owner coin.
+  - A PO's action bar holds the total, a **More** button (Download Excel,
+    Archive or Restore, Delete, in a sheet) and the next step as its primary
+    button, or Save while there are unsaved edits.
+  - Buttons, chips, check rows, segmented controls and dialog buttons are at
+    least 44px.
+  - Profile's lifetime stats read **POs submitted** (not drafts or archived),
+    **Profit on sold** and **Commission on sold**, with a line saying the last
+    two count only closed sell orders. `GET /api/me` adds `stats.orders`. The
+    notifications sheet no longer points to Profile ▸ Notifications, which
+    opens it.
+  - The product form starts at Qty 1. **Save & add another** keeps the
+    category and opens a blank form for the next one. A refused save outlines
+    each missing field, says so under Qty and Unit cost, and scrolls to the
+    first; a missing Part # is marked the same way instead of a dialog. The
+    review header shows the running total, and the PO's Products screen shows
+    each line's Part # beside its specs.
+  - Without a camera the capture screen says *Camera unavailable* and makes
+    Upload the main button; it no longer draws a pretend label. Its buttons
+    have accessible names.
+  - A refused request's error no longer prints a request id; only a server
+    fault does.
+  - A manager's Home tiles for POs in review and Ready to Pay, and the Ready
+    to Pay money row, open the Orders list filtered to that stage
+    (`/purchase-orders?stage=`, the link the desktop list takes too). The
+    manager's fifth tab is Inventory.
 - **Tapping into a field no longer zooms the page on an iPhone or iPad**
   (v1.332.1). iOS zooms into any focused field under 16px and stays zoomed,
   and the phone's fields were 14px. Since v1.510.0 the phone's form fields

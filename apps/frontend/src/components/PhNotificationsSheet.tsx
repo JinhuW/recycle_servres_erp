@@ -55,7 +55,7 @@ export function PhNotificationsSheet({ items, unreadCount, onClose, onMarkAllRea
             style={{
               background: 'transparent', border: 'none',
               color: 'var(--accent-strong)', fontSize: 12.5, fontWeight: 600,
-              fontFamily: 'inherit', padding: 4, cursor: 'pointer',
+              fontFamily: 'inherit', padding: '0 8px', minHeight: 44, cursor: 'pointer',
             }}
           >
             {t('notifMarkAllRead')}
@@ -109,13 +109,6 @@ export function PhNotificationsSheet({ items, unreadCount, onClose, onMarkAllRea
             )}
           </div>
         ))}
-      </div>
-
-      <div style={{
-        textAlign: 'center', fontSize: 11.5, color: 'var(--fg-subtle)',
-        padding: '12px 0 4px', borderTop: '1px solid var(--border)', marginTop: 4,
-      }}>
-        {t('notifManageHint')}
       </div>
     </PhSheet>
   );

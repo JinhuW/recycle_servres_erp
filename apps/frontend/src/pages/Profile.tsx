@@ -8,12 +8,15 @@ import { RolePreviewSelect } from '../components/RolePreviewSelect';
 import { api } from '../lib/api';
 import { handleFetchError } from '../lib/errorToast';
 import { fmtUSD0 } from '../lib/format';
+import { profitTone, signedUSD0 } from '../lib/orderPresentation';
 import { usePhScrolled } from '../lib/usePhScrolled';
 import { Skeleton } from '../components/Skeleton';
 import type { Warehouse } from '../lib/types';
 import { loadWarehouses } from '../lib/warehouses';
 
-type Stats = { count: number; profit: number; commission: number };
+// `orders` is the POs they bought; profit and commission count only what has
+// sold on a closed sell order. An older backend sends no `orders`.
+type Stats = { orders?: number; count: number; profit: number; commission: number };
 
 type Props = {
   onOpenLanguage: () => void;
@@ -64,7 +67,7 @@ export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOp
           className="select"
           value={user.defaultWarehouseId ?? ''}
           onChange={e => setDefaultWarehouse(e.target.value || null).catch(handleFetchError)}
-          style={{ maxWidth: 130, fontSize: 12, padding: '6px 8px' }}
+          style={{ maxWidth: 130, minHeight: 44, fontSize: 12, padding: '6px 8px' }}
         >
           <option value="">{t('defaultWarehouseNone')}</option>
           {warehouses.map(w => (
@@ -84,7 +87,7 @@ export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOp
   if (user.role === 'manager') {
     items.splice(items.length - 1, 0, {
       id: 'role', icon: 'shield', label: t('roleViewLabel'), sub: t('roleViewSub'),
-      trailing: <RolePreviewSelect style={{ maxWidth: 130, fontSize: 12, padding: '6px 8px' }} />,
+      trailing: <RolePreviewSelect style={{ maxWidth: 130, minHeight: 44, fontSize: 12, padding: '6px 8px' }} />,
     });
   }
 
@@ -110,38 +113,54 @@ export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOp
               ))
             ) : (
               <>
-                <div className="ph-kpi"><div className="ph-kpi-label">{t('orders')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{stats.count}</div></div>
-                <div className="ph-kpi"><div className="ph-kpi-label">{t('profit')}</div><div className="ph-kpi-value" style={{ fontSize: 18, color: 'var(--pos)' }}>{fmtUSD0(stats.profit, locale)}</div></div>
-                <div className="ph-kpi"><div className="ph-kpi-label">{t('earned')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{fmtUSD0(stats.commission, locale)}</div></div>
+                <div className="ph-kpi"><div className="ph-kpi-label">{t('profStatPos')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{stats.orders ?? '—'}</div></div>
+                <div className="ph-kpi"><div className="ph-kpi-label">{t('profStatProfit')}</div><div className="ph-kpi-value" style={{ fontSize: 18, color: `var(--${profitTone(stats.profit)})` }}>{signedUSD0(stats.profit, locale)}</div></div>
+                <div className="ph-kpi"><div className="ph-kpi-label">{t('profStatCommission')}</div><div className="ph-kpi-value" style={{ fontSize: 18 }}>{fmtUSD0(stats.commission, locale)}</div></div>
               </>
             )}
           </div>
+          <div style={{ fontSize: 11, color: 'var(--fg-subtle)', marginTop: 6, lineHeight: 1.4 }}>{t('profStatsHint')}</div>
         </>}
 
         <div className="ph-section-h"><span>{t('settings')}</span></div>
         <div className="ph-card" style={{ padding: '4px 0' }}>
-          {items.map((it, i, arr) => (
-            <div
-              key={it.id}
-              onClick={it.onClick}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 12,
-                padding: '12px 14px',
-                borderBottom: i < arr.length - 1 ? '1px solid var(--border)' : 'none',
-                cursor: it.onClick ? 'pointer' : 'default',
-              }}
-            >
-              <div style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--bg-soft)', display: 'grid', placeItems: 'center', color: 'var(--fg-muted)' }}>
-                <Icon name={it.icon} size={15} />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13, fontWeight: 500 }}>{it.label}</div>
-                <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{it.sub}</div>
-              </div>
-              {it.trailing}
-              {it.onClick && <Icon name="chevronRight" size={14} style={{ color: 'var(--fg-subtle)' }} />}
-            </div>
-          ))}
+          {items.map((it, i, arr) => {
+            const body = (
+              <>
+                <div style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--bg-soft)', display: 'grid', placeItems: 'center', color: 'var(--fg-muted)' }}>
+                  <Icon name={it.icon} size={15} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 500 }}>{it.label}</div>
+                  <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{it.sub}</div>
+                </div>
+                {it.trailing}
+                {it.onClick && <Icon name="chevronRight" size={14} style={{ color: 'var(--fg-subtle)' }} />}
+              </>
+            );
+            const style = {
+              display: 'flex', alignItems: 'center', gap: 12,
+              padding: '12px 14px', width: '100%',
+              borderBottom: i < arr.length - 1 ? '1px solid var(--border)' : 'none',
+            } as const;
+            // A row that opens something is a button, so it is reachable and
+            // announced; a row holding its own select is not.
+            return it.onClick ? (
+              <button
+                key={it.id}
+                type="button"
+                onClick={it.onClick}
+                style={{
+                  border: 'none', background: 'transparent', ...style,
+                  textAlign: 'left', font: 'inherit', color: 'inherit', cursor: 'pointer',
+                }}
+              >
+                {body}
+              </button>
+            ) : (
+              <div key={it.id} style={style}>{body}</div>
+            );
+          })}
         </div>
 
         <button onClick={logout} style={{ width: '100%', marginTop: 16, padding: 14, background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: 12, color: 'var(--neg)', fontWeight: 500, fontFamily: 'inherit', fontSize: 14 }}>

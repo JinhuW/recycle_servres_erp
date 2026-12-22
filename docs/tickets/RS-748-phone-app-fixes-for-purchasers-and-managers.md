@@ -34,16 +34,32 @@ Owner decisions, 2026-12-21: Ready to Pay with uncounted items asks to confirm (
 
 ## Acceptance criteria
 
-- [ ] The Orders list leads with cost, labels profit, and shows — when there is no data.
-- [ ] No offline promise; a failed save offline says No connection with a Retry.
-- [ ] The PO sticky bar's primary button is the next step; Delete and Archive sit in a menu.
-- [ ] Interactive targets are at least 44px.
-- [ ] Profile stats show the buyer's real numbers with correct labels; Notifications doesn't link to itself.
-- [ ] Qty defaults to 1; Save & add another keeps the category; the review header shows a running total; the products list shows Part #.
-- [ ] Without a camera the screen says so and makes Upload the main action; camera buttons have accessible names.
-- [ ] Validation errors are shown on the field without request ids.
+- [x] The Orders list leads with cost, labels profit, and shows — when there is no data.
+- [x] No offline promise; a failed save offline says No connection with a Retry.
+- [x] The PO sticky bar's primary button is the next step; Delete and Archive sit in a menu.
+- [x] Interactive targets are at least 44px.
+- [x] Profile stats show the buyer's real numbers with correct labels; Notifications doesn't link to itself.
+- [x] Qty defaults to 1; Save & add another keeps the category; the review header shows a running total; the products list shows Part #.
+- [x] Without a camera the screen says so and makes Upload the main action; camera buttons have accessible names.
+- [x] Validation errors are shown on the field without request ids.
 - [ ] Every count on the manager's phone Home links to a filtered list; the spare tab opens Inventory.
 
 ## Out of scope
 
 The offline queue (RS-750); phone sign-off for sell orders (RS-755).
+
+## Notes
+
+- **Home counts (partly done).** POs in review, Ready to Pay (tile and money
+  row), the inbound tiles, RMB Flow and the review queue rows open a filtered
+  phone list. Sell orders to sign off, unlinked bank payments, sell orders
+  awaiting payment, sell-order drafts and after-sales have no phone list to
+  open, so they stay counts; they get one with RS-755 (phone sell orders).
+  The spare tab opens Inventory.
+- **44px.** Two controls stay smaller, both outside this ticket's files: the
+  part-number combobox's 28px arrow (`Combobox.tsx`, shared with desktop; the
+  full-width field beside it opens the same list) and Inventory's Show sold
+  switch.
+- **Request ids** are dropped from every 4xx error dialog, desktop included
+  (`lib/errorToast.ts`); a 5xx keeps its reference.
+

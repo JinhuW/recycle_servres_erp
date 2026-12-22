@@ -47,6 +47,25 @@ export function trackingNote(
   return eta ? t('shipEstDelivery', { eta }) : null;
 }
 
+/**
+ * What a PO cost: the goods (the stored total, else the line sum) plus the
+ * fees charged on top. Null on a PO with nothing on it yet, which has no cost
+ * to state, rather than a $0 that reads like a free lot.
+ */
+export function orderCost(o: Pick<OrderSummary, 'goodsTotal' | 'totalCost' | 'otherFees' | 'lineCount'>): number | null {
+  const goods = o.goodsTotal ?? o.totalCost ?? 0;
+  if (o.lineCount === 0 && goods === 0 && !o.otherFees) return null;
+  return goods + (o.otherFees || 0);
+}
+
+/**
+ * The profit a list row can honestly state: none while no line is priced,
+ * since every unpriced line counts $0 of revenue against its full cost.
+ */
+export function listedProfit(o: Pick<OrderSummary, 'profit' | 'lineCount' | 'unpricedLineCount'>): number | null {
+  return o.lineCount === 0 || (o.unpricedLineCount ?? 0) >= o.lineCount ? null : o.profit;
+}
+
 /** Signed money, in the ±$x form the per-category subtotals already use. */
 export const signedUSD0 = (n: number, locale = 'en-US'): string =>
   (n > 0 ? '+' : n < 0 ? '−' : '') + fmtUSD0(Math.abs(n), locale);

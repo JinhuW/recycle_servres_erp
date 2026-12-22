@@ -68,6 +68,7 @@ export function PhDraftPickerSheet({ drafts, onResume, onStartNew, onClose }: Pr
         style={{
           marginTop: 14,
           width: '100%',
+          minHeight: 48,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
