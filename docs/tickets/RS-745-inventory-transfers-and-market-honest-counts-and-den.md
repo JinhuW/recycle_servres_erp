@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-21
 reporter: jinhu
 branch: JinhuW/rs-745-inventory
-pr:
+pr: 1436
 version: 1.537.0
 related: []
 ---

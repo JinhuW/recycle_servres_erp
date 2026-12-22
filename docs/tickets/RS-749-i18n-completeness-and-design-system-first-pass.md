@@ -2,13 +2,13 @@
 id: RS-749
 title: i18n completeness and design-system first pass
 type: task
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-21
 reporter: jinhu
-branch: JinhuW/ui-review-tickets
+branch: JinhuW/rs-749-system
 pr:
-version:
+version: 1.538.0
 related: []
 ---
 

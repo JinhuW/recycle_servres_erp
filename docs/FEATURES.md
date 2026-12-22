@@ -6045,7 +6045,7 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   book as a screen of its own, and the order's entries inside the PO page's
   Cost Payment and Commission folds. See [RMB Flow](#rmb-flow).
 
-- **中文 reaches the busy screens** (unreleased (RS-749)). The PO and
+- **中文 reaches the busy screens** (v1.538.0). The PO and
   sell-order status chips, the stage rail and Home's pipeline, the category
   "Other", Inventory's subtitle, buttons, selection bar and quick view, the
   Inventory activity drawer, and the field names and values on Activity and
@@ -6054,7 +6054,7 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   in the viewer's language (`lib/apiErrors.ts`); in English a specific
   `detail` from the backend still wins. List dates no longer wrap to two
   lines ("12月 / 20日") at 1280px.
-- **One button, one empty state, distinct icons** (unreleased (RS-749)).
+- **One button, one empty state, distinct icons** (v1.538.0).
   `components/Button.tsx` has primary, secondary, danger, accent and ghost
   variants; Clients' buttons now use it (its old `btn-primary` class didn't
   exist, so they rendered as plain outlines), and the red-filled confirm
