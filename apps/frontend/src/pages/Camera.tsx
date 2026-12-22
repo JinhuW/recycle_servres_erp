@@ -34,6 +34,9 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
   // Stream is state (not a ref) so acquiring it triggers a re-render and the
   // <video> swaps in over the illustrated placeholder.
   const [stream, setStream] = useState<MediaStream | null>(null);
+  // No camera to open: no API (an insecure page, a desktop without one) or
+  // permission refused. The screen then says so and offers Upload instead.
+  const [noCamera, setNoCamera] = useState(false);
   // Data: URL of the just-captured/uploaded photo, frozen over the viewfinder
   // while we scan so the user sees the shot they took (not the live feed).
   const [captured, setCaptured] = useState<string | null>(null);
@@ -59,7 +62,7 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
     let cancelled = false;
     let acquired: MediaStream | null = null;
     (async () => {
-      if (!navigator.mediaDevices?.getUserMedia) return;
+      if (!navigator.mediaDevices?.getUserMedia) { setNoCamera(true); return; }
       try {
         const s = await navigator.mediaDevices.getUserMedia({
           // Request the camera's highest practical resolution. Without a
@@ -80,8 +83,9 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
         if (cancelled) { s.getTracks().forEach(t => t.stop()); return; }
         acquired = s;
         setStream(s);
+        setNoCamera(false);
       } catch {
-        // Fine — we'll show the illustrated viewfinder instead.
+        if (!cancelled) setNoCamera(true);
       }
     })();
     return () => {
@@ -121,10 +125,7 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
       ctx.drawImage(v, 0, 0);
       return await new Promise(res => canvas.toBlob(b => res(b), 'image/jpeg', 0.85));
     }
-    // No live camera — synthesize a tiny placeholder PNG so the upload still
-    // succeeds. The stub OCR ignores the bytes anyway.
-    const placeholder = new Blob([new Uint8Array([137,80,78,71,13,10,26,10])], { type: 'image/png' });
-    return placeholder;
+    return null;
   };
 
   useEffect(() => {
@@ -168,14 +169,10 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
 
   const onShoot = async () => {
     setPhase('capturing');
-    // Real frame only when the live camera produced pixels; otherwise
-    // captureFrame returns a tiny placeholder we don't want to preview.
-    const live = !!videoRef.current?.videoWidth;
     const raw = await captureFrame();
     if (!raw) { setPhase('framing'); setError(t('cameraUnavailable')); return; }
-    // Compress the real frame; the no-camera placeholder PNG is left as-is.
-    const blob = live ? await compressForUpload(raw) : raw;
-    setCaptured(live ? await blobToDataUrl(blob) : null);
+    const blob = await compressForUpload(raw);
+    setCaptured(await blobToDataUrl(blob));
     await runScan(blob);
   };
 
@@ -199,8 +196,8 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
         <button
           onClick={onBack ?? onClose}
           className="ph-cam-pill"
-          style={{ background: 'rgba(255,255,255,0.12)' }}
-          title={onBack ? t('signInBack') : t('cancel')}
+          style={{ background: 'rgba(255,255,255,0.12)', width: 44, height: 44, padding: 0, justifyContent: 'center' }}
+          aria-label={onBack ? t('signInBack') : t('cancel')}
         >
           <Icon name="x" size={14} />
         </button>
@@ -209,9 +206,10 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
         </span>
         <button
           className="ph-cam-pill"
-          style={{ background: flash === 'on' ? 'rgba(255,220,80,0.85)' : 'rgba(255,255,255,0.12)', width: 36, padding: 0, height: 30, justifyContent: 'center', color: flash === 'on' ? '#1a1300' : 'white' }}
+          style={{ background: flash === 'on' ? 'rgba(255,220,80,0.85)' : 'rgba(255,255,255,0.12)', width: 44, padding: 0, height: 44, justifyContent: 'center', color: flash === 'on' ? '#1a1300' : 'white', visibility: liveCamera ? undefined : 'hidden' }}
           onClick={() => setFlash(f => f === 'on' ? 'off' : 'on')}
-          title={t('cameraFlash')}
+          aria-label={t('cameraFlash')}
+          aria-pressed={flash === 'on'}
         >
           <Icon name="flash" size={14} />
         </button>
@@ -236,52 +234,26 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
         {captured && (
           <img
             src={captured}
-            alt="Captured label"
+            alt={t('aiPhotoLabel')}
             style={{
               position: 'absolute', inset: 0,
               width: '100%', height: '100%', objectFit: 'cover',
             }}
           />
         )}
+        {/* No drawn label stands in for the feed: a pretend camera read as a
+            live one that would not take a picture. */}
         {!liveCamera && !captured && (
           <>
             <div className="cam-viewfinder" style={{ position: 'absolute', inset: 0 }} />
-            {category === 'RAM' && (
-              <div className="ram-stick">
-                <div className="ram-label">
-                  <div style={{ fontWeight: 600 }}>SAMSUNG</div>
-                  <div>M393A4K40DB3-CWE</div>
-                  <div>32GB 2Rx4 PC4-3200AA-RC3</div>
-                  <div style={{ opacity: 0.7 }}>K4A8G045WC-BCWE</div>
-                </div>
-                <div className="ram-pins" />
-              </div>
-            )}
-            {category === 'SSD' && (
-              <div className="ram-stick" style={{ width: '70%', height: '32%', borderRadius: 8 }}>
-                <div className="ram-label">
-                  <div style={{ fontWeight: 600 }}>SAMSUNG SSD</div>
-                  <div>MZ1L21T9HCLS-00A07</div>
-                  <div>1.92TB NVMe PCIe 4.0</div>
-                </div>
-              </div>
-            )}
-            {category === 'HDD' && (
-              <div className="ram-stick" style={{ width: '70%', height: '32%', borderRadius: 8 }}>
-                <div className="ram-label">
-                  <div style={{ fontWeight: 600 }}>SEAGATE HDD</div>
-                  <div>ST4000NM0023</div>
-                  <div>4TB SAS 7200rpm</div>
-                </div>
-              </div>
-            )}
-            {category === 'Other' && (
-              <div className="ram-stick" style={{ width: '50%', height: '40%', borderRadius: 10 }}>
-                <div className="ram-label" style={{ fontSize: 9 }}>
-                  <div style={{ fontWeight: 600 }}>INTEL</div>
-                  <div>XEON GOLD 6248</div>
-                  <div>SRF90 · 2.5GHz</div>
-                </div>
+            {noCamera && (
+              <div className="ph-cam-none" role="status">
+                <Icon name="camera" size={22} />
+                <div className="ph-cam-none-title">{t('cameraUnavailable')}</div>
+                <div className="ph-cam-none-sub">{t('cameraUnavailableSub')}</div>
+                <button type="button" className="ph-btn accent" style={{ flex: '0 0 auto', padding: '0 20px' }} onClick={onUpload}>
+                  <Icon name="upload" size={16} /> {t('cameraUpload')}
+                </button>
               </div>
             )}
           </>
@@ -290,7 +262,7 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
         <div className="cam-corners" style={{ position: 'absolute', inset: 24 }} />
 
         {phase === 'scanning' && <div className="scan-line" />}
-        {phase === 'framing' && (
+        {phase === 'framing' && liveCamera && (
           <div className="cam-hint" style={{ bottom: 22 }}>{t('alignLabel')}</div>
         )}
         {phase === 'scanning' && (
@@ -313,18 +285,20 @@ export function Camera({ category, onDetected, onClose, onBack, takeSharedPhoto 
       </div>
 
       <div className="ph-cam-bottom">
-        <button className="ph-cam-thumbsq" onClick={onUpload} title={t('cameraUpload')}>
+        <button className="ph-cam-thumbsq" onClick={onUpload} aria-label={t('cameraUpload')}>
           <Icon name="upload" size={16} />
         </button>
         <button
           className="ph-cam-shutter"
           onClick={onShoot}
-          disabled={phase !== 'framing'}
+          disabled={phase !== 'framing' || !liveCamera}
+          aria-label={t('cameraTakePhoto')}
+          style={liveCamera ? undefined : { opacity: 0.35 }}
         />
         <button
           className="ph-cam-thumbsq"
           onClick={() => setFacingMode(m => m === 'environment' ? 'user' : 'environment')}
-          title={t('cameraSwitch')}
+          aria-label={t('cameraSwitch')}
         >
           <Icon name="rotate" size={16} />
         </button>

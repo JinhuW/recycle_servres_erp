@@ -26,11 +26,14 @@ const SIDE_TABS = [['market', 'market.view'], ['inventory', 'inventory.view'], [
 
 /**
  * The tab bar, five at most. Orders and capture leave one slot, which goes to
- * the first page held; Home links the rest. A manager's bar leaves it out.
+ * the first page held; Home links the rest. A manager's slot goes to
+ * Inventory: Market is a purchaser's buying aid, and stock is what a manager
+ * checks from the floor.
  */
 export function phoneTabs(held: readonly AccessKey[], manager: boolean): PhoneTab[] {
   const side = SIDE_TABS.filter(([, key]) => held.includes(key)).map(([id]) => id);
+  const spare = manager ? side.filter(id => id === 'inventory') : side.slice(0, 1);
   return held.includes('orders.view')
-    ? ['home', 'history', 'submit', ...(manager ? [] : side.slice(0, 1)), 'me']
+    ? ['home', 'history', 'submit', ...spare, 'me']
     : ['home', ...side, 'me'];
 }

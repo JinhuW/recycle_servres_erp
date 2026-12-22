@@ -77,7 +77,7 @@ describe('userRoleName', () => {
 
 describe('the phone', () => {
   it('keeps the bars the built-in roles have', () => {
-    expect(phoneTabs(builtInAccess('manager'), true)).toEqual(['home', 'history', 'submit', 'me']);
+    expect(phoneTabs(builtInAccess('manager'), true)).toEqual(['home', 'history', 'submit', 'inventory', 'me']);
     expect(phoneTabs(builtInAccess('purchaser'), false)).toEqual(['home', 'history', 'submit', 'market', 'me']);
     expect(phoneTabs([...builtInAccess('purchaser'), 'ebay.view'], false)).toEqual(['home', 'history', 'submit', 'market', 'me']);
   });

@@ -79,4 +79,30 @@ describe('GET /api/me — realized lifetime stats', () => {
     expect(r.body.stats.commission).toBe(0);
     expect(r.body.stats.profit).toBe(0);
   });
+
+  it('counts the POs they bought, without drafts or archived ones, before anything has sold', async () => {
+    const db = getTestDb();
+    await db`DELETE FROM sell_order_lines`;
+    await db`DELETE FROM sell_orders`;
+    const expected = (await db<{ n: number }[]>`
+      SELECT COUNT(*)::int AS n FROM orders po JOIN users u ON u.id = po.user_id
+      WHERE u.email = ${MARCUS} AND po.lifecycle <> 'draft' AND po.archived_at IS NULL
+    `)[0].n;
+    expect(expected, 'seed gives Marcus submitted POs').toBeGreaterThan(1);
+
+    const { token } = await loginAs(MARCUS);
+    const before = await api<{ stats: { orders: number; count: number } }>('GET', '/api/me', { token });
+    expect(before.status).toBe(200);
+    expect(before.body.stats.orders).toBe(expected);
+    // Nothing has sold, so the realized figures stay at zero beside it.
+    expect(before.body.stats.count).toBe(0);
+
+    const victim = (await db<{ id: string }[]>`
+      SELECT po.id FROM orders po JOIN users u ON u.id = po.user_id
+      WHERE u.email = ${MARCUS} AND po.lifecycle <> 'draft' AND po.archived_at IS NULL LIMIT 1
+    `)[0].id;
+    await db`UPDATE orders SET archived_at = NOW() WHERE id = ${victim}`;
+    const after = await api<{ stats: { orders: number } }>('GET', '/api/me', { token });
+    expect(after.body.stats.orders).toBe(expected - 1);
+  });
 });

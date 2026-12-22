@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { Icon } from '../components/Icon';
+import { PhSheet } from '../components/PhSheet';
 import { PhHeader } from '../components/PhHeader';
 import { SoldBadge } from '../components/SoldBadge';
 import { ImageLightbox } from '../components/ImageLightbox';
@@ -307,6 +308,7 @@ export function OrderDetail({
     && (isArchived || effectiveStatus !== 'Draft' || !!order.everSubmitted);
   const [showArchive, setShowArchive] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   // The archive endpoint's answer when stock sits on open sell orders: the
   // modal turns into that question until the user confirms or cancels.
   const [archiveConflict, setArchiveConflict] = useState<ArchiveConflict | null>(null);
@@ -548,6 +550,10 @@ export function OrderDetail({
     return i >= 0 ? ORDER_STATUSES[i + 1] ?? null : null;
   })();
   const canAdvance = !!nextStatus && !advancing && !saving;
+  const advanceLabel = advancing ? t('advancing')
+    : nextStatus === 'Done' ? t('lifecycleMarkDone')
+    : nextStatus === 'Ready to Pay' ? t('lifecycleMarkReadyToPay')
+    : t('lifecycleAdvance', { status: nextStatus ?? '' });
 
   // The move is relative — "the next stage" — so it names the stage this page
   // shows: from a stale page it would otherwise step a PO one past where the
@@ -1036,7 +1042,7 @@ export function OrderDetail({
                 <span style={{ fontSize: 10.5, color: 'var(--fg-subtle)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
                   {t('eoLookbackTitle', { s: view })}
                 </span>
-                <button type="button" className="ph-btn ghost" style={{ marginLeft: 'auto', height: 30, padding: '0 10px' }} onClick={() => setView(null)}>
+                <button type="button" className="ph-btn ghost" style={{ marginLeft: 'auto', marginBlock: -7, height: 44, padding: '0 10px', flex: '0 0 auto' }} onClick={() => setView(null)}>
                   {t('eoBackToCurrent', { s: effectiveStatus })}
                 </button>
               </div>
@@ -1084,7 +1090,7 @@ export function OrderDetail({
                     <button
                       type="button"
                       className="ph-btn ghost"
-                      style={{ marginLeft: 'auto', height: 30, padding: '0 10px' }}
+                      style={{ marginLeft: 'auto', marginBlock: -7, height: 44, padding: '0 10px', flex: '0 0 auto' }}
                       onClick={() => void refreshPkg()}
                       disabled={refreshState === 'busy'}
                     >
@@ -1137,11 +1143,7 @@ export function OrderDetail({
               disabled={!canAdvance}
             >
               <Icon name="flag" size={14} />
-              {advancing
-                ? t('advancing')
-                : nextStatus === 'Done' ? t('lifecycleMarkDone')
-                  : nextStatus === 'Ready to Pay' ? t('lifecycleMarkReadyToPay')
-                  : t('lifecycleAdvance', { status: nextStatus })}
+              {advanceLabel}
             </button>
           )}
           {!nextStatus && orderLocked && !isArchived && (
@@ -1293,7 +1295,7 @@ export function OrderDetail({
                 <button
                   type="button"
                   className="btn sm ghost"
-                  style={{ padding: '0 8px', minHeight: 0, height: 24, fontSize: 11.5 }}
+                  style={{ padding: '0 8px', minHeight: 44, marginBlock: -10, fontSize: 11.5 }}
                   disabled={followingLines}
                   onClick={() => { void followLines(); }}
                 >
@@ -1626,40 +1628,58 @@ export function OrderDetail({
               {fmtUSD(cost.total, locale)}
             </div>
           </div>
+          {/* Download, archive and delete are rare and two of them are
+              destructive, so they sit one tap away behind More instead of
+              beside the thumb's next step. */}
           <button
+            type="button"
             className="ph-icon-btn"
-            onClick={() => api.download(`/api/orders/${order.id}/spreadsheet`, `${order.id}.xlsx`).catch(handleFetchError)}
-            aria-label={t('downloadPoXlsx')}
-            style={{
-              width: 50, height: 50, borderRadius: 14,
-              border: '1px solid var(--border-strong)',
-              background: 'var(--bg-elev)', color: 'var(--fg-muted)',
-              flex: '0 0 auto',
-            }}
+            onClick={() => setMoreOpen(true)}
+            aria-label={t('phPoMore')}
+            aria-haspopup="dialog"
+            style={{ width: 50, height: 50, borderRadius: 14, border: '1px solid var(--border-strong)', color: 'var(--fg-muted)' }}
           >
-            <Icon name="download" size={16} />
+            <Icon name="more" size={18} />
           </button>
-          {canDelete && (
+          {dirty && canAnnotate ? (
             <button
-              className="ph-icon-btn"
-              onClick={() => { setTypedId(''); setShowDelete(true); }}
-              aria-label={t('deleteOrder')}
-              style={{
-                width: 50, height: 50, borderRadius: 14,
-                border: '1px solid var(--border-strong)',
-                background: 'var(--bg-elev)',
-                color: 'var(--neg)',
-                flex: '0 0 auto',
+              className="ph-btn dark"
+              onClick={save}
+              disabled={saving}
+            >
+              <Icon name="check" size={16} /> {saving ? '…' : t('save')}
+            </button>
+          ) : nextStatus ? (
+            // The next stage, the same move as the button in the status card,
+            // kept in reach once that card has scrolled away.
+            <button className="ph-btn dark" onClick={advance} disabled={!canAdvance} style={{ minWidth: 0 }}>
+              <Icon name="flag" size={14} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{advanceLabel}</span>
+            </button>
+          ) : <div style={{ flex: 1 }} />}
+        </div>
+      </div>
+      {moreOpen && (
+        <PhSheet onBackdrop={() => setMoreOpen(false)} aria-label={t('phPoMore')}>
+          <div className="ph-more-list">
+            <button
+              type="button"
+              className="ph-more-item"
+              onClick={() => {
+                setMoreOpen(false);
+                api.download(`/api/orders/${order.id}/spreadsheet`, `${order.id}.xlsx`).catch(handleFetchError);
               }}
             >
-              <Icon name="trash" size={16} />
+              <Icon name="download" size={16} /> {t('downloadPoXlsx')}
             </button>
-          )}
-          {canArchive && (
-            <button
-              className="ph-icon-btn"
-              onClick={async () => {
-                if (isArchived) {
+            {canArchive && (
+              <button
+                type="button"
+                className="ph-more-item"
+                disabled={archiving}
+                onClick={async () => {
+                  setMoreOpen(false);
+                  if (!isArchived) { setShowArchive(true); return; }
                   setArchiving(true);
                   try {
                     await unarchiveOrder(order.id);
@@ -1672,34 +1692,26 @@ export function OrderDetail({
                   } finally {
                     setArchiving(false);
                   }
-                } else {
-                  setShowArchive(true);
-                }
-              }}
-              disabled={archiving}
-              aria-label={isArchived ? t('unarchiveOrder') : t('archiveOrder')}
-              style={{
-                width: 50, height: 50, borderRadius: 14,
-                border: '1px solid var(--border-strong)',
-                background: isArchived ? 'oklch(0.96 0.04 295)' : 'var(--bg-elev)',
-                color: isArchived ? 'oklch(0.45 0.16 295)' : 'var(--fg-muted)',
-                flex: '0 0 auto',
-              }}
-            >
-              <Icon name={isArchived ? 'rotate' : 'box'} size={16} />
+                }}
+              >
+                <Icon name={isArchived ? 'rotate' : 'box'} size={16} /> {isArchived ? t('unarchiveOrder') : t('archiveOrder')}
+              </button>
+            )}
+            {canDelete && (
+              <button
+                type="button"
+                className="ph-more-item danger"
+                onClick={() => { setMoreOpen(false); setTypedId(''); setShowDelete(true); }}
+              >
+                <Icon name="trash" size={16} /> {t('deleteOrder')}
+              </button>
+            )}
+            <button type="button" className="ph-more-item cancel" onClick={() => setMoreOpen(false)}>
+              {t('cancel')}
             </button>
-          )}
-          {dirty && canAnnotate && (
-            <button
-              className="ph-btn dark"
-              onClick={save}
-              disabled={saving}
-            >
-              <Icon name="check" size={16} /> {saving ? '…' : t('save')}
-            </button>
-          )}
-        </div>
-      </div>
+          </div>
+        </PhSheet>
+      )}
       </>
       )}
 

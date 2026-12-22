@@ -51,7 +51,7 @@ export function Home({ goSubmit, onOpenNotifications, unreadCount }: Props) {
             <div style={{ fontSize: 14, fontWeight: 600, letterSpacing: '-0.01em' }}>{user.name.split(' ')[0]}</div>
           </div>
         </div>
-        <button className="ph-icon-btn" onClick={onOpenNotifications} style={{ position: 'relative', overflow: 'visible' }}>
+        <button className="ph-icon-btn" onClick={onOpenNotifications} aria-label={t('notifTitle')} style={{ position: 'relative', overflow: 'visible' }}>
           <Icon name="bell" size={16} />
           {unreadCount > 0 && <span className="ph-bell-badge">{unreadCount}</span>}
         </button>
@@ -112,7 +112,7 @@ function PurchaserRows({ p }: { p: PurchaserHome }) {
           {WORKFLOW_STAGES.map(s => {
             const n = p.stages[s.id as keyof PurchaserHome['stages']];
             return (
-              <RouteLink key={s.id} to="/purchase-orders" className={'ph-home-stage' + (n ? '' : ' empty')}>
+              <RouteLink key={s.id} to={stageListPath(s.id)} className={'ph-home-stage' + (n ? '' : ' empty')}>
                 <span className="mono">{n}</span>
                 <span>{s.label}</span>
               </RouteLink>
@@ -162,8 +162,8 @@ function ManagerRows({ m }: { m: ManagerHome }) {
       <div className="ph-home-tiles">
         <Tile to="/shipping" n={m.inbound.arriving} label={t('homeTileArriving')} />
         <Tile to="/shipping" n={m.inbound.needs} label={t('homeTileInboundNeeds')} />
-        <Tile to="/purchase-orders" n={m.review.count} label={t('homeTileReview')} />
-        <Tile to="/purchase-orders" n={m.readyToPay.count} label={t('homeTileReadyToPay')} />
+        <Tile to={stageListPath('reviewing')} n={m.review.count} label={t('homeTileReview')} />
+        <Tile to={stageListPath('ready_to_pay')} n={m.readyToPay.count} label={t('homeTileReadyToPay')} />
         <Tile n={m.signoffs.count} label={t('homeTileSignoffs')} />
         <Tile to="/accounting" n={m.rmb.forMe + m.rmb.asked} label={t('homeTileRmb')} />
       </div>
@@ -194,7 +194,8 @@ function ManagerRows({ m }: { m: ManagerHome }) {
                badge={m.inbound.needs || undefined} />
 
       <div className="ph-section-h"><span>{t('homeMoney')}</span></div>
-      <Row icon="dollar" title={t('homeReadyToPayN', { n: m.readyToPay.count })} value={fmtUSD0(m.readyToPay.commission, locale)} />
+      <LinkRow to={stageListPath('ready_to_pay')} icon="dollar" title={t('homeReadyToPayN', { n: m.readyToPay.count })}
+               value={fmtUSD0(m.readyToPay.commission, locale)} />
       <Row icon="cash" title={t('homeUnlinkedN', { n: m.bank.unlinked })} value={fmtUSD0(m.bank.unlinkedAmount, locale)} />
       {m.cashFlow && m.cashFlow.count > 0 && (
         <LinkRow to="/accounting" icon="alert" title={t('homeCashFlowN', { n: m.cashFlow.count, mine: m.cashFlow.mine })}
@@ -208,6 +209,9 @@ function ManagerRows({ m }: { m: ManagerHome }) {
 }
 
 type T = ReturnType<typeof useT>['t'];
+
+// The PO list opened on one stage; both shells read `?stage=`.
+const stageListPath = (stage: string) => '/purchase-orders?stage=' + stage;
 
 function nextStep(o: PurchaserHome['openPos']['items'][number], t: T, locale: string): string {
   if (o.lifecycle === 'draft') {
@@ -252,7 +256,7 @@ function Row({ icon, title, sub, value }: { icon: IconName; title: string; sub?:
   );
 }
 
-function LinkRow({ to, icon, title, sub, badge }: { to: string; icon: IconName; title: string; sub?: string; badge?: number }) {
+function LinkRow({ to, icon, title, sub, badge, value }: { to: string; icon: IconName; title: string; sub?: string; badge?: number; value?: string }) {
   return (
     <RouteLink to={to} className="ph-row" style={{ width: '100%', marginTop: 8, textAlign: 'left' }}>
       <div className="ph-inv-thumb" style={{ width: 36, height: 36 }}><Icon name={icon} size={16} /></div>
@@ -260,6 +264,7 @@ function LinkRow({ to, icon, title, sub, badge }: { to: string; icon: IconName; 
         <div style={{ fontSize: 13, fontWeight: 500 }}>{title}</div>
         {sub && <div style={{ fontSize: 11, color: 'var(--fg-subtle)', marginTop: 2 }}>{sub}</div>}
       </div>
+      {value && <span className="mono" style={{ fontSize: 13, fontWeight: 600 }}>{value}</span>}
       {badge !== undefined && <span className="ph-home-badge mono">{badge}</span>}
       <Icon name="chevronRight" size={15} className="arrow" />
     </RouteLink>

@@ -10,6 +10,9 @@ export type ErrorDialogContent = {
   // the fix is one pass, not one dialog per attempt.
   details?: string[];
   title?: string;
+  // A way to try again from the dialog, for a failure the user can't fix by
+  // changing anything, such as a lost connection.
+  action?: { label: string; run: () => void };
 };
 
 type QueuedError = ErrorDialogContent & { seq: number };
@@ -22,8 +25,9 @@ const withoutRequestId = (detail: string) => detail.replace(/( · \d{3}) · \S+$
 const detailsKey = (c: ErrorDialogContent) =>
   (c.details ?? []).map(withoutRequestId).join('\n');
 
+// One with a retry is never folded into another: each retries its own call.
 const sameProblem = (a: ErrorDialogContent, b: ErrorDialogContent) =>
-  a.msg === b.msg && a.title === b.title && detailsKey(a) === detailsKey(b);
+  !a.action && !b.action && a.msg === b.msg && a.title === b.title && detailsKey(a) === detailsKey(b);
 
 /**
  * Errors queue instead of overwriting one another: a photo upload and an
@@ -109,7 +113,16 @@ export function ErrorDialog({ content, onClose }: {
           </div>
         )}
         <div className="modal-foot">
-          <button className="btn accent" autoFocus onClick={onClose}>{t('errDialogOk')}</button>
+          {content.action ? (
+            <>
+              <button className="btn" onClick={onClose}>{t('errDialogLater')}</button>
+              <button className="btn accent" autoFocus onClick={() => { onClose(); content.action!.run(); }}>
+                {content.action.label}
+              </button>
+            </>
+          ) : (
+            <button className="btn accent" autoFocus onClick={onClose}>{t('errDialogOk')}</button>
+          )}
         </div>
       </div>
     </div>

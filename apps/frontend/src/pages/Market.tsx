@@ -75,7 +75,7 @@ export function Market() {
 
         <div style={{ position: 'relative', marginTop: 12 }}>
           <Icon name="search" size={13} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--fg-subtle)' }} />
-          <input className="input" placeholder={t('searchPart')} style={{ paddingLeft: 32, height: 38, fontSize: 13, width: '100%' }} value={search} onChange={e => setSearch(e.target.value)} />
+          <input className="input" placeholder={t('searchPart')} style={{ paddingLeft: 32, height: 44, fontSize: 13, width: '100%' }} value={search} onChange={e => setSearch(e.target.value)} />
         </div>
 
         <div className="ph-chip-scroller">

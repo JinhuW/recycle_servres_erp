@@ -100,13 +100,14 @@ export function OrderProductsBody({
                 )}
                 <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{itemLabel(l) || '—'}</span>
               </div>
-              {lineHasSpecChips(l)
-                ? <LineSpecChips line={l} />
-                : l.partNumber && (
-                  <div style={{ fontSize: 11, color: 'var(--fg-subtle)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {l.partNumber}
-                  </div>
-                )}
+              {/* The part # is what a box is matched against on the floor,
+                  so it shows beside the specs, not instead of them. */}
+              {l.partNumber && (
+                <div className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {l.partNumber}
+                </div>
+              )}
+              {lineHasSpecChips(l) && <LineSpecChips line={l} />}
               {l.serialNumber && (
                 <div style={{ marginTop: 5 }}>
                   <SerialNumbers raw={l.serialNumber} max={4} size={10.5} />
@@ -121,7 +122,7 @@ export function OrderProductsBody({
                 <button
                   onClick={(e) => { e.stopPropagation(); onEditLine(i); }}
                   className="ph-icon-btn"
-                  style={{ width: 28, height: 28, color: 'var(--fg-subtle)' }}
+                  style={{ color: 'var(--fg-subtle)' }}
                   aria-label={t('edit')}
                 >
                   <Icon name="edit" size={13} />
@@ -129,7 +130,7 @@ export function OrderProductsBody({
                 <button
                   onClick={(e) => { e.stopPropagation(); onRemoveLine(l.id); }}
                   className="ph-icon-btn"
-                  style={{ width: 28, height: 28, color: 'var(--fg-subtle)' }}
+                  style={{ color: 'var(--fg-subtle)' }}
                   aria-label={t('delete')}
                 >
                   <Icon name="trash" size={13} />

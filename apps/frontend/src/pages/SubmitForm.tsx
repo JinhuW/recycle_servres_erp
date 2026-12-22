@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { RolePreviewBanner } from '../components/RolePreviewBanner';
 import { confirmDiscard, useUnsavedGuard } from '../lib/unsavedGuard';
@@ -15,7 +15,7 @@ import { ImageLightbox } from '../components/ImageLightbox';
 import { LinePhotoStrip, type PendingPhoto } from '../components/LinePhotoStrip';
 import type { LinePhoto } from '../lib/linePhotos';
 import { parseSerials } from '../components/SerialNumbers';
-import { showErrorDialog, showWarnToast } from '../lib/errorToast';
+import { showWarnToast } from '../lib/errorToast';
 import { cascadePatch, synthesizePartNumber, serialIssue } from '@recycle-erp/shared';
 import { lineRequirements, missingFieldNames } from '../lib/lineRequirements';
 import { SerialCheckDialog, type SerialLineIssue } from '../components/SerialCheckDialog';
@@ -43,7 +43,10 @@ type Props = {
   // A saved line of an existing order: it may be counted down to 0, where a
   // line being captured needs at least 1.
   allowZeroQty?: boolean;
-  onSaveLine: (line: DraftLine) => void;
+  onSaveLine: (line: DraftLine, opts?: { addAnother?: boolean }) => void;
+  // A new line of a new PO: offer to save it and open a blank one of the same
+  // kind, for a pile of the same parts.
+  canAddAnother?: boolean;
   // The save is still being written and the form stays up until it lands, so
   // a second tap would send the line a second time.
   saving?: boolean;
@@ -82,7 +85,9 @@ const blankDefaults = (category: Category): DraftLine => ({
   formFactor: null,
   description: null,
   partNumber: '',
-  qty: 0,
+  // One is the common case, and a blank box with a "1" placeholder looked
+  // filled until Save refused it.
+  qty: 1,
   unitCost: 0,
   sellPrice: null,
   condition: undefined,
@@ -127,7 +132,7 @@ const aiDefaults = (category: Category, scan: ScanResponse): DraftLine => {
     description:    (f.description as string)    ?? null,
     rpm:            f.rpm ? Number(f.rpm) : null,
     partNumber:     (f.partNumber as string)     ?? '',
-    qty: 0,
+    qty: 1,
     unitCost: 0,
     sellPrice: null,
     condition: undefined,
@@ -136,7 +141,7 @@ const aiDefaults = (category: Category, scan: ScanResponse): DraftLine => {
   };
 };
 
-export function SubmitForm({ category, detected, lineCount, editingLineIdx, newNo, existingLine, allowZeroQty = false, onSaveLine, saving = false, onCancel, onBack, onRescan, rescanDraft, photoCtx }: Props) {
+export function SubmitForm({ category, detected, lineCount, editingLineIdx, newNo, existingLine, allowZeroQty = false, onSaveLine, canAddAnother = false, saving = false, onCancel, onBack, onRescan, rescanDraft, photoCtx }: Props) {
   const { t, lang, locale } = useT();
   const isEditing = editingLineIdx != null;
   const aiFilled = !!detected;
@@ -215,6 +220,20 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
   const [partDialog, setPartDialog] = useState(false);
   const [partKept, setPartKept] = useState<string | null>(
     () => (isEditing && existingLine ? partQuestionKey({ ...existingLine, category }) : null));
+  // The fields the last Save was refused for. Each clears as it is changed;
+  // `invalidSeq` brings the first one into view on every refused Save.
+  const [invalid, setInvalid] = useState<ReadonlySet<string>>(() => new Set());
+  const [invalidSeq, setInvalidSeq] = useState(0);
+  const formRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!invalidSeq) return;
+    const first = formRef.current?.querySelector<HTMLElement>('.field-invalid');
+    first?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    first?.focus({ preventScroll: true });
+  }, [invalidSeq]);
+  // Which button the save came from. A ref, not an argument: the brand, part #
+  // and generated-part # questions can stand between the tap and the save.
+  const addAnother = useRef(false);
 
   // Prefer the freshest scan (a new/re-scan's delivery URL) over the existing
   // line's stored image. Stub/dev placeholders are not real images.
@@ -260,6 +279,7 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
     const patch = { [k]: v } as Partial<DraftLine>;
     const keys = Object.keys(cascadePatch(category, line, patch)) as (keyof DraftLine)[];
     setLine(prev => ({ ...prev, ...cascadePatch(category, prev, patch) }));
+    setInvalid(prev => (keys.some(key => prev.has(key)) ? new Set([...prev].filter(f => !keys.includes(f as keyof DraftLine))) : prev));
     setEdited(prev => {
       if (keys.every(key => prev.has(key))) return prev;
       const next = new Set(prev);
@@ -291,7 +311,8 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
     return (line.description ?? '').trim() || (line.partNumber ?? '').trim() || 'Product';
   };
 
-  const persist = (partNumber: string) => onSaveLine({ ...line, label: buildLabel(), partNumber });
+  const persist = (partNumber: string) =>
+    onSaveLine({ ...line, label: buildLabel(), partNumber }, { addAnother: addAnother.current });
 
   // Part # is required. A typed value saves directly; a blank we can auto-fill
   // (e.g. a Mixed-brand SSD) prompts the confirm sheet; an un-fillable blank is
@@ -317,7 +338,9 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
     const { missingKeys } = typedRule();
     const fields = missingFieldNames(missingKeys, t, lang);
     setTriedSave(true);
+    setInvalid(new Set(missingKeys));
     if (fields) {
+      setInvalidSeq(n => n + 1);
       showWarnToast(t('drawerStillNeeded', { fields }));
       return;
     }
@@ -335,7 +358,9 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
     if (typed) { persist(typed); return; }
     const gen = synthesizePartNumber(line.category, line);
     if (gen) { setPnGen(gen); return; }
-    showErrorDialog(t('pnRequiredThis'));
+    setInvalid(new Set(['partNumber']));
+    setInvalidSeq(n => n + 1);
+    showWarnToast(t('pnRequiredThis'));
   };
 
   // Header text:
@@ -361,12 +386,12 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
         title={title}
         sub={sub}
         leading={
-          <button className="ph-icon-btn" onClick={leave}>
+          <button className="ph-icon-btn" onClick={leave} aria-label={t('back')}>
             <Icon name="chevronLeft" size={16} />
           </button>
         }
       />
-      <div className="ph-scroll" style={{ paddingBottom: 110 }}>
+      <div className="ph-scroll" ref={formRef} style={{ paddingBottom: canAddAnother ? 170 : 110 }}>
         {aiCaptureEnabled(category) && (
           <button
             type="button"
@@ -596,13 +621,14 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
 
         <div className="ph-field-row">
           <div className={'ph-field' + (stillMissing.has('qty') ? ' is-missing' : '')}>
-            <label>{t('quantity')}<span style={{ color: 'var(--neg)', marginLeft: 2 }}>*</span></label>
+            <label htmlFor="ph-line-qty">{t('quantity')}<span style={{ color: 'var(--neg)', marginLeft: 2 }}>*</span></label>
             <input
-              className="input"
+              id="ph-line-qty"
+              className={'input' + (invalid.has('qty') ? ' field-invalid' : '')}
+              aria-invalid={invalid.has('qty') || undefined}
               type="number"
               min={allowZeroQty ? 0 : 1}
               inputMode="numeric"
-              placeholder="1"
               value={qtyRaw}
               onChange={e => {
                 setQtyRaw(e.target.value);
@@ -614,6 +640,7 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
                 if (unit != null) { set('unitCost', unit); setCostRaw(String(unit)); }
               }}
             />
+            {invalid.has('qty') && <div className="ph-field-error">{t('phFieldNeeded')}</div>}
           </div>
           <div className="ph-field">
             <label>{t('condition')}</label>
@@ -635,9 +662,11 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
             mode, matching the desktop drawer. */}
         <div className="ph-field-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
           <div className={'ph-field' + (stillMissing.has('unitCost') ? ' is-missing' : '')}>
-            <label>{t('unitCost')}<span style={{ color: 'var(--neg)', marginLeft: 2 }}>*</span></label>
+            <label htmlFor="ph-line-cost">{t('unitCost')}<span style={{ color: 'var(--neg)', marginLeft: 2 }}>*</span></label>
             <input
-              className="input mono"
+              id="ph-line-cost"
+              className={'input mono' + (invalid.has('unitCost') ? ' field-invalid' : '')}
+              aria-invalid={invalid.has('unitCost') || undefined}
               type="number"
               step="0.01"
               min={0}
@@ -650,6 +679,7 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
                 set('unitCost', parseFloat(e.target.value) || 0);
               }}
             />
+            {invalid.has('unitCost') && <div className="ph-field-error">{t('phFieldNeeded')}</div>}
           </div>
           <div className="ph-field">
             <label>{t('totalCost')}</label>
@@ -734,11 +764,24 @@ export function SubmitForm({ category, detected, lineCount, editingLineIdx, newN
         })()}
       </div>
 
-      <div className="ph-action-bar">
-        <button className="ph-btn ghost" onClick={leave}>{t('cancel')}</button>
-        <button className="ph-btn dark" disabled={saving} onClick={() => { if (!saving) attemptSave(); }}>
-          <Icon name="check" size={16} /> {isEditing ? t('saveChanges') : (isFirst ? t('addToOrder') : t('addItem'))}
-        </button>
+      <div className={'ph-action-bar' + (canAddAnother ? ' stacked' : '')}>
+        {canAddAnother && (
+          <button
+            type="button"
+            className="ph-btn"
+            style={{ flex: '0 0 auto', height: 44 }}
+            disabled={saving}
+            onClick={() => { if (!saving) { addAnother.current = true; attemptSave(); } }}
+          >
+            <Icon name="plus" size={15} /> {t('phSaveAddAnother', { cat: category })}
+          </button>
+        )}
+        <div className="ph-action-row">
+          <button className="ph-btn ghost" onClick={leave}>{t('cancel')}</button>
+          <button className="ph-btn dark" disabled={saving} onClick={() => { if (!saving) { addAnother.current = false; attemptSave(); } }}>
+            <Icon name="check" size={16} /> {isEditing ? t('saveChanges') : (isFirst ? t('addToOrder') : t('addItem'))}
+          </button>
+        </div>
       </div>
       {serialIssues && (
         <SerialCheckDialog issues={serialIssues} onClose={() => setSerialIssues(null)} />
