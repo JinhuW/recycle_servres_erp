@@ -2,13 +2,13 @@
 id: RS-746
 title: Shell, Home, Analysis, Activity and Settings clarity
 type: bug
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-21
 reporter: jinhu
-branch: JinhuW/ui-review-tickets
+branch: JinhuW/rs-746-shell
 pr:
-version:
+version: 1.534.0
 related: []
 ---
 

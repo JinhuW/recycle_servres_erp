@@ -99,7 +99,7 @@ been placed through it.
 - **Preview as any role** (v1.522.0, replacing preview as purchaser). At
   sign-in a manager picks Manager or any other role; later, the menu under
   their name at the foot of the sidebar ▸ Role on the desktop (the floating
-  Tweaks gear until unreleased (RS-746)), Profile ▸ Role on the phone. A
+  Tweaks gear until v1.534.0), Profile ▸ Role on the phone. A
   banner says "Previewing as <role>." with **Leave preview**. Reads follow the
   previewed role's tabs: the reads already converted to accesses (sell orders,
   activity, payments and the rest) answer only what the role reads even while
@@ -215,7 +215,7 @@ been placed through it.
 - **Replay.** The Guide button in the desktop top bar, for every role, and
   Profile › Getting started on the phone. The phone's install card stays
   hidden while the walkthrough is open.
-- **Managers get their own tour** (unreleased (RS-746)). Guide opens seven
+- **Managers get their own tour** (v1.534.0). Guide opens seven
   steps for a manager (not one previewing another role): Home as the queue,
   reviewing a PO, paying and booking it, pricing and selling, Analysis, and
   where to replay it. It never opens by itself and ends with Done, not Start
@@ -3726,10 +3726,10 @@ over MCP.
   the counts. An area a later release adds never reaches a tab still open on
   an older bundle, which in v1.317 crashed on opening an Accounting row.
 - Loads as you scroll (v1.38.0), and "Open record" opens the record
-  (v1.51.x). Since unreleased (RS-746) the page is the one scroller: the
+  (v1.51.x). Since v1.534.0 the page is the one scroller: the
   register grows with its rows under the pinned filter deck, where it used to
   scroll inside a box under a page that scrolled too.
-- **Readable words for every change** (unreleased (RS-746)). The detail's
+- **Readable words for every change** (v1.534.0). The detail's
   *What happened* names each raw kind (`manager_changed` reads "Manager
   changed"; a kind added later reads as words until it has its own), changed
   fields are named in the reader's language, a PO stage move reads "Reviewing
@@ -3741,7 +3741,7 @@ over MCP.
 ## Home
 
 What is waiting on the viewer (v1.350.0). `/` on both shells. An unknown
-path said nothing and showed Home until unreleased (RS-746); now it says
+path said nothing and showed Home until v1.534.0; now it says
 *Page not found* with a link Home, and a page the viewer's role doesn't open
 lands on Home with a toast naming it ("Inventory › Stock isn't open to your
 role."). A page typed without the `#` (`/analysis`, `/settings`, any page
@@ -3767,11 +3767,11 @@ every two minutes.
   - Tiles for arriving today or tomorrow, packages needing a hand, POs in
     review, purchaser edits to check, commission to pay, sell orders to sign
     off, unlinked payments out, cash flow to add (v1.486.0), and RMB Flow
-    for them. Since unreleased (RS-746) a tile at zero is left out, and with
+    for them. Since v1.534.0 a tile at zero is left out, and with
     all of them at zero one line says nothing is waiting.
   - The review queue, oldest first, with box-check progress, open AI findings
     (error and warn) and who has it, plus unacknowledged reverts. It has the
-    wide column, with My actions and Inbound beside it (unreleased (RS-746);
+    wide column, with My actions and Inbound beside it (v1.534.0;
     in the narrow one it was cut off at 1280). A purchaser's open POs have
     the wide column the same way.
   - Inbound packages, problems first, then by ETA; pickups in transit are
@@ -3799,7 +3799,7 @@ The money dashboard, at `/analysis` (it was `/dashboard`, the home page,
 until v1.350.0, and that path still resolves). It is called Analysis
 everywhere: the sidebar, its title, Home's *Open Analysis* button and the
 phone (it was also "Team dashboard", "Team numbers", "Team performance" and
-"Your numbers" until unreleased (RS-746)). A purchaser's opens on all time,
+"Your numbers" until v1.534.0). A purchaser's opens on all time,
 since the first record; a manager's on the last 30 days. It is one page: the managers'
 second tab, the stock snapshot, was removed in v1.498.0 (RS-667) in favour of
 Inventory ▸ Data. On the phone it is the Numbers screen, opened from Home.
@@ -5906,7 +5906,7 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   phone can zoom. Dialogs and phone sheets keep Tab inside them; proof
   uploads and item-type picks work from the keyboard; the phone's capture
   button and every hardware field have accessible names.
-- **The desktop shell, made clearer** (unreleased (RS-746)):
+- **The desktop shell, made clearer** (v1.534.0):
   - Language, density and (for a manager) the role preview moved from the
     gear floating at the bottom right, which sat over row actions and
     footers, into a menu opened from the viewer's name at the foot of the
