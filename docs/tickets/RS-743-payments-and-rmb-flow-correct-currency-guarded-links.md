@@ -34,14 +34,28 @@ Owner decisions, 2026-12-21: Ready to Pay with uncounted items asks to confirm (
 
 ## Acceptance criteria
 
-- [ ] Every payment amount is formatted in its own currency.
-- [ ] The link picker shows each candidate's difference from the payment, ranks by closeness, asks to confirm above a tolerance, and the link toast offers Undo.
-- [ ] Sync with no bank connected shows a warning, and the empty list says the bank isn't connected.
-- [ ] Ignore shows an Undo toast and is not a one-hover button next to Link.
-- [ ] An ignore rule's preview count equals what it applies, short patterns are refused, and disputed or pending rows are never auto-ignored (backend, with tests).
-- [ ] New internal transaction opens a form before saving; Delete record asks to confirm.
-- [ ] FX rates show 4 decimals everywhere; money column headers name their currency; a partial payment is not shown as an error.
-- [ ] Clients: empty name is an inline error; plural forms are right.
+- [x] Every payment amount is formatted in its own currency.
+- [x] The link picker shows each candidate's difference from the payment, ranks by closeness, asks to confirm above a tolerance, and the link toast offers Undo.
+- [x] Sync with no bank connected shows a warning, and the empty list says the bank isn't connected.
+- [x] Ignore shows an Undo toast and is not a one-hover button next to Link.
+- [x] An ignore rule's preview count equals what it applies, short patterns are refused, and disputed or pending rows are never auto-ignored (backend, with tests).
+- [x] New internal transaction opens a form before saving; Delete record asks to confirm.
+- [x] FX rates show 4 decimals everywhere; money column headers name their currency; a partial payment is not shown as an error.
+- [x] Clients: empty name is an inline error; plural forms are right.
+
+## Notes
+
+- Link tolerance is $1 against what the order still expects (its figure less
+  what is already linked). Below it no confirm; above it a confirm that names
+  both figures and offers a short payment as a part payment.
+- Undo of a link calls `/unlink` with `undo: true`: no auto-link tombstone,
+  and the PO transaction ID the link filled is emptied if it still names the
+  payment. Undo of an ignore is a plain `/unignore`, which leaves no tombstone
+  on a hand-ignored row.
+- Ignore-rule counts (`preview.count`, `rule.matched`, `ignored`, `restored`)
+  are now in payments, not transactions.
+- A partial payment in the RMB Flow is a book total below the record's figure;
+  over by more than 2% keeps the red !.
 
 ## Out of scope
 
