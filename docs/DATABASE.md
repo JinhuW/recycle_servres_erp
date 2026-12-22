@@ -8,7 +8,7 @@ writes each column. Self-explanatory columns (ids, timestamps) are left blank
 on purpose. Any other blank meaning is one that neither the SQL nor the code
 made clear enough to state.
 
-**As of 2026-12-20:** ERP migration `0309`, Reddit tracker migration `0018`,
+**As of 2026-12-21:** ERP migration `0310`, Reddit tracker migration `0018`,
 Facebook tracker `0.13.18`. *Keeping this file current* at the end says how to
 refresh a section.
 
@@ -1333,7 +1333,7 @@ Append-only audit timeline of a sell order. services/sellOrderAudit.ts writes it
 | `id` | `uuid` | ✓ | `gen_random_uuid()` |  |
 | `sell_order_id` | `text` | ✓ |  |  |
 | `actor_id` | `uuid` |  |  | → users. NULL when no user is behind the write, such as an MCP client. |
-| `kind` | `text` | ✓ |  | created, status_changed, closed, reopened, line_added, line_removed, line_edited, meta_changed, price_adjusted, status_meta_changed, attachment_added, attachment_removed, archived, unarchived, signed_off or signoff_withdrawn. No CHECK constraint; the list is the SellOrderEventKind type. |
+| `kind` | `text` | ✓ |  | created, status_changed, closed, reopened, line_added, line_removed, line_edited, meta_changed, price_adjusted, amended (a Shipped or Awaiting payment order changed, with the reason), status_meta_changed, attachment_added, attachment_removed, archived, unarchived, signed_off or signoff_withdrawn. No CHECK constraint; the list is the SellOrderEventKind type. |
 | `detail` | `jsonb` | ✓ | `'{}'::jsonb` | Kind-specific JSON. For example, status_changed carries {from, to}, and line_edited carries the field changes plus a snapshot of the line. |
 | `created_at` | `timestamptz` | ✓ | `now()` |  |
 
@@ -1374,10 +1374,12 @@ The evidence note recorded when a sell order enters Shipped, Awaiting payment, D
 | `note` | `text` |  |  | Free-text evidence note. |
 | `set_at` | `timestamptz` | ✓ | `now()` | When the evidence was recorded. |
 | `set_by` | `uuid` |  |  |  |
+| `invoice_amount` | `numeric(14,2)` |  |  | Awaiting payment only: what the customer was invoiced, in the order's currency. |
+| `due_date` | `date` |  |  | Awaiting payment only: when the invoice is due. The sell-order list shows it beside what is still owed. |
 
 - **Primary key:** `sell_order_id, status`
 - **References:** `sell_order_id` → `sell_orders.id` (on delete cascade); `set_by` → `users.id` (on delete no action)
-- **Checks:** `status IN ('Shipped', 'Awaiting payment', 'Done', 'Closed')`
+- **Checks:** `status IN ('Shipped', 'Awaiting payment', 'Done', 'Closed')`; `invoice_amount >= 0`; invoice amount and due date only on the Awaiting payment row
 
 Draft is deliberately excluded. Reopen notes (Closed → Draft) go to sell_order_events, because under this key successive reopens would overwrite each other.
 

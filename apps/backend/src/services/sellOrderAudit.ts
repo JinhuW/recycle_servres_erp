@@ -22,6 +22,9 @@ export type SellOrderEventKind =
   | 'lines_moved'
   | 'meta_changed'
   | 'price_adjusted'
+  // A Shipped or Awaiting payment order's products, prices or customer were
+  // changed; carries the reason given.
+  | 'amended'
   | 'status_meta_changed'
   | 'attachment_added'
   | 'attachment_removed'

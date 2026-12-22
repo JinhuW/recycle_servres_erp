@@ -323,6 +323,26 @@ async function listingCounts(sql: SqlLike) {
   return counts;
 }
 
+// What the desk needs before it offers an action, for anyone on it — the
+// connection itself is a manager's to read. `publish.reason` says why Publish
+// can't reach eBay; `fees` is what eBay has taken of recent confirmed sales,
+// the basis of the net a new listing is quoted at (null before any sale with
+// its fees known).
+ebay.get('/desk', async (c) => {
+  const sql = getDb(c.env);
+  const [ctx, [fees]] = await Promise.all([
+    openEbay(c.env, sql),
+    sql<{ rate: number | null; sales: number }[]>`
+      SELECT (SUM(fees) / NULLIF(SUM(qty * unit_price), 0))::float AS rate, COUNT(*)::int AS sales
+      FROM ebay_sales
+      WHERE status = 'Confirmed' AND fees IS NOT NULL AND sold_at > NOW() - INTERVAL '180 days'`,
+  ]);
+  return c.json({
+    publish: isUnavailable(ctx) ? { ready: false, reason: ctx.reason } : { ready: true, reason: null },
+    fees: fees!.rate === null ? null : { rate: Math.round(fees!.rate * 10000) / 10000, sales: fees!.sales },
+  });
+});
+
 // ?status=Queued|Listed|Sold|Ended|ToConfirm (ToConfirm: listings with a
 // detected sale waiting), ?q= searches the EB-#, eBay item #, title, spec and
 // part number. Keyset paging on (created_at, id), newest first.
