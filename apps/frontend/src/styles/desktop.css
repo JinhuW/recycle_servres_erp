@@ -5238,3 +5238,9 @@ a.home-money-row:hover .home-money-label { color: var(--accent-strong); }
 .pay-sourced { display: grid; gap: 12px; }
 .pay-sourced > .seg { justify-self: start; max-width: 100%; }
 .pay-sourced > .field-hint { margin-top: -6px; }
+.pay-bank-linked {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 12px; border-radius: var(--radius-sm);
+  background: var(--info-soft); font-size: var(--text-sm);
+}
+.pay-bank-linked > .btn { margin-left: auto; }

@@ -1138,6 +1138,16 @@ A purchaser can drag only their own Draft.
     route then refuses with a 409 when the PO already has a live payment,
     under the PO's row lock, so two tabs cannot each link one. The Payments
     page sends no flag and still links more than one.
+  - **A self-paid PO is asked about** (v1.543.0, RS-757). Linking a payment
+    on Payments as the cost of a PO saved as self-paid asks *Switch the PO to
+    the Business Account?*, naming the payer; yes saves it as Business-paid
+    (`PATCH /api/orders/:id`), no leaves it. A self-paid PO with a live linked
+    cost payment names it on its RMB Flow side with a *Switch to Business
+    Account* button. Not asked for a commission, a sell order, a refund or a
+    PO already Business-paid.
+  - **One book per side** (v1.543.0). The Business Account side shows *Bank
+    payments* only; a Business-paid PO's RMB entries (voided by the move) are
+    on the RMB Flow side, read-only, under the save-first hint.
   - **A link counts as the transaction.** A linked cost payment answers the
     transaction-ID rule, so a Mercury-paid PO leaves Draft with no id typed,
     and `txnRequired` reads false. A linked PayPal row also fills the PO's id

@@ -257,6 +257,30 @@ describe('bank transactions API', () => {
     expect(refused.status).toBe(400);
   });
 
+  it("a cost link reports the PO's payer; a commission link does not", async () => {
+    await seedPairedAndSingles();
+    const { token } = await loginAs(ALEX);
+    const poId = await createPO(token);
+    const [alex] = await getTestDb()`SELECT id, name FROM users WHERE email = ${ALEX}`;
+    await getTestDb()`UPDATE orders SET payment = 'self', payment_method = NULL, paid_by = ${alex.id} WHERE id = ${poId}`;
+
+    type LinkBody = { linkKind: string; orderPayment?: string; orderPaidByName?: string | null };
+    const self = await api<LinkBody>('POST', `/api/bank-transactions/${await idOf('m-wire')}/link`, { token, body: { orderId: poId } });
+    expect(self.status).toBe(200);
+    expect(self.body).toMatchObject({ linkKind: 'payment', orderPayment: 'self', orderPaidByName: alex.name });
+
+    const other = await createPO(token);
+    const company = await api<LinkBody>('POST', `/api/bank-transactions/${await idOf(TXN_A)}/link`, { token, body: { orderId: other } });
+    expect(company.body).toMatchObject({ linkKind: 'payment', orderPayment: 'company', orderPaidByName: null });
+
+    await api('POST', `/api/bank-transactions/${await idOf('m-wire')}/unlink`, { token });
+    const commission = await api<LinkBody>('POST', `/api/bank-transactions/${await idOf('m-wire')}/link`, {
+      token, body: { orderId: poId, kind: 'commission' },
+    });
+    expect(commission.body.linkKind).toBe('commission');
+    expect(commission.body.orderPayment).toBeUndefined();
+  });
+
   it('a taught PayPal counterparty skips card charges and paired payment legs', async () => {
     await syncBankTransactions(testEnv, [
       fakeProvider('paypal', [

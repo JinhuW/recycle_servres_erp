@@ -46,7 +46,7 @@ import { useEscapeKey } from '../../lib/useEscapeKey';
 import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
 import { derivePoPermissions, lineShippedOn } from '../../lib/poPermissions';
 import { ImageLightbox } from '../../components/ImageLightbox';
-import { cascadePatch, serialIssue } from '@recycle-erp/shared';
+import { cascadePatch, formatPaymentNo, serialIssue } from '@recycle-erp/shared';
 import { lineRequirements, missingFieldNames, zeroCostLines } from '../../lib/lineRequirements';
 import { SerialCheckDialog, type SerialLineIssue } from '../../components/SerialCheckDialog';
 import { OrderActivityLog } from '../../components/OrderActivityLog';
@@ -74,7 +74,7 @@ import { StageLookback } from './order/StageLookback';
 import { OrderFooter } from './order/OrderFooter';
 import { PoPaymentsLedger } from './order/PoPaymentsLedger';
 import { BankTxnLinkPicker } from '../../components/BankTxnLinkPicker';
-import { hasLiveCostPayment, showCostPicker, type CostLinkState } from '../../lib/poPayments';
+import { hasLiveCostPayment, liveCostPayment, showCostPicker, type CostLinkState, type LedgerLink } from '../../lib/poPayments';
 import { AccountingCard } from './accounting/AccountingCard';
 import type { SavedEntry } from '../../lib/useAccountingEntryForm';
 import { StatusChangeDialog, type StatusAttachment } from '../../components/StatusChangeDialog';
@@ -249,6 +249,18 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // aside, and a second goes through the Payments page on purpose. Unknown
   // until the ledger answers, which hides the picker too.
   const [costLink, setCostLink] = useState<CostLinkState>(null);
+  // A bank payment linked as the cost of a PO saved as self-paid, from
+  // Payments: the RMB Flow side names it rather than drawing the bank ledger,
+  // since one side shows one book.
+  const [rmbBankLinked, setRmbBankLinked] = useState<number | null>(null);
+  useEffect(() => {
+    if (!isManager || order.payment !== 'self') { setRmbBankLinked(null); return; }
+    let alive = true;
+    api.get<{ payments: LedgerLink[] }>(`/api/bank-transactions/by-order/${encodeURIComponent(order.id)}`)
+      .then(r => { if (alive) setRmbBankLinked(liveCostPayment(r.payments)?.paymentNo ?? null); })
+      .catch(() => { /* the hint is a side note; the page works without it */ });
+    return () => { alive = false; };
+  }, [isManager, order.id, order.payment]);
   const costLinkKey = `${order.id}:${costLedgerKey}`;
   const [lines, setLines] = useState<EditLine[]>(() => order.lines.map(orderLineToEditLine));
   // Files picked for a line that has no DB id to hang them off yet — one added
@@ -1947,9 +1959,9 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                 linksPayment={isManager}
                 sources={isManager ? {
                   // Bank payments linked to this PO on the Payments page;
-                  // invisible until something links. A PO saved as
-                  // Business-paid still shows its RMB book, read-only, so
-                  // the entries voided by the move stay reachable.
+                  // invisible until something links. Each side shows its own
+                  // book only: the RMB entries a Business-paid PO voided are
+                  // on the RMB Flow side.
                   business: (
                     <>
                       {showCostPicker(canEditOrder, costLink, costLinkKey) && (
@@ -1966,14 +1978,30 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                         // A ledger that could not be read shows the picker:
                         // the link itself refuses a second payment.
                         onLoaded={rows => setCostLink({ key: costLinkKey, linked: rows !== null && hasLiveCostPayment(rows) })} />
-                      {order.payment === 'company' && <AccountingCard scope={{ orderId: order.id, kind: 'purchase' }} />}
                     </>
                   ),
                   // The book refuses a PO saved as Business-paid, so the
                   // switch has to be saved before Record means anything.
-                  rmb: order.payment === 'company'
-                    ? <div className="acct-hint">{t('paySaveFirstRmb')}</div>
-                    : <AccountingCard key={order.paidBy?.id ?? ''} scope={{ orderId: order.id, kind: 'purchase' }} />,
+                  rmb: order.payment === 'company' ? (
+                    <>
+                      <div className="acct-hint">{t('paySaveFirstRmb')}</div>
+                      <AccountingCard scope={{ orderId: order.id, kind: 'purchase' }} />
+                    </>
+                  ) : (
+                    <>
+                      {rmbBankLinked != null && (
+                        <div className="pay-bank-linked" role="status">
+                          <span>{t('payBankLinkedOnRmb', { no: formatPaymentNo(rmbBankLinked) })}</span>
+                          {canEditOrder && (
+                            <button type="button" className="btn sm" onClick={() => setPayer('company', null)}>
+                              {t('paySwitchToBusiness')}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      <AccountingCard key={order.paidBy?.id ?? ''} scope={{ orderId: order.id, kind: 'purchase' }} />
+                    </>
+                  ),
                 } : undefined}
               />
             </div>
