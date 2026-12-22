@@ -8,7 +8,7 @@ import { handleFetchError } from '../lib/errorToast';
 import { useEffectiveUser } from '../lib/tweaks';
 import { shareOrCopy } from '../lib/shareOrCopy';
 import { fmtUSD0, fmtDateShort } from '../lib/format';
-import { profitTone, signedUSD0 } from '../lib/orderPresentation';
+import { profitTone, signedUSD0, categoryName, poStatusLabel } from '../lib/orderPresentation';
 import { ORDER_STATUSES, SOLD_LABEL, isCompleted, isClosedBook, statusTone } from '../lib/status';
 import { SoldBadge } from '../components/SoldBadge';
 import { categoryFilterOptions } from '../lib/lookups';
@@ -119,7 +119,7 @@ export function Orders({ onToast }: Props) {
         <div className="ph-chip-scroller">
           {categoryFilterOptions().map(f => (
             <button key={f} className={'ph-chip-btn ' + (filter === f ? 'active' : '')} onClick={() => setFilter(f)}>
-              {f === 'all' ? t('filterAll') : f}
+              {f === 'all' ? t('filterAll') : categoryName(f, t)}
             </button>
           ))}
         </div>
@@ -216,7 +216,7 @@ export function Orders({ onToast }: Props) {
                         <span className="ph-tag-wh-label">{o.warehouse.short}</span>
                       </span>
                     )}
-                    <span className={'chip ' + statusTone(o.status) + ' dot'}>{o.status}</span>
+                    <span className={'chip ' + statusTone(o.status) + ' dot'}>{poStatusLabel(o.status, t)}</span>
                     <SoldBadge sold={o.sold} />
                     <span
                       className="ph-owner-coin"

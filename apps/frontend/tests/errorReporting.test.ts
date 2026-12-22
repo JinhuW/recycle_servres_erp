@@ -155,6 +155,17 @@ describe('responseReason', () => {
     expect(responseReason({ error: 'not_found', detail: { field: 'x' } })).toBe('not_found');
   });
 
+  it('reads a known error in the viewer\'s words, keeping an English detail', async () => {
+    const { responseReason } = await import('../src/lib/api');
+    const w = (globalThis as any).window;
+    w.__localizeApiError = (error: string, hasDetail: boolean) =>
+      error === 'Not found' && !hasDetail ? '该记录已不存在' : undefined;
+    expect(responseReason({ error: 'Not found' })).toBe('该记录已不存在');
+    expect(responseReason({ error: 'Not found', detail: 'PO-9 is gone' })).toBe('PO-9 is gone');
+    expect(responseReason({ error: 'engine_mismatch' })).toBe('engine_mismatch');
+    delete w.__localizeApiError;
+  });
+
   it('falls back to the generic sentence, never a status', async () => {
     const { responseReason } = await import('../src/lib/api');
     (globalThis as any).window.__genericErrorMessage = 'Please try again.';

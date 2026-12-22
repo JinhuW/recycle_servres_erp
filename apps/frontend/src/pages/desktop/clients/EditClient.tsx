@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { Modal } from '../../../components/Modal';
+import { Button } from '../../../components/Button';
 import { api } from '../../../lib/api';
 import { showErrorDialog } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
@@ -118,9 +119,9 @@ export function EditClient({ client, onClose, onSaved }: {
 
         <div className="cli-form-foot">
           <button type="button" className="btn" onClick={onClose}>{t('cancel')}</button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>
+          <Button type="submit" variant="primary" disabled={saving}>
             {saving ? t('cliSaving') : t('cliSave')}
-          </button>
+          </Button>
         </div>
       </form>
     </Modal>

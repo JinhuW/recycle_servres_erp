@@ -4,6 +4,7 @@ import { Icon, type IconName } from '../../components/Icon';
 import { RouteLink } from '../../components/RouteLink';
 import { DashboardSkeleton } from '../../components/Skeleton';
 import { useT } from '../../lib/i18n';
+import { poStatusLabel, sellStatusLabel } from '../../lib/orderPresentation';
 import { useCan, useHeld } from '../../lib/access';
 import { useEffectiveUser } from '../../lib/tweaks';
 import { fmtCalendarDayShort, fmtDateShort, fmtUSD0 } from '../../lib/format';
@@ -61,7 +62,7 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
       {orders && <div className="home-pipeline">
         {WORKFLOW_STAGES.map(s => (
           <RouteLink key={s.id} to={poStagePath(s.id)} className={'home-stage' + (p.stages[s.id as keyof PurchaserHome['stages']] ? '' : ' empty')}>
-            <span className={'chip dot ' + statusTone(s.label)}>{s.label}</span>
+            <span className={'chip dot ' + statusTone(s.label)}>{poStatusLabel(s.label, t)}</span>
             <span className="home-stage-n mono">{p.stages[s.id as keyof PurchaserHome['stages']]}</span>
             <span className="home-stage-sub">{t(s.id === 'done' ? 'homeStageDoneSub' : `homeStageSub_${s.id}`)}</span>
           </RouteLink>
@@ -88,7 +89,7 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
                         <RouteLink to={'/purchase-orders/' + o.id} className="mono rec-link">{o.id}</RouteLink>
                         {o.supplier && <div className="home-sub">{o.supplier}</div>}
                       </td>
-                      <td><span className={'chip dot ' + statusTone(label)}>{label}</span></td>
+                      <td><span className={'chip dot ' + statusTone(label)}>{poStatusLabel(label, t)}</span></td>
                       <td><Age since={o.since} /></td>
                       <td className="home-next">{nextStep(o, t, locale)}</td>
                       <td className="num mono">{fmtUSD0(o.cost, locale)}</td>
@@ -300,7 +301,7 @@ function ManagerView({ m }: { m: ManagerHome }) {
               {m.signoffs.items.map(s => (
                 <RouteLink key={s.id} to={'/sell-orders/' + s.id} className="home-list-row">
                   <span className="home-list-main"><span className="mono">{s.id}</span> · {s.customer}</span>
-                  <span className="home-list-meta">{s.status}</span>
+                  <span className="home-list-meta">{sellStatusLabel(s.status, t, true)}</span>
                 </RouteLink>
               ))}
             </div>

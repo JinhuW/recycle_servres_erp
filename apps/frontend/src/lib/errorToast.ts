@@ -27,6 +27,9 @@ declare global {
     __showToast?: (msg: string, tone?: 'success' | 'error' | 'warn') => void;
     __showErrorDialog?: (msg: string, details?: string[], title?: string) => void;
     __genericErrorMessage?: string;
+    /** The viewer's words for a backend `error`, or undefined to show the
+     *  backend's own text. Set by LangProvider (lib/i18n.tsx). */
+    __localizeApiError?: (error: string, hasDetail: boolean) => string | undefined;
   }
 }
 

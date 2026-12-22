@@ -6,6 +6,7 @@
 // and the next call is already scheduled. Doing nothing is the correct action.
 
 import { useState } from 'react';
+import { Button } from '../../../components/Button';
 import { api } from '../../../lib/api';
 import { showErrorDialog } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
@@ -99,9 +100,9 @@ export function LogContact({ id, cadenceDays, onSaved }: {
 
       <div className="cli-log-foot">
         <span className="cli-log-hint">{t('cliLogHint', { n: cadenceDays })}</span>
-        <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving}>
+        <Button variant="primary" onClick={() => void save()} disabled={saving}>
           {saving ? t('cliSaving') : t('cliSave')}
-        </button>
+        </Button>
       </div>
     </div>
   );

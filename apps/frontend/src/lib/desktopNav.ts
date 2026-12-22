@@ -27,6 +27,8 @@ export interface NavGroup {
   items: readonly (NavLeaf | NavParent)[];
 }
 
+// No two entries share an icon: folded to the rail, the icon is the only name
+// a sidebar entry has (lib/desktopNav.test.ts).
 // Two groups: where you do the work, and where you check it. Activity and
 // Settings are the latter — neither is a place a purchase gets made.
 export const DESKTOP_NAV: readonly NavGroup[] = [
@@ -50,25 +52,25 @@ export const DESKTOP_NAV: readonly NavGroup[] = [
         children: [
           { id: 'leadsReddit', tKey: 'nav_leads_reddit', icon: 'globe', access: 'leads_reddit.view' },
           { id: 'websubmissions', tKey: 'nav_websubmissions', icon: 'mail', access: 'leads_website.view' },
-          { id: 'leadsFacebook', tKey: 'nav_leads_facebook', icon: 'chats', access: 'leads_facebook.view' },
+          { id: 'leadsFacebook', tKey: 'nav_leads_facebook', icon: 'message', access: 'leads_facebook.view' },
         ],
       },
-      { id: 'market',     tKey: 'nav_market',     icon: 'tag',        access: 'market.view' },
+      { id: 'market',     tKey: 'nav_market',     icon: 'trending',        access: 'market.view' },
       // The stock list, and what that stock cost.
       {
         tKey: 'nav_inventory',
         icon: 'inventory',
         children: [
-          { id: 'inventory',     tKey: 'nav_inventory_stock', icon: 'inventory', access: 'inventory.view' },
-          { id: 'inventorydata', tKey: 'nav_inventory_data',  icon: 'analytics', access: 'inventory_data.view' },
+          { id: 'inventory',     tKey: 'nav_inventory_stock', icon: 'warehouse', access: 'inventory.view' },
+          { id: 'inventorydata', tKey: 'nav_inventory_data',  icon: 'database', access: 'inventory_data.view' },
         ],
       },
       // The sales, and the cases customers open on them.
       {
         tKey: 'nav_sellorders',
-        icon: 'tag',
+        icon: 'cart',
         children: [
-          { id: 'sellorders', tKey: 'nav_sellorders_list', icon: 'tag',     access: 'sellorders.view' },
+          { id: 'sellorders', tKey: 'nav_sellorders_list', icon: 'invoice',     access: 'sellorders.view' },
           { id: 'aftersales', tKey: 'nav_aftersales',      icon: 'refresh', access: 'aftersales.view' },
         ],
       },
@@ -87,7 +89,7 @@ export const DESKTOP_NAV: readonly NavGroup[] = [
         icon: 'cash',
         children: [
           { id: 'payments',   tKey: 'nav_payments', icon: 'dollar', access: 'payments.view', alsoActiveOn: ['internaltx'] },
-          { id: 'accounting', tKey: 'nav_rmbFlow',  icon: 'cash',   access: 'rmb.view' },
+          { id: 'accounting', tKey: 'nav_rmbFlow',  icon: 'wallet',   access: 'rmb.view' },
         ],
       },
       {
@@ -95,7 +97,7 @@ export const DESKTOP_NAV: readonly NavGroup[] = [
         icon: 'eye',
         children: [
           { id: 'coordinator', tKey: 'nav_coordinator', icon: 'shield', access: 'fleet.view' },
-          { id: 'tracker',     tKey: 'nav_tracker',     icon: 'globe',  access: 'tracker.view' },
+          { id: 'tracker',     tKey: 'nav_tracker',     icon: 'pulse',  access: 'tracker.view' },
           { id: 'wechat',      tKey: 'nav_wechat',      icon: 'chats',  access: 'wechat.view' },
         ],
       },

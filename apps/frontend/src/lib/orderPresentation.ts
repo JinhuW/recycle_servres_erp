@@ -120,10 +120,52 @@ export function poStageName(lifecycle: string, t: Translate): string {
   return key ? t(key) : lifecycle;
 }
 
+const PO_STATUS_KEY: Record<string, string> = {
+  'Draft': 'poStageDraft',
+  'In Transit': 'poStageInTransit',
+  'Reviewing': 'poStageReviewing',
+  'Ready to Pay': 'poStageReadyToPay',
+  'Done': 'poStageDone',
+  'Mixed': 'poStatusMixed',
+  'Sold': 'soldBadge',
+  'Archived': 'poStatusArchived',
+};
+
+/** A PO or line status chip's words, from the English label the API and
+ *  lib/status.ts carry (tone still keys on that label). */
+export function poStatusLabel(status: string, t: Translate): string {
+  const key = PO_STATUS_KEY[status];
+  return key ? t(key) : status;
+}
+
+const SELL_STATUS_KEY: Record<string, string> = {
+  'Draft': 'lifecycleDraft',
+  'Packing': 'lifecyclePacking',
+  'Shipped': 'lifecycleShipped',
+  'Awaiting payment': 'lifecycleAwaiting',
+  'Done': 'lifecycleDone',
+  'Closed': 'lifecycleClosed',
+};
+
+/** A sell order's status in the viewer's language. `short` is the chip form
+ *  ("Awaiting pay"); a status this build doesn't know shows as stored. */
+export function sellStatusLabel(status: string, t: Translate, short = false): string {
+  if (short && status === 'Awaiting payment') return t('lifecycleAwaitingShort');
+  const key = SELL_STATUS_KEY[status];
+  return key ? t(key) : status;
+}
+
+/** A category's name: the hardware ids read the same in every language, and
+ *  the catch-all doesn't. */
+export function categoryName(category: string, t: Translate): string {
+  return category === 'Other' ? t('catOther') : category;
+}
+
 // Friendly labels for the fields we surface on line_edited / meta_changed
 // events — purchase and sell orders alike — in the revert-review dialog and
 // on the Activity page. Anything not listed falls back to the raw db column
-// name.
+// name. With a `t` the label is read from the dictionary (`fld_<field>`), so
+// Chinese sees Chinese; the English below is the dictionary's English too.
 const FIELD_LABEL: Record<string, string> = {
   sell_price:      'Sell price',
   qty:             'Qty',
@@ -168,9 +210,11 @@ const FIELD_LABEL: Record<string, string> = {
   sub_label:       'Sub-label',
   inventory_id:    'Inventory lot',
   status:          'Status',
+  price:           'Price',
 };
 
-export const fieldLabel = (field: string): string => FIELD_LABEL[field] ?? field;
+export const fieldLabel = (field: string, t?: Translate): string =>
+  FIELD_LABEL[field] ? (t ? t('fld_' + field) : FIELD_LABEL[field]) : field;
 
 const MONEY_FIELDS = new Set(['sell_price', 'unit_cost', 'unit_price', 'total_cost', 'price', 'other_fees']);
 
@@ -231,18 +275,20 @@ export function costReimbursedToOwner(
 }
 
 /** One side of a field change, in the units that field is read in. */
-export function renderValue(field: string, v: unknown, locale: string): string {
+export function renderValue(field: string, v: unknown, locale: string, t?: Translate): string {
   if (v === null || v === undefined || v === '') return '—';
-  if (typeof v === 'string' && ENUM_VALUE_LABEL[field]?.[v]) return ENUM_VALUE_LABEL[field][v];
+  if (typeof v === 'string' && ENUM_VALUE_LABEL[field]?.[v]) {
+    return t ? t(`fldv_${field}_${v}`) : ENUM_VALUE_LABEL[field][v];
+  }
   if (field === 'commission_rate' && typeof v === 'number') return (v * 100).toFixed(2) + '%';
   if (MONEY_FIELDS.has(field) && typeof v === 'number') return fmtUSD(v, locale);
   return String(v);
 }
 
 /** `Qty: 4 → 8`, the one form a field change takes wherever it is shown. */
-export function changeLine(c: OrderEventChange, locale: string): string {
-  const label = fieldLabel(c.field);
-  return `${label}: ${renderValue(c.field, c.from, locale)} → ${renderValue(c.field, c.to, locale)}`;
+export function changeLine(c: OrderEventChange, locale: string, t?: Translate): string {
+  const label = fieldLabel(c.field, t);
+  return `${label}: ${renderValue(c.field, c.from, locale, t)} → ${renderValue(c.field, c.to, locale, t)}`;
 }
 
 /**

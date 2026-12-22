@@ -6,7 +6,10 @@ import {
   payerUnbacked,
   costPayerLabel, createdEventParts, fieldLabel, inTransitDetail, linePhotoEventDetail, managerChangedLine,
   ownerChangedLine, profitTone, renderValue, signedUSD0, trackingNote,
+  categoryName, changeLine, poStatusLabel, sellStatusLabel,
 } from './orderPresentation';
+import { API_ERROR_KEYS } from './apiErrors';
+import { LINE_STATUSES, ORDER_STATUSES, SOLD_LABEL } from './status';
 import type { PackageTracking } from './types';
 
 // Stands in for useT: names the key it was asked for and the count it was
@@ -216,5 +219,47 @@ describe('payerUnbacked', () => {
   it('never flags for a reader without the figures', () => {
     expect(payerUnbacked({ ...cost, acctPaidCost: undefined }, 'purchase')).toBe(false);
     expect(payerUnbacked({ userId: 'p1', payment: 'self', commissionPaidBy: { kind: 'manager' } }, 'commission')).toBe(false);
+  });
+});
+
+// Reads the Chinese table the way t() does, falling back to the key itself so
+// a missing entry shows up as a key in the expectation.
+const tZh = (k: string, vars?: Record<string, string | number>) => {
+  let out = zh[k] ?? k;
+  for (const [n, v] of Object.entries(vars ?? {})) out = out.split('{' + n + '}').join(String(v));
+  return out;
+};
+
+describe('status, category and field words in Chinese', () => {
+  it('names every PO stage, line status and the Sold flag', () => {
+    for (const s of [...ORDER_STATUSES, ...LINE_STATUSES, SOLD_LABEL, 'Mixed']) {
+      expect(poStatusLabel(s, tZh)).not.toMatch(/[A-Za-z]/);
+    }
+    expect(poStatusLabel('Ready to Pay', tZh)).toBe('待付佣金');
+  });
+
+  it('names every sell-order status, with the short chip form for Awaiting payment', () => {
+    for (const s of ['Draft', 'Packing', 'Shipped', 'Awaiting payment', 'Done', 'Closed']) {
+      expect(sellStatusLabel(s, tZh)).not.toMatch(/[A-Za-z]/);
+    }
+    const tEn = (k: string) => I18N.en![k] ?? k;
+    expect(sellStatusLabel('Awaiting payment', tEn, true)).toBe('Awaiting pay');
+    expect(sellStatusLabel('Awaiting payment', tEn)).toBe('Awaiting payment');
+    expect(sellStatusLabel('Someday', tEn)).toBe('Someday');
+  });
+
+  it('translates Other and leaves the hardware ids alone', () => {
+    expect(categoryName('Other', tZh)).toBe('其他');
+    expect(categoryName('RAM', tZh)).toBe('RAM');
+  });
+
+  it('reads field names and enum values from the dictionary', () => {
+    expect(changeLine({ field: 'payment', from: 'company', to: 'self' }, 'zh-CN', tZh)).toBe('付款方式: 公司账户 → 自付');
+    expect(fieldLabel('not_a_column', tZh)).toBe('not_a_column');
+  });
+
+  it('has both languages for every backend error it can show', () => {
+    const missing = API_ERROR_KEYS.filter(k => !(k in I18N.en!) || !(k in zh));
+    expect(missing).toEqual([]);
   });
 });

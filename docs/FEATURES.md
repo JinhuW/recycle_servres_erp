@@ -6045,6 +6045,28 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   book as a screen of its own, and the order's entries inside the PO page's
   Cost Payment and Commission folds. See [RMB Flow](#rmb-flow).
 
+- **中文 reaches the busy screens** (v1.538.0). The PO and
+  sell-order status chips, the stage rail and Home's pipeline, the category
+  "Other", Inventory's subtitle, buttons, selection bar and quick view, the
+  Inventory activity drawer, and the field names and values on Activity and
+  the PO history read in Chinese. The backend's common refusals ("Not found",
+  "Forbidden", "invalid body", "Order is archived…") are shown as a sentence
+  in the viewer's language (`lib/apiErrors.ts`); in English a specific
+  `detail` from the backend still wins. List dates no longer wrap to two
+  lines ("12月 / 20日") at 1280px.
+- **One button, one empty state, distinct icons** (v1.538.0).
+  `components/Button.tsx` has primary, secondary, danger, accent and ghost
+  variants; Clients' buttons now use it (its old `btn-primary` class didn't
+  exist, so they rendered as plain outlines), and the red-filled confirm
+  buttons in sell orders and packing are the one danger style: an outline
+  with red ink. `components/EmptyState.tsx` is the shared empty list (used on
+  Transfers and After-sales so far). No two sidebar entries share an icon.
+  Wide desktop tables keep their first column pinned while they scroll
+  sideways, with a soft edge where content has slid under it and at the far
+  edge while more is to the right. The frontend test run fails a change that
+  adds a literal font size or a `var(--token, #hex)` fallback to a file
+  (`tests/designLint.test.ts`, a per-file ratchet).
+
 One bundle, two lazy-loaded shells chosen in `App.tsx`: viewport under 720px →
 `MobileApp`; else `DesktopApp`. The third, the `/v/<token>` vendor portal, was
 removed in v1.191.0.

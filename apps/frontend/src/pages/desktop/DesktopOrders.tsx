@@ -13,7 +13,7 @@ import { accountingForOrderPath, navigate, paymentsForOrderPath, takeHashParam }
 import { paymentGap } from '../../lib/paymentGap';
 import { RouteLink } from '../../components/RouteLink';
 import { fmtUSD0, fmtUSD, fmtDateShort, fmt0 } from '../../lib/format';
-import { costPayerLabel, inTransitDetail, payerUnbacked, profitTone, trackingNote } from '../../lib/orderPresentation';
+import { costPayerLabel, inTransitDetail, payerUnbacked, profitTone, trackingNote, categoryName, poStatusLabel } from '../../lib/orderPresentation';
 import { statusTone, isCompleted, LIFECYCLE_STATUS, SOLD_LABEL, WORKFLOW_STAGES } from '../../lib/status';
 import { categoryFilterOptions } from '../../lib/lookups';
 import { BUSINESS_ACCOUNT, NO_WAREHOUSE, facetCounts, matchesPayment, matchesWarehouse, payerOptions, paymentPickOrAll, warehouseOptions } from '../../lib/poFacets';
@@ -397,7 +397,7 @@ export function DesktopOrders({ onToast }: Props) {
             <div className="seg">
               {categoryFilterOptions().map(f => (
                 <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>
-                  {f === 'all' ? t('all') : f}
+                  {f === 'all' ? t('all') : categoryName(f, t)}
                 </button>
               ))}
             </div>
@@ -551,14 +551,14 @@ export function DesktopOrders({ onToast }: Props) {
                   type="button"
                   className={'status-chip' + (agg.count === 0 ? ' empty' : '')}
                   aria-pressed={active}
-                  title={`${s.label} · ${fmtUSD0(agg.revenue, locale)}`}
+                  title={`${poStatusLabel(s.label, t)} · ${fmtUSD0(agg.revenue, locale)}`}
                   onClick={() => setStageFilter(active ? 'all' : s.id)}
                 >
                   {/* Dot colour comes from statusTone, not the stage's own `tone`
                       — the rail now sits directly above the Status column, and
                       the two disagree on Reviewing (accent vs warn). */}
                   <span className="sc-dot" style={{ background: TONE_VAR[statusTone(s.label)] ?? 'var(--fg-subtle)' }} />
-                  {s.label}
+                  {poStatusLabel(s.label, t)}
                   <span className="mono sc-n">{agg.count}</span>
                 </button>
               );
@@ -725,9 +725,9 @@ export function DesktopOrders({ onToast }: Props) {
                           const d = inTransitDetail(o, t);
                           const cls = 'chip dot ' + statusTone(o.status);
                           const sold = <SoldBadge sold={o.sold} style={{ marginLeft: 4 }} />;
-                          if (!d) return <><span className={cls}>{o.status}</span>{sold}</>;
+                          if (!d) return <><span className={cls}>{poStatusLabel(o.status, t)}</span>{sold}</>;
                           const trk = o.tracking;
-                          if (!trk?.trackingUrl) return <><span className={cls}>{o.status} | {d.text}</span>{sold}</>;
+                          if (!trk?.trackingUrl) return <><span className={cls}>{poStatusLabel(o.status, t)} | {d.text}</span>{sold}</>;
                           // The row's own click opens the PO, hence
                           // the stop — same as the payment chip-link beside it.
                           const link = {
@@ -738,7 +738,7 @@ export function DesktopOrders({ onToast }: Props) {
                           return (
                             <>
                               <a className={cls + ' chip-link'} {...link} title={t('shipTrackOnCarrier', { carrier: d.text })}>
-                                {o.status} | {d.text}
+                                {poStatusLabel(o.status, t)} | {d.text}
                               </a>
                               {sold}
                               {/* The number itself, and where the box stands:

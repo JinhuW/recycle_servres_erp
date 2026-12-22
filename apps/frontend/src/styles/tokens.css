@@ -311,10 +311,31 @@ button { font-family: inherit; cursor: pointer; }
   border-color: color-mix(in oklch, var(--accent) 90%, black);
 }
 .btn.ghost:where(:hover:not(:disabled)) { background: var(--bg-soft); }
+/* Destructive: the default outline with red ink, never a red fill (DESIGN.md
+   §7). Its hover washes red so the pointer says what the click does. */
+.btn.danger { color: var(--neg-strong); }
+.btn.danger:where(:hover:not(:disabled)) { background: var(--neg-soft); border-color: var(--neg); }
 .btn.sm { min-height: 26px; padding: 0 var(--space-2); font-size: var(--text-xs); border-radius: var(--radius-sm); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 /* After the variants, which reset border-color at the same weight. */
 .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent); }
+
+/* ===== Empty states (components/EmptyState.tsx) ===== */
+.empty-state {
+  display: grid; justify-items: center; gap: var(--space-2);
+  padding: var(--space-12) var(--space-6);
+  text-align: center;
+  color: var(--fg-subtle);
+}
+.empty-state.compact { padding: var(--space-6) var(--space-4); }
+.empty-state-icon { color: var(--fg-subtle); }
+.empty-state-title { font-size: var(--text-md); font-weight: var(--weight-medium); color: var(--fg); }
+.empty-state-body { font-size: var(--text-sm); color: var(--fg-muted); max-width: 48ch; line-height: var(--leading); }
+.empty-state-action { margin-top: var(--space-2); }
+
+/* A short value that must stay on one line: a date, an id. CJK text may break
+   between any two characters, so "12月20日" splits in a narrow cell. */
+.nowrap { white-space: nowrap; }
 
 /* ===== Forms ===== */
 .input, .select, .textarea {

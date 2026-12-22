@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '../../../components/Icon';
 import { RouteLink } from '../../../components/RouteLink';
 import { Modal } from '../../../components/Modal';
+import { Button, buttonClass } from '../../../components/Button';
 import { RhythmStrip } from '../../../components/RhythmStrip';
 import { useCan } from '../../../lib/access';
 import { api } from '../../../lib/api';
@@ -72,7 +73,7 @@ export function ClientDrawer({ id, onClose, onChanged, showToast }: {
           </span>
         </div>
         <div className="cli-quick">
-          {c.phone && <a className="btn btn-primary cli-quick-btn" href={`tel:${c.phone}`}>{t('cliCall')}</a>}
+          {c.phone && <a className={buttonClass('primary', 'md', 'cli-quick-btn')} href={`tel:${c.phone}`}>{t('cliCall')}</a>}
           {c.phone && <a className="btn cli-quick-btn" href={`sms:${c.phone}`}>{t('cliText')}</a>}
           {c.email && <a className="btn cli-quick-btn" href={`mailto:${c.email}`}>{t('cliEmail')}</a>}
         </div>
@@ -137,9 +138,9 @@ export function ClientDrawer({ id, onClose, onChanged, showToast }: {
           <div className="cli-sec-head-row">
             <h3 className="cli-sec-h">{t('cliSaysH')}</h3>
             {c.canEdit && (
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditing(true)}>
+              <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
                 {t('cliEdit')}
-              </button>
+              </Button>
             )}
           </div>
           {c.supplies.length > 0

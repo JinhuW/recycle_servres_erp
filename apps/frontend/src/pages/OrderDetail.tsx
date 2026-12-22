@@ -1055,7 +1055,7 @@ export function OrderDetail({
                         case 'handoffLabel':
                           return <div key={i}>{t('acHandoffLabel')} <span className="mono" style={{ color: 'var(--fg-subtle)' }}>· {[f.carrier, f.trackingNumber].filter(Boolean).join(' ')}</span></div>;
                         case 'advanced':
-                          return <div key={i}>{t('eoLookbackAdvanced', { who: f.who ?? t('eoSomeone'), when: fmtDate(f.when, locale), to: LIFECYCLE_LABEL[f.to] ?? f.to })}</div>;
+                          return <div key={i}>{t('eoLookbackAdvanced', { who: f.who ?? t('eoSomeone'), when: fmtDate(f.when, locale), to: poStageName(f.to, t) })}</div>;
                         case 'doneNote':
                           return <div key={i} style={{ whiteSpace: 'pre-wrap' }}>{f.note}</div>;
                         case 'doneFile':

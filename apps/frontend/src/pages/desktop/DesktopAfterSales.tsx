@@ -7,6 +7,7 @@ import {
 import { forEachKeysetPage } from '../../lib/keysetPages';
 import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
+import { sellStatusLabel } from '../../lib/orderPresentation';
 import { handleFetchError } from '../../lib/errorToast';
 import { fmtUSD, fmtMoney, fmtDateShort } from '../../lib/format';
 import { statusTone } from '../../lib/status';
@@ -14,11 +15,11 @@ import {
   afterSalesCasePath, afterSalesNewPath, hrefFor, match, navigate, navigateBack, onLinkClick, readHashQuery, useRoute,
 } from '../../lib/route';
 import { Icon } from '../../components/Icon';
+import { EmptyState } from '../../components/EmptyState';
 import { Modal } from '../../components/Modal';
 import { RecordLink } from '../../components/RecordLink';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { AccountingCard } from './accounting/AccountingCard';
-import { sellOrderStatusShort } from '../../lib/lookups';
 import { useManagerOptions } from '../../lib/useManagers';
 import {
   AFTER_SALES_RESOLUTIONS as RESOLUTIONS, AFTER_SALES_STATUSES as STATUSES, CASEABLE_SELL_STATUSES,
@@ -166,7 +167,7 @@ function CaseList() {
         </div>
 
         {loaded && rows.length === 0 ? (
-          <div className="page-sub" style={{ padding: 24 }}>{t('asEmpty')}</div>
+          <EmptyState icon="refresh" title={t('asEmpty')} />
         ) : (
           <table className="data-table">
             <thead>
@@ -625,13 +626,13 @@ function NewCaseForm({ onToast }: Props) {
               </button>
               {order && (
                 <span style={{ fontSize: 13, color: 'var(--fg-subtle)' }}>
-                  {order.customer.name} · <span className={'chip ' + statusTone(order.status)} style={{ fontSize: 10.5 }}>{sellOrderStatusShort(order.status)}</span>
+                  {order.customer.name} · <span className={'chip ' + statusTone(order.status)} style={{ fontSize: 10.5 }}>{sellStatusLabel(order.status, t, true)}</span>
                 </span>
               )}
             </div>
             {order && !eligible && (
               <div style={{ marginTop: 10, fontSize: 13, color: 'var(--neg)' }}>
-                {t('asOrderNotEligible', { status: sellOrderStatusShort(order.status) })}
+                {t('asOrderNotEligible', { status: sellStatusLabel(order.status, t, true) })}
               </div>
             )}
           </div>

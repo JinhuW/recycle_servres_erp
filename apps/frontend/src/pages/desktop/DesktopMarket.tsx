@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
 import { useT } from '../../lib/i18n';
+import { categoryName } from '../../lib/orderPresentation';
 import { useSentinel } from '../../lib/useSentinel';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
@@ -322,7 +323,7 @@ export function DesktopMarket() {
             <div className="seg">
               {categoryFilterOptions().map(f => (
                 <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>
-                  {f === 'all' ? t('all') : f}
+                  {f === 'all' ? t('all') : categoryName(f, t)}
                 </button>
               ))}
             </div>

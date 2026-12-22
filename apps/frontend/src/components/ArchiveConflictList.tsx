@@ -3,6 +3,7 @@
 // dialog shell, buttons and state stay per shell; only this body is shared.
 
 import { useT } from '../lib/i18n';
+import { sellStatusLabel } from '../lib/orderPresentation';
 import { statusTone } from '../lib/status';
 import type { ArchiveConflict } from '../lib/archiveConflict';
 import { RouteLink } from './RouteLink';
@@ -19,7 +20,7 @@ export function ArchiveConflictList({ conflict, linkSellOrders }: { conflict: Ar
             {linkSellOrders
               ? <RouteLink to={'/sell-orders/' + so.id} className="mono rec-link" style={{ fontWeight: 600 }}>{so.id}</RouteLink>
               : <span className="mono" style={{ fontWeight: 600 }}>{so.id}</span>}
-            <span className={'chip ' + statusTone(so.status)} style={{ fontSize: 10.5 }}>{so.status}</span>
+            <span className={'chip ' + statusTone(so.status)} style={{ fontSize: 10.5 }}>{sellStatusLabel(so.status, t, true)}</span>
             {so.emptied && (
               <span style={{ color: 'var(--neg)' }}>{t('archiveConflictEmptied')}</span>
             )}

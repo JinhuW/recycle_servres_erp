@@ -3,6 +3,7 @@ import { sortSheetRows } from '@recycle-erp/shared';
 import { Icon } from '../components/Icon';
 import { PhHeader } from '../components/PhHeader';
 import { useT } from '../lib/i18n';
+import { categoryName, poStatusLabel } from '../lib/orderPresentation';
 import { useCan } from '../lib/access';
 import { api } from '../lib/api';
 import { forEachKeysetPage } from '../lib/keysetPages';
@@ -131,7 +132,7 @@ export function Inventory({ onNewEntry }: Props) {
         <div className="ph-chip-scroller">
           {categoryFilterOptions().map(f => (
             <button key={f} className={'ph-chip-btn ' + (filter === f ? 'active' : '')} onClick={() => setFilter(f)}>
-              {f === 'all' ? t('filterAllCats') : f}
+              {f === 'all' ? t('filterAllCats') : categoryName(f, t)}
             </button>
           ))}
         </div>
@@ -180,7 +181,7 @@ export function Inventory({ onNewEntry }: Props) {
                 )}
               </div>
               <div style={{ textAlign: 'right' }}>
-                <span className={'chip ' + statusTone(r.status) + ' dot'} style={{ fontSize: 10 }}>{r.status}</span>
+                <span className={'chip ' + statusTone(r.status) + ' dot'} style={{ fontSize: 10 }}>{poStatusLabel(r.status, t)}</span>
                 {r.sell_price != null && (
                   <div className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)', marginTop: 4 }}>{fmtUSD0(r.sell_price, locale)}</div>
                 )}

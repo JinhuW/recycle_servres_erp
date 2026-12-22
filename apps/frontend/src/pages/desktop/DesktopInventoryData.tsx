@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NO_WAREHOUSE } from '@recycle-erp/shared';
 import { useT } from '../../lib/i18n';
+import { categoryName } from '../../lib/orderPresentation';
 import { api } from '../../lib/api';
 import { usePersisted } from '../../lib/listMemory';
 import { handleFetchError } from '../../lib/errorToast';
@@ -102,7 +103,7 @@ export function DesktopInventoryData() {
           {categoryFilterOptions().map(c => (
             <button key={c} className={filters.category === c ? 'active' : ''} aria-pressed={filters.category === c}
               onClick={() => set('category', c)}>
-              {c === 'all' ? t('filterAllCats') : c}
+              {c === 'all' ? t('filterAllCats') : categoryName(c, t)}
             </button>
           ))}
         </div>

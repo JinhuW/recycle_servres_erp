@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '../../components/Icon';
+import { Button, buttonClass } from '../../components/Button';
 import { RhythmStrip } from '../../components/RhythmStrip';
 import { TableSkeleton } from '../../components/Skeleton';
 import { api } from '../../lib/api';
@@ -129,9 +130,9 @@ export function DesktopClients({ showToast }: { showToast: (m: string, k?: 'succ
               aria-label={t('cliSearchPh')}
             />
           </div>
-          <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+          <Button variant="primary" onClick={() => setAdding(true)}>
             {t('cliAddBtn')}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -176,16 +177,16 @@ export function DesktopClients({ showToast }: { showToast: (m: string, k?: 'succ
                     </div>
                   </div>
                   <div className="cli-sugg-acts">
-                    <button
-                      type="button" className="btn btn-sm"
+                    <Button
+                      size="sm"
                       disabled={busy === s.matchKey}
                       onClick={() => void addSuggestion(s)}
-                    >{t('cliSuggAdd')}</button>
-                    <button
-                      type="button" className="btn btn-sm btn-ghost"
+                    >{t('cliSuggAdd')}</Button>
+                    <Button
+                      variant="ghost" size="sm"
                       disabled={busy === s.matchKey}
                       onClick={() => void dismiss(s)}
-                    >{t('cliSuggSkip')}</button>
+                    >{t('cliSuggSkip')}</Button>
                   </div>
                 </div>
               ))}
@@ -283,7 +284,7 @@ function Row({ c, isManager, locale, onOpen, t }: {
       <td><span className={`chip chip-${dueTone(c.dueState)}`}>{dueLabel(c, t)}</span></td>
       <td className="cli-act">
         {c.phone
-          ? <a className="btn btn-primary btn-sm" href={`tel:${c.phone}`}
+          ? <a className={buttonClass('secondary', 'sm')} href={`tel:${c.phone}`}
               onClick={(e) => e.stopPropagation()}>{t('cliCall')}</a>
           : <span className="cli-nophone">{t('cliNoPhone')}</span>}
       </td>
@@ -300,9 +301,9 @@ function EmptyState({ filter, search, total, onAdd, onShowAll }: {
       <div className="cli-empty">
         <h4>{t('cliEmptySearch', { q: search })}</h4>
         <p>{t('cliEmptySearchSub')}</p>
-        <button type="button" className="btn btn-primary" onClick={onAdd}>
+        <Button variant="primary" onClick={onAdd}>
           {t('cliEmptySearchAdd', { q: search })}
-        </button>
+        </Button>
       </div>
     );
   }
@@ -311,7 +312,7 @@ function EmptyState({ filter, search, total, onAdd, onShowAll }: {
       <div className="cli-empty">
         <h4>{t('cliEmptyNoneTitle')}</h4>
         <p>{t('cliEmptyNoneSub')}</p>
-        <button type="button" className="btn btn-primary" onClick={onAdd}>{t('cliAddBtn')}</button>
+        <Button variant="primary" onClick={onAdd}>{t('cliAddBtn')}</Button>
       </div>
     );
   }

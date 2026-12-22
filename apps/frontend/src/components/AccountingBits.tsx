@@ -1,8 +1,7 @@
 import type { AccountingDirection, AccountingKind, AccountingMismatch, AccountingTargetType } from '@recycle-erp/shared';
 import { fmtCny, splitYuan, type AcctEntry, type AcctEvent } from '../lib/accounting';
 import { afterSalesCasePath } from '../lib/route';
-import { poStageName, type Translate } from '../lib/orderPresentation';
-import { sellOrderStatusShort } from '../lib/lookups';
+import { poStageName, sellStatusLabel, type Translate } from '../lib/orderPresentation';
 import { fmtDate } from '../lib/format';
 import { feeLabel } from '../lib/sellOrderFees';
 
@@ -85,7 +84,7 @@ export const NET_KEY: Record<Exclude<AccountingKind, 'other'>, string> = {
 /** A record's stage in the words its own page uses. */
 export function targetStatusLabel(type: AccountingTargetType, status: string, t: Translate): string {
   if (type === 'po') return poStageName(status, t);
-  if (type === 'so') return sellOrderStatusShort(status);
+  if (type === 'so') return sellStatusLabel(status, t, true);
   return t('asStatus_' + status.replace(/ /g, '_'));
 }
 

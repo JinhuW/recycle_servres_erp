@@ -11,6 +11,7 @@ import {
 } from '../../components/CloseSellOrderDialog';
 import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
+import { sellStatusLabel } from '../../lib/orderPresentation';
 import { statusTone } from '../../lib/status';
 import { forEachKeysetPage } from '../../lib/keysetPages';
 import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
@@ -28,7 +29,7 @@ import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { shareOrCopy } from '../../lib/shareOrCopy';
 import { fmtUSD, fmtUSD0, fmtMoney, fmtOrderTotal0, fmtDate, fmtDateShort, CURRENCY_SYMBOL, canonicalPartNumber } from '../../lib/format';
 import { fetchRateToUsd, type FxInfo } from '../../lib/fxRate';
-import { sellOrderStatuses, sellOrderStatusShort } from '../../lib/lookups';
+import { sellOrderStatuses } from '../../lib/lookups';
 import { CASEABLE_SELL_STATUSES, ramFamily, ramFamilyLabel } from '@recycle-erp/shared';
 import { closeReasonLabelKey } from '../../lib/closeReasons';
 import { usePersisted } from '../../lib/listMemory';
@@ -342,7 +343,6 @@ type SellOrderDetailType = {
 type SellStatusId = SellOrderSummary['status'];
 
 const toneFor  = (s: string) => sellOrderStatuses.find(o => o.id === s)?.tone  ?? 'muted';
-const shortFor = sellOrderStatusShort;
 
 // Closed & Done are the terminal statuses — orders that have left the working
 // pipeline. They're hidden from the default list (which shows only orders still
@@ -516,7 +516,7 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
               }}
             >
               <div className="so-stat-head">
-                <span className={'chip ' + toneFor(s) + ' dot'} style={{ fontSize: 10.5 }}>{shortFor(s)}</span>
+                <span className={'chip ' + toneFor(s) + ' dot'} style={{ fontSize: 10.5 }}>{sellStatusLabel(s, t, true)}</span>
               </div>
               <div className="so-stat-num">{stats[s].count}</div>
               <div className="so-stat-sub">{fmtUSD0(stats[s].revenue, locale)}</div>
@@ -535,7 +535,7 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
               onChange={e => setStatusFilter(e.target.value as typeof statusFilter)}
             >
               <option value="all">{t('invAllStatuses')}</option>
-              {sellOrderStatuses.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+              {sellOrderStatuses.map(o => <option key={o.id} value={o.id}>{sellStatusLabel(o.id, t)}</option>)}
             </select>
           </div>
           <div style={{ position: 'relative' }}>
@@ -633,8 +633,8 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{o.customer.region}</div>
                   </td>
-                  <td className="muted">{fmtDateShort(o.createdAt, locale)}</td>
-                  <td className="muted">{fmtDateShort(o.updatedAt, locale)}</td>
+                  <td className="muted nowrap">{fmtDateShort(o.createdAt, locale)}</td>
+                  <td className="muted nowrap">{fmtDateShort(o.updatedAt, locale)}</td>
                   <td className="num mono">{o.lineCount}</td>
                   <td className="num mono">{o.qty}</td>
                   <td className="num mono" style={{ fontWeight: 600 }}>
@@ -654,7 +654,7 @@ export function DesktopSellOrders({ onNewFromInventory, onToast }: SellOrdersPro
                       </span>
                     )}
                   </td>
-                  <td><span className={'chip dot ' + toneFor(o.status)}>{o.status}</span></td>
+                  <td><span className={'chip dot ' + toneFor(o.status)}>{sellStatusLabel(o.status, t, true)}</span></td>
                   <td className="col-actions" onClick={e => e.stopPropagation()}>
                     <div style={{ display: 'flex', gap: 4 }}>
                       <RouteLink to={'/sell-orders/' + o.id} className="btn icon sm" title={t('soViewTooltip')}>
@@ -1824,7 +1824,7 @@ function SellOrderDetail({ id, onToast }: {
                   borderRadius: 5, background: 'var(--bg-soft)',
                   border: '1px solid var(--border)', whiteSpace: 'nowrap',
                 }}>{order.id}</span>
-                <span className={'chip dot ' + toneFor(order.status)}>{order.status}</span>
+                <span className={'chip dot ' + toneFor(order.status)}>{sellStatusLabel(order.status, t, true)}</span>
                 {order.currency !== 'USD' && (
                   <span
                     className="chip muted"
@@ -1916,10 +1916,9 @@ function SellOrderDetail({ id, onToast }: {
                 only goes back to Done (the backend 409s it). */}
             {!prefill && editable && !order.doneAt && (
               <button
-                className="btn"
+                className="btn danger"
                 onClick={() => setShowCloseDialog(true)}
                 title={t('soDiscardTooltip')}
-                style={{ color: 'var(--neg, #c0392b)', borderColor: 'var(--border-strong)' }}
               >
                 {t('sodDiscard')}
               </button>
@@ -2809,7 +2808,6 @@ function SellOrderDetail({ id, onToast }: {
             <button
               className="btn danger"
               onClick={() => { removeLine(confirmRemove._cid); setConfirmRemove(null); }}
-              style={{ background: 'var(--neg, #c0392b)', color: '#fff', borderColor: 'transparent' }}
             >
               {t('soRemovePackedConfirm')}
             </button>
@@ -2919,7 +2917,6 @@ function ArchiveSellOrderDialog({
           className="btn danger"
           onClick={submit}
           disabled={!matches || busy}
-          style={{ background: 'var(--neg, #c0392b)', color: '#fff', borderColor: 'transparent' }}
         >
           {busy ? t('soArchiving') : t('archive')}
         </button>

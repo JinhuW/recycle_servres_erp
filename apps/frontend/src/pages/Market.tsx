@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { PhHeader } from '../components/PhHeader';
 import { useT } from '../lib/i18n';
+import { categoryName } from '../lib/orderPresentation';
 import { api } from '../lib/api';
 import { handleFetchError } from '../lib/errorToast';
 import { fmtUSD, fmtUSD0, relTime } from '../lib/format';
@@ -80,7 +81,7 @@ export function Market() {
         <div className="ph-chip-scroller">
           {categoryFilterOptions().map(f => (
             <button key={f} className={'ph-chip-btn ' + (filter === f ? 'active' : '')} onClick={() => setFilter(f)}>
-              {f === 'all' ? t('filterAll') : f}
+              {f === 'all' ? t('filterAll') : categoryName(f, t)}
             </button>
           ))}
         </div>

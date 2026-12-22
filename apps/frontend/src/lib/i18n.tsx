@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useAuth } from './auth';
 import type { Lang } from './types';
+import { apiErrorKey } from './apiErrors';
 
 // Dictionary lifted verbatim from phone-app.jsx so the screens render the
 // same labels in either language. Add keys here as new screens land.
@@ -17,6 +18,8 @@ import type { Lang } from './types';
 // fbcHist_<event>, fbcStint_<outcome>, fbcIpStatus_/fbcIpStatusHint_<status>, fbcTlLogin_<outcome> and
 // fbcTlTrigger_<trigger> (FleetWorker), fbcRoundAt_<state> (FleetQueue), and
 // fleetState_/fleetKind_/fleetReason_/fleetEvent_<value> (pages/desktop/fleet).
+// fld_<field> and fldv_<field>_<value> (lib/orderPresentation.ts), invEv_<kind>
+// (DesktopActivityDrawer) and apiErr* (lib/apiErrors.ts).
 // A whole-word
 // search for those keys finds nothing — don't delete them as "unused".
 export const I18N: Partial<Record<Lang, Record<string, string>>> = {
@@ -1939,6 +1942,7 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     lifecycleAwaiting: 'Awaiting payment',
     lifecycleDone: 'Done',
     lifecycleClosed: 'Closed',
+    lifecycleAwaitingShort: 'Awaiting pay',
 
     // CloseSellOrderDialog (discard) + Reopen
     discardSoTitle: 'Discard sell order',
@@ -3351,6 +3355,9 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     poStageReadyToPay: 'Ready to Pay',
     poStageDone: 'Done',
     soldBadge: 'Sold',
+    poStatusMixed: 'Mixed',
+    poStatusArchived: 'Archived',
+    catOther: 'Other',
     bcTitle: 'Review mode',
     bcBack: 'Back to PO',
     bcKeyMove: 'move',
@@ -3827,6 +3834,24 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
 
     // Misc
     generalErrorMsg: 'Something went wrong. Please try again.',
+    apiErrNotFound: 'That record doesn\'t exist any more, or you can\'t open it.',
+    apiErrForbidden: 'You don\'t have access to do that.',
+    apiErrReadOnly: 'This is read-only for you.',
+    apiErrSession: 'Your session has ended. Sign in again.',
+    apiErrCredentials: 'That email and password don\'t match.',
+    apiErrTooMany: 'Too many attempts. Wait a moment and try again.',
+    apiErrBadRequest: 'The request couldn\'t be read. Reload the page and try again.',
+    apiErrConflict: 'Someone else changed this first. Reload to see the latest.',
+    apiErrTooLarge: 'That file is too large.',
+    apiErrUnavailable: 'The service isn\'t answering right now. Try again in a minute.',
+    apiErrNoStorage: 'File storage isn\'t set up on this server.',
+    apiErrUpload: 'The upload didn\'t go through. Try again.',
+    apiErrFileRequired: 'Choose a file first.',
+    apiErrNameRequired: 'Enter a name.',
+    apiErrNothingToChange: 'Nothing changed.',
+    apiErrArchived: 'This order is archived. Unarchive it first.',
+    apiErrManagerOnlyEdit: 'Only a manager can edit an order after it is submitted.',
+    apiErrReload: 'Your page is out of date. Reload and try again.',
     errBoundaryTitle: 'This page stopped responding',
     errBoundaryBody: 'Reloading usually fixes it. If it happens again, contact your system manager.',
     errBoundaryReload: 'Reload',
@@ -3911,6 +3936,102 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     actImmutable: 'Immutable',
     actAppendOnlyHint: 'Append-only record of every change made to inventory. Entries cannot be edited or deleted.',
     actNoEventsMatch: 'No events match these filters.',
+    // Field names and enum values on change rows (lib/orderPresentation.ts fieldLabel / renderValue).
+    fld_sell_price: 'Sell price',
+    fld_qty: 'Qty',
+    fld_unit_cost: 'Unit cost',
+    fld_unit_price: 'Unit price',
+    fld_brand: 'Brand',
+    fld_capacity: 'Capacity',
+    fld_type: 'Type',
+    fld_generation: 'Generation',
+    fld_classification: 'Classification',
+    fld_rank: 'Rank',
+    fld_speed: 'Speed',
+    fld_interface: 'Interface',
+    fld_form_factor: 'Form factor',
+    fld_description: 'Description',
+    fld_part_number: 'Part number',
+    fld_serial_number: 'Serial number',
+    fld_chip_number: 'Chip number',
+    fld_condition: 'Condition',
+    fld_health: 'Health',
+    fld_rpm: 'RPM',
+    fld_notes: 'Notes',
+    fld_warehouse_id: 'Warehouse',
+    fld_payment: 'Payment',
+    fld_total_cost: 'Goods total',
+    fld_commission_rate: 'Commission rate',
+    fld_other_fees: 'Other fees',
+    fld_other_fees_note: 'Other fees note',
+    fld_paypal_txn_id: 'PayPal transaction ID',
+    fld_paid_by: 'Paid by',
+    fld_commission_paid_by: 'Commission paid by',
+    fld_source: 'Source',
+    fld_handoff_method: 'Delivery',
+    fld_handoff_by: 'Picked up by',
+    fld_tracking_number: 'Tracking number',
+    fld_carrier: 'Carrier',
+    fld_payment_method: 'Payment method',
+    fld_customer_id: 'Customer',
+    fld_currency_code: 'Currency',
+    fld_payment_received_by: 'Payment received by',
+    fld_label: 'Label',
+    fld_sub_label: 'Sub-label',
+    fld_inventory_id: 'Inventory lot',
+    fld_status: 'Status',
+    fld_price: 'Price',
+    fldv_source_facebook: 'Facebook',
+    fldv_source_local: 'Local',
+    fldv_source_reddit: 'Reddit',
+    fldv_source_other: 'Other',
+    fldv_handoff_method_pickup: 'Local pickup',
+    fldv_handoff_method_label: 'Shipping label',
+    fldv_payment_method_paypal: 'PayPal',
+    fldv_payment_method_cash: 'Cash',
+    fldv_payment_company: 'Business Account',
+    fldv_payment_self: 'Self-paid',
+    invAttrSpeed: 'Speed',
+    invAttrDevice: 'Device',
+    invAttrForm: 'Form',
+    invAttrInterface: 'Interface',
+    invColId: 'ID',
+    invSubWork: 'Pick items across warehouses to create a sell order. Select rows in Reviewing or Done status.',
+    invSubOwn: 'Showing only items you submitted. Cost and margin are restricted by role.',
+    invActivityLog: 'Activity log',
+    invNewEntry: 'New entry',
+    invNewEntryPhone: 'Use the phone app to capture new parts',
+    invCreateSo: 'Create sell order',
+    invShowingN: 'Showing {n} entries',
+    invShowingNOne: 'Showing 1 entry',
+    invLoading: 'Loading inventory…',
+    invSelLines: '{n} lines',
+    invSelLinesOne: '1 line',
+    invSelUnits: 'units',
+    invSelRevenue: 'est. revenue',
+    invClearSel: 'Clear',
+    invQvThisLine: 'This line',
+    invQvInTransit: 'in transit',
+    invQvInStock: 'in stock',
+    invQvAcrossPn: 'across part number',
+    invEditDetails: 'Edit details',
+    invEvF_created: 'Created',
+    invEvF_status: 'Status',
+    invEvF_edited: 'Edit',
+    invEvF_priced: 'Priced',
+    invEvF_transferred: 'Transferred',
+    invEvF_received: 'Received',
+    invEvF_reopened: 'Re-opened',
+    invEv_created: 'Item created',
+    invEv_status: 'Status changed',
+    invEv_priced: 'Sell price updated',
+    invEv_transferred: 'Transferred',
+    invEv_received: 'Received',
+    invEv_reopened: 'Re-opened',
+    invEvFieldUpdated: '{field} updated',
+    invEvField: 'Field',
+    invEvAt: 'at',
+    invEvImmutableFoot: 'Audit log is immutable — events cannot be edited or deleted.',
 
     // DesktopSellOrderDraft
     sodNewDraftOverline: 'New sell order · Draft',
@@ -7510,8 +7631,12 @@ export function LangProvider({ children, device = false }: { children: ReactNode
   useEffect(() => {
     if (typeof window !== 'undefined') {
       window.__genericErrorMessage = t('generalErrorMsg');
+      window.__localizeApiError = (error, hasDetail) => {
+        const key = apiErrorKey(error);
+        return key && !(hasDetail && lang === 'en') ? t(key) : undefined;
+      };
     }
-  }, [lang]);
+  }, [lang, ready]);
 
   const locale = lang === 'zh' ? 'zh-CN' : 'en-US';
   return <Ctx.Provider value={{ lang, locale, setLang, t }}>{children}</Ctx.Provider>;
