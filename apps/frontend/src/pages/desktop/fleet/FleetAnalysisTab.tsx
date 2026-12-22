@@ -7,7 +7,7 @@ import { useT } from '../../../lib/i18n';
 import { FlowCard } from '../FleetFlow';
 import { FleetCohortCard } from './FleetCohorts';
 import { alertsByCity, daySeries, FUNNEL_RANGES, niceTop, type DaySeries, type FunnelRange } from './fleetBoard';
-import { COORDINATOR_POLL_MS, EmptyRow, UnavailableCard, useFleetPoll } from './shared';
+import { COORDINATOR_POLL_MS, EmptyRow, FleetNotConnected, UnavailableCard, useFleetPoll } from './shared';
 
 // ─── Analysis ─────────────────────────────────────────────────────────────────
 // Where listings drop out between a search and an alert. The pipeline card
@@ -46,7 +46,7 @@ export function FleetAnalysisTab() {
     ]).then(([stats, cities, done]) => ({ stats, cities, done }));
   }, COORDINATOR_POLL_MS);
 
-  if (erp === 'unavailable') return <UnavailableCard text={t('fbcNotConfigured')} />;
+  if (erp === 'unavailable') return <FleetNotConnected />;
   const erpRows = erp === null ? null : erp;
   const stats = erpRows === null ? null : erpRows.stats;
   const days = Array.isArray(stats) ? stats : [];

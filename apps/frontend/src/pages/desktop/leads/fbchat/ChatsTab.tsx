@@ -85,14 +85,15 @@ export function ChatsTab({ threadId }: FbChatTabProps & { threadId: number | nul
           );
         })}
       </div>
-      <div className={`fbcc-work${threadId !== null ? ' show-convo' : ''}`}>
+      <div className={`fbcc-work${threadId !== null ? ' show-convo' : ' no-chat'}`}>
         <ChatList
           threads={threads.data?.threads ?? null} failed={threads.failed} onRetry={() => void threads.reload()}
           openId={threadId} oneAccount={accountId !== null}
           search={search} onSearch={setSearch} query={query} filter={filter} onFilter={setFilter} now={now}
+          onClear={() => { setSearch(''); setQuery(''); setFilter('all'); }}
         />
         {threadId === null
-          ? <ChatPlaceholder>{t('fbcc_pick')}</ChatPlaceholder>
+          ? <div className="fbcc-col fbcc-convo"><div className="fbcc-empty fbcc-center">{t('fbcc_pick')}</div></div>
           : <ChatOpen key={threadId} threadId={threadId} accounts={rows} config={config.data} onChanged={changed} mayWork={mayWork} />}
       </div>
     </>

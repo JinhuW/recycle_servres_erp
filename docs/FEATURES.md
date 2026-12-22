@@ -3842,8 +3842,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   the `?range=` presets still resolve to the same dates, and `ytd` means
   since 1 January (it was 365 rolling days). The phone dashboard stays on
   the last 30 days (v1.146.0).
-- **Two charts: Cash in and out, and Profit on what sold** (unreleased
-  (RS-746); one Cashflow chart from v1.146.0, and a profit-only weekly chart
+- **Two charts: Cash in and out, and Profit on what sold** (v1.534.0; one Cashflow chart from v1.146.0, and a profit-only weekly chart
   before it). *Cash in and out* puts sales in above the baseline and
   purchases out below it; *Profit on what sold* draws the gross profit as
   bars, a loss in red below the line. Each says its date basis under its
@@ -3889,6 +3888,43 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   only their own money, so the ranking is computed server-side.
 
 ## Oversight extras
+
+- **Leads and Monitors: not connected, empty and filtered** (v1.535.0).
+  - **Not connected.** A monitor whose service doesn't answer shows one card:
+    what the monitor does, who can connect it, and where to go next. This
+    covers Monitors ▸ Reddit, the Facebook fleet tabs and an empty WeChat
+    page. The card never names an env var, scope or script.
+    - Reddit ▸ Settings stays usable under the card, so the redditapis.com key
+      can be saved before the tracker is connected.
+    - The fleet card links to Account pool, which works without the fleet.
+    - The WeChat card links managers to Settings ▸ Connectors.
+    - The eBay "not set up" line and the Facebook chats Telegram setup read the
+      same way. The Telegram fields are now **App ID** and **App hash**.
+  - **Empty lists.** Each says why it is empty and offers one action:
+    - Reddit Pool, My leads, Team and Buyer network tell "nothing imported
+      yet" apart from "every seller is claimed". Managers get Import a
+      harvest. My leads no longer sends you to an empty Pool.
+    - The account pool offers Import or Clear filters.
+    - Cities offers Add city.
+    - Website leads separate never received, nothing new and filtered out,
+      with Show all leads.
+    - Facebook chats offer Show every chat.
+  - **Filters.** The fleet table and the account pool open on **All** (they
+    opened on Healthy and Available, which hid everything when those were
+    empty). The pool's legend gains an All chip.
+    - Website leads, fleet Tasks and the Facebook chats use the same
+      dot-and-count filter chips as the rest of the fleet.
+    - The chats page drops its third column until a chat is open.
+  - **Fleet Tasks.** Start the round now and Search a city now stay disabled,
+    with the reason and a link to Cities, while no city or item is enabled.
+  - **Plainer fleet words.**
+    - Analysis stages keep their code locations in a hover tip.
+    - The cohort report's method notes fold under "How these are counted".
+    - "Reached HEALTHY" reads "Reached healthy", and "Arm" reads "Engine".
+    - The engine line and the minutes note are reworded.
+  - **Website quotes.** The form's codes read as words ("Within 30 days",
+    "Wipe the drives"). Reply is the primary button, with Mark contacted
+    beside it. Triage saves status and note together with one Save.
 
 - **Tracker** — admin page and API proxy for the Reddit listing monitor, with a
   fleet status filter and infinite scroll (v1.64.0, v1.65.0).  In the sidebar

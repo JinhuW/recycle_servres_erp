@@ -44,7 +44,7 @@ const { FlowCard } = await import('../FleetFlow');
 const { ErpWorkerView } = await import('./FleetErpWorker');
 const { HomelabWorkerView } = await import('../FleetWorker');
 const { alertsByCity, daySeries, EMPTY_CITY_FILTER, EMPTY_TASK_FILTER, withCityNames } = await import('./fleetBoard');
-const { DEFAULT_FLEET_ROW_FILTER, EMPTY_FLEET_ROW_FILTER, fleetRows } = await import('./fleetRows');
+const { EMPTY_FLEET_ROW_FILTER, fleetRows } = await import('./fleetRows');
 
 const noop = () => undefined;
 const items = ['server_ram', 'enterprise_ssd'];
@@ -150,8 +150,8 @@ describe('Fleet tab', () => {
     expect(html).not.toContain('homelab-20');
     expect(html).not.toContain('fleetRetiredOn');
   });
-  it('opens on the healthy workers', () => {
-    const html = renderToString(<WorkersTable data={fleetData} filter={DEFAULT_FLEET_ROW_FILTER} onFilter={noop} onChanged={noop} now={NOW} />);
+  it('narrows to the healthy workers when that chip is pressed', () => {
+    const html = renderToString(<WorkersTable data={fleetData} filter={{ ...EMPTY_FLEET_ROW_FILTER, kind: 'healthy' }} onFilter={noop} onChanged={noop} now={NOW} />);
     expect(html).not.toContain('homelab-9');          // silent, so parked
     expect(html).toContain('fleetNowReplacing');      // homelab-3 still runs
   });
@@ -245,8 +245,8 @@ describe('Tasks tab', () => {
     expect(html).toContain('fleet-alerted');            // and alerted once
     expect(html).toContain('fleetRange_7d');
     // Every state button carries its count; All counts every row.
-    expect(html).toContain(`fleetSegAll<span class="fleet-seg-n">${TASKS.length}</span>`);
-    expect(html.match(/fleet-seg-n/g)).toHaveLength(6);
+    expect(html).toContain(`<span>fleetSegAll</span><b>${TASKS.length}</b>`);
+    expect(html.match(/fp-legend-item/g)).toHaveLength(6);
   });
   it('honours a filter and marks the selected city', () => {
     const html = renderToString(

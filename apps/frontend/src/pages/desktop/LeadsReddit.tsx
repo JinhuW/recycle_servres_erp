@@ -109,6 +109,7 @@ export function LeadsReddit({ showToast }: Props) {
     team: all.filter(l => l.claimed).length,
   };
   const max = all.reduce((m, l) => Math.max(m, l.sales), 0);
+  const why: EmptyWhy = { imported: all.length > 0, free: counts.pool ?? 0, manager };
   const match = (l: RedditLead) => {
     const n = q.trim().toLowerCase();
     return !n || l.username.includes(n) || l.itemsSold.some(i => i.toLowerCase().includes(n))
@@ -154,10 +155,10 @@ export function LeadsReddit({ showToast }: Props) {
 
   let body: ReactNode;
   if (!leads && tab !== 'import') body = <TableSkeleton rows={8} cols={5} />;
-  else if (tab === 'pool') body = <PoolTab leads={all.filter(l => inPool(l) && match(l))} max={max} q={q} busy={busy} onOpen={setOpenLead} onClaim={u => void claim([u])} onClear={() => setQ('')} />;
-  else if (tab === 'mine') body = <MineTab leads={mine.filter(match)} board={view === 'board'} max={max} today={today} onOpen={setOpenLead} empty={mine.length === 0} />;
+  else if (tab === 'pool') body = <PoolTab leads={all.filter(l => inPool(l) && match(l))} max={max} q={q} busy={busy} onOpen={setOpenLead} onClaim={u => void claim([u])} onClear={() => setQ('')} why={why} />;
+  else if (tab === 'mine') body = <MineTab leads={mine.filter(match)} board={view === 'board'} max={max} today={today} onOpen={setOpenLead} empty={mine.length === 0} why={why} />;
   else if (tab === 'network') body = <BuyerNetwork buyers={buyers} buyer={buyer} onBuyer={setBuyer} leads={byName} manager={manager} onOpen={setOpenLead} onClaim={u => void claim(u)} busy={busy} />;
-  else if (tab === 'team') body = <TeamTab leads={all.filter(l => l.claimed)} match={match} max={max} today={today} me={user?.id ?? ''} busy={busy} onOpen={setOpenLead}
+  else if (tab === 'team') body = <TeamTab why={why} leads={all.filter(l => l.claimed)} match={match} max={max} today={today} me={user?.id ?? ''} busy={busy} onOpen={setOpenLead}
     onRelease={l => void run(leadsApi.release(l.username), t('rlReleasedToast', { name: l.name }))} />;
   else body = <ImportTab onDone={() => { load(); leadsApi.buyers().then(r => setBuyers(r.buyers), handleFetchError); }} showToast={showToast} />;
 
@@ -202,9 +203,26 @@ function Empty({ children }: { children: ReactNode }) {
   return <div className="card rl-card"><div className="rl-empty">{children}</div></div>;
 }
 
-function PoolTab({ leads, max, q, busy, onOpen, onClaim, onClear }: {
+// What an empty tab needs to say why it is empty: nothing imported yet, or
+// every seller already held.
+type EmptyWhy = { imported: boolean; free: number; manager: boolean };
+
+function TabLink({ tab, label, primary }: { tab: Tab; label: string; primary?: boolean }) {
+  const to = leadsTabPath(tab);
+  return <a className={`btn${primary ? ' primary' : ''}`} href={hrefFor(to)} onClick={onLinkClick(to)}>{label}</a>;
+}
+
+/** Nothing imported yet: a manager is sent to Import, anyone else told who does it. */
+function NeverImported({ manager }: { manager: boolean }) {
+  const { t } = useT();
+  return manager
+    ? <Empty><p>{t('rlNeverImported')}</p><TabLink tab="import" label={t('rlImportHarvest')} primary /></Empty>
+    : <Empty><p>{t('rlNeverImportedAsk')}</p></Empty>;
+}
+
+function PoolTab({ leads, max, q, busy, onOpen, onClaim, onClear, why }: {
   leads: RedditLead[]; max: number; q: string; busy: boolean;
-  onOpen: (u: string) => void; onClaim: (u: string) => void; onClear: () => void;
+  onOpen: (u: string) => void; onClaim: (u: string) => void; onClear: () => void; why: EmptyWhy;
 }) {
   const { t, locale } = useT();
   const [shown, setShown] = useState(PAGE);
@@ -216,9 +234,10 @@ function PoolTab({ leads, max, q, busy, onOpen, onClaim, onClear }: {
   const more = useCallback(() => setShown(shown + PAGE), [shown]);
   useSentinel(sentinelRef, more, shown < leads.length, { rootMargin: '400px 0px' });
   if (!leads.length) {
-    return <Empty>{q
-      ? <><p>{t('rlNoPoolMatch', { q })}</p><button className="btn ghost" onClick={onClear}>{t('rlClearSearch')}</button></>
-      : <p>{t('rlPoolEmpty')}</p>}</Empty>;
+    if (q) return <Empty><p>{t('rlNoPoolMatch', { q })}</p><button className="btn ghost" onClick={onClear}>{t('rlClearSearch')}</button></Empty>;
+    if (!why.imported) return <NeverImported manager={why.manager} />;
+    return <Empty><p>{t(why.manager ? 'rlPoolEmpty' : 'rlPoolEmptyAsk')}</p>
+      {why.manager ? <TabLink tab="import" label={t('rlImportHarvest')} /> : <TabLink tab="mine" label={t('rlOpenMine')} />}</Empty>;
   }
   return (
     <Table
@@ -246,13 +265,18 @@ const BOARD: { key: string; pick: (l: RedditLead) => boolean }[] = [
 ];
 const BOARD_TITLE: Record<string, string> = { claimed: 'rlStageClaimed', dm: 'rlStageDm', replied: 'rlStageReplied', talks: 'rlStageTalks', done: 'rlClosedCol' };
 
-function MineTab({ leads, board, max, today, onOpen, empty }: {
-  leads: RedditLead[]; board: boolean; max: number; today: string; onOpen: (u: string) => void; empty: boolean;
+function MineTab({ leads, board, max, today, onOpen, empty, why }: {
+  leads: RedditLead[]; board: boolean; max: number; today: string; onOpen: (u: string) => void; empty: boolean; why: EmptyWhy;
 }) {
   const { t, locale } = useT();
   if (empty) {
-    const pool = leadsTabPath('pool');
-    return <Empty><p>{t('rlMineEmpty')}</p><a className="btn primary" href={hrefFor(pool)} onClick={onLinkClick(pool)}>{t('rlOpenPool')}</a></Empty>;
+    if (!why.imported) return <NeverImported manager={why.manager} />;
+    // Sending someone to an empty Pool would only send them back here.
+    if (!why.free) {
+      return <Empty><p>{t(why.manager ? 'rlMineNoneFree' : 'rlMineNoneFreeAsk')}</p>
+        {why.manager && <TabLink tab="import" label={t('rlImportHarvest')} primary />}</Empty>;
+    }
+    return <Empty><p>{t('rlMineEmpty')}</p><TabLink tab="pool" label={t('rlOpenPool')} primary /></Empty>;
   }
   const ranked = [...leads].sort((a, b) => redditLeadRank(a, today) - redditLeadRank(b, today) || (a.claimedAt ?? 0) - (b.claimedAt ?? 0));
   if (board) {
@@ -306,9 +330,9 @@ function MineTab({ leads, board, max, today, onOpen, empty }: {
   );
 }
 
-function TeamTab({ leads, match, max, today, me, busy, onOpen, onRelease }: {
+function TeamTab({ leads, match, max, today, me, busy, onOpen, onRelease, why }: {
   leads: RedditLead[]; match: (l: RedditLead) => boolean; max: number; today: string; me: string; busy: boolean;
-  onOpen: (u: string) => void; onRelease: (l: RedditLead) => void;
+  onOpen: (u: string) => void; onRelease: (l: RedditLead) => void; why: EmptyWhy;
 }) {
   const { t, locale } = useT();
   const [who, setWho] = useState('');
@@ -322,7 +346,10 @@ function TeamTab({ leads, match, max, today, me, busy, onOpen, onRelease }: {
     }
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [leads]);
-  if (!leads.length) return <Empty><p>{t('rlTeamEmpty')}</p></Empty>;
+  if (!leads.length) {
+    if (!why.imported) return <NeverImported manager={why.manager} />;
+    return <Empty><p>{t('rlTeamEmpty')}</p><TabLink tab="pool" label={t('rlOpenPool')} primary /></Empty>;
+  }
   const warn = (n: number) => (n ? <span className="chip rl-chip-warn">{n}</span> : <span className="rl-muted">0</span>);
   const atLeast = (l: RedditLead, s: RedditLeadStage) => REDDIT_LEAD_STAGES.indexOf(l.stage) >= REDDIT_LEAD_STAGES.indexOf(s);
   const rows = leads.filter(l => (!who || l.holderId === who) && match(l))

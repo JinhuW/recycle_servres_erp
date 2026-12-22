@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { FilterChips } from '../../../components/FilterChips';
 import { Icon } from '../../../components/Icon';
 import { Modal } from '../../../components/Modal';
 import { FormSkeleton, TableSkeleton } from '../../../components/Skeleton';
@@ -15,7 +16,7 @@ import {
   lastDoneSearch, logByItem, roundStartPreview, sortTasks, withCityNames, workersBusy,
   type BeltMark, type BeltRow, type TaskFilter, type Translate,
 } from './fleetBoard';
-import { agoLabel, Clock, EmptyRow, UnavailableCard, useFleetMirror, useFleetPoll, WorkerLink } from './shared';
+import { agoLabel, Clock, EmptyRow, FleetNotConnected, UnavailableCard, useFleetMirror, useFleetPoll, WorkerLink } from './shared';
 
 // ─── Tasks ────────────────────────────────────────────────────────────────────
 // What the fleet is working through. The belt: one row per enabled item on a
@@ -36,6 +37,9 @@ const TABLE_MAX = 60;
 const STATE_SEG = ['', 'leased', 'ready', 'done', 'cancelled', 'expired'] as const;
 const STATE_SEG_KEY: Record<(typeof STATE_SEG)[number], string> = {
   '': 'fleetSegAll', leased: 'fleetSegRunning', ready: 'fleetSegDue', done: 'fleetSegDone', cancelled: 'fleetSegCancelled', expired: 'fleetSegExpired',
+};
+const STATE_SEG_TONE: Record<(typeof STATE_SEG)[number], string> = {
+  '': 'var(--fg-subtle)', leased: 'var(--info)', ready: 'var(--warn)', done: 'var(--pos)', cancelled: 'var(--fg-muted)', expired: 'var(--neg)',
 };
 
 type Data = { cities: FleetCity[]; items: FleetItem[]; tasks: FleetTask[]; workers: FleetWorker[]; settings: FleetSettings | null };
@@ -77,10 +81,15 @@ export function FleetTasksTab() {
   const [filter, setFilter] = useState<TaskFilter>(EMPTY_TASK_FILTER);
   const [selected, setSelected] = useState<string | null>(null);
 
-  if (data === 'unavailable') return <UnavailableCard text={t('fleetNotServed')} />;
+  if (data === 'unavailable') return <FleetNotConnected />;
   const items = data?.items.filter(i => i.enabled).map(i => i.name) ?? [];
   const freshHours = data?.settings?.start_fresh_hours ?? 2;
   const city = data && selected ? data.cities.find(c => c.slug === selected) ?? null : null;
+  // Both buttons need an enabled city and item; say which is missing rather
+  // than open a dialog with nothing in it.
+  const blocked = !data ? null
+    : !data.cities.some(c => c.enabled) ? t('fleetRoundNoCities')
+    : items.length === 0 ? t('fleetRoundNoItems') : null;
 
   return (
     <div className="fp-pool">
@@ -88,11 +97,19 @@ export function FleetTasksTab() {
         <p className="fleet-lede">{t('fleetTasksLede')}</p>
         {!mirror && (
           <div className="page-actions">
-            <button type="button" className="btn" onClick={() => setSearching('')} disabled={!data || items.length === 0}>{t('fleetSearchCityNow')}</button>
-            <button type="button" className="btn primary" onClick={() => setStarting(true)} disabled={!data}>{t('fleetRoundStart')}</button>
+            <button type="button" className="btn" onClick={() => setSearching('')} disabled={!data || blocked !== null}
+              title={blocked ?? undefined} aria-describedby={blocked ? 'fleet-round-blocked' : undefined}>{t('fleetSearchCityNow')}</button>
+            <button type="button" className="btn primary" onClick={() => setStarting(true)} disabled={!data || blocked !== null}
+              title={blocked ?? undefined} aria-describedby={blocked ? 'fleet-round-blocked' : undefined}>{t('fleetRoundStart')}</button>
           </div>
         )}
       </div>
+      {!mirror && blocked && (
+        <p className="fleet-blocked" id="fleet-round-blocked">
+          {blocked}{' '}
+          <a href={hrefFor(fleetTabPath('cities'))} onClick={onLinkClick(fleetTabPath('cities'))}>{t('fleetOpenCities')}</a>
+        </p>
+      )}
       <section className="card fleet-card" aria-label={t('fleetBeltTitle')}>
         <div className="card-body">
           {data === null ? <FormSkeleton fields={2} withHeader={false} />
@@ -263,13 +280,8 @@ export function TaskTable({ tasks, items, filter, onFilter, range, onRange, sele
   return (
     <>
       <div className="fp-toolbar fleet-toolbar">
-        <div className="seg fleet-seg" role="group" aria-label={t('fleetColState')}>
-          {STATE_SEG.map(s => (
-            <button key={s} type="button" className={filter.state === s ? 'active' : undefined} onClick={() => set({ state: s })}>
-              {t(STATE_SEG_KEY[s])}<span className="fleet-seg-n">{segCounts[s]}</span>
-            </button>
-          ))}
-        </div>
+        <FilterChips label={t('fleetColState')} value={filter.state} onChange={state => set({ state })}
+          chips={STATE_SEG.map(s => ({ key: s as string, label: t(STATE_SEG_KEY[s]), count: segCounts[s], tone: STATE_SEG_TONE[s] }))} />
         <select className="input fleet-select" value={filter.item} aria-label={t('fleetColItem')} onChange={e => set({ item: e.target.value })}>
           <option value="">{t('fleetFilterAnyItem')}</option>
           {items.map(i => <option key={i} value={i}>{i}</option>)}

@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-21
 reporter: jinhu
 branch: JinhuW/rs-746-shell
-pr:
+pr: 1433
 version: 1.534.0
 related: []
 ---

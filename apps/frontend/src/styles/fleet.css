@@ -1178,3 +1178,26 @@ button.fleet-bay:focus-visible {
 .fleet-ip-fold { padding: 4px 0 10px 12px; border-left: 2px solid var(--border); }
 .fleet-ip-fold-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; }
 .fleet-ip-accounts { margin: 0 0 8px; font-size: 12.5px; }
+
+/* Why Start the round and Search a city now are off. */
+.fleet-blocked {
+  margin: -6px 0 0;
+  align-self: flex-end;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  text-align: right;
+}
+
+/* A table's counting method, folded under it. */
+.fleet-method {
+  padding: 0 18px 12px;
+}
+.fleet-method > summary {
+  cursor: pointer;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  padding: 8px 0 4px;
+}
+.fleet-method > .fleet-note {
+  padding: 4px 0;
+}

@@ -53,6 +53,7 @@ import { PromptsCard } from './TrackerPrompts';
 import { SeenCard } from './TrackerSeen';
 import { SettingsCard } from './TrackerSettings';
 import { StatusCard, TRACKER_SETTINGS_PATH } from './TrackerStatus';
+import { NotConnectedCard } from '../../components/NotConnectedCard';
 import '../../styles/facebookPool.css';
 
 // ─── Monitors ▸ Reddit ────────────────────────────────────────────────────────
@@ -209,15 +210,17 @@ export function DesktopTracker({ showToast }: Props) {
   );
 
   if (notConfigured) {
+    // The redditapis.com key lives in the ERP, so Settings still works while
+    // the tracker itself is out of reach.
     return (
       <>
         {head}
         {tabs}
-        <div className="card">
-          <div className="card-body" style={{ display: 'flex', gap: 10, alignItems: 'flex-start', color: 'var(--fg-muted)' }}>
-            <Icon name="info" size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-            <span style={{ maxWidth: '65ch' }}>{t('trkNotConfigured')}</span>
-          </div>
+        <div className="fp-pool">
+          <NotConnectedCard title={t('trkNotConnectedTitle')} what={t('trkNotConnectedWhat')}
+            who={t(settingsOpen ? 'trkNotConnectedWhoHere' : mayWork ? 'trkNotConnectedWhoManager' : 'trkNotConnectedWho')}
+            actions={mayWork && !settingsOpen ? [{ to: TRACKER_SETTINGS_PATH, label: t('trkNotConnectedOpenSettings') }] : []} />
+          {settingsOpen && <SettingsCard onChanged={loadSubs} />}
         </div>
       </>
     );

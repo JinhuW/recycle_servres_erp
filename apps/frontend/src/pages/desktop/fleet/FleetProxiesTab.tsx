@@ -14,7 +14,7 @@ import { ProxyDialog, RemoveProxyDialog } from './FleetProxies';
 import { easternClock } from './fleetBoard';
 import { IpAccounts, ReusableDialog } from './ProxyIpAccounts';
 import { proxyCrowding, proxyExitFlags, proxyRotation, type ProxyExitFlag, type ProxyRotation } from './proxyRules';
-import { agoLabel, Clock, EmptyRow, Legend, UnavailableCard, useFleetMirror, useFleetPoll, WorkerLink } from './shared';
+import { agoLabel, Clock, EmptyRow, Legend, FleetNotConnected, UnavailableCard, useFleetMirror, useFleetPoll, WorkerLink } from './shared';
 
 // ─── Proxies ──────────────────────────────────────────────────────────────────
 // Every proxy port the fleet browses through: the ERP's list, and the ports
@@ -84,7 +84,7 @@ export function FleetProxiesTab() {
   const [removing, setRemoving] = useState<FleetProxy | null>(null);
   const [reusing, setReusing] = useState<FleetIpUsage | null>(null);
 
-  if (data === 'unavailable') return <UnavailableCard text={t('fleetNotServed')} />;
+  if (data === 'unavailable') return <FleetNotConnected />;
   const health = data?.health;
   const rows = health?.proxies ?? [];
   const count = (b: Bucket) => rows.filter(p => bucketOf(p.state) === b).length;

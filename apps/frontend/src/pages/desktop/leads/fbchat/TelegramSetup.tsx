@@ -101,10 +101,10 @@ export function TelegramSetupForm({ view, onSave, onTest }: {
         {field('userIds', t('fbcs_tgUserIds'), { help: t('fbcs_tgUserIdsSub') })}
       </div>
       <h4>{t('fbcs_tgAccount')}</h4>
-      <p className="fbcs-tghint">{t('fbcs_tgAccountSub')}</p>
+      <p className="fbcs-tghint" title={t('fbcs_tgAccountHow')}>{t('fbcs_tgAccountSub')}</p>
       <div className="fbcs-tggrid">
-        {field('apiId', 'api_id', { help: apiIdInvalid ? t('fbcs_tgApiIdInvalid') : undefined })}
-        {field('apiHash', 'api_hash', { secret: true, placeholder: view.apiHashSet ? t('fbcs_tgSecretKept') : t('fbcs_tgSecretPaste') })}
+        {field('apiId', t('fbcs_tgApiId'), { help: apiIdInvalid ? t('fbcs_tgApiIdInvalid') : t('fbcs_tgApiIdSub') })}
+        {field('apiHash', t('fbcs_tgApiHash'), { secret: true, placeholder: view.apiHashSet ? t('fbcs_tgSecretKept') : t('fbcs_tgSecretPaste') })}
         {field('session', t('fbcs_tgSession'), { secret: true, placeholder: secretHint(view.sessionLast4), help: t('fbcs_tgSessionSub') })}
       </div>
       <h4>{t('fbcs_tgBotMode')}</h4>
