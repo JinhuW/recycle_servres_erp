@@ -49,29 +49,13 @@ export function PhPasswordSheet({ onClose, onSuccess }: Props) {
   return (
     <PhSheet onBackdrop={onClose} style={{ maxHeight: '88%', display: 'flex', flexDirection: 'column', paddingBottom: 18 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px 6px' }}>
-        <button
-          onClick={onClose}
-          disabled={saving}
-          style={{
-            background: 'transparent', border: 'none', color: 'var(--fg-muted)',
-            fontSize: 14, fontFamily: 'inherit', padding: 4, cursor: saving ? 'default' : 'pointer',
-          }}
-        >
+        <button className="ph-sheet-hbtn" onClick={onClose} disabled={saving}>
           {t('cancel')}
         </button>
         <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: '-0.01em' }}>
           {t('pwSheetTitle')}
         </div>
-        <button
-          onClick={submit}
-          disabled={!canSubmit}
-          style={{
-            background: 'transparent', border: 'none',
-            color: canSubmit ? 'var(--accent-strong)' : 'var(--fg-subtle)',
-            fontSize: 14, fontWeight: 600, fontFamily: 'inherit', padding: 4,
-            cursor: canSubmit ? 'pointer' : 'default',
-          }}
-        >
+        <button className="ph-sheet-hbtn primary" onClick={submit} disabled={!canSubmit}>
           {saving ? t('pwSubmitting') : t('save')}
         </button>
       </div>
@@ -228,7 +212,7 @@ function PhField({ id, label, value, placeholder, show, onToggleShow, onChange, 
             display: 'inline-flex', alignItems: 'center', gap: 4,
             fontSize: 11, fontWeight: 500, color: 'var(--fg-subtle)',
             background: 'transparent', border: 'none', cursor: 'pointer',
-            padding: '6px 10px', borderRadius: 6, fontFamily: 'inherit',
+            minHeight: 44, padding: '0 10px', borderRadius: 6, fontFamily: 'inherit',
           }}
         >
           <Icon name="eye" size={12} />

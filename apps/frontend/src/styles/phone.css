@@ -195,13 +195,16 @@
    warehouse + owner derive a stable hue from their id (--h set inline), status
    reuses the semantic chip tones via statusTone(). Holding L/C constant across
    the hashed hues keeps it refined rather than a rainbow. */
+/* Wraps rather than clips: squeezed, the warehouse chip lost its letters
+   ("LA1" read "L") and the date was cut off. */
 .ph-meta-tags {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 4px 5px;
   margin-top: 5px;
-  overflow: hidden;
 }
+.ph-meta-tags > * { flex-shrink: 0; }
 .ph-meta-date {
   margin-left: auto;
   padding-left: var(--space-1);
@@ -367,14 +370,18 @@
   color: rgba(255,255,255,0.75);
 }
 
+/* A combobox's chevron is the only way to see the options without typing. */
+.phone-app .combobox > input { padding-right: 46px; }
+.phone-app .combobox-toggle { right: 0; width: 44px; }
+
 /* ===== Serial QR scanner =====
    Trigger docked inside the serial textarea's corner, and a batch-mode
    viewfinder that reuses the Camera screen's shell (ph-cam-*) — same dark
    stage, pills, and scan-line so both capture flows read as one family. */
 .ph-sn-scan {
   position: absolute;
-  top: 6px; right: 6px;
-  width: 36px; height: 36px;
+  top: 2px; right: 2px;
+  width: 44px; height: 44px;
   border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklch, var(--accent) 28%, var(--border-strong));
   background: var(--accent-soft);
@@ -917,6 +924,17 @@
   background: var(--border-strong);
   margin: 0 auto 14px;
 }
+/* Text buttons in a sheet's header row (Cancel / Save / Done / Close): a
+   44px tap target while the label stays a plain word. */
+.ph-sheet-hbtn {
+  min-height: 44px; min-width: 44px; padding: 0 var(--space-2);
+  background: transparent; border: none; font-family: inherit;
+  font-size: var(--text-md); color: var(--fg-muted); cursor: pointer;
+}
+.ph-sheet-hbtn.primary { color: var(--accent-strong); font-weight: var(--weight-semibold); }
+.ph-sheet-hbtn:disabled { color: var(--fg-subtle); cursor: default; }
+.ph-sheet-hbtn:first-child { margin-left: calc(-1 * var(--space-2)); }
+.ph-sheet-hbtn:last-child { margin-right: calc(-1 * var(--space-2)); }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 
@@ -1000,6 +1018,11 @@
 .ph-switch.on .ph-switch-knob { transform: translateX(18px); }
 
 /* Toast (mobile) */
+.ph-toast-wrap {
+  position: fixed; left: 16px; right: 16px; bottom: 96px; z-index: 50;
+  display: flex; justify-content: center; pointer-events: none;
+}
+.ph-toast-wrap.top { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 72px); }
 .ph-toast {
   background: var(--fg);
   color: var(--fg-on-inverse);
@@ -1309,6 +1332,10 @@ body.env-dev.phone-mode .env-dev-bar {
   box-shadow: var(--shadow-xs);
 }
 
+/* A Home tile's slice of the inbound list, with the way back to all of it. */
+.ph-ship-slice { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
+.ph-ship-slice .ph-btn { flex: 0 0 auto; min-height: 44px; }
+.ph-ship-slice-empty { padding: var(--space-6) 0; text-align: center; color: var(--fg-subtle); font-size: var(--text-sm); }
 .ph-ship-empty {
   text-align: center;
   padding: 56px 24px 24px;
@@ -1417,6 +1444,9 @@ body.env-dev.phone-mode .env-dev-bar {
 .ph-home-tile.empty .mono { color: var(--fg-subtle); }
 .ph-home-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); margin-top: 14px; }
 .ph-home-tile { padding: 12px 10px; }
+.ph-home-tile.static { background: transparent; border-style: dashed; }
+.ph-home-tile.static .mono { color: var(--fg); }
+.ph-home-tile.static.empty .mono { color: var(--fg-subtle); }
 .ph-home-next { font-size: var(--text-xs); color: var(--fg-subtle); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph-home-badge {
   min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-pill);

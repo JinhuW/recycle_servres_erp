@@ -61,7 +61,8 @@ export type Line = {
 export function blankLine(cat: Category): Line {
   return {
     _cid: crypto.randomUUID(),
-    category: cat, qty: '', unitCost: '',
+    // One unit is the usual case and what the phone form opens with.
+    category: cat, qty: 1, unitCost: '',
     condition: '',
     scanImageUrl: null,
   };

@@ -160,8 +160,8 @@ function ManagerRows({ m }: { m: ManagerHome }) {
   return (
     <>
       <div className="ph-home-tiles">
-        <Tile to="/shipping" n={m.inbound.arriving} label={t('homeTileArriving')} />
-        <Tile to="/shipping" n={m.inbound.needs} label={t('homeTileInboundNeeds')} />
+        <Tile to="/shipping?show=arriving" n={m.inbound.arriving} label={t('homeTileArriving')} />
+        <Tile to="/shipping?show=needs" n={m.inbound.needs} label={t('homeTileInboundNeeds')} />
         <Tile to={stageListPath('reviewing')} n={m.review.count} label={t('homeTileReview')} />
         <Tile to={stageListPath('ready_to_pay')} n={m.readyToPay.count} label={t('homeTileReadyToPay')} />
         <Tile n={m.signoffs.count} label={t('homeTileSignoffs')} />
@@ -236,7 +236,8 @@ function Age({ since }: { since: string }) {
 function Tile({ to, n, label }: { to?: string; n: number; label: string }) {
   const body: ReactNode = (<><span className="mono">{n}</span><span>{label}</span></>);
   const cls = 'ph-home-tile' + (n === 0 ? ' empty' : '');
-  return to ? <RouteLink to={to} className={cls}>{body}</RouteLink> : <div className={cls}>{body}</div>;
+  // A count the phone has no list for reads as a fact, not a link.
+  return to ? <RouteLink to={to} className={cls}>{body}</RouteLink> : <div className={cls + ' static'}>{body}</div>;
 }
 
 function Clear({ text }: { text: string }) {

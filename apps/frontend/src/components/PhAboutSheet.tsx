@@ -19,10 +19,7 @@ export function PhAboutSheet({ onClose }: Props) {
     <PhSheet onBackdrop={onClose} style={{ paddingBottom: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px 14px' }}>
         <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.01em' }}>{t('aboutSheetTitle')}</div>
-        <button
-          onClick={onClose}
-          style={{ background: 'transparent', border: 'none', color: 'var(--accent-strong)', fontSize: 14, fontWeight: 600, fontFamily: 'inherit', padding: 4, cursor: 'pointer' }}
-        >
+        <button className="ph-sheet-hbtn primary" onClick={onClose}>
           {t('aboutClose')}
         </button>
       </div>

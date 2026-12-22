@@ -16,10 +16,13 @@ import {
   type LookedUpPackage, type TrackedPackage,
 } from '../lib/packages';
 import { PACKAGE_SOURCES, packageSourceLabelKey } from '../lib/packageSource';
-import { navigate, navigateBack, type ShippingRoute } from '../lib/route';
+import { navigate, navigateBack, readHashQuery, takeHashParam, type ShippingRoute } from '../lib/route';
 import { RouteLink } from '../components/RouteLink';
 import { STATUS_CHIP, fmtEta, mergeInbound, type InboundRow } from '../lib/shippingList';
-import { canCreatePo, groupInbound, inboundAction, journeyPos, type InboundAction } from '../lib/shippingInbound';
+import {
+  arrivingSoon, canCreatePo, groupInbound, inboundAction, isInboundShow, journeyPos,
+  type InboundAction, type InboundShow,
+} from '../lib/shippingInbound';
 import { usePhScrolled } from '../lib/usePhScrolled';
 import { PhSheet } from '../components/PhSheet';
 
@@ -56,6 +59,13 @@ function InboundListScreen({ showToast, onCreatedPo }: Omit<Props, 'route'>) {
   const [rows, setRows] = useState<InboundRow[] | null>(null);
   const [scan, setScan] = useState<ScanState | null>(null);
   const [poBusy, setPoBusy] = useState(false);
+  // A manager Home tile opens one slice of every box (`?show=`), so the list
+  // adds up to the count that was tapped; without it this stays a personal glance.
+  const [show, setShow] = useState<InboundShow | null>(() => {
+    const v = readHashQuery().get('show');
+    return isInboundShow(v) ? v : null;
+  });
+  useEffect(() => { takeHashParam('show'); }, []);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrolled = usePhScrolled(scrollRef);
 
@@ -98,9 +108,11 @@ function InboundListScreen({ showToast, onCreatedPo }: Omit<Props, 'route'>) {
   useEffect(() => {
     let alive = true;
     let loadedOnce = false;
+    setRows(null);
     const load = () =>
-      // Personal surface: always my own rows, managers included.
-      listPackages({ mine: true })
+      // Personal surface: my own rows, managers included, unless a tile asked
+      // for a slice (the server still pins a purchaser to their own).
+      listPackages(show ? {} : { mine: true })
         .then((packages) => {
           if (!alive) return;
           loadedOnce = true;
@@ -121,16 +133,20 @@ function InboundListScreen({ showToast, onCreatedPo }: Omit<Props, 'route'>) {
       clearInterval(h);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, []);
+  }, [show]);
 
   const groups = useMemo(() => groupInbound(rows ?? []), [rows]);
-  const empty = rows !== null && rows.length === 0;
+  const slice = useMemo(
+    () => show === 'needs' ? groups.needs : show === 'arriving' ? groups.moving.filter(r => arrivingSoon(r)) : null,
+    [show, groups],
+  );
+  const empty = rows !== null && rows.length === 0 && !show;
 
   return (
     <>
       <PhHeader
         title={t('nav_shipping')}
-        sub={rows ? t('shipMobCount', { n: rows.length }) : undefined}
+        sub={rows ? t('shipMobCount', { n: slice ? slice.length : rows.length }) : undefined}
         scrolled={scrolled}
         trailing={
           <>
@@ -172,19 +188,30 @@ function InboundListScreen({ showToast, onCreatedPo }: Omit<Props, 'route'>) {
           </div>
         )}
 
-        {groups.needs.length > 0 && (
+        {show && slice && (
+          <>
+            <div className="ph-ship-slice">
+              <span className="chip accent">{t(show === 'arriving' ? 'homeTileArriving' : 'homeTileInboundNeeds')}</span>
+              <button type="button" className="ph-btn ghost" onClick={() => setShow(null)}>{t('shipShowAll')}</button>
+            </div>
+            {slice.length === 0 && <div className="ph-ship-slice-empty">{t('shipSliceEmpty')}</div>}
+            {slice.map(r => <InboundCard key={rowKey(r)} row={r} showToast={showToast} onCreatedPo={onCreatedPo} onRefreshed={() => reload.current()} />)}
+          </>
+        )}
+
+        {!show && groups.needs.length > 0 && (
           <>
             <div className="ph-section-h"><span>{t('shipGroupNeeds')}</span><span className="mono">{groups.needs.length}</span></div>
             {groups.needs.map(r => <InboundCard key={rowKey(r)} row={r} showToast={showToast} onCreatedPo={onCreatedPo} onRefreshed={() => reload.current()} />)}
           </>
         )}
-        {groups.moving.length > 0 && (
+        {!show && groups.moving.length > 0 && (
           <>
             <div className="ph-section-h"><span>{t('shipGroupMoving')}</span><span className="mono">{groups.moving.length}</span></div>
             {groups.moving.map(r => <InboundCard key={rowKey(r)} row={r} showToast={showToast} onCreatedPo={onCreatedPo} onRefreshed={() => reload.current()} />)}
           </>
         )}
-        {groups.arrived.length > 0 && (
+        {!show && groups.arrived.length > 0 && (
           <>
             <div className="ph-section-h"><span>{t('shipGroupArrived')}</span><span className="mono">{groups.arrived.length}</span></div>
             {groups.arrived.map(r => <InboundCard key={rowKey(r)} row={r} showToast={showToast} onCreatedPo={onCreatedPo} onRefreshed={() => reload.current()} />)}
@@ -217,10 +244,7 @@ function PackageSheet({ pkg, busy, canCreate, onCreatePo, onClose }: {
         {pkg.carrier && <span className="ship-carrier-chip">{pkg.carrier}</span>}
         <span className={'chip dot ' + chip.cls}>{t(chip.key)}</span>
         <span style={{ flex: 1 }} />
-        <button
-          onClick={onClose}
-          style={{ background: 'transparent', border: 'none', color: 'var(--accent-strong)', fontSize: 14, fontWeight: 600, fontFamily: 'inherit', padding: 4, cursor: 'pointer' }}
-        >
+        <button className="ph-sheet-hbtn primary" onClick={onClose}>
           {t('cancel')}
         </button>
       </div>
@@ -276,10 +300,7 @@ function ScanNotFoundSheet({ code, onClose }: { code: string; onClose: () => voi
     <PhSheet onBackdrop={onClose}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px 10px' }}>
         <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.01em' }}>{t('shipScanNotFoundTitle')}</div>
-        <button
-          onClick={onClose}
-          style={{ background: 'transparent', border: 'none', color: 'var(--accent-strong)', fontSize: 14, fontWeight: 600, fontFamily: 'inherit', padding: 4, cursor: 'pointer' }}
-        >
+        <button className="ph-sheet-hbtn primary" onClick={onClose}>
           {t('cancel')}
         </button>
       </div>

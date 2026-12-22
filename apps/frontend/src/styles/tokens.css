@@ -385,6 +385,14 @@ button { font-family: inherit; cursor: pointer; }
   border-color: var(--neg);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--neg) 25%, transparent);
 }
+.combobox { position: relative; }
+.combobox > input { padding-right: 30px; }
+.combobox-toggle {
+  position: absolute; right: 4px; top: 0; bottom: 0; width: 28px;
+  display: flex; align-items: center; justify-content: center;
+  border: none; background: transparent; cursor: pointer; padding: 0;
+  color: var(--fg-subtle);
+}
 .input.mono { font-family: var(--font-mono); font-size: var(--text-sm); }
 
 /* ===== Segmented control ===== */

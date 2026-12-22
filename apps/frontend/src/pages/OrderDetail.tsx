@@ -46,7 +46,7 @@ import { PACKAGE_SOURCES, packageSourceLabelKey, type PackageSource } from '../l
 import { FMT_HINT_KEY } from '../lib/useAddPackageForm';
 import { refreshPackage } from '../lib/packages';
 import { lookbackFacts, type StageId } from '../lib/orderLookback';
-import { LIFECYCLE_LABEL, poStageName } from '../lib/orderPresentation';
+import { LIFECYCLE_LABEL, poStageName, poStatusLabel } from '../lib/orderPresentation';
 import { checkProgress, readStageMoved, type ChecksResponse } from '../lib/boxCheck';
 import { PackageJourney } from './desktop/PackageJourney';
 import { PhAccountingSection } from '../components/PhAccountingSection';
@@ -721,7 +721,7 @@ export function OrderDetail({
   const headerTitle = section === 'products' ? `${t('products')} · ${order.lines.length}` : order.id;
   const headerSub = section === 'products'
     ? `${order.id} · ${totals.qty} ${totals.qty === 1 ? t('unit') : t('units2')}`
-    : orderLocked ? `${effectiveStatus} · ${t('poLockedShort')}` : `${effectiveStatus} · ${itemsUnits}`;
+    : orderLocked ? `${poStatusLabel(effectiveStatus, t)} · ${t('poLockedShort')}` : `${poStatusLabel(effectiveStatus, t)} · ${itemsUnits}`;
   const unpricedCount = order.lines.length - totals.priced;
 
   // What the Delivery fold reads back when closed, and what the readiness
@@ -997,8 +997,20 @@ export function OrderDetail({
                 : reached
                   ? 'var(--fg)'
                   : 'var(--border-strong)';
+              const name = poStatusLabel(s, t);
+              const canLook = reached && !active;
+              // The whole column is the target: a 22px dot alone is too small to
+              // hit with a thumb.
               return (
-                <div key={s} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, position: 'relative' }}>
+                <div
+                  key={s}
+                  role={canLook ? 'button' : undefined}
+                  tabIndex={canLook ? 0 : undefined}
+                  aria-label={canLook ? t('eoLookbackTip', { s: name }) : undefined}
+                  onClick={canLook ? () => setView(view === s ? null : s) : active ? () => setView(null) : undefined}
+                  onKeyDown={canLook ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setView(view === s ? null : s); } } : undefined}
+                  style={{ flex: 1, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, position: 'relative', cursor: canLook ? 'pointer' : undefined }}
+                >
                   {i > 0 && (
                     <span aria-hidden style={{
                       position: 'absolute', top: 10, right: '50%', width: '100%', height: 2,
@@ -1007,10 +1019,6 @@ export function OrderDetail({
                     }} />
                   )}
                   <span
-                    role={reached && !active ? 'button' : undefined}
-                    tabIndex={reached && !active ? 0 : undefined}
-                    aria-label={reached && !active ? t('eoLookbackTip', { s }) : undefined}
-                    onClick={reached && !active ? () => setView(view === s ? null : s) : active ? () => setView(null) : undefined}
                     style={{
                       width: 22, height: 22, borderRadius: '50%',
                       background: reached ? dotColor : 'var(--bg-elev)',
@@ -1021,7 +1029,6 @@ export function OrderDetail({
                       position: 'relative', zIndex: 1,
                       boxShadow: active ? '0 0 0 3px color-mix(in oklch, ' + dotColor + ' 18%, transparent)'
                         : view === s ? '0 0 0 3px var(--bg-soft), 0 0 0 4px var(--fg)' : 'none',
-                      cursor: reached && !active ? 'pointer' : undefined,
                     }}
                   >
                     {locked ? <Icon name="lock" size={10} /> : reached && !active ? <Icon name="check" size={10} stroke={3} /> : (i + 1)}
@@ -1030,7 +1037,7 @@ export function OrderDetail({
                     fontSize: 10.5, fontWeight: active ? 600 : 500,
                     color: active ? 'var(--fg)' : 'var(--fg-subtle)',
                     textAlign: 'center', lineHeight: 1.1,
-                  }}>{s}</span>
+                  }}>{name}</span>
                 </div>
               );
             })}
@@ -1040,10 +1047,10 @@ export function OrderDetail({
             <div style={{ marginTop: 14, borderTop: '1px dashed var(--border)', paddingTop: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                 <span style={{ fontSize: 10.5, color: 'var(--fg-subtle)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                  {t('eoLookbackTitle', { s: view })}
+                  {t('eoLookbackTitle', { s: poStatusLabel(view, t) })}
                 </span>
                 <button type="button" className="ph-btn ghost" style={{ marginLeft: 'auto', marginBlock: -7, height: 44, padding: '0 10px', flex: '0 0 auto' }} onClick={() => setView(null)}>
-                  {t('eoBackToCurrent', { s: effectiveStatus })}
+                  {t('eoBackToCurrent', { s: poStatusLabel(effectiveStatus, t) })}
                 </button>
               </div>
               {(() => {

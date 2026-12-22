@@ -53,7 +53,8 @@ been placed through it.
   affects and what they gain and lose.
 - **What a tab gives a non-Manager.** Seven tabs give the tab as purchasers
   have it (Analysis, Actions, Purchase orders, Clients, Leads ▸ Reddit, Market
-  value, Monitors ▸ Facebook) and eBay gives the operator's desk. Transfers
+  value, Monitors ▸ Facebook, which sits under Leads as Facebook accounts for
+  anyone without fleet control) and eBay gives the operator's desk. Transfers
   gives creating and receiving one (v1.529.0); discarding and re-opening stay
   a Manager's. The other eleven give it **view only** in this release, costs
   included except on Inventory ▸ Stock: the page says
@@ -6294,6 +6295,33 @@ removed in v1.191.0.
     to Pay money row, open the Orders list filtered to that stage
     (`/purchase-orders?stage=`, the link the desktop list takes too). The
     manager's fifth tab is Inventory.
+- **Phone and purchaser follow-ups** (unreleased (RS-756)):
+  - The profile sheets' Cancel / Save / Done / Close, the Part # chevron, the
+    serial scan button, the tour card's buttons and the PO's stage steps are
+    44px targets; on the PO a whole stage column opens what it recorded.
+  - Phone stage names are translated: the PO stepper and header, and the
+    Orders status chips.
+  - A manager's **Arriving today or tomorrow** and **Packages needing a hand**
+    tiles open Shipping on just those boxes, the whole team's
+    (`/shipping?show=arriving|needs`), with **Show all mine** to go back.
+    **Sell orders to sign off**, which has no phone list, is drawn dashed and
+    plain, not as a link.
+  - The Orders header counts submitted POs by Profile's rule (no drafts, no
+    archived), and a purchaser's **Any status** includes Done.
+  - A purchaser's PO under review is marked view only: on the phone list and
+    the desktop list (eye, not pencil), and on the desktop page, titled
+    **Order** with a **View only** chip and no Cancel or Save until
+    **Request change** (or a note to save).
+  - Desktop Submit starts each product at Qty 1, and its save dialog is
+    titled **Save as Draft**. The desktop PO list shows "—" for revenue and
+    profit until a line is priced.
+  - Profile's About row shows the running build's version, the one the About
+    sheet shows. On the capture screens a toast drops in from the top, clear
+    of Add product and Save & add another. Warehouse chips on order cards wrap
+    instead of being cut off.
+  - For someone who doesn't run the fleet (no `fleet.control`, so a
+    purchaser), the Facebook account pool is **Leads ▸ Facebook accounts**,
+    not under Oversight. Managers keep **Monitors ▸ Facebook**.
 - **Tapping into a field no longer zooms the page on an iPhone or iPad**
   (v1.332.1). iOS zooms into any focused field under 16px and stays zoomed,
   and the phone's fields were 14px. Since v1.510.0 the phone's form fields

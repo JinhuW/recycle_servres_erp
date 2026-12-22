@@ -1,3 +1,4 @@
+import { REPORTING_TZ, addDays, todayIn } from '@recycle-erp/shared';
 import type { InboundRow } from './shippingList';
 
 // Pure grouping behind the mobile shipping screen. The desktop table filters a
@@ -60,6 +61,18 @@ export function groupInbound(rows: InboundRow[]): InboundGroups {
   g.arrived.sort(newestFirst);
   return g;
 }
+
+/** Still on its way and due by tomorrow, on the business clock: the manager
+ *  Home's "Arriving" count (routes/home.ts), so its list adds up to it. */
+export function arrivingSoon(row: InboundRow, now: Date = new Date()): boolean {
+  const s = status(row), e = eta(row);
+  if ((s !== 'purchased' && s !== 'in_transit') || !e) return false;
+  return todayIn(REPORTING_TZ, new Date(e)) <= addDays(todayIn(REPORTING_TZ, now), 1);
+}
+
+/** The slice a Home tile opens (`/shipping?show=`). */
+export type InboundShow = 'arriving' | 'needs';
+export const isInboundShow = (v: string | null): v is InboundShow => v === 'arriving' || v === 'needs';
 
 /** Live counts for a loaded row set. The home-screen card doesn't call this —
  *  it reads GET /api/packages/inbound-counts, whose SQL buckets mirror

@@ -9,6 +9,8 @@ import {
   type FleetTab,
 } from '../../lib/route';
 import { useEffectiveUser } from '../../lib/tweaks';
+import { useHeld } from '../../lib/access';
+import { viewLabelKeys } from '../../lib/desktopNav';
 import { poolApi, type PoolSnapshot } from '../../lib/facebookPool';
 import { FacebookAccountPool } from './FacebookAccountPool';
 import { FormSkeleton } from '../../components/Skeleton';
@@ -54,6 +56,7 @@ export function DesktopCoordinator({ showToast }: Props) {
   const { path } = useRoute();
   const user = useEffectiveUser();
   const { t } = useT();
+  const held = useHeld();
   const [pool, setPool] = useState<PoolSnapshot | null>(null);
   const manager = user?.role === 'manager';
   const fleetTab: FleetTab | null = manager ? matchFleetTab(path) : null;
@@ -128,7 +131,7 @@ export function DesktopCoordinator({ showToast }: Props) {
     </a>
   </nav> : null;
   const head = (
-    <div className="page-head"><div><div className="page-sub">{t('nav_monitors')} / {t('nav_coordinator')}</div>
+    <div className="page-head"><div><div className="page-sub">{viewLabelKeys('coordinator', held).map(k => t(k)).join(' / ')}</div>
       <h1 className="page-title">{t('fbcFleetTitle')}</h1></div></div>
   );
   if (poolOpen) {
