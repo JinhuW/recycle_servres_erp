@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ACTION_PRIORITIES, ACTION_TITLE_MAX, actionLinkTypesFor,
   type ActionItem, type ActionLink, type ActionLinkTarget, type ActionLinkType, type ActionStatus,
@@ -135,13 +135,30 @@ const asLink = (x: ActionLinkTarget): ActionLink => ({
 function useLinkTypes(): readonly ActionLinkType[] {
   const user = useEffectiveUser();
   const can = useCan();
-  return actionLinkTypesFor(user?.role === 'manager' ? 'manager' : 'purchaser').filter(x => can(LINK_ACCESS[x]));
+  const list = actionLinkTypesFor(user?.role === 'manager' ? 'manager' : 'purchaser').filter(x => can(LINK_ACCESS[x]));
+  // Stable while the list is: the picker searches again whenever it changes.
+  const key = list.join(',');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => list, [key]);
 }
 
-/** Finds a record the viewer can open, by type and number or name. */
+/** Every kind of record the viewer can link, searched together. */
+export async function searchAllTargets(
+  types: readonly ActionLinkType[], q: string,
+  search: (type: ActionLinkType, q: string) => Promise<{ items: ActionLinkTarget[] }> = actionsApi.targets,
+): Promise<ActionLinkTarget[]> {
+  const found = await Promise.all(types.map(x => search(x, q)));
+  return found.flatMap(r => r.items);
+}
+
+/**
+ * Finds a record the viewer can open, by number or name. It starts on every
+ * kind at once: someone with "PO-1290" or a customer's name in mind shouldn't
+ * have to know which list it is in first.
+ */
 function RecordPicker({ types, value, onChange }: { types: readonly ActionLinkType[]; value: ActionLink | null; onChange: (l: ActionLink | null) => void }) {
   const { t } = useT();
-  const [type, setType] = useState<ActionLinkType>(types[0]);
+  const [type, setType] = useState<ActionLinkType | 'all'>(types.length > 1 ? 'all' : types[0]);
   const [q, setQ] = useState('');
   const query = useDebouncedValue(q, 250);
   const [found, setFound] = useState<ActionLinkTarget[] | null>(null);
@@ -151,9 +168,11 @@ function RecordPicker({ types, value, onChange }: { types: readonly ActionLinkTy
     if (!picking) return;
     let live = true;
     setFound(null);
-    actionsApi.targets(type, query.trim()).then(r => { if (live) setFound(r.items); }, handleFetchError);
+    const q = query.trim();
+    (type === 'all' ? searchAllTargets(types, q) : actionsApi.targets(type, q).then(r => r.items))
+      .then(items => { if (live) setFound(items); }, handleFetchError);
     return () => { live = false; };
-  }, [type, query, picking]);
+  }, [type, query, picking, types]);
 
   if (!picking && value) {
     return (
@@ -167,7 +186,8 @@ function RecordPicker({ types, value, onChange }: { types: readonly ActionLinkTy
   return (
     <div className="act-picker">
       <div className="act-picker-bar">
-        <select className="select" value={type} onChange={e => setType(e.target.value as ActionLinkType)} aria-label={t('actLinkType')}>
+        <select className="select" value={type} onChange={e => setType(e.target.value as ActionLinkType | 'all')} aria-label={t('actLinkType')}>
+          {types.length > 1 && <option value="all">{t('actLinkAllTypes')}</option>}
           {types.map(x => <option key={x} value={x}>{t(LINK_TYPE_KEY[x])}</option>)}
         </select>
         <label className="toolbar-search">
@@ -180,7 +200,7 @@ function RecordPicker({ types, value, onChange }: { types: readonly ActionLinkTy
         {found === null && <li className="act-muted">{t('actLoading')}</li>}
         {found?.length === 0 && <li className="act-muted">{t('actLinkNone')}</li>}
         {found?.map(x => (
-          <li key={x.id}>
+          <li key={x.type + ':' + x.id}>
             <button type="button" onClick={() => { onChange(asLink(x)); setPicking(false); }}>
               <LinkChip link={asLink(x)} />
             </button>

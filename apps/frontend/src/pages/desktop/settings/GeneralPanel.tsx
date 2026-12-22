@@ -10,8 +10,9 @@ import type { Lang } from '../../../lib/types';
 
 // ─── Language radio (used inside the General tab) ─────────────────────────────
 // Two-button design: ring + radio dot, native-language label, short sub, EN/ZH chip.
-// Reads/writes through the i18n context so the change applies app-wide.
-function SettingsLanguageRadio() {
+// Reads/writes through the i18n context: it is the viewer's own language,
+// saved on their profile, not the workspace's.
+function SettingsLanguageRadio({ onSaved }: { onSaved?: () => void }) {
   const { lang, setLang, t } = useT();
   const opts: { v: Lang; label: string; sub: string }[] = [
     { v: 'en', label: 'English',   sub: t('genLangEnSub') },
@@ -25,7 +26,7 @@ function SettingsLanguageRadio() {
           <button
             key={o.v}
             type="button"
-            onClick={() => setLang(o.v)}
+            onClick={() => { if (!active) { setLang(o.v); onSaved?.(); } }}
             aria-pressed={active}
             style={{
               textAlign: 'left', padding: '12px 14px', borderRadius: 10,
@@ -62,42 +63,28 @@ function SettingsLanguageRadio() {
 }
 
 // ─── General ──────────────────────────────────────────────────────────────────
-// Workspace identity, locale, and notification defaults — server-backed via
-// /api/workspace (migration 0016). Writes are optimistic; text fields persist
-// on blur, selects/toggles immediately. Language persists separately through
-// the i18n context's setLang.
+// Workspace identity, locale and the PO AI review — server-backed via
+// /api/workspace (migration 0016). One way to save: each field saves when it
+// is changed (a text field when it is left) and a toast says so. Language
+// persists separately through the i18n context's setLang.
+//
+// The notification switches, Auto-update FX and the fiscal year start are
+// stored by the server but nothing reads them yet, so they are not offered
+// until they do something.
 const WS_FIELD_KEY = {
-  workspace: 'workspace_name', domain: 'domain', currency: 'currency',
-  fiscalStart: 'fiscal_start', timezone: 'timezone', fxAuto: 'fx_auto',
+  workspace: 'workspace_name', domain: 'domain', currency: 'currency', timezone: 'timezone',
 } as const;
-const WS_NOTIFY_KEY = {
-  newOrder: 'notify_new_order', weeklyDigest: 'notify_weekly_digest',
-  lowMargin: 'notify_low_margin', capacityAlert: 'notify_capacity',
-} as const;
-
-// The fiscal-start dropdown stores its value as an English month name (the
-// backend's persisted enum). Render the localized name as the option label
-// while keeping the value attribute English so saves keep working unchanged.
-function monthLabel(month: string, lang: 'en' | 'zh'): string {
-  const idx = ['January','February','March','April','May','June','July','August','September','October','November','December'].indexOf(month);
-  if (idx < 0) return month;
-  const locale = lang === 'zh' ? 'zh-CN' : 'en-US';
-  return new Intl.DateTimeFormat(locale, { month: 'long' }).format(new Date(2024, idx, 1));
-}
 
 type AiReviewSetting = { enabled: boolean; webLookup: boolean; maxCostPerPoUsd: number; model: string | null };
 const AI_REVIEW_DEFAULT: AiReviewSetting = { enabled: false, webLookup: true, maxCostPerPoUsd: 0.5, model: null };
 
-export function GeneralPanel() {
-  const { t, lang } = useT();
+export function GeneralPanel({ showToast }: { showToast?: (msg: string) => void }) {
+  const { t } = useT();
   const [data, setData] = useState({
     workspace: 'Recycle Servers',
     domain: 'recycleservers.io',
     currency: 'USD',
-    fiscalStart: 'January',
     timezone: 'America/Los_Angeles',
-    fxAuto: true,
-    notify: { newOrder: true, weeklyDigest: true, lowMargin: true, capacityAlert: false },
     aiReview: AI_REVIEW_DEFAULT,
   });
   type GeneralData = typeof data;
@@ -108,15 +95,7 @@ export function GeneralPanel() {
         workspace:   typeof s.workspace_name === 'string' ? s.workspace_name : d.workspace,
         domain:      typeof s.domain         === 'string' ? s.domain         : d.domain,
         currency:    typeof s.currency       === 'string' ? s.currency       : d.currency,
-        fiscalStart: typeof s.fiscal_start   === 'string' ? s.fiscal_start   : d.fiscalStart,
         timezone:    typeof s.timezone       === 'string' ? s.timezone       : d.timezone,
-        fxAuto:      typeof s.fx_auto        === 'boolean' ? s.fx_auto        : d.fxAuto,
-        notify: {
-          newOrder:      typeof s.notify_new_order      === 'boolean' ? s.notify_new_order      : d.notify.newOrder,
-          weeklyDigest:  typeof s.notify_weekly_digest  === 'boolean' ? s.notify_weekly_digest  : d.notify.weeklyDigest,
-          lowMargin:     typeof s.notify_low_margin     === 'boolean' ? s.notify_low_margin     : d.notify.lowMargin,
-          capacityAlert: typeof s.notify_capacity       === 'boolean' ? s.notify_capacity       : d.notify.capacityAlert,
-        },
         aiReview: s.po_ai_review && typeof s.po_ai_review === 'object'
           ? { ...AI_REVIEW_DEFAULT, ...(s.po_ai_review as Partial<AiReviewSetting>) }
           : d.aiReview,
@@ -125,7 +104,7 @@ export function GeneralPanel() {
   useEffect(() => { reload(); }, []);
 
   const persist = (body: Record<string, unknown>) =>
-    api.patch('/api/workspace', body).catch(err => {
+    api.patch('/api/workspace', body).then(() => showToast?.(t('savedShort')), err => {
       handleFetchError(err);
       reload();
     });
@@ -136,9 +115,13 @@ export function GeneralPanel() {
   // text-field onBlur).
   const save = <K extends keyof typeof WS_FIELD_KEY>(k: K, v: GeneralData[K]) =>
     persist({ [WS_FIELD_KEY[k]]: v });
-  const updNotify = <K extends keyof GeneralData['notify']>(k: K, v: GeneralData['notify'][K]) => {
-    setData(d => ({ ...d, notify: { ...d.notify, [k]: v } }));
-    persist({ [WS_NOTIFY_KEY[k]]: v });
+  // A text field saves when it is left, and only if it changed: tabbing
+  // through the form must not toast "Saved" for nothing.
+  const [loaded, setLoaded] = useState<Record<string, string>>({});
+  const saveText = (k: 'workspace' | 'domain') => {
+    if (loaded[k] === data[k]) return;
+    setLoaded(l => ({ ...l, [k]: data[k] }));
+    save(k, data[k]);
   };
 
   // The cap is typed as text and read on blur: a number input reports '' for
@@ -153,12 +136,14 @@ export function GeneralPanel() {
     if (persistNow) persist({ po_ai_review: next });
   };
 
-  const NOTIF: { k: keyof GeneralData['notify']; title: string; sub: string }[] = [
-    { k: 'newOrder',      title: t('genNotifNewOrderTitle'),       sub: t('genNotifNewOrderSub') },
-    { k: 'weeklyDigest',  title: t('genNotifWeeklyTitle'),         sub: t('genNotifWeeklySub') },
-    { k: 'lowMargin',     title: t('genNotifLowMarginTitle'),      sub: t('genNotifLowMarginSub') },
-    { k: 'capacityAlert', title: t('genNotifCapacityTitle'),       sub: t('genNotifCapacitySub') },
-  ];
+  // The model also takes a typed id, so it saves when focus leaves the
+  // picker, as a text field does, never per keystroke.
+  const commitModel = () => {
+    if (modelDraft === null) return;
+    if (modelDraft !== '' && !isModelRef(modelDraft)) return;
+    if ((modelDraft || null) !== data.aiReview.model) updAi({ model: modelDraft || null });
+    setModelDraft(null);
+  };
 
   return (
     <>
@@ -176,11 +161,13 @@ export function GeneralPanel() {
         <div className="card-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
           <div className="field">
             <label className="label">{t('genWorkspaceName')}</label>
-            <input className="input" value={data.workspace} onChange={e => upd('workspace', e.target.value)} onBlur={() => save('workspace', data.workspace)} />
+            <input className="input" value={data.workspace} onChange={e => upd('workspace', e.target.value)}
+                   onFocus={() => setLoaded(l => ({ ...l, workspace: data.workspace }))} onBlur={() => saveText('workspace')} />
           </div>
           <div className="field">
             <label className="label">{t('genEmailDomain')}</label>
-            <input className="input mono" value={data.domain} onChange={e => upd('domain', e.target.value)} onBlur={() => save('domain', data.domain)} />
+            <input className="input mono" value={data.domain} onChange={e => upd('domain', e.target.value)}
+                   onFocus={() => setLoaded(l => ({ ...l, domain: data.domain }))} onBlur={() => saveText('domain')} />
             <div className="help">{t('genEmailDomainHelp')}</div>
           </div>
         </div>
@@ -193,23 +180,11 @@ export function GeneralPanel() {
             <div className="card-sub">{t('genLocaleFinanceSub')}</div>
           </div>
         </div>
-        <div className="card-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16 }}>
-          <div className="field" style={{ gridColumn: '1 / -1' }}>
-            <label className="label">{t('genDisplayLanguage')}</label>
-            <SettingsLanguageRadio />
-          </div>
+        <div className="card-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
           <div className="field">
             <label className="label">{t('genReportingCurrency')}</label>
             <select className="select" value={data.currency} onChange={e => { upd('currency', e.target.value); save('currency', e.target.value); }}>
               <option>USD</option><option>EUR</option><option>GBP</option><option>HKD</option><option>SGD</option>
-            </select>
-          </div>
-          <div className="field">
-            <label className="label">{t('genFiscalStart')}</label>
-            <select className="select" value={data.fiscalStart} onChange={e => { upd('fiscalStart', e.target.value); save('fiscalStart', e.target.value); }}>
-              {['January', 'April', 'July', 'October'].map(m => (
-                <option key={m} value={m}>{monthLabel(m, lang)}</option>
-              ))}
             </select>
           </div>
           <div className="field">
@@ -218,41 +193,18 @@ export function GeneralPanel() {
               <option>America/Los_Angeles</option><option>America/New_York</option><option>Europe/Amsterdam</option><option>Asia/Hong_Kong</option>
             </select>
           </div>
-          <div style={{ gridColumn: '1 / -1' }}>
-            <div className="toggle-row">
-              <span>
-                <strong style={{ fontSize: 13 }}>{t('genFxAutoTitle')}</strong>
-                <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginTop: 2 }}>
-                  {t('genFxAutoSub')}
-                </div>
-              </span>
-              <Toggle checked={data.fxAuto} onChange={v => { upd('fxAuto', v); save('fxAuto', v); }} />
-            </div>
-          </div>
         </div>
       </div>
 
       <div className="card" style={{ marginTop: 'var(--gap)' }}>
         <div className="card-head">
           <div>
-            <div className="card-title">{t('notifications')}</div>
-            <div className="card-sub">{t('genNotifSub')}</div>
+            <div className="card-title">{t('genDisplayLanguage')}</div>
+            <div className="card-sub">{t('genLanguageSub')}</div>
           </div>
         </div>
-        <div className="card-body" style={{ display: 'flex', flexDirection: 'column' }}>
-          {NOTIF.map((n, i) => (
-            <div
-              key={n.k}
-              className="toggle-row"
-              style={{ borderBottom: i < NOTIF.length - 1 ? '1px solid var(--border)' : 'none' }}
-            >
-              <span>
-                <strong style={{ fontSize: 13 }}>{n.title}</strong>
-                <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginTop: 2 }}>{n.sub}</div>
-              </span>
-              <Toggle checked={data.notify[n.k]} onChange={v => updNotify(n.k, v)} />
-            </div>
-          ))}
+        <div className="card-body">
+          <SettingsLanguageRadio onSaved={() => showToast?.(t('savedShort'))} />
         </div>
       </div>
 
@@ -292,10 +244,8 @@ export function GeneralPanel() {
           </div>
           <div className="field">
             <label className="label">{t('aiRevSettingsModel')}</label>
-            {/* A draft until Save: the model field also takes a typed id, and
-                each keystroke must not be saved as the review's model. */}
-            <div style={{ display: 'flex', gap: 8, alignItems: 'start' }}>
-              <div style={{ flex: 1 }}>
+            <div onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) commitModel(); }}>
+              <div>
                 {/* The review rereads label photos, so only models that see images. */}
                 <ProviderModelSelect
                   id="ai-review-model"
@@ -306,11 +256,6 @@ export function GeneralPanel() {
                   onChange={setModelDraft}
                 />
               </div>
-              <button
-                className="btn"
-                disabled={modelDraft === null || (modelDraft !== '' && !isModelRef(modelDraft))}
-                onClick={() => { updAi({ model: modelDraft || null }); setModelDraft(null); }}
-              >{t('save')}</button>
             </div>
             <div className="help">{t('aiRevSettingsModelHelp')}</div>
           </div>

@@ -69,7 +69,6 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
       </div>}
 
       <div className="home-grid">
-        {can('actions.view') && <MyActionsCard />}
         {orders && <Card title={t('homeOpenPos')} sub={t('homeOpenPosSub', { n: p.openPos.count })}
               more={p.openPos.count > p.openPos.items.length ? { to: '/purchase-orders', label: t('seeAll') } : undefined}>
           {p.openPos.items.length === 0 ? <AllClear text={t('homeNoOpenPos')} /> : (
@@ -102,6 +101,7 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
         </Card>}
 
         <div className="home-col">
+          {can('actions.view') && <MyActionsCard />}
           {orders && <Card title={t('homeYourPackages')}
                 sub={[
                   p.packages.moving > 0 ? t('shipMobMovingN', { n: p.packages.moving }) : null,
@@ -174,19 +174,23 @@ function nextStep(o: PurchaserHome['openPos']['items'][number], t: T, locale: st
 
 function ManagerView({ m }: { m: ManagerHome }) {
   const { t, locale } = useT();
+  // A row of zeros reads as nine things to check; only what is waiting shows.
+  const tiles = managerTiles(m).filter(tile => tile.count > 0);
   return (
     <div className="home-body">
-      <div className="home-tiles">
-        {managerTiles(m).map(tile => (
-          <RouteLink key={tile.key} to={tile.to} className={'home-tile' + (tile.count === 0 ? ' empty' : '')}>
-            <span className="home-tile-n mono">{tile.count}</span>
-            <span className="home-tile-label">{t(tile.labelKey)}</span>
-          </RouteLink>
-        ))}
-      </div>
+      {tiles.length > 0 ? (
+        <div className="home-tiles">
+          {tiles.map(tile => (
+            <RouteLink key={tile.key} to={tile.to} className="home-tile">
+              <span className="home-tile-n mono">{tile.count}</span>
+              <span className="home-tile-label">{t(tile.labelKey)}</span>
+            </RouteLink>
+          ))}
+        </div>
+      ) : <AllClear text={t('homeAllClear')} />}
 
+      {/* The review queue is the widest table on the page: it gets the wide track. */}
       <div className="home-grid">
-        <MyActionsCard />
         <Card title={t('homeReviewQueue')}
               sub={m.review.count > 0 ? t('homeReviewSub', { n: m.review.count, mine: m.review.mine }) : undefined}
               more={m.review.count > m.review.items.length ? { to: poStagePath('reviewing'), label: t('seeAll') } : undefined}>
@@ -227,11 +231,14 @@ function ManagerView({ m }: { m: ManagerHome }) {
           )}
         </Card>
 
-        <Card title={t('homeInbound')}
-              sub={t('homeInboundSub', { arriving: m.inbound.arriving, moving: m.inbound.moving, pickups: m.inbound.pickups })}
-              more={{ to: '/shipping', label: t('seeAll') }}>
-          <PackageList items={m.inbound.items} empty={t('homeNoInbound')} showCreator />
-        </Card>
+        <div className="home-col">
+          <MyActionsCard />
+          <Card title={t('homeInbound')}
+                sub={t('homeInboundSub', { arriving: m.inbound.arriving, moving: m.inbound.moving, pickups: m.inbound.pickups })}
+                more={{ to: '/shipping', label: t('seeAll') }}>
+            <PackageList items={m.inbound.items} empty={t('homeNoInbound')} showCreator />
+          </Card>
+        </div>
       </div>
 
       <div className="home-grid-3">

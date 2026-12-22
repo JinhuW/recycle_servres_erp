@@ -3,6 +3,7 @@ import { Icon, type IconName } from './Icon';
 import { useT } from '../lib/i18n';
 import { useHeld } from '../lib/access';
 import { useAuth } from '../lib/auth';
+import { useEffectiveUser } from '../lib/tweaks';
 import { usePreference } from '../lib/preferences';
 import { useEscapeKey } from '../lib/useEscapeKey';
 import { useFocusTrap } from '../lib/useFocusTrap';
@@ -68,7 +69,9 @@ export function Walkthrough({ shell, onStartOrder }: Props) {
   const { user } = useAuth();
   const held = useHeld();
   const [, setDone] = usePreference('onboarding.done', false);
-  const steps = useMemo(() => tourSteps(shell, held), [shell, held]);
+  // A manager previewing the purchaser's view sees the purchaser's tour.
+  const manager = useEffectiveUser()?.role === 'manager';
+  const steps = useMemo(() => tourSteps(shell, held, manager ? 'manager' : 'purchaser'), [shell, held, manager]);
   const [reached, setIndex] = useState(0);
   // An access taken away mid-tour takes its steps with it.
   const index = Math.min(reached, steps.length - 1);
@@ -106,7 +109,8 @@ export function Walkthrough({ shell, onStartOrder }: Props) {
   };
   useEscapeKey(() => finish(false));
 
-  const next = () => { if (last) finish(true); else setIndex(i => i + 1); };
+  // A manager's tour ends where they are: they don't start purchase orders.
+  const next = () => { if (last) finish(!manager); else setIndex(i => i + 1); };
   const back = () => setIndex(i => Math.max(0, i - 1));
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.target instanceof HTMLElement && e.target.closest('input, select, textarea')) return;
@@ -151,7 +155,7 @@ export function Walkthrough({ shell, onStartOrder }: Props) {
         </div>
 
         <div className="onb-scroll">
-          <StepVisual visual={step.visual} shell={shell} />
+          <StepVisual visual={step.visual} shell={shell} manager={manager} />
           <h2 id="onb-title" className="onb-title" aria-live="polite">
             {t(step.titleKey, { name: firstName })}
           </h2>
@@ -172,7 +176,7 @@ export function Walkthrough({ shell, onStartOrder }: Props) {
           {index > 0 && !last && (
             <button type="button" className="btn ghost" onClick={back}>{t('onbBack')}</button>
           )}
-          {last && (
+          {last && !manager && (
             <button type="button" className="btn ghost" onClick={() => finish(false)}>{t('onbExplore')}</button>
           )}
           <button
@@ -181,7 +185,7 @@ export function Walkthrough({ shell, onStartOrder }: Props) {
             className={'btn ' + (last ? 'accent' : 'primary')}
             onClick={next}
           >
-            {last ? t('onbStartOrder') : index === 0 ? t('onbStart') : t('onbNext')}
+            {last ? t(manager ? 'onbMgrFinish' : 'onbStartOrder') : index === 0 ? t('onbStart') : t('onbNext')}
             <Icon name="arrow" size={14} />
           </button>
         </div>
@@ -194,28 +198,82 @@ export function Walkthrough({ shell, onStartOrder }: Props) {
 // Drawn from the same tokens as the screens they stand for, so the first
 // time a purchaser meets the real one it already looks familiar.
 
-function StepVisual({ visual, shell }: { visual: TourVisual; shell: TourShell }) {
+function StepVisual({ visual, shell, manager }: { visual: TourVisual; shell: TourShell; manager: boolean }) {
   switch (visual) {
     case 'journey': return <Journey />;
     case 'numbers': return <Numbers />;
     case 'categories': return <Categories />;
     case 'handoff': return <Handoff />;
     case 'payment': return <Payment />;
-    case 'stages': return <Stages />;
+    case 'stages': return <Stages manager={manager} />;
     case 'commission': return <Commission />;
     case 'tools': return <Tools shell={shell} />;
     case 'ready': return <Ready shell={shell} />;
+    case 'mgrJourney': return <Journey items={MGR_JOURNEY} />;
+    case 'mgrQueue': return <MgrQueue />;
+    case 'mgrTools': return <MgrTools />;
+    case 'none': return null;
   }
 }
 
-function Journey() {
+const MGR_JOURNEY: { icon: IconName; key: string }[] = [
+  { icon: 'check2', key: 'onbMgrJourneyReview' },
+  { icon: 'dollar', key: 'onbMgrJourneyPay' },
+  { icon: 'tag', key: 'onbMgrJourneySell' },
+  { icon: 'analytics', key: 'onbMgrJourneyCheck' },
+];
+
+function MgrQueue() {
   const { t } = useT();
-  const items: { icon: IconName; key: string }[] = [
-    { icon: 'search', key: 'onbJourneyFind' },
-    { icon: 'camera', key: 'onbJourneyLog' },
-    { icon: 'truck', key: 'onbJourneyShip' },
-    { icon: 'dollar', key: 'onbJourneyPaid' },
+  const rows: { n: number; key: string }[] = [
+    { n: 3, key: 'homeTileReview' },
+    { n: 2, key: 'homeTileSignoffs' },
+    { n: 4, key: 'homeTileUnlinked' },
   ];
+  return (
+    <div className="onb-vis onb-numbers">
+      <span className="chip muted onb-example">{t('onbExample')}</span>
+      {rows.map(r => (
+        <div key={r.key} className="onb-tile">
+          <span className="onb-tile-label">{t(r.key)}</span>
+          <span className="onb-tile-value">{r.n}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MgrTools() {
+  const { t } = useT();
+  const rows: { icon: IconName; title: string; sub: string }[] = [
+    { icon: 'tag', title: t('nav_market'), sub: t('onbMgrToolMarket') },
+    { icon: 'inventory', title: t('nav_inventory'), sub: t('onbMgrToolInventory') },
+    { icon: 'tag', title: t('nav_sellorders'), sub: t('onbMgrToolSell') },
+  ];
+  return (
+    <div className="onb-vis onb-tools">
+      {rows.map(r => (
+        <div key={r.title} className="onb-tool">
+          <span className="onb-tool-icon"><Icon name={r.icon} size={15} /></span>
+          <span className="onb-tool-text">
+            <span className="onb-tool-title">{r.title}</span>
+            <span className="onb-tool-sub">{r.sub}</span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const JOURNEY: { icon: IconName; key: string }[] = [
+  { icon: 'search', key: 'onbJourneyFind' },
+  { icon: 'camera', key: 'onbJourneyLog' },
+  { icon: 'truck', key: 'onbJourneyShip' },
+  { icon: 'dollar', key: 'onbJourneyPaid' },
+];
+
+function Journey({ items = JOURNEY }: { items?: { icon: IconName; key: string }[] }) {
+  const { t } = useT();
   return (
     <ol className="onb-vis onb-journey">
       {items.map((it, i) => (
@@ -310,7 +368,8 @@ function Payment() {
   );
 }
 
-function Stages() {
+// Who moves each stage, said from the reader's side.
+function Stages({ manager }: { manager: boolean }) {
   const { t } = useT();
   const stages: { key: string; who: 'you' | 'mgr' }[] = [
     { key: 'poStageDraft', who: 'you' },
@@ -326,11 +385,13 @@ function Stages() {
           <li key={s.key} className={s.who}>
             <span className="onb-stage-dot" />
             <span className="onb-stage-name">{t(s.key)}</span>
-            <span className="onb-stage-who">{t(s.who === 'you' ? 'onbWhoYou' : 'onbWhoManager')}</span>
+            <span className="onb-stage-who">
+              {t(s.who === 'you' ? (manager ? 'onbWhoPurchaser' : 'onbWhoYou') : (manager ? 'onbWhoYou' : 'onbWhoManager'))}
+            </span>
           </li>
         ))}
       </ol>
-      <div className="onb-stage-window"><span>{t('onbEditWindow')}</span></div>
+      <div className="onb-stage-window"><span>{t(manager ? 'onbEditWindowPurchaser' : 'onbEditWindow')}</span></div>
     </div>
   );
 }

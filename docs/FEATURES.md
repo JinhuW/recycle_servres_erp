@@ -97,8 +97,9 @@ been placed through it.
   pages yet." with none). The role's own name shows in the sidebar, the top
   bar and Settings ▸ Account.
 - **Preview as any role** (v1.522.0, replacing preview as purchaser). At
-  sign-in a manager picks Manager or any other role; later, Tweaks (the gear
-  at the bottom right) ▸ Role on the desktop, Profile ▸ Role on the phone. A
+  sign-in a manager picks Manager or any other role; later, the menu under
+  their name at the foot of the sidebar ▸ Role on the desktop (the floating
+  Tweaks gear until v1.534.0), Profile ▸ Role on the phone. A
   banner says "Previewing as <role>." with **Leave preview**. Reads follow the
   previewed role's tabs: the reads already converted to accesses (sell orders,
   activity, payments and the rest) answer only what the role reads even while
@@ -214,6 +215,11 @@ been placed through it.
 - **Replay.** The Guide button in the desktop top bar, for every role, and
   Profile › Getting started on the phone. The phone's install card stays
   hidden while the walkthrough is open.
+- **Managers get their own tour** (v1.534.0). Guide opens seven
+  steps for a manager (not one previewing another role): Home as the queue,
+  reviewing a PO, paying and booking it, pricing and selling, Analysis, and
+  where to replay it. It never opens by itself and ends with Done, not Start
+  an order. A folded sidebar group carries its first child's spotlight.
 
 ## Purchase orders
 
@@ -3719,15 +3725,27 @@ over MCP.
   list (`areas`), and the server leaves every other area out of the rows and
   the counts. An area a later release adds never reaches a tab still open on
   an older bundle, which in v1.317 crashed on opening an Accounting row.
-- Loads as you scroll, with a pinned column head (v1.38.0), and "Open record"
-  opens the record (v1.51.x).
+- Loads as you scroll (v1.38.0), and "Open record" opens the record
+  (v1.51.x). Since v1.534.0 the page is the one scroller: the
+  register grows with its rows under the pinned filter deck, where it used to
+  scroll inside a box under a page that scrolled too.
+- **Readable words for every change** (v1.534.0). The detail's
+  *What happened* names each raw kind (`manager_changed` reads "Manager
+  changed"; a kind added later reads as words until it has its own), changed
+  fields are named in the reader's language, a PO stage move reads "Reviewing
+  → Ready to Pay", and a change of manager or purchaser reads as the
+  sentence the PO's own history uses.
 - Member/permission changes are **absent** — they write no audit rows
   anywhere today.
 
 ## Home
 
-What is waiting on the viewer (v1.350.0). `/` on both shells, and where an
-unknown path lands. The money figures moved to Analysis, below. One request,
+What is waiting on the viewer (v1.350.0). `/` on both shells. An unknown
+path said nothing and showed Home until v1.534.0; now it says
+*Page not found* with a link Home, and a page the viewer's role doesn't open
+lands on Home with a toast naming it ("Inventory › Stock isn't open to your
+role."). A page typed without the `#` (`/analysis`, `/settings`, any page
+root) opens that page instead of Home or the edge's 404. The money figures moved to Analysis, below. One request,
 `GET /api/home`, scoped by the effective role, so a manager previewing as a
 purchaser gets the purchaser's Home over their own work. Every count reads
 the predicate of the page it opens. Home re-reads on returning to the tab and
@@ -3749,9 +3767,13 @@ every two minutes.
   - Tiles for arriving today or tomorrow, packages needing a hand, POs in
     review, purchaser edits to check, commission to pay, sell orders to sign
     off, unlinked payments out, cash flow to add (v1.486.0), and RMB Flow
-    for them.
+    for them. Since v1.534.0 a tile at zero is left out, and with
+    all of them at zero one line says nothing is waiting.
   - The review queue, oldest first, with box-check progress, open AI findings
-    (error and warn) and who has it, plus unacknowledged reverts.
+    (error and warn) and who has it, plus unacknowledged reverts. It has the
+    wide column, with My actions and Inbound beside it (v1.534.0;
+    in the narrow one it was cut off at 1280). A purchaser's open POs have
+    the wide column the same way.
   - Inbound packages, problems first, then by ETA; pickups in transit are
     counted too.
   - Money to move: Ready to Pay and its commission, sell orders awaiting
@@ -3774,7 +3796,11 @@ every two minutes.
 ## Analysis
 
 The money dashboard, at `/analysis` (it was `/dashboard`, the home page,
-until v1.350.0, and that path still resolves). It is one page: the managers'
+until v1.350.0, and that path still resolves). It is called Analysis
+everywhere: the sidebar, its title, Home's *Open Analysis* button and the
+phone (it was also "Team dashboard", "Team numbers", "Team performance" and
+"Your numbers" until v1.534.0). A purchaser's opens on all time,
+since the first record; a manager's on the last 30 days. It is one page: the managers'
 second tab, the stock snapshot, was removed in v1.498.0 (RS-667) in favour of
 Inventory ▸ Data. On the phone it is the Numbers screen, opened from Home.
 
@@ -3816,12 +3842,17 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   the `?range=` presets still resolve to the same dates, and `ytd` means
   since 1 January (it was 365 rolling days). The phone dashboard stays on
   the last 30 days (v1.146.0).
-- **The cashflow chart** shows sales in above the baseline, purchases out
-  below it, and the gross profit on what sold as a line, in day, week or
-  month buckets that follow the span (overridable). Buckets are clipped to
-  the window, so the series sums to the tiles. Hovering gives one tooltip
-  with all three figures for the bucket (v1.146.0; it was a profit-only
-  weekly chart labelled by ISO week number).
+- **Two charts: Cash in and out, and Profit on what sold** (unreleased
+  (RS-746); one Cashflow chart from v1.146.0, and a profit-only weekly chart
+  before it). *Cash in and out* puts sales in above the baseline and
+  purchases out below it; *Profit on what sold* draws the gross profit as
+  bars, a loss in red below the line. Each says its date basis under its
+  title: for a manager, sales and profit on the day each sell order was Done
+  and purchases on the PO date; for a purchaser, their reviewed POs on the
+  PO date. One chart had drawn the profit line over spend bars dated
+  differently, which read as a loss. Day, week or month buckets follow the
+  span (overridable) and are clipped to the window, so each series sums to
+  the tiles.
 - **Three contribution cards** — Cost, Sell orders, Profit — say who drove
   each figure: cost by supplier, purchaser or category; sales and profit by
   customer, "sourced by" or category. Each lists every contributor, largest
@@ -5875,6 +5906,33 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   phone can zoom. Dialogs and phone sheets keep Tab inside them; proof
   uploads and item-type picks work from the keyboard; the phone's capture
   button and every hardware field have accessible names.
+- **The desktop shell, made clearer** (v1.534.0):
+  - Language, density and (for a manager) the role preview moved from the
+    gear floating at the bottom right, which sat over row actions and
+    footers, into a menu opened from the viewer's name at the foot of the
+    sidebar. The language there says it is the viewer's own.
+  - Keyboard: a *Skip to content* link is the first Tab stop; every control
+    that takes focus shows a ring (the strong accent, also on black
+    buttons); the small grey text was darkened to 4.5:1 on every surface.
+  - Sign-in starts with an empty email on a device nobody has signed in on
+    (it showed a made-up address); the last address used on the device is
+    still filled in. The manager's role picker says what each choice does
+    rather than repeating the role's name in a chip.
+  - Settings opens on the section in its address and keeps the open one
+    there (`#/settings?section=roles`), so a copied link lands on it. A
+    member with only Account and Connectors reads a subtitle about their own
+    account, not the workspace.
+  - Settings ▸ General hides the notification switches, Auto-update FX and
+    Fiscal year start, which the server stored but nothing read (RS-751
+    builds them). Display language has its own card saying it is per user;
+    the old copy said it applied to every user. Every field saves as it is
+    changed or left, the model too (no Save button), and a *Saved* toast
+    confirms each.
+  - On Settings ▸ Roles, the Manager role's tabs all read *Can work*, with no
+    *View only* or cost warning: those describe what granting a tab gives,
+    and Manager works everywhere.
+  - An Actions card's *About* picker starts on *All records*, searching every
+    kind of record the viewer can link at once.
 - **The RMB Flow is on the phone too** (v1.310.0): a Home link for managers, the
   book as a screen of its own, and the order's entries inside the PO page's
   Cost Payment and Commission folds. See [RMB Flow](#rmb-flow).

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
 import { useT } from '../lib/i18n';
 import { useAuth } from '../lib/auth';
@@ -11,6 +11,7 @@ import { useLeadsAttention } from '../lib/redditLeads';
 import { refreshActionsCount, useMyActionsCount } from '../lib/actions';
 import { useWebSubNewCount } from '../lib/webSubmissions';
 import { useFbChatSummary } from '../lib/fbChat';
+import { TweaksMenu } from './TweaksPanel';
 import { DESKTOP_VIEW_TO_PATH, hrefFor, onLinkClick, type DesktopViewId } from '../lib/route';
 
 export type DesktopView = DesktopViewId;
@@ -31,8 +32,8 @@ function NavLink({ view, className, label, icon, current, tour, children }: {
   label: string;
   icon: IconName;
   current?: boolean;
-  // The walkthrough's anchor; a parent row targets its child's view, so only
-  // the leaf carries it.
+  // The walkthrough's anchor. A parent row targets its first child's view, so
+  // it carries it only while folded, when that child isn't drawn.
   tour?: boolean;
   children?: ReactNode;
 }) {
@@ -101,6 +102,9 @@ export function Sidebar({ view, folded, onToggleFold }: Props) {
     accounting: reviewCount, actions: actionsCount, leadsReddit: leadsCount, websubmissions: webSubCount, leadsFacebook: fbChatUnread,
   };
   const countOf = (item: ShownLeaf) => counts[item.leaf.id];
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   if (!user) return null;
   const foldLabel = folded ? t('sidebarExpand') : t('sidebarCollapse');
   return (
@@ -145,6 +149,7 @@ export function Sidebar({ view, folded, onToggleFold }: Props) {
                   className={'nav-item nav-parent' + (item.open ? ' open' : '')}
                   label={label}
                   icon={item.parent.icon}
+                  tour={!item.open}
                 >
                   {!!folded && <span className="badge due" title={t(foldedHint, { n: folded })}>{folded}</span>}
                   <span className="nav-caret">
@@ -163,14 +168,27 @@ export function Sidebar({ view, folded, onToggleFold }: Props) {
       ))}
 
       <div className="sidebar-foot">
-        <div className="avatar">{user.initials}</div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="avatar-name">{user.name}</div>
-          <div className="avatar-role">{userRoleName(t, user)}</div>
-        </div>
-        <button className="btn icon sm" onClick={logout} title={t('signOut')}>
+        <button
+          ref={menuButton}
+          type="button"
+          className="user-menu-btn"
+          onClick={() => setMenuOpen(v => !v)}
+          aria-haspopup="dialog"
+          aria-expanded={menuOpen}
+          aria-label={t('userMenuLabel', { name: user.name })}
+          title={t('userMenuHint')}
+        >
+          <span className="avatar">{user.initials}</span>
+          <span className="user-menu-text">
+            <span className="avatar-name">{user.name}</span>
+            <span className="avatar-role">{userRoleName(t, user)}</span>
+          </span>
+          <Icon name="settings" size={13} className="user-menu-cog" />
+        </button>
+        <button type="button" className="btn icon sm" onClick={logout} title={t('signOut')} aria-label={t('signOut')}>
           <Icon name="logout" size={14} />
         </button>
+        {menuOpen && <TweaksMenu onClose={closeMenu} anchor={menuButton} />}
       </div>
     </aside>
   );

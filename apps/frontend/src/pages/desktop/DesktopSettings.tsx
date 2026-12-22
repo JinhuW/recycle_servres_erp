@@ -1,11 +1,11 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
 import type { AccessKey } from '@recycle-erp/shared';
 import { useCan } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { useAppVersion } from '../../lib/useAppVersion';
 import { fmtDate } from '../../lib/format';
-import { readHashQuery } from '../../lib/route';
+import { readHashQuery, replaceHashQuery } from '../../lib/route';
 // The settings panels + their modals/dialogs/shared primitives were extracted
 // verbatim into ./settings/* — pure code-motion, no logic or JSX changes.
 // AccountPanel is the section Settings opens on, so it stays in this chunk;
@@ -51,13 +51,21 @@ export function DesktopSettings({ showToast }: { showToast?: (msg: string, kind?
   const can = useCan();
   const sections = SECTIONS.filter(s => !s.access || can(s.access));
   // `?section=` opens a section directly: the eBay consent comes back to
-  // `#/settings?section=ebay`.
+  // `#/settings?section=ebay`, and the open section stays in the address so
+  // a copied link or a reload lands on it.
   const [picked, setSection] = useState<SectionId>(() => {
     const asked = readHashQuery().get('section');
     return sections.find(s => s.id === asked)?.id ?? 'account';
   });
   // The one open may have gone with an access taken away since.
   const section = sections.some(s => s.id === picked) ? picked : 'account';
+  useEffect(() => {
+    const q = readHashQuery();
+    if (section === 'account') q.delete('section'); else q.set('section', section);
+    replaceHashQuery(q);
+  }, [section]);
+  // Without a workspace section to manage, Settings is only about the viewer.
+  const selfOnly = sections.every(s => !s.access);
   const build = useAppVersion();
 
   return (
@@ -65,7 +73,7 @@ export function DesktopSettings({ showToast }: { showToast?: (msg: string, kind?
       <div className="page-head">
         <div>
           <h1 className="page-title">{t('settings')}</h1>
-          <div className="page-sub">{t('settingsSub')}</div>
+          <div className="page-sub">{t(selfOnly ? 'settingsSubSelf' : 'settingsSub')}</div>
         </div>
       </div>
 
@@ -102,7 +110,7 @@ export function DesktopSettings({ showToast }: { showToast?: (msg: string, kind?
             {section === 'warehouses' && <WarehousesPanel showToast={showToast} />}
             {section === 'customers'  && <CustomersPanel  showToast={showToast} />}
             {section === 'categories' && <CategoriesPanel />}
-            {section === 'general'    && <GeneralPanel />}
+            {section === 'general'    && <GeneralPanel showToast={showToast} />}
             {section === 'ai'         && <AiModelsPanel />}
             {section === 'fx'         && <FxRatesPanel />}
             {section === 'ebay'       && <EbayPanel showToast={showToast} />}

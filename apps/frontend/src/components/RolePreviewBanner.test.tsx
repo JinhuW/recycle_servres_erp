@@ -31,7 +31,7 @@ describe('a previewing manager', () => {
   it('is offered Manager and the previewed role by the picker before any list loads', () => {
     for (const variant of ['desktop', 'mobile'] as const) {
       const html = show(<RolePicker variant={variant} />);
-      expect(html).toContain('Full access');
+      expect(html).toContain('Continue as Manager');
       expect(html).toContain('Continue as Accountant');
     }
   });

@@ -3,21 +3,22 @@ import { Icon } from './components/Icon';
 import { Sidebar, type DesktopView } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
 import { RolePreviewBanner } from './components/RolePreviewBanner';
-import { TweaksPanel } from './components/TweaksPanel';
 import { useAuth } from './lib/auth';
 import { useT } from './lib/i18n';
 import { usePreference } from './lib/preferences';
 import { useEffectiveUser } from './lib/tweaks';
 import {
   useRoute, match, matchPurchaseOrder, matchPoCheck, matchSellOrderPack, navigate, parseShippingRoute,
-  isAuthorizePath, readSafeNext, hrefFor, onLinkClick, replaceRoute, ACCOUNTING_REVIEW_PATH,
+  isAuthorizePath, readSafeNext, replaceRoute, knownDesktopView, ACCOUNTING_REVIEW_PATH,
 } from './lib/route';
 import { api, ApiError } from './lib/api';
 import { showErrorDialog } from './lib/errorToast';
 import { ErrorDialog, useErrorDialogQueue } from './components/ErrorDialog';
 import { useWalkthroughAutoStart, useWalkthroughOpen } from './lib/onboarding';
 import { confirmDiscard } from './lib/unsavedGuard';
-import { desktopRoute } from './lib/shownRoute';
+import { desktopRoute, isSharePath } from './lib/shownRoute';
+import { viewLabelKeys } from './lib/desktopNav';
+import { RouteLink } from './components/RouteLink';
 
 // Eager: the landing view, and the two gates a logged-out or freshly-logged-in
 // user hits before anything else. Making these lazy would only buy a spinner.
@@ -142,10 +143,21 @@ export function DesktopApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, ordersOpen]);
 
-  // In place of the bounced entry, so Back doesn't return to it.
+  // In place of the bounced entry, so Back doesn't return to it. A page the
+  // viewer may not open says so, or the bounce reads as a broken link; Home
+  // is where an eBay-only member always lands, which is not news.
+  const asked = knownDesktopView(path);
   useEffect(() => {
-    if (landing) replaceRoute(landing);
+    if (!landing) return;
+    replaceRoute(landing);
+    if (asked && asked !== 'home' && asked !== shownView) {
+      const page = viewLabelKeys(asked).map(k => t(k)).join(' › ');
+      showToast(page ? t('routeDenied', { page }) : t('routeDeniedAny'), 'warn');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [landing, path]);
+  // An address no page claims, typed or from an old link.
+  const unknownPath = !!user && !pendingRoleChoice && asked === null && !isAuthorizePath(path) && !isSharePath(path);
 
   // Apply 'desktop' class to <html> so the desktop CSS overrides take effect
   // and undo the mobile shell's overflow lock.
@@ -256,10 +268,16 @@ export function DesktopApp() {
 
   return (
     <div className={'app' + (focus ? ' app-focus' : sidebarFolded ? ' sidebar-folded' : '')}>
+      {/* Hash-routed, so not an href: a `#main` link would read as a route. */}
+      {!focus && (
+        <button type="button" className="skip-link" onClick={() => document.getElementById('main-content')?.focus()}>
+          {t('skipToContent')}
+        </button>
+      )}
       {!focus && (
         <Sidebar view={shownView} folded={sidebarFolded} onToggleFold={() => setSidebarFolded(!sidebarFolded)} />
       )}
-      <main className="main">
+      <main className="main" id="main-content" tabIndex={-1}>
         {!focus && <Topbar />}
         {!focus && <RolePreviewBanner />}
         <div className={'page'
@@ -278,7 +296,7 @@ export function DesktopApp() {
           <Suspense fallback={<FormSkeleton fields={8} />}>
             {/* About to move: what stands here must not mount, or it would ask for what the reader can't have. */}
             {landing ? <FormSkeleton fields={8} /> : <>
-            {shownView === 'home'       && <DesktopHome />}
+            {shownView === 'home'       && (unknownPath ? <NotFound path={path} /> : <DesktopHome />)}
             {shownView === 'analysis'   && <DesktopDashboard />}
             {shownView === 'actions'    && <DesktopActions showToast={showToast} />}
             {shownView === 'submit'     && (
@@ -334,8 +352,6 @@ export function DesktopApp() {
         <ErrorDialog key={errorDialog.seq} content={errorDialog} onClose={dismissErrorDialog} />
       )}
 
-      <TweaksPanel />
-
       {walkthroughOpen && !focus && (
         <Suspense fallback={null}>
           <Walkthrough
@@ -348,3 +364,18 @@ export function DesktopApp() {
   );
 }
 
+
+function NotFound({ path }: { path: string }) {
+  const { t } = useT();
+  return (
+    <div className="page-head">
+      <div>
+        <h1 className="page-title">{t('routeNotFoundTitle')}</h1>
+        <div className="page-sub">{t('routeNotFoundSub', { path })}</div>
+        <RouteLink to="/" className="btn" style={{ marginTop: 14 }}>
+          <Icon name="dashboard" size={14} /> {t('routeNotFoundHome')}
+        </RouteLink>
+      </div>
+    </div>
+  );
+}

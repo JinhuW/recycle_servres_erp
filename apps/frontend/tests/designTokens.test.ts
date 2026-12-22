@@ -65,10 +65,16 @@ describe('design tokens cascade', () => {
 
   it('draws a keyboard focus ring of at least 3:1 on every surface', () => {
     const ring = token('--focus-ring');
-    expect(ring).toBe('0 0 0 2px var(--bg-elev), 0 0 0 4px var(--accent)');
-    const accent = token('--accent');
+    expect(ring).toBe('0 0 0 2px var(--bg-elev), 0 0 0 4px var(--accent-strong)');
+    const accent = token('--accent-strong');
     for (const surface of ['--bg-elev', '--bg', '--bg-soft']) {
       expect(contrast(accent, token(surface))).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('keeps the small grey text readable, 4.5:1 on every surface', () => {
+    for (const surface of ['--bg-elev', '--bg', '--bg-soft']) {
+      expect(contrast(token('--fg-subtle'), token(surface))).toBeGreaterThanOrEqual(4.5);
     }
   });
 

@@ -214,7 +214,7 @@ export function RolesPanel() {
                 {role.locked ? (
                   <>
                     <div className="help roles-note">{t('rolesManagerAll')} {t('rolesManagerOnly')}</div>
-                    <AccessGrid held={GRANTABLE_ACCESS} readOnly />
+                    <AccessGrid held={GRANTABLE_ACCESS} readOnly worksAll />
                   </>
                 ) : (
                   <>

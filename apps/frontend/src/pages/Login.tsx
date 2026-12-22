@@ -16,15 +16,16 @@ type DemoAccount = { id: string; email: string; name: string; initials: string; 
 type Props = { initialPicking?: boolean; variant?: 'mobile' | 'desktop' };
 
 // Browser-local memory of the last email that signed in successfully on this
-// device. Pre-fills the email field so returning users don't retype it.
+// device. Pre-fills the email field so returning users don't retype it; a
+// device nobody has signed in on starts empty, not with a made-up address
+// that has to be cleared first.
 const LAST_LOGIN_EMAIL_KEY = 'rs.lastLoginEmail';
-const DEFAULT_LOGIN_EMAIL = 'user@recycleservers.com';
 
 function readLastLoginEmail(): string {
   try {
-    return window.localStorage.getItem(LAST_LOGIN_EMAIL_KEY) || DEFAULT_LOGIN_EMAIL;
+    return window.localStorage.getItem(LAST_LOGIN_EMAIL_KEY) ?? '';
   } catch {
-    return DEFAULT_LOGIN_EMAIL;
+    return '';
   }
 }
 
@@ -198,6 +199,8 @@ export function Login({ initialPicking = false, variant = 'mobile' }: Props) {
                   <label className="label">{t('workEmail')}</label>
                   <input
                     className="input"
+                    type="email"
+                    autoComplete="username"
                     value={email}
                     onChange={e => setEmail(e.target.value)}
                     placeholder="you@recycleservers.io"
@@ -325,7 +328,8 @@ export function Login({ initialPicking = false, variant = 'mobile' }: Props) {
 
               <div className="ph-field" style={{ marginTop: 0 }}>
                 <label>{t('workEmail')}</label>
-                <input className="input" value={email} onChange={e => setEmail(e.target.value)} autoCapitalize="off" autoCorrect="off" />
+                <input className="input" type="email" autoComplete="username" placeholder="you@recycleservers.io"
+                       value={email} onChange={e => setEmail(e.target.value)} autoCapitalize="off" autoCorrect="off" />
               </div>
               <div className="ph-field">
                 <label>{t('password')}</label>
