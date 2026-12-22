@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-22
 reporter: jinhu
 branch: JinhuW/link-payment-selfpay-prompt
-pr:
+pr: 1443
 version: 1.543.0
 related: []
 ---
