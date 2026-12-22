@@ -2,13 +2,13 @@
 id: RS-745
 title: Inventory, Transfers and Market: honest counts and denser tables
 type: bug
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-21
 reporter: jinhu
-branch: JinhuW/ui-review-tickets
+branch: JinhuW/rs-745-inventory
 pr:
-version:
+version: 1.537.0
 related: []
 ---
 

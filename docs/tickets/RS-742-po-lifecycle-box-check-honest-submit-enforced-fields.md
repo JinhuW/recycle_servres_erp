@@ -7,7 +7,7 @@ priority: P1
 created: 2026-12-21
 reporter: jinhu
 branch: JinhuW/rs-742-po
-pr:
+pr: 1435
 version: 1.536.0
 related: []
 ---

@@ -1861,17 +1861,17 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 (v1.137.0); like Sold, they are reachable through an explicit status filter.
 
 - **In-transit lots count at a warehouse only once they are there**
-  (unreleased, RS-745). A transfer stamps the destination on a lot as it
+  (v1.537.0, RS-745). A transfer stamps the destination on a lot as it
   leaves, and a PO line In Transit already names its warehouse, but neither is
   on that shelf yet. The warehouse pills and the warehouse filter leave In
   Transit lots out; each pill shows "+N inbound" for the products on their way,
   and the product row says "in transit to DAL". They count once received.
-- **A denser stock table** (unreleased, RS-745). Product name and spec sit on
+- **A denser stock table** (v1.537.0, RS-745). Product name and spec sit on
   two short lines, the part # stays on one, a short code shows only when a lot
   recorded one, and the counts read "1 lot · 1 PO". The cost column is *Unit
   cost*; *Total cost* (off by default) and *Margin* (sell price against the
   average unit cost) are in the Columns menu.
-- **Print a lot's label from stock** (unreleased, RS-745): a printer button on
+- **Print a lot's label from stock** (v1.537.0, RS-745): a printer button on
   each lot in the expanded product and *Print label* on the item page print
   the same label Review mode prints for a checked product (PO-x #n, part #,
   spec, units), to the label printer when it is connected, else the print
@@ -3685,7 +3685,7 @@ status guard.
   `prior_status` its transfer recorded, Reviewing or Done — instead of
   promoting every line to Done; reopen accepts either. The transfer-orders list
   pages by cursor (`?limit=&cursor=`) instead of stopping at 200.
-- **Confirm received asks first and takes a count per line** (unreleased,
+- **Confirm received asks first and takes a count per line** (v1.537.0,
   RS-745). Each in-transit lot is listed with an Arrived qty, preset to what
   was sent. A lot counted short lands what arrived and keeps the rest in
   transit, and the order stays Pending until everything is in. The transfer
@@ -3707,7 +3707,7 @@ over MCP.
   as sources in its confidence note. It says "no cost data" and "no feed
   connected" instead, and counts only the team's own sales.
 - A line can be priced while the buy can still change (v1.54.0).
-- **Needs price, honest red, live max buy** (unreleased, RS-745). A *Needs
+- **Needs price, honest red, live max buy** (v1.537.0, RS-745). A *Needs
   price* filter lists the parts with no price; every sort puts unpriced parts
   after priced ones. Last paid is green on target, amber when a little over
   the max buy, and red only when the buy gave away more than half the target
