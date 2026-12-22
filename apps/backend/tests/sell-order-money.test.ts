@@ -119,4 +119,41 @@ describe('sell order money state', () => {
       inventoryId: lot.id, requested: 1, free: 0, committed: lot.qty, sellOrderId: held,
     });
   });
+
+  // Inventory's free stock is what the take dialog offers: units a committed
+  // order holds are counted as held, not in stock.
+  it('counts units committed elsewhere as held on the inventory row', async () => {
+    const lot = await freeSellableLine(mgr, 2);
+    const held = await createSellOrderOn(mgr, lot.id, 'MONEY-5', 1, 90);
+    expect((await toStatus(held, 'Shipped')).status).toBe(200);
+    const [{ part_number: pn }] = await getTestDb()<{ part_number: string }[]>`
+      SELECT part_number FROM order_lines WHERE id = ${lot.id}`;
+    type Group = {
+      qty: number; qty_in_stock: number; qty_reviewing: number; qty_in_transit: number; qty_held: number;
+      lines: { id: string; committed_qty?: number }[];
+    };
+    const r = await api<{ products: Group[] }>('GET', `/api/inventory/products?q=${encodeURIComponent(pn)}`, { token: mgr });
+    const g = r.body.products.find(p => p.lines.some(l => l.id === lot.id))!;
+    expect(g.lines.find(l => l.id === lot.id)!.committed_qty).toBe(1);
+    expect(g.qty_held).toBeGreaterThanOrEqual(1);
+    expect(g.qty_in_stock + g.qty_reviewing + g.qty_in_transit + g.qty_held).toBe(g.qty);
+  });
+
+  // Stock that dropped on the lot itself, with nobody else holding it, is
+  // still a marked line the take dialog can explain.
+  it('says which line asks for more than the lot now has', async () => {
+    const lot = await freeSellableLine(mgr, 1);
+    const r = await api<{ code?: string; conflict?: Record<string, unknown> }>('POST', '/api/sell-orders', {
+      token: mgr,
+      body: {
+        customerId: await firstCustomerId(mgr),
+        lines: [{ inventoryId: lot.id, category: 'RAM', label: 'x', qty: lot.qty + 5, unitPrice: 90 }],
+      },
+    });
+    expect(r.status).toBe(400);
+    expect(r.body.code).toBe('committed_elsewhere');
+    expect(r.body.conflict).toMatchObject({
+      inventoryId: lot.id, requested: lot.qty + 5, free: lot.qty, committed: 0, sellOrderId: null,
+    });
+  });
 });

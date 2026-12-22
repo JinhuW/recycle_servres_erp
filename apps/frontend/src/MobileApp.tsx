@@ -954,10 +954,12 @@ function Shell() {
   // nothing. Render these alongside each of those screens too. Fixed
   // positioning anchors them to the viewport regardless of which screen's root
   // is mounted.
-  const overlayEl = (
+  // On the capture screens the bottom holds the buttons the user taps next
+  // (Add product, Save & add another), so the toast drops in from the top.
+  const overlay = (atTop: boolean) => (
     <>
       {toast && (
-        <div className="ph-toast-wrap" style={{ position: 'fixed', left: 16, right: 16, bottom: 96, display: 'flex', justifyContent: 'center', zIndex: 50 }}>
+        <div className={'ph-toast-wrap' + (atTop ? ' top' : '')}>
           <div className={'ph-toast ' + (toast.kind || '')}>
             <Icon name={toast.kind === 'warn' ? 'alert' : 'check2'} size={14} /><span>{toast.msg}</span>
           </div>
@@ -987,7 +989,7 @@ function Shell() {
           onClose={cancelCapture}
           onBack={goBack}
         />
-        {overlayEl}
+        {overlay(true)}
       </>
     );
   }
@@ -1026,7 +1028,7 @@ function Shell() {
             onRemoveSaved: removeSavedPhoto,
           }}
         />
-        {overlayEl}
+        {overlay(true)}
       </>
     );
   }
@@ -1042,7 +1044,7 @@ function Shell() {
           onSubmit={submitOrder}
           onCancel={cancelCapture}
         />
-        {overlayEl}
+        {overlay(true)}
       </>
     );
   }
@@ -1159,7 +1161,7 @@ function Shell() {
         </Suspense>
       )}
 
-      {overlayEl}
+      {overlay(false)}
     </div>
   );
 }

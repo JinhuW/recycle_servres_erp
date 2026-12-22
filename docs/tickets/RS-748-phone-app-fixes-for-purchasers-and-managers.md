@@ -7,7 +7,7 @@ priority: P1
 created: 2026-12-21
 reporter: jinhu
 branch: JinhuW/rs-748-phone
-pr:
+pr: 1440
 version: 1.541.0
 related: []
 ---

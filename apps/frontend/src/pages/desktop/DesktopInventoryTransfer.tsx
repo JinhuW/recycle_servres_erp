@@ -149,7 +149,7 @@ export function DesktopInventoryTransfer({ items, warehouses, onClose, onSaved }
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 15, fontWeight: 600 }}>
-              {t('transferTitle', { n: items.length })}
+              {items.length === 1 ? t('transferTitleOne') : t('transferTitle', { n: items.length })}
             </div>
             <div style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
               {t('transferSubtitle')}

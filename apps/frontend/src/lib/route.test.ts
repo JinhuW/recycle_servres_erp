@@ -32,8 +32,10 @@ describe('real-path launches', () => {
     }
   });
 
-  it('still reads any other real path as home, and the hash first', () => {
-    at('/vnc/homelab-1'); expect(readPath()).toBe('/');
+  it('reads an unknown real path as itself, so it is not found, and the hash first', () => {
+    at('/vnc/homelab-1'); expect(readPath()).toBe('/vnc/homelab-1');
+    expect(knownDesktopView('/vnc/homelab-1')).toBeNull();
+    at('/login'); expect(readPath()).toBe('/');
     at('/inventory', '#/market'); expect(readPath()).toBe('/market');
   });
 

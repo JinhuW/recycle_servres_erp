@@ -13,6 +13,7 @@ import type { EbayLink } from '../../lib/api';
 import { EbayChips } from './ebay/EbayChips';
 import { SendToEbayButton } from './ebay/SendToEbayButton';
 import { lineSpecLabel } from '../../lib/lineGroups';
+import { splitLotLetters } from '../../lib/productNo';
 import { PrintStockLabelButton } from './LabelPrint';
 import { isInventorySortCol, productLabel, productSpec, sortProductGroups, type InventorySortCol } from '@recycle-erp/shared';
 
@@ -33,6 +34,8 @@ export type ProductLot = {
   warehouse_id: string | null;
   warehouse_short: string | null;
   qty: number;
+  // Units committed elsewhere; absent without the sell-orders view.
+  committed_qty?: number;
   status: string;
   image_url: string | null;
   serial_number: string | null;
@@ -81,6 +84,8 @@ export type ProductGroup = {
   qty: number;
   qty_in_transit: number;
   qty_in_stock: number;
+  // Units committed sell orders and live listings hold; not in stock to take.
+  qty_held?: number;
   qty_reviewing: number;
   lot_count: number;
   po_count: number;
@@ -193,8 +198,8 @@ export function InventoryProductTable({
   // The server already sent these sorted. Re-sorting what is here answers a
   // header click at once, and is a no-op once the refetch lands.
   const rows = sort.dir && isInventorySortCol(sort.col) ? sortProductGroups(groups, sort.col, sort.dir) : groups;
-  const sortableTh = (col: InventorySortCol, label: string, align?: 'right') => (
-    <SortTh col={col} sort={sort} onSort={onSort} align={align}>{label}</SortTh>
+  const sortableTh = (col: InventorySortCol, label: string, align?: 'right', className?: string) => (
+    <SortTh col={col} sort={sort} onSort={onSort} align={align} className={className}>{label}</SortTh>
   );
 
   // toggle(chevron+checkbox) + product + lots + last collected are always
@@ -212,7 +217,7 @@ export function InventoryProductTable({
 
   return (
     <>
-    <table className="table">
+    <table className="table inv-groups">
       <thead>
         <tr>
           <th style={{ width: 56 }}>
@@ -230,7 +235,7 @@ export function InventoryProductTable({
               />
             )}
           </th>
-          {sortableTh('product', t('iptProduct'))}
+          {sortableTh('product', t('iptProduct'), undefined, 'inv-pin-product')}
           {cols.partNumber && sortableTh('partNumber', t('partNumber'))}
           {cols.qty && sortableTh('qty', t('qty'), 'right')}
           {sortableTh('lots', t('iptLots'))}
@@ -249,6 +254,7 @@ export function InventoryProductTable({
           const pns = g.part_numbers ?? [];
           const manyPns = pns.length > 1;
           const sellableLots = g.lines.filter((l) => SELLABLE.has(l.status));
+          const letters = isOpen ? splitLotLetters(g.lines) : new Map<string, string>();
           const allSelected = sellableLots.length > 0 && sellableLots.every((l) => selected.has(l.id));
           return (
             <Fragment key={g.key}>
@@ -275,7 +281,7 @@ export function InventoryProductTable({
                     />
                   </div>
                 </td>
-                <td>
+                <td className="inv-pin-product">
                   <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
                     {cols.category && (
                       <span className={'chip ' + categoryChip(g.category)} style={{ fontSize: 10.5 }}>
@@ -316,6 +322,7 @@ export function InventoryProductTable({
                         g.qty_in_stock ? t('iptInStockN', { n: g.qty_in_stock }) : null,
                         g.qty_in_transit ? t('iptInTransitN', { n: g.qty_in_transit }) : null,
                         g.qty_reviewing ? t('iptReviewingN', { n: g.qty_reviewing }) : null,
+                        g.qty_held ? t('iptHeldN', { n: g.qty_held }) : null,
                       ].filter(Boolean).join(' · ')}
                     </div>
                   </td>
@@ -386,7 +393,7 @@ export function InventoryProductTable({
                     }}>
                       {t('iptLotsIn', { name: productLabel(g) })}
                     </div>
-                    <table className="table" style={{
+                    <table className="table inv-lot-table" style={{
                       background: 'var(--bg-elev)', border: '1px solid var(--border)', borderRadius: 8,
                     }}>
                       <thead>
@@ -408,6 +415,7 @@ export function InventoryProductTable({
                       </thead>
                       <tbody>
                         {g.lines.map((l) => {
+                          const letter = letters.get(l.id);
                           const lotSellable = SELLABLE.has(l.status);
                           const lotSelected = selected.has(l.id);
                           return (
@@ -446,7 +454,7 @@ export function InventoryProductTable({
                                         style={{ marginLeft: 4 }}
                                         title={t('sodPoLineTitle', { po: l.order_id, n: l.po_line_no })}
                                       >
-                                        #{l.po_line_no}
+                                        #{l.po_line_no}{letter}
                                       </span>
                                     )}
                                   </span>
@@ -495,7 +503,12 @@ export function InventoryProductTable({
                                 </td>
                               )}
                               {cols.qty && (
-                                <td className="num mono" style={{ fontWeight: 600 }}>{l.qty}</td>
+                                <td className="num mono" style={{ fontWeight: 600 }}>
+                                  {l.qty}
+                                  {lotSellable && !!l.committed_qty && (
+                                    <div className="inv-lot-held">{t('iptHeldN', { n: Math.min(l.qty, l.committed_qty) })}</div>
+                                  )}
+                                </td>
                               )}
                               <td><span className={'chip dot ' + statusTone(l.status)}>{poStatusLabel(l.status, t)}</span></td>
                               {seesEbay && (

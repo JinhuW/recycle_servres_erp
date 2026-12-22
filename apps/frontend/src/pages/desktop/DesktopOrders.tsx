@@ -13,7 +13,7 @@ import { accountingForOrderPath, navigate, paymentsForOrderPath, takeHashParam }
 import { paymentGap } from '../../lib/paymentGap';
 import { RouteLink } from '../../components/RouteLink';
 import { fmtUSD0, fmtUSD, fmtDateShort, fmt0 } from '../../lib/format';
-import { costPayerLabel, inTransitDetail, payerUnbacked, profitTone, trackingNote, categoryName, poStatusLabel } from '../../lib/orderPresentation';
+import { costPayerLabel, inTransitDetail, listedProfit, payerUnbacked, profitTone, trackingNote, categoryName, poStatusLabel } from '../../lib/orderPresentation';
 import { statusTone, isCompleted, LIFECYCLE_STATUS, SOLD_LABEL, WORKFLOW_STAGES } from '../../lib/status';
 import { categoryFilterOptions } from '../../lib/lookups';
 import { BUSINESS_ACCOUNT, NO_WAREHOUSE, facetCounts, matchesPayment, matchesWarehouse, payerOptions, paymentPickOrAll, warehouseOptions } from '../../lib/poFacets';
@@ -796,7 +796,8 @@ export function DesktopOrders({ onToast }: Props) {
                         />
                       </td>
                       <td className="num mono" style={{ display: isVis('revenue') ? undefined : 'none' }}>
-                        {fmtUSD0(o.revenue, locale)}
+                        {/* Nothing priced is no revenue figure, not $0 of it (the phone's rule). */}
+                        {listedProfit(o) === null ? <span className="muted">—</span> : fmtUSD0(o.revenue, locale)}
                         {/* Revenue counts priced lines only, so a PO nobody has
                             priced reads $0 against a real cost. Say why. */}
                         {unpriced > 0 && (
@@ -809,7 +810,7 @@ export function DesktopOrders({ onToast }: Props) {
                           </div>
                         )}
                       </td>
-                      <td className={'num mono ' + profitTone(o.profit)} style={{ display: isVis('profit') ? undefined : 'none' }}>{fmtUSD0(o.profit, locale)}</td>
+                      <td className={'num mono ' + (listedProfit(o) === null ? 'muted' : profitTone(o.profit))} style={{ display: isVis('profit') ? undefined : 'none' }}>{listedProfit(o) === null ? '—' : fmtUSD0(o.profit, locale)}</td>
                       {isManager && (
                         <td className={'num mono' + (o.realized ? ' ' + profitTone(o.realized.profit) : ' muted')} style={{ display: isVis('realized') ? undefined : 'none' }}>
                           {o.realized ? fmtUSD0(o.realized.profit, locale) : '—'}
@@ -854,13 +855,19 @@ export function DesktopOrders({ onToast }: Props) {
                           >
                             <Icon name="download" size={12} />
                           </button>
-                          <RouteLink
-                            to={'/purchase-orders/' + o.id}
-                            className="btn icon sm"
-                            title={isCompleted(o.status) ? t('viewOrder') : t('editOrder')}
-                          >
-                            <Icon name={isCompleted(o.status) ? 'eye' : 'edit'} size={12} />
-                          </RouteLink>
+                          {(() => {
+                            // A purchaser's PO under review opens view only, as on the phone.
+                            const viewOnly = isCompleted(o.status) || (!isManager && o.status === 'Reviewing');
+                            return (
+                              <RouteLink
+                                to={'/purchase-orders/' + o.id}
+                                className="btn icon sm"
+                                title={viewOnly ? t('viewOrder') : t('editOrder')}
+                              >
+                                <Icon name={viewOnly ? 'eye' : 'edit'} size={12} />
+                              </RouteLink>
+                            );
+                          })()}
                         </div>
                       </td>
                     </tr>

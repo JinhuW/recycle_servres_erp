@@ -1123,7 +1123,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
             setTransferItems(null);
             clearSelection();
             refetchInventory();
-            showToast?.(t('transferredToast', { n, warehouse: destShort }), 'success');
+            showToast?.(n === 1 ? t('transferredToastOne', { warehouse: destShort }) : t('transferredToast', { n, warehouse: destShort }), 'success');
           }}
         />
       )}
@@ -1306,7 +1306,7 @@ function InventoryQuickView({
             <QVCell label={t('condition')} value={item.condition} borderLeft />
             <QVCell label={t('fieldPartNumber')} value={<>
               <span className="mono" style={{ fontSize: 12 }}>{item.part_number ?? '—'}</span>
-              {item.category === 'RAM' && <div style={{ fontSize: 11, marginTop: 4 }}>{t('ramShortCode')}: {item.short_code ?? t('ramShortCodeUnknown')}</div>}
+              {item.category === 'RAM' && item.short_code && <div style={{ fontSize: 11, marginTop: 4 }}>{t('ramShortCode')}: {item.short_code}</div>}
             </>} borderTop />
             {showsPrice && (
               <QVCell label={t('sellPrice')} value={

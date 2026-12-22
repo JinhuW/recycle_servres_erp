@@ -164,3 +164,9 @@ export function lineSpecLabel(l: SpecFields): string | null {
   if (l.category === 'HDD') return `${l.brand ?? ''} ${l.capacity ?? ''} ${l.rpm ? l.rpm + 'rpm' : ''}`.trim();
   return null;
 }
+
+/** Whether a line has anything to be named by yet. A drive with no brand still
+ *  reads by its capacity and interface; only an empty one is "Not filled in". */
+export function lineIsNamed(l: SpecFields & { description?: string | null }): boolean {
+  return !!(lineSpecLabel(l) || (l.description ?? '').trim());
+}

@@ -52,18 +52,22 @@ describe('shownNav', () => {
     expect(leads('manager', 'websubmissions')?.open).toBe(true);
     expect(leads('manager', 'websubmissions')?.children.map(c => c.active)).toEqual([false, true, false]);
     expect(leads('manager', 'leadsFacebook')?.children.map(c => c.active)).toEqual([false, false, true]);
-    expect(leads('purchaser', 'home')?.children.map(c => c.leaf.id)).toEqual(['leadsReddit']);
+    expect(leads('purchaser', 'home')?.children.map(c => c.leaf.id)).toEqual(['leadsReddit', 'coordinator']);
     // Only ever a child now, never its own top-level row.
     expect(shownNav(held('manager'), 'home').flatMap(g => g.items)
       .some(i => i.kind === 'leaf' && i.leaf.id === 'websubmissions')).toBe(false);
   });
 
-  it('gives purchasers the Facebook pool and Settings, with no Reddit monitor', () => {
+  it('gives purchasers the Facebook pool under Leads, not Oversight, with no Reddit monitor', () => {
     const items = oversight('purchaser', 'home')?.items ?? [];
-    expect(items.map(i => (i.kind === 'leaf' ? i.leaf.id : i.parent.tKey))).toEqual(['nav_monitors', 'settings']);
-    const parent = items.find((i): i is ShownParent => i.kind === 'parent');
-    expect(parent?.children.map(c => c.leaf.id)).toEqual(['coordinator']);
-    expect(parent?.target).toBe('coordinator');
+    expect(items.map(i => (i.kind === 'leaf' ? i.leaf.id : i.parent.tKey))).toEqual(['settings']);
+    const fb = leaf('purchaser', 'coordinator', 'coordinator');
+    expect(fb?.leaf.tKey).toBe('nav_fb_accounts');
+    expect(fb?.active).toBe(true);
+    expect(viewLabelKeys('coordinator', held('purchaser'))).toEqual(['nav_leads', 'nav_fb_accounts']);
+    // Whoever runs the fleet keeps it as a monitor.
+    expect(viewLabelKeys('coordinator', held('manager'))).toEqual(['nav_monitors', 'nav_coordinator']);
+    expect(leaf('manager', 'home', 'coordinator')?.leaf.tKey).toBe('nav_coordinator');
   });
 
   it('shows Monitors closed elsewhere, pointing at Facebook', () => {

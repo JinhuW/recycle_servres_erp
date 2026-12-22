@@ -33,7 +33,7 @@ import { savedLineEdits } from './submit/editLine';
 import { usePreference } from '../../lib/preferences';
 import { lookupChips } from '../../lib/useChipFill';
 import { useMarketLookup } from '../../lib/useMarketLookup';
-import { groupLines, shouldGroup, pricedTotals, lineSpecLabel } from '../../lib/lineGroups';
+import { groupLines, shouldGroup, pricedTotals, lineSpecLabel, lineIsNamed } from '../../lib/lineGroups';
 import { CostTape } from '../../components/CostTape';
 import { useEffectiveUser } from '../../lib/tweaks';
 import { cascadePatch, synthesizePartNumber, serialIssue } from '@recycle-erp/shared';
@@ -1011,7 +1011,7 @@ function OrderForm({
             {lines.map((l, i) => {
               const lQty = Number(l.qty) || 0;
               const lCost = Number(l.unitCost) || 0;
-              const filled = !!l.brand || !!l.description;
+              const filled = lineIsNamed(l);
               const isActive = i === activeIdx;
               return (
                 <tr

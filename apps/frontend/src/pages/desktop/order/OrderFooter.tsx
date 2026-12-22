@@ -26,6 +26,8 @@ type Props = {
   saving: boolean;
   /** False on a clean page: Save greys out rather than offer a no-op. */
   hasChanges: boolean;
+  /** A view-only page: no Cancel or Save until there is something to save. */
+  viewOnly?: boolean;
   saveTitle?: string;
   locale: string;
 };
@@ -67,7 +69,7 @@ export function OrderFooter(p: Props) {
           </span>
         )}
       </div>
-      <div className="oe-foot-actions">
+      {(!p.viewOnly || p.hasChanges) && <div className="oe-foot-actions">
         <button className="btn" onClick={p.onCancel}>{t('cancel')}</button>
         {/* Only ever shown for photos whose upload failed: a queued photo on a
             line that has no id yet is waiting for Save, not for this. */}
@@ -80,7 +82,7 @@ export function OrderFooter(p: Props) {
           <Icon name="check2" size={14} />
           {' '}{p.saving ? '…' : t('save')}
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

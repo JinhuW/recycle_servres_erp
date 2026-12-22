@@ -120,7 +120,7 @@ export function DesktopClients({ showToast }: { showToast: (m: string, k?: 'succ
           <h1 className="page-title">{t('cliTitle')}</h1>
           <p className="page-sub">{t('cliSub', { n: counts.total })}</p>
         </div>
-        <div className="page-head-actions">
+        <div className="page-actions" style={{ alignItems: 'center' }}>
           <div className="settings-search">
             <Icon name="search" size={13} />
             <input

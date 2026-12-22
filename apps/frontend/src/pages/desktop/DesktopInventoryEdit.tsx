@@ -650,7 +650,7 @@ function DetailsPanel({
                 </Spec>
               )}
 
-              {cat === 'RAM' && <RamShortCode line={draft} />}
+              {cat === 'RAM' && <RamShortCode line={draft} quiet />}
               <div className="divider" />
 
               <div className="grid-2">
@@ -970,7 +970,7 @@ function SpecFacts({ item }: { item: DetailRow }) {
   return (
     <>
       <div className="grid-2">{rows.map(([label, value]) => <Row key={label} label={label} value={value || null} />)}</div>
-      {cat === 'RAM' && <RamShortCode line={item} />}
+      {cat === 'RAM' && <RamShortCode line={item} quiet />}
       <div className="divider" />
       <div className="grid-2">
         <Row label={t('partNumber')} value={item.part_number || null} />

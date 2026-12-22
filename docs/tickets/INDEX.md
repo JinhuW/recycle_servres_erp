@@ -5,6 +5,7 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-756](./RS-756-ui-review-follow-ups-found-by-the-verification-pass.md) | done | bug | P2 | UI review follow-ups found by the verification pass | — |
 | [RS-755](./RS-755-sign-off-sell-orders-from-the-phone.md) | backlog | story | P3 | Sign off sell orders from the phone | — |
 | [RS-754](./RS-754-client-picker-on-submit-and-at-hand-off.md) | backlog | story | P3 | Client picker on Submit and at hand-off | — |
 | [RS-753](./RS-753-submit-order-as-one-flow-ending-at-in-transit.md) | backlog | story | P3 | Submit order as one flow ending at In Transit | — |
@@ -12,7 +13,7 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-751](./RS-751-build-the-hidden-settings-general-notifications-dail.md) | backlog | story | P3 | Build the hidden Settings General notifications, daily FX and fiscal year | — |
 | [RS-750](./RS-750-offline-capture-queue-for-the-phone-app.md) | backlog | story | P3 | Offline capture queue for the phone app | — |
 | [RS-749](./RS-749-i18n-completeness-and-design-system-first-pass.md) | done | task | P2 | i18n completeness and design-system first pass | 1.538.0 |
-| [RS-748](./RS-748-phone-app-fixes-for-purchasers-and-managers.md) | done | bug | P1 | Phone app fixes for purchasers and managers | — |
+| [RS-748](./RS-748-phone-app-fixes-for-purchasers-and-managers.md) | done | bug | P1 | Phone app fixes for purchasers and managers | 1.541.0 |
 | [RS-747](./RS-747-leads-and-monitors-plain-language-not-connected-and.md) | done | bug | P2 | Leads and Monitors: plain-language not-connected and empty states | 1.535.0 |
 | [RS-746](./RS-746-shell-home-analysis-activity-and-settings-clarity.md) | done | bug | P2 | Shell, Home, Analysis, Activity and Settings clarity | 1.534.0 |
 | [RS-745](./RS-745-inventory-transfers-and-market-honest-counts-and-den.md) | done | bug | P2 | Inventory, Transfers and Market: honest counts and denser tables | 1.537.0 |

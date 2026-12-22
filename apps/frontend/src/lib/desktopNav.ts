@@ -12,6 +12,9 @@ export interface NavLeaf {
   badge?: string;
   // Views reached through this entry's own tabs; they keep it lit.
   alsoActiveOn?: readonly DesktopViewId[];
+  /** Whoever lacks `without` finds the entry under the `parent` entry instead,
+   *  named `tKey`: for them the page is work, not something they oversee. */
+  workUnder?: { parent: string; without: AccessKey; tKey: string };
 }
 
 // A second level: the children show only while one of them is the page, and
@@ -96,7 +99,10 @@ export const DESKTOP_NAV: readonly NavGroup[] = [
         tKey: 'nav_monitors',
         icon: 'eye',
         children: [
-          { id: 'coordinator', tKey: 'nav_coordinator', icon: 'shield', access: 'fleet.view' },
+          // A purchaser takes a Facebook account here to buy on Marketplace;
+          // only someone who runs the fleet watches it as a monitor.
+          { id: 'coordinator', tKey: 'nav_coordinator', icon: 'shield', access: 'fleet.view',
+            workUnder: { parent: 'nav_leads', without: 'fleet.control', tKey: 'nav_fb_accounts' } },
           { id: 'tracker',     tKey: 'nav_tracker',     icon: 'pulse',  access: 'tracker.view' },
           { id: 'wechat',      tKey: 'nav_wechat',      icon: 'chats',  access: 'wechat.view' },
         ],
@@ -131,6 +137,10 @@ function opens(access: AccessKey | null, held: readonly AccessKey[]): boolean {
   return access === null ? !isEbayOnly(held) : held.includes(access);
 }
 
+const ALL_LEAVES: readonly NavLeaf[] = DESKTOP_NAV.flatMap(g => g.items.flatMap(i => ('children' in i ? [...i.children] : [i])));
+
+const movedFor = (l: NavLeaf, held: readonly AccessKey[]) => !!l.workUnder && !held.includes(l.workUnder.without);
+
 function showLeaves(leaves: readonly NavLeaf[], held: readonly AccessKey[], view: DesktopViewId): ShownLeaf[] {
   return leaves
     .filter(l => opens(l.access, held))
@@ -139,6 +149,7 @@ function showLeaves(leaves: readonly NavLeaf[], held: readonly AccessKey[], view
 
 /** The sidebar as someone holding `held` sees it on one view. */
 export function shownNav(held: readonly AccessKey[], view: DesktopViewId): ShownGroup[] {
+  const moved = ALL_LEAVES.filter(l => movedFor(l, held));
   const groups: ShownGroup[] = [];
   for (const g of DESKTOP_NAV) {
     const items: (ShownLeaf | ShownParent)[] = [];
@@ -147,7 +158,10 @@ export function shownNav(held: readonly AccessKey[], view: DesktopViewId): Shown
         items.push(...showLeaves([item], held, view));
         continue;
       }
-      const children = showLeaves(item.children, held, view);
+      const children = showLeaves([
+        ...item.children.filter(c => !moved.includes(c)),
+        ...moved.filter(l => l.workUnder!.parent === item.tKey).map(l => ({ ...l, tKey: l.workUnder!.tKey })),
+      ], held, view);
       if (!children.length) continue;
       items.push({
         kind: 'parent',
@@ -167,8 +181,7 @@ export function shownNav(held: readonly AccessKey[], view: DesktopViewId): Shown
 const VIEW_ACCESS = new Map<DesktopViewId, AccessKey | null>([
   ['internaltx', 'payments.view'],
   ['shipping', 'orders.view'],
-  ...DESKTOP_NAV.flatMap(g => g.items.flatMap(i => ('children' in i ? [...i.children] : [i])))
-    .map((l): [DesktopViewId, AccessKey | null] => [l.id, l.access]),
+  ...ALL_LEAVES.map((l): [DesktopViewId, AccessKey | null] => [l.id, l.access]),
 ]);
 
 export function mayOpen(held: readonly AccessKey[], view: DesktopViewId): boolean {
@@ -199,15 +212,18 @@ export function desktopViewFor(held: readonly AccessKey[], view: DesktopViewId):
   return isEbayOnly(held) ? 'ebay' : 'home';
 }
 
-/** How the sidebar names a view: its group's entry, then its own. */
-export function viewLabelKeys(view: DesktopViewId): string[] {
+/** How the sidebar names a view: its group's entry, then its own. Pass what
+ *  the viewer holds where an entry moves for them (`workUnder`). */
+export function viewLabelKeys(view: DesktopViewId, held?: readonly AccessKey[]): string[] {
   if (view === 'internaltx') return viewLabelKeys('payments');
   if (view === 'shipping') return ['nav_shipping'];
   for (const group of DESKTOP_NAV) {
     for (const item of group.items) {
       if (!('children' in item)) { if (item.id === view) return [item.tKey]; continue; }
       const child = item.children.find(c => c.id === view);
-      if (child) return [item.tKey, child.tKey];
+      if (!child) continue;
+      if (held && movedFor(child, held)) return [child.workUnder!.parent, child.workUnder!.tKey];
+      return [item.tKey, child.tKey];
     }
   }
   return [];

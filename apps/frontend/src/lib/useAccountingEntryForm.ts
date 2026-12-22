@@ -13,7 +13,7 @@ import {
   type AcctEntryDetail, type AcctTarget, type ReceiptAmount,
 } from './accounting';
 import {
-  applyKind, convertAmount, formMismatch, initialForm, orderAmount, payerLock, pickTarget, previewCny, previewFeeUsd, toRequestBody,
+  applyKind, convertAmount, formMismatch, formMismatchInOrder, initialForm, orderAmount, payerLock, pickTarget, previewCny, previewFeeUsd, toRequestBody,
   type EntryForm, type EntryPreset, type FormError, type FormTarget,
 } from './accountingForm';
 import type { PaidBy } from './useCommissionPaidBy';
@@ -155,6 +155,7 @@ export function useAccountingEntryForm(opts: {
     preview: previewCny(form, rate),
     feeUsd: previewFeeUsd(form, rate),
     mismatch, confirmMismatch: !!mismatch && mismatchSeen,
+    mismatchInOrder: mismatch ? formMismatchInOrder(form, rate, entry) : null,
     editing: !!entry,
     // A PO the Business Account paid takes no paid-out RMB entry: the form says so.
     payerLocked: payerLock(form, entry),

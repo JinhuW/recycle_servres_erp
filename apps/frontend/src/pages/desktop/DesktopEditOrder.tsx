@@ -39,7 +39,7 @@ import {
   linePhotos, deleteLinePhoto, uploadedPhotoCount, useLinePhotoBuffer,
   type LinePhoto, type PendingPhoto,
 } from '../../lib/linePhotos';
-import { groupLines, shouldGroup, displayRows, catTone, pricedTotals, lineSpecLabel } from '../../lib/lineGroups';
+import { groupLines, shouldGroup, displayRows, catTone, pricedTotals, lineSpecLabel, lineIsNamed } from '../../lib/lineGroups';
 import { CostTape } from '../../components/CostTape';
 import { useMarketLookup } from '../../lib/useMarketLookup';
 import { useEscapeKey } from '../../lib/useEscapeKey';
@@ -158,7 +158,8 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // page opens it read-only and the edit is asked for, not stumbled into.
   const reviewHold = isPurchaser && effectiveStatus === 'Reviewing' && !isArchived;
   const [changeRequested, setChangeRequested] = useState(false);
-  const canEditOrder = mayEditOrder && !(reviewHold && !changeRequested);
+  const viewOnlyReview = reviewHold && !changeRequested;
+  const canEditOrder = mayEditOrder && !viewOnlyReview;
   const notesOpen = canAnnotate || paymentReview;
   const [status, setStatus] = useState(effectiveStatus);
   // The stage as last written. Normally the one the page opened with, but a
@@ -1415,7 +1416,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
             <Icon name="chevronLeft" size={12} /> {t('backToOrders')}
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <h1 className="page-title" style={{ margin: 0 }}>{t('editOrder')}</h1>
+            <h1 className="page-title" style={{ margin: 0 }}>{viewOnlyReview ? t('eoViewTitle') : t('editOrder')}</h1>
             <span className="mono" style={{
               fontSize: 13, fontWeight: 600, padding: '3px 9px',
               borderRadius: 5, background: 'var(--bg-soft)',
@@ -1430,7 +1431,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
             <OrderCategoryChips categories={order.categories} max={3} />
           </div>
           <div className="page-sub" style={{ marginTop: 6 }}>
-            {fmtDateShort(order.createdAt, locale)} · {t('submittedBy')} {order.userName.split(' ')[0]}{order.manager && <> · {t('poManager')} {order.manager.name.split(' ')[0]}</>} · {products === 1 ? t('historyLineCountOne', { n: 1 }) : t('historyLineCountMany', { n: products })} · {t('editOrderSub')}
+            {fmtDateShort(order.createdAt, locale)} · {t('submittedBy')} {order.userName.split(' ')[0]}{order.manager && <> · {t('poManager')} {order.manager.name.split(' ')[0]}</>} · {products === 1 ? t('historyLineCountOne', { n: 1 }) : t('historyLineCountMany', { n: products })}{!viewOnlyReview && <> · {t('editOrderSub')}</>}
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignSelf: 'flex-start', flexWrap: 'wrap' }}>
@@ -1544,7 +1545,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span className="chip mono">{t('subUnitsCost', { n: totals.qty, cost: fmtUSD(totals.cost, locale) })}</span>
-            <span className="chip mono">{order.id} · {t('subStatusEditing')}</span>
+            <span className="chip mono">{order.id} · {viewOnlyReview ? t('subStatusViewOnly') : t('subStatusEditing')}</span>
             {canEditOrder && (
               <span style={{ marginLeft: 'auto' }}><AddLineMenu onAdd={addLine} /></span>
             )}
@@ -1577,7 +1578,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                 const finalPrice = server?.finalSellPrice ?? null;
                 const finalQty = server?.finalSoldQty ?? null;
                 const shippedOn = lineShippedOn(server);
-                const filled = !!l.brand || !!l.description;
+                const filled = lineIsNamed(l);
                 const isActive = i === activeIdx;
                 // A folded group still emits its header row, just none of its
                 // lines — otherwise the group would vanish along with them.
@@ -2080,6 +2081,8 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
         onSave={attemptSave}
         saving={saving}
         hasChanges={dirty}
+        // Notes stay open under review and save without pulling the PO back.
+        viewOnly={viewOnlyReview}
         saveTitle={saveBlockers[0]}
         locale={locale}
       />

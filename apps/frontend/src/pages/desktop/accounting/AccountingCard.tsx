@@ -8,7 +8,7 @@ import { useT } from '../../../lib/i18n';
 import { showSuccessToast } from '../../../lib/errorToast';
 import { fmtMoney } from '../../../lib/format';
 import { accountingEntryPath, paymentsForOrderPath } from '../../../lib/route';
-import { fmtBookDay, owedOnSale, signedCny, type AcctLedger, type AcctScope } from '../../../lib/accounting';
+import { fmtBookDay, owedOnSale, signedCny, signedNative, type AcctLedger, type AcctScope } from '../../../lib/accounting';
 import { useAccountingTarget } from '../../../lib/useAccountingTarget';
 import type { SavedEntry } from '../../../lib/useAccountingEntryForm';
 import type { EntryPreset } from '../../../lib/accountingForm';
@@ -39,9 +39,16 @@ export function recordPreset({ target, entries }: AcctLedger, kind: CardKind): E
   return { kind, target, managerId: lastReceiver, ...(owed > 0 ? { amount: owed } : {}) };
 }
 
-/** The record's entries, each a link to itself, and what they come to. */
-export function LedgerRows({ ledger, kind }: { ledger: AcctLedger; kind: CardKind }) {
+/** The record's entries, each a link to itself, and what they come to.
+ *  `native` reads a dollar order's entries in dollars, the book's yuan beside. */
+export function LedgerRows({ ledger, kind, native }: { ledger: AcctLedger; kind: CardKind; native?: boolean }) {
   const { t, locale } = useT();
+  const cur = ledger.target.currency;
+  const inOrder = native && cur !== 'CNY';
+  const nativeNet = inOrder
+    ? Math.round(ledger.entries.reduce((s, e) => s + signedNative(e, cur, ledger.fx.rate), 0) * 100) / 100 : 0;
+  const money = (n: number, signed?: boolean) =>
+    (signed ? (n < 0 ? '−' : '+') : '') + fmtMoney(signed ? Math.abs(n) : n, cur, locale);
   return (
     <div className="acct-card-rows">
       {ledger.entries.map(e => (
@@ -51,12 +58,26 @@ export function LedgerRows({ ledger, kind }: { ledger: AcctLedger; kind: CardKin
             {[kind === 'sale' && e.kind !== 'sale' ? t('acctKind_' + e.kind) : null, e.manager.name, t('acctMethod_' + e.method)]
               .filter(Boolean).join(' · ')}
           </span>
-          <Yuan value={signedCny(e)} locale={locale} signed className={e.direction === 'in' ? 'acct-in' : undefined} />
+          {inOrder ? (
+            <span className="acct-card-dual">
+              <span className={'acct-fig' + (e.direction === 'in' ? ' acct-in' : '')}>{money(signedNative(e, cur, ledger.fx.rate), true)}</span>
+              <Yuan value={signedCny(e)} locale={locale} signed className="acct-card-book" />
+            </span>
+          ) : (
+            <Yuan value={signedCny(e)} locale={locale} signed className={e.direction === 'in' ? 'acct-in' : undefined} />
+          )}
         </RouteLink>
       ))}
       <div className="acct-card-net">
         <span>{t(NET_KEY[kind])}</span>
-        <Yuan value={ledger.net} locale={locale} />
+        {inOrder ? (
+          <span className="acct-card-dual">
+            <span className="acct-fig">{money(nativeNet)}</span>
+            <Yuan value={ledger.net} locale={locale} className="acct-card-book" />
+          </span>
+        ) : (
+          <Yuan value={ledger.net} locale={locale} />
+        )}
       </div>
     </div>
   );

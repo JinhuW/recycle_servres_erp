@@ -53,23 +53,11 @@ export function PhLanguageSheet({ onClose }: Props) {
   return (
     <PhSheet onBackdrop={() => onClose(null)} className="ph-lang-sheet">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px 6px' }}>
-        <button
-          onClick={() => onClose(null)}
-          style={{ background: 'transparent', border: 'none', color: 'var(--fg-muted)', fontSize: 14, fontFamily: 'inherit', padding: 4, cursor: 'pointer' }}
-        >
+        <button className="ph-sheet-hbtn" onClick={() => onClose(null)}>
           {t('cancel')}
         </button>
         <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: '-0.01em' }}>{t('langTitle')}</div>
-        <button
-          onClick={apply}
-          disabled={!dirty}
-          style={{
-            background: 'transparent', border: 'none',
-            color: !dirty ? 'var(--fg-subtle)' : 'var(--accent-strong)',
-            fontSize: 14, fontWeight: 600, fontFamily: 'inherit', padding: 4,
-            cursor: !dirty ? 'default' : 'pointer',
-          }}
-        >
+        <button className="ph-sheet-hbtn primary" onClick={apply} disabled={!dirty}>
           {t('langDone')}
         </button>
       </div>

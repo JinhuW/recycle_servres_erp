@@ -105,7 +105,7 @@ export function Combobox({
   };
 
   return (
-    <div ref={ref} style={{ position: 'relative' }}>
+    <div ref={ref} className="combobox">
       <input
         ref={inputRef}
         id={id}
@@ -122,7 +122,6 @@ export function Combobox({
         aria-activedescendant={open && active >= 0 ? optionId(active) : undefined}
         aria-invalid={invalid || undefined}
         autoComplete="off"
-        style={{ paddingRight: 30 }}
       />
       <button
         type="button"
@@ -134,12 +133,7 @@ export function Combobox({
           if (open) setOpen(false);
           else { inputRef.current?.focus(); setOpen(true); }
         }}
-        style={{
-          position: 'absolute', right: 4, top: 0, bottom: 0, width: 28,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          border: 'none', background: 'transparent', cursor: 'pointer', padding: 0,
-          color: 'var(--fg-subtle)',
-        }}
+        className="combobox-toggle"
       >
         <Icon
           name="chevronDown"

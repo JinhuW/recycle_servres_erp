@@ -1032,7 +1032,11 @@ inventory.get('/products', async (c) => {
     status: string; health: number | null; created_at: string; collected_at: string;
     warehouse_id: string | null; warehouse_short: string | null;
     user_name: string; user_initials: string; image_url: string | null;
+    committed_qty: number;
   };
+  // Units committed sell orders and live listings hold, so the row's free
+  // stock is the figure the take dialog will offer.
+  const seesHeld = canRead(u, 'sellorders.view');
 
   const rows = (await sql`
     SELECT l.id, l.order_id, ${poLineNo(sql, 'l')} AS po_line_no, o.user_id,
@@ -1046,7 +1050,8 @@ inventory.get('/products', async (c) => {
            COALESCE(l.warehouse_id, o.warehouse_id) AS warehouse_id,
            w.short AS warehouse_short,
            u.name AS user_name, u.initials AS user_initials,
-           img.delivery_url AS image_url
+           img.delivery_url AS image_url,
+           ${seesHeld ? committedQtySql(sql, sql`l.id`) : sql`0`}::int AS committed_qty
     FROM order_lines l
     JOIN orders o ON o.id = l.order_id
     JOIN users  u ON u.id = o.user_id
@@ -1172,7 +1177,7 @@ inventory.get('/products', async (c) => {
     const head = lots[0];
     const isSingleton = key.startsWith('line:');
 
-    let qty = 0, inTransit = 0, inStock = 0, reviewing = 0;
+    let qty = 0, inTransit = 0, inStock = 0, reviewing = 0, held = 0;
     let costMin = Infinity, costMax = -Infinity, costWeighted = 0;
     const whs = new Set<string>();
     const transitTo = new Set<string>();
@@ -1183,9 +1188,11 @@ inventory.get('/products', async (c) => {
 
     for (const l of lots) {
       qty += l.qty;
+      const lotHeld = isSellableLineStatus(l.status) ? Math.min(l.qty, l.committed_qty) : 0;
+      held += lotHeld;
       if (l.status === 'In Transit') inTransit += l.qty;
-      else if (l.status === 'Done') inStock += l.qty;
-      else if (l.status === 'Reviewing') reviewing += l.qty;
+      else if (l.status === 'Done') inStock += l.qty - lotHeld;
+      else if (l.status === 'Reviewing') reviewing += l.qty - lotHeld;
       costMin = Math.min(costMin, l.unit_cost);
       costMax = Math.max(costMax, l.unit_cost);
       costWeighted += l.unit_cost * l.qty;
@@ -1210,7 +1217,7 @@ inventory.get('/products', async (c) => {
       item_type: head.item_type, rpm: head.rpm,
       mixed_spec: isSingleton ? false : mixed,
       qty,
-      qty_in_transit: inTransit, qty_in_stock: inStock, qty_reviewing: reviewing,
+      qty_in_transit: inTransit, qty_in_stock: inStock, qty_reviewing: reviewing, qty_held: held,
       lot_count: lots.length,
       po_count: new Set(lots.map((l) => l.order_id)).size,
       sell_price: head.sell_price,
@@ -1227,6 +1234,7 @@ inventory.get('/products', async (c) => {
         serial_number: l.serial_number, part_number: l.part_number, short_code: shortCodeOf(l),
         warehouse_id: l.warehouse_id, warehouse_short: l.warehouse_short,
         qty: l.qty, status: l.status, image_url: l.image_url,
+        ...(seesHeld ? { committed_qty: l.committed_qty } : {}),
         // The lot's own spec, not the head's: a part number such as "Mixed"
         // groups unrelated modules, and a lot picked from the group goes onto
         // a sell order or transfer under the label built from these.

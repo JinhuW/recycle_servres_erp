@@ -10,6 +10,7 @@ import { handleFetchError } from '../lib/errorToast';
 import { fmtUSD0 } from '../lib/format';
 import { profitTone, signedUSD0 } from '../lib/orderPresentation';
 import { usePhScrolled } from '../lib/usePhScrolled';
+import { useAppVersion } from '../lib/useAppVersion';
 import { Skeleton } from '../components/Skeleton';
 import type { Warehouse } from '../lib/types';
 import { loadWarehouses } from '../lib/warehouses';
@@ -29,6 +30,8 @@ type Props = {
 
 export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOpenSecurity, onOpenGuide }: Props) {
   const { t, lang, locale } = useT();
+  // The same build the About sheet names, so the two never disagree.
+  const build = useAppVersion();
   const { user, logout, setDefaultWarehouse } = useAuth();
   const can = useCan();
   const [stats, setStats] = useState<Stats | null>(null);
@@ -79,7 +82,7 @@ export function Profile({ onOpenLanguage, onOpenNotifications, onOpenAbout, onOp
     ...(onOpenGuide
       ? [{ id: 'guide', icon: 'book' as const, label: t('onbGuidePhone'), sub: t('onbGuidePhoneSub'), onClick: onOpenGuide }]
       : []),
-    { id: 'about', icon: 'info', label: t('about'),         sub: t('aboutSub'),         onClick: onOpenAbout },
+    { id: 'about', icon: 'info', label: t('about'),         sub: t('aboutSub', { v: build ? `v${build.version}` : '…' }), onClick: onOpenAbout },
   ];
   // Managers only: the RolePicker gate shows on login, but a restored session
   // never re-asks — without this row a mobile manager who once picked another
