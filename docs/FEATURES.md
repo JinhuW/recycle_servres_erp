@@ -229,7 +229,7 @@ the event written when it leaves Draft, not a stage). Sold
 is not a stage but a flag beside one, set once every line has sold
 (v1.246.0).
 
-**PO lifecycle tightened** (unreleased, RS-742):
+**PO lifecycle tightened** (v1.536.0, RS-742):
 
 - **Ready to Pay asks when the box isn't counted.** Moving a Reviewing PO to
   Ready to Pay from the PO page (header or stage panel) or the phone reads the

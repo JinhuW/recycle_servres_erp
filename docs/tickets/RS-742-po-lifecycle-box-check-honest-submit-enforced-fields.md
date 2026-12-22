@@ -2,13 +2,13 @@
 id: RS-742
 title: PO lifecycle: box check, honest Submit, enforced fields, clear earnings
 type: bug
-status: in-progress
+status: done
 priority: P1
 created: 2026-12-21
 reporter: jinhu
-branch: JinhuW/ui-review-tickets
+branch: JinhuW/rs-742-po
 pr:
-version:
+version: 1.536.0
 related: []
 ---
 
