@@ -14,8 +14,8 @@ import { useMemberNames, type MemberOption } from '../../lib/useManagers';
 import { fmtDate, fmtUSD } from '../../lib/format';
 import { useT } from '../../lib/i18n';
 import {
-  createdEventParts, fieldLabel, linePhotoEventDetail, managerChangedLine, ownerChangedLine, poStageName, productsCount,
-  renderValue, type Translate,
+  createdEventParts, fieldLabel, linePhotoEventDetail, managerChangedLine, ownerChangedLine, poStageName, poStatusLabel, productsCount,
+  renderValue, sellStatusLabel, type Translate,
 } from '../../lib/orderPresentation';
 import { activityRecordHref, onLinkClick, readHashQuery, replaceHashQuery } from '../../lib/route';
 import { FIELD_KEY, eventAgent } from '../../components/AccountingBits';
@@ -101,14 +101,33 @@ export function fieldName(field: string, t: Translate): string {
   return s !== key ? s : fieldLabel(field);
 }
 
-// Stage moves carry the lifecycle slug (`ready_to_pay`); everything else its
-// value as the field reads it.
-function valueText(field: string, v: unknown, ctx: { t: Translate; locale: string }): string {
+// Stage moves carry the lifecycle slug (`ready_to_pay`); a status its English
+// label, read as the record's own chip reads it; everything else its value as
+// the field reads it.
+export function valueText(field: string, v: unknown, ctx: { t: Translate; locale: string; area?: ActivityArea }): string {
   if (typeof v === 'string' && (field === '' || field === 'lifecycle') && /^[a-z]+(_[a-z]+)*$/.test(v)) {
     const stage = poStageName(v, ctx.t);
     if (stage !== v) return stage;
   }
+  if (typeof v === 'string' && field === 'status') {
+    return ctx.area === 'so' ? sellStatusLabel(v, ctx.t) : poStatusLabel(v, ctx.t);
+  }
   return renderValue(field, v, ctx.locale);
+}
+
+/** Where a price came from, in words. The person is the row's own. */
+export function priceSourceText(source: unknown, t: Translate): string | null {
+  if (typeof source !== 'string' || !source) return null;
+  const [kind, ...rest] = source.split(':');
+  const ref = rest.join(':');
+  switch (kind) {
+    case 'manual': return t('acPriceSrcManual');
+    case 'import': return t('acPriceSrcImport');
+    case 'mcp': return t('acPriceSrcApp');
+    case 'sale': return ref ? t('acPriceSrcSaleOf', { id: ref }) : t('acPriceSrcSale');
+    case 'bid': return ref ? t('acPriceSrcBidOf', { id: ref }) : t('acPriceSrcBid');
+    default: return source;
+  }
 }
 
 type Change = { field: string; from: unknown; to: unknown };
@@ -179,7 +198,7 @@ function summarise(e: Event, ctx: Ctx): Summary {
   if (e.area === 'price') {
     return {
       diff: { field: 'price', from: null, to: d.price },
-      note: [d.source, d.note].filter(Boolean).join(' · ') || undefined,
+      note: [priceSourceText(d.source, t), d.note].filter(Boolean).join(' · ') || undefined,
     };
   }
   // status_meta_changed carries a note or an attachment, not a from/to pair —
@@ -518,10 +537,10 @@ export function DesktopActivity() {
                                 {s.diff.field ? fieldName(s.diff.field, t) : kindLabel(e.kind, t)}{' '}
                               </span>
                               {s.diff.from !== null && s.diff.from !== undefined && (
-                                <span className="ac-was">{valueText(s.diff.field, s.diff.from, { t, locale })}</span>
+                                <span className="ac-was">{valueText(s.diff.field, s.diff.from, { t, locale, area: e.area })}</span>
                               )}
                               <span className="ac-arr">→</span>
-                              <span className="ac-now">{valueText(s.diff.field, s.diff.to, { t, locale })}</span>
+                              <span className="ac-now">{valueText(s.diff.field, s.diff.to, { t, locale, area: e.area })}</span>
                               {s.note && <span className="ac-more">{s.note}</span>}
                             </>
                           ) : (
@@ -565,9 +584,9 @@ export function DesktopActivity() {
                                 {(e.detail.changes as Change[]).map((c, i) => (
                                   <div key={i}>
                                     <span className="ac-k">{fieldName(c.field, t)}: </span>
-                                    <span className="ac-was">{valueText(c.field, c.from, { t, locale })}</span>
+                                    <span className="ac-was">{valueText(c.field, c.from, { t, locale, area: e.area })}</span>
                                     <span className="ac-arr">→</span>
-                                    <span className="ac-now">{valueText(c.field, c.to, { t, locale })}</span>
+                                    <span className="ac-now">{valueText(c.field, c.to, { t, locale, area: e.area })}</span>
                                   </div>
                                 ))}
                               </div>

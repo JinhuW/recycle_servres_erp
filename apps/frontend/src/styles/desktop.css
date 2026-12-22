@@ -901,6 +901,46 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   6%, 100% { opacity: 1; }
 }
 
+/* Inventory's grouped table names its product in the second column, after the
+   chevron and checkbox: that column rides pinned too, right after a first
+   column of fixed width, and carries the edge in its place. */
+.table-scroll .table.inv-groups > :is(thead, tbody) > tr > :first-child:not([colspan]) {
+  width: 56px; min-width: 56px; max-width: 56px; box-sizing: border-box;
+}
+@supports (animation-timeline: scroll()) {
+  .table-scroll .table.inv-groups > :is(thead, tbody) > tr > .inv-pin-product {
+    --pin-bg: var(--bg-elev);
+    position: sticky;
+    left: 56px;
+    z-index: 1;
+    animation: col-first-fill linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+  .table-scroll .table.inv-groups > thead > tr > th.inv-pin-product { --pin-rest: var(--bg-soft); --pin-bg: var(--bg-soft); z-index: 3; }
+  .table-scroll .table.inv-groups tr.row-hover:hover > td.inv-pin-product { --pin-rest: var(--bg-soft); --pin-bg: var(--bg-soft); }
+  .table-scroll .table.inv-groups tr.row-selected > td.inv-pin-product { --pin-rest: var(--accent-soft); --pin-bg: var(--accent-soft); }
+  .table-scroll .table.inv-groups > :is(thead, tbody) > tr > :first-child::after { content: none; }
+  .table-scroll .table.inv-groups > :is(thead, tbody) > tr > .inv-pin-product::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 100%;
+    width: 12px;
+    pointer-events: none;
+    background: linear-gradient(to right, color-mix(in oklch, var(--fg) 8%, transparent), transparent);
+    opacity: 0;
+    animation: col-first-edge linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+  /* The expanded lots row is one wide cell: it scrolls with the table. */
+  .table-scroll .table.inv-groups > tbody > tr > td[colspan] { position: static; animation: none; }
+}
+/* A product's lots take their natural width rather than the wide table's
+   minimum, so the pinned Actions sit after Status instead of over it. */
+.table-scroll .table.inv-lot-table { min-width: 0; width: auto; }
+.inv-lot-held { font-family: var(--font-sans); font-size: var(--text-2xs); font-weight: 400; color: var(--fg-subtle); margin-top: 2px; white-space: nowrap; }
+
 /* ===== Layout helpers ===== */
 .divider { height: 1px; background: var(--border); margin: var(--space-4) 0; }
 .row { display: flex; gap: var(--gap, 16px); }
@@ -3670,12 +3710,12 @@ span.so-step:not(.active):hover { border-color: var(--border); }
    click.  The status column was dropped into this one (they answered the same
    question — what is this money attached to?), freeing a column for an actions
    rail. */
-/* `width: 1%` on a nowrap cell in an auto-layout table shrinks it to its
-   content, so the table's slack lands on the payee column — which has the
-   longest variable content — instead of stranding the verdict mid-table, an
-   arm's length from the button that acts on it. */
-.pay-table .pay-link { white-space: nowrap; width: 1%; }
-.pay-link-in { display: inline-flex; align-items: center; gap: 6px; }
+/* The verdict column keeps one width whatever the row holds: a linked row's
+   order, cost and kind wrap inside it instead of widening the column and
+   squeezing every payee on the page. */
+.pay-table .pay-link { width: 190px; min-width: 190px; }
+.pay-link-in { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.pay-link-in > * { white-space: nowrap; }
 
 /* The note rides under the payee, clipped to a line: it is a reminder on the
    collapsed row, and the expanded row has the whole text. */
@@ -3689,7 +3729,7 @@ span.so-step:not(.active):hover { border-color: var(--border); }
   color: var(--fg-muted);
 }
 
-/* Owner. Same content-hugging trick, so the slack still lands on the payee
+/* Owner. `width: 1%` on a nowrap cell shrinks it to its content, so the slack lands on the payee
    cell — the only one that can use it. */
 .pay-table .pay-owner { white-space: nowrap; width: 1%; }
 .pay-owner-in { display: inline-flex; align-items: center; gap: 7px; }

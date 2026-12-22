@@ -25,18 +25,18 @@ noticed. Evidence: `/private/tmp/claude-501/s/186288573588/scratchpad/verify/v1-
 ## Acceptance criteria
 
 Desktop (money, inventory, market, activity, shell):
-- [ ] Sell order Payment card ledger and the Record receipt dialog show amounts in the order's currency (book currency as a secondary figure); "Save anyway" says why.
-- [ ] The sell-order summary (Received / Balance due) updates right after a receipt is recorded, without a reload.
-- [ ] The take dialog shows a plain, translated message when stock dropped for any reason (no raw "qty exceeds inventory available").
-- [ ] Inventory's in-stock figure matches the free stock the take dialog uses (held-by-other-orders shown).
-- [ ] Inventory quick view and item page omit "Short code: Not recorded".
-- [ ] After a partial receive, the two lots have distinct names.
-- [ ] The Inventory table keeps the Product column visible when scrolled sideways; the lot sub-table's sticky actions don't cover Status.
-- [ ] Market updates the row's max buy and tone right after a price save; at 1440 no header is truncated and trend % doesn't wrap.
-- [ ] An unknown plain path shows "Page not found" like an unknown hash route.
-- [ ] Activity translates inventory status values in Chinese and shows the price source in words, not `manual:<email>`.
-- [ ] Plurals: no "line(s)" / "item(s)" on transfers; Clients search and Add have a gap; a linked Payments row doesn't widen the table.
-- [ ] An SSD without a brand is named from its specs, not "Not filled in".
+- [x] Sell order Payment card ledger and the Record receipt dialog show amounts in the order's currency (book currency as a secondary figure); "Save anyway" says why.
+- [x] The sell-order summary (Received / Balance due) updates right after a receipt is recorded, without a reload.
+- [x] The take dialog shows a plain, translated message when stock dropped for any reason (no raw "qty exceeds inventory available").
+- [x] Inventory's in-stock figure matches the free stock the take dialog uses (held-by-other-orders shown).
+- [x] Inventory quick view and item page omit "Short code: Not recorded".
+- [x] After a partial receive, the two lots have distinct names.
+- [x] The Inventory table keeps the Product column visible when scrolled sideways; the lot sub-table's sticky actions don't cover Status.
+- [x] Market updates the row's max buy and tone right after a price save; at 1440 no header is truncated and trend % doesn't wrap.
+- [x] An unknown plain path shows "Page not found" like an unknown hash route.
+- [x] Activity translates inventory status values in Chinese and shows the price source in words, not `manual:<email>`.
+- [x] Plurals: no "line(s)" / "item(s)" on transfers; Clients search and Add have a gap; a linked Payments row doesn't widen the table.
+- [x] An SSD without a brand is named from its specs, not "Not filled in".
 
 Phone and purchaser:
 - [ ] Profile sheet header buttons, the Part # chevron, serial scan button and PO stage dots are at least 44px.

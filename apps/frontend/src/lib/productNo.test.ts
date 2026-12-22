@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { lineRef, newOrdinals, productCount } from './productNo';
+import { lineRef, newOrdinals, productCount, splitLotLetters } from './productNo';
 import { findDuplicateLine } from './dupParts';
 import { duplicatesByIndex, findDuplicatePartNumbers, lineBlockerMessages, type Line } from '../pages/desktop/submit/line';
 
@@ -78,5 +78,20 @@ describe('lineBlockerMessages', () => {
       'subMissingFieldsLine {"line":"#5","fields":"Brand"}',
       'subMissingFieldsLine {"line":"lineRefNewN {\\"n\\":1}","fields":"Brand"}',
     ]);
+  });
+});
+
+describe('splitLotLetters', () => {
+  it('letters lots that share a PO #, oldest first, and leaves the rest alone', () => {
+    const m = splitLotLetters([
+      { id: 'clone', order_id: 'PO-1', po_line_no: 1, created_at: '2026-12-21T10:00:00Z' },
+      { id: 'src', order_id: 'PO-1', po_line_no: 1, created_at: '2026-03-13T10:00:00Z' },
+      { id: 'own', order_id: 'PO-1', po_line_no: 2, created_at: '2026-03-13T10:00:00Z' },
+      { id: 'other', order_id: 'PO-2', po_line_no: 1, created_at: '2026-03-13T10:00:00Z' },
+    ]);
+    expect(m.get('src')).toBe('a');
+    expect(m.get('clone')).toBe('b');
+    expect(m.has('own')).toBe(false);
+    expect(m.has('other')).toBe(false);
   });
 });

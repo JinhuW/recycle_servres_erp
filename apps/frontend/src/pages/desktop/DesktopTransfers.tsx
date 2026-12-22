@@ -212,7 +212,7 @@ export function DesktopTransfers({ onToast }: Props = {}) {
                 </span>
                 <span className={'chip ' + statusTone(o.status)} style={{ fontSize: 11 }}>{o.status}</span>
                 <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
-                  {t('transfersItems', { n: o.item_count })} · {fmtDate(o.created_at, locale)}
+                  {o.item_count === 1 ? t('transfersItemsOne') : t('transfersItems', { n: o.item_count })} · {fmtDate(o.created_at, locale)}
                   {o.created_by_name ? ' · ' + o.created_by_name : ''}
                 </span>
               </div>

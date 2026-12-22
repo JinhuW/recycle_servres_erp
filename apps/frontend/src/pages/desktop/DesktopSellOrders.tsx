@@ -1375,6 +1375,14 @@ function SellOrderDetail({ id, onToast }: {
   };
   // Bumped after every successful mutation so <SellOrderHistory> re-fetches.
   const [historyKey, setHistoryKey] = useState(0);
+  // Only the money moves when a receipt is recorded or linked: re-reading the
+  // whole order would reset a draft being edited.
+  const refreshMoney = () => {
+    api.get<{ order: SellOrderDetailType }>(`/api/sell-orders/${id}`)
+      .then(r => setOrder(o => o && o.id === r.order.id ? { ...o, money: r.order.money } : o))
+      .catch(handleFetchError);
+    setHistoryKey(k => k + 1);
+  };
   // Inline negotiated-total editor. An applied target becomes part of the
   // draft (`pendingAdjust`) and is applied on Save alongside the other edits.
   const [adjusting, setAdjusting] = useState(false);
@@ -2681,6 +2689,7 @@ function SellOrderDetail({ id, onToast }: {
                 takesBank={order.status !== 'Closed' && order.archivedAt === null}
                 locale={locale}
                 version={`${refreshKey}:${historyKey}`}
+                onMoneyChanged={refreshMoney}
               />
 
               {fees && (

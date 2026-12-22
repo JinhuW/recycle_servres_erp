@@ -78,7 +78,7 @@ export function TransferManifest({ order, onClose, onReady }: Props) {
         </tbody>
       </table>
       <div style={{ marginTop: 16, fontSize: 13 }}>
-        <strong>{t('transfersItems', { n: order.item_count })}</strong> · {t('units', { n: order.unit_count })}
+        <strong>{order.item_count === 1 ? t('transfersItemsOne') : t('transfersItems', { n: order.item_count })}</strong> · {t('units', { n: order.unit_count })}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 48, marginTop: 56, fontSize: 12 }}>
         {[t('transfersSignShipped', { wh: from }), t('transfersSignReceived', { wh: to })].map((label) => (

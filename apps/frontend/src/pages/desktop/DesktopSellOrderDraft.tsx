@@ -308,7 +308,7 @@ export function DesktopSellOrderDraft({ items, onClose, onSaved }: Props) {
                           <td>
                             <div style={{ fontWeight: 500, fontSize: 13 }}>{l.label}</div>
                             <div style={{ fontSize: 11, color: 'var(--fg-subtle)', display: 'flex', gap: 8, alignItems: 'center', marginTop: 2 }}>
-                              {l.category === 'RAM' && <span>{t('ramShortCode')}: {l.shortCode ?? t('ramShortCodeUnknown')} · </span>}
+                              {l.category === 'RAM' && l.shortCode && <span>{t('ramShortCode')}: {l.shortCode} · </span>}
                               <span className="mono">{l.partNumber ?? '—'}</span>
                               <span>·</span>
                               <span>{l.condition}</span>

@@ -31,7 +31,7 @@ function Sparkline({
   const area = path + ` L ${x(values.length - 1)} ${height - pad} L ${x(0)} ${height - pad} Z`;
   const lastIdx = values.length - 1;
   return (
-    <svg width={width} height={height} style={{ display: 'block' }}>
+    <svg width={width} height={height} style={{ display: 'block', flexShrink: 0 }}>
       <path d={area} fill={color} fillOpacity="0.12" />
       <path d={path} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
       <circle cx={x(lastIdx)} cy={y(values[lastIdx])} r={2.4} fill="white" stroke={color} strokeWidth="1.5" />
@@ -43,7 +43,7 @@ function TrendBadge({ value }: { value: number }) {
   const { t } = useT();
   if (Math.abs(value) < 0.005) {
     return (
-      <span style={{ fontSize: 11.5, color: 'var(--fg-subtle)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+      <span style={{ fontSize: 11.5, color: 'var(--fg-subtle)', display: 'inline-flex', alignItems: 'center', gap: 3, whiteSpace: 'nowrap' }}>
         <Icon name="minus" size={11} /> {t('invFlatView')}
       </span>
     );
@@ -51,7 +51,7 @@ function TrendBadge({ value }: { value: number }) {
   const up = value > 0;
   const color = up ? 'var(--pos)' : 'var(--neg)';
   return (
-    <span style={{ fontSize: 11.5, color, display: 'inline-flex', alignItems: 'center', gap: 3, fontWeight: 500 }}>
+    <span style={{ fontSize: 11.5, color, display: 'inline-flex', alignItems: 'center', gap: 3, fontWeight: 500, whiteSpace: 'nowrap' }}>
       <Icon name={up ? 'arrowUp' : 'arrowDown'} size={11} />
       {(up ? '+' : '−')}{Math.abs(value * 100).toFixed(1)}%
     </span>
@@ -256,6 +256,7 @@ export function DesktopMarket() {
         /* Fixed layout pins column widths to the colgroup so content-visibility
            rows can't reflow the table horizontally as they enter/leave paint. */
         .mkt-table { table-layout: fixed; }
+        .table-scroll .mkt-table { min-width: 1150px; }
         /* Browser-native windowing: skip layout/paint for off-screen rows.
            Keeps the DOM cost flat no matter how many pages accumulate; degrades
            to rendering everything where unsupported. */
@@ -387,14 +388,15 @@ export function DesktopMarket() {
           ) : (
           <table className="table mkt-table">
             <colgroup>
-              <col style={{ width: 260 }} />
-              <col style={{ width: 140 }} />
-              <col style={{ width: 140 }} />
-              <col style={{ width: 185 }} />
+              {/* Sums to the scroller's width at 1440, so every header reads whole there. */}
+              <col style={{ width: 245 }} />
               <col style={{ width: 115 }} />
+              <col style={{ width: 130 }} />
+              <col style={{ width: 160 }} />
+              <col style={{ width: 145 }} />
               <col style={{ width: 125 }} />
-              <col style={{ width: 120 }} />
-              <col style={{ width: 90 }} />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 95 }} />
               <col style={{ width: 35 }} />
             </colgroup>
             <thead>
@@ -506,8 +508,8 @@ export function DesktopMarket() {
                         </div>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <Sparkline values={sellHistory} color={trendColor} />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <Sparkline values={sellHistory} color={trendColor} width={72} />
                           <TrendBadge value={r.trend} />
                         </div>
                       </td>
@@ -594,7 +596,9 @@ export function DesktopMarket() {
             onClose={() => setEditing(null)}
             onSaved={(price, atIso) => {
               setItems(prev => prev.map(it => it.id === editing.row.id
-                ? { ...it, lastPrice: price, lastPriceAt: atIso,
+                // The max buy and the last-paid tone read off the new price now,
+                // not after the next load.
+                ? { ...it, lastPrice: price, lastPriceAt: atIso, maxBuy: maxBuyAt(price, targetMargin),
                     recentPrices: [...(it.recentPrices ?? []), { ts: atIso, price }].slice(-12) }
                 : it));
               setEditing(null);

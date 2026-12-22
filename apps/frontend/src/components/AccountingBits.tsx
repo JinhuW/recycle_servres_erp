@@ -2,7 +2,7 @@ import type { AccountingDirection, AccountingKind, AccountingMismatch, Accountin
 import { fmtCny, splitYuan, type AcctEntry, type AcctEvent } from '../lib/accounting';
 import { afterSalesCasePath } from '../lib/route';
 import { poStageName, sellStatusLabel, type Translate } from '../lib/orderPresentation';
-import { fmtDate } from '../lib/format';
+import { fmtDate, fmtMoney } from '../lib/format';
 import { feeLabel } from '../lib/sellOrderFees';
 
 // The few pieces of the RMB book both shells draw the same way.
@@ -21,18 +21,25 @@ export function Yuan({ value, locale, signed, className }: {
   );
 }
 
+/** A dollar record's figures as dollars first, the book's yuan beside them. */
+export type MismatchInOrder = { currency: 'USD'; figure: number; recorded: number };
+
+const both = (usd: number, cny: number, inOrder: MismatchInOrder, locale: string) =>
+  `${fmtMoney(usd, inOrder.currency, locale)} (${fmtCny(cny, locale)})`;
+
 /** The book's total for a record against the record's figure, as the red ! says it. */
-const mismatchVars = (m: AccountingMismatch, locale: string) => ({
-  recorded: fmtCny(m.recordedCny, locale), figure: fmtCny(m.figureCny, locale),
+const mismatchVars = (m: AccountingMismatch, locale: string, o?: MismatchInOrder | null) => ({
+  recorded: o ? both(o.recorded, m.recordedCny, o, locale) : fmtCny(m.recordedCny, locale),
+  figure: o ? both(o.figure, m.figureCny, o, locale) : fmtCny(m.figureCny, locale),
   pct: (m.pct > 0 ? '+' : '−') + (Math.abs(m.pct) * 100).toFixed(1) + '%',
 });
 
 /** The book holds less than the record's figure: paid in part so far. */
 export const mismatchIsPartial = (m: AccountingMismatch): boolean => m.recordedCny < m.figureCny;
 
-const partialVars = (m: AccountingMismatch, locale: string) => ({
-  recorded: fmtCny(m.recordedCny, locale), figure: fmtCny(m.figureCny, locale),
-  left: fmtCny(m.figureCny - m.recordedCny, locale),
+const partialVars = (m: AccountingMismatch, locale: string, o?: MismatchInOrder | null) => ({
+  ...mismatchVars(m, locale, o),
+  left: o ? both(o.figure - o.recorded, m.figureCny - m.recordedCny, o, locale) : fmtCny(m.figureCny - m.recordedCny, locale),
 });
 
 export function mismatchText(t: Translate, m: AccountingMismatch, locale: string): string {
@@ -43,17 +50,24 @@ export function mismatchText(t: Translate, m: AccountingMismatch, locale: string
 
 /** The form's line under Amount: red when the book total after this entry is
  *  more than 2% over the record, a plain note when it is a part payment. */
-export function MismatchWarn({ m, t, locale }: { m: AccountingMismatch | null; t: Translate; locale: string }) {
+export function MismatchWarn({ m, t, locale, inOrder }: {
+  m: AccountingMismatch | null; t: Translate; locale: string; inOrder?: MismatchInOrder | null;
+}) {
   if (!m) return null;
   if (mismatchIsPartial(m)) {
-    return <div className="acct-sub" role="status">{t('acctPartialWarn', partialVars(m, locale))}</div>;
+    return <div className="acct-sub acct-partial" role="status">{t('acctPartialWarn', partialVars(m, locale, inOrder))}</div>;
   }
   return (
     <div className="acct-mismatch-warn" role="alert">
       <span className="acct-mismatch" aria-hidden>!</span>
-      <span>{t('acctMismatchWarn', mismatchVars(m, locale))}</span>
+      <span>{t('acctMismatchWarn', mismatchVars(m, locale, inOrder))}</span>
     </div>
   );
+}
+
+/** Why the form asks for a second click, said beside the button that takes it. */
+export function mismatchConfirmText(t: Translate, m: AccountingMismatch): string {
+  return t(mismatchIsPartial(m) ? 'acctConfirmPartial' : 'acctConfirmOver');
 }
 
 /** What an entry is for; a fee says which. */

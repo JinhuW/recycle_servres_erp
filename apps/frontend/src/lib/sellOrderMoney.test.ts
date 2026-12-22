@@ -37,6 +37,9 @@ describe('sell order money helpers', () => {
     expect(readConflict({ error: 'x' })).toBeNull();
     expect(conflictText(c, t)).toBe(
       'sodConflictLine{"free":0,"committed":11,"holder":"sodConflictHolderSo{\\"id\\":\\"SO-4004\\"}"}');
+    const own = { inventoryId: 'a', requested: 10, free: 4, committed: 0, sellOrderId: null, ebayListingId: null };
+    expect(conflictText(own, t)).toBe('sodConflictStockLine{"free":4}');
+    expect(conflictText({ ...own, free: 0 }, t)).toBe('sodConflictGoneLine');
   });
 
   it('starts a case amount from what its lines sold for', () => {

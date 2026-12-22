@@ -83,27 +83,30 @@ export async function checkSellLines(
   const claims = await committedClaimsByLine(tx, [...demand.keys()], { excludeOrderId });
   for (const [inventoryId, qty] of demand) {
     const inv = byId.get(inventoryId);
-    if (!inv) return refuse(`inventory lot ${inventoryId} not found`);
+    const claim = claims.get(inventoryId);
+    // Every way a lot came up short carries the conflict, so the take dialog
+    // can mark the line and say so plainly instead of echoing the message.
+    const short = (msg: string, free: number) => ({
+      msg,
+      conflict: {
+        inventoryId: inv?.id ?? inventoryId, requested: qty, free: Math.max(0, free), committed: claim?.qty ?? 0,
+        sellOrderId: claim?.sellOrderId ?? null, ebayListingId: claim?.ebayListingId ?? null,
+      },
+    });
+    if (!inv) return short(`inventory lot ${inventoryId} not found`, 0);
     // Named the way the PO page and the sell order show it.
     const ref = `${inv.order_id} #${inv.product_no}`;
     if (!isSellableLineStatus(inv.status))
-      return refuse(`${ref} is not sellable (status=${inv.status})`);
-    if (inv.archived_at !== null) return refuse(`${ref} is on an archived order`);
-    if (qty > inv.qty) return refuse(`qty ${qty} exceeds inventory available ${inv.qty} on ${ref}`);
-    const claim = claims.get(inventoryId);
+      return short(`${ref} is not sellable (status=${inv.status})`, 0);
+    if (inv.archived_at !== null) return short(`${ref} is on an archived order`, 0);
     const remaining = inv.qty - (claim?.qty ?? 0);
+    if (qty > inv.qty) return short(`qty ${qty} exceeds inventory available ${inv.qty} on ${ref}`, remaining);
     if (claim && qty > remaining) {
       const name = claim.partNumber
         ? `${claim.label} (${claim.partNumber})`
         : claim.label ?? ref;
-      return {
-        msg: `qty ${qty} exceeds the ${remaining} left of ${name}`
-          + ` — ${claim.qty} already committed to ${claimHolders(claim)}`,
-        conflict: {
-          inventoryId: inv.id, requested: qty, free: Math.max(0, remaining), committed: claim.qty,
-          sellOrderId: claim.sellOrderId, ebayListingId: claim.ebayListingId,
-        },
-      };
+      return short(`qty ${qty} exceeds the ${remaining} left of ${name}`
+        + ` — ${claim.qty} already committed to ${claimHolders(claim)}`, remaining);
     }
   }
   return null;

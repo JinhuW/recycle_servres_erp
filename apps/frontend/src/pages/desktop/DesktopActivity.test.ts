@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { ACTIVITY_KIND_MAP } from '@recycle-erp/shared';
 import { I18N } from '../../lib/i18n';
 import zh from '../../lib/i18n.zh';
-import { fieldName, kindLabel } from './DesktopActivity';
+import { fieldName, kindLabel, priceSourceText, valueText } from './DesktopActivity';
 
 const en = (key: string, vars?: Record<string, string | number>) => {
   let s = I18N.en?.[key] ?? key;
@@ -31,5 +31,25 @@ describe('Activity words', () => {
     expect(fieldName('total_cost', en)).toBe('Goods total');
     expect(fieldName('total_cost', k => zh[k] ?? k)).toBe('货款合计');
     expect(fieldName('not_a_column', en)).toBe('not_a_column');
+  });
+});
+
+describe('Activity values', () => {
+  const zhT = (key: string, vars?: Record<string, string | number>) => {
+    let s = zh[key] ?? key;
+    if (vars) for (const k of Object.keys(vars)) s = s.split('{' + k + '}').join(String(vars[k]));
+    return s;
+  };
+
+  it('reads an inventory status in the reader\'s language', () => {
+    expect(valueText('status', 'Reviewing', { t: zhT, locale: 'zh-CN', area: 'inv' })).toBe(zh.poStageReviewing);
+    expect(valueText('status', 'Awaiting payment', { t: en, locale: 'en-US', area: 'so' })).toBe(en('lifecycleAwaiting'));
+  });
+
+  it('says where a price came from in words, never the raw tag', () => {
+    expect(priceSourceText('manual:alex@recycleservers.io', en)).toBe(en('acPriceSrcManual'));
+    expect(priceSourceText('sale:SO-4005', en)).toBe(en('acPriceSrcSaleOf', { id: 'SO-4005' }));
+    expect(priceSourceText('bid', en)).toBe(en('acPriceSrcBid'));
+    expect(priceSourceText(null, en)).toBeNull();
   });
 });

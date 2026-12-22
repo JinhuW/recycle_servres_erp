@@ -177,6 +177,14 @@ export function previewFeeUsd(f: EntryForm, latestRate: number | null): number |
 // the book's 2% flag on it. The record's `recordedCny` already counts the
 // entry being edited, so its old figure comes out first. Signed the way the
 // record reads it: a sale is received, a PO and a case are paid.
+const recordSign = (kind: AccountingKind, d: AccountingDirection) => (kind === 'sale') === (d === 'in') ? 1 : -1;
+
+function priorCny(t: FormTarget, f: EntryForm, entry?: Pick<AcctEntry, 'kind' | 'direction' | 'amountCny' | 'target' | 'voided'>): number {
+  const before = entry && !entry.voided && entry.kind === f.kind && entry.target?.id === t.id
+    ? recordSign(entry.kind, entry.direction) * entry.amountCny : 0;
+  return (t.recordedCny ?? 0) - before;
+}
+
 export function formMismatch(
   f: EntryForm, latestRate: number | null, entry?: Pick<AcctEntry, 'kind' | 'direction' | 'amountCny' | 'target' | 'voided'>,
 ): AccountingMismatch | null {
@@ -184,11 +192,23 @@ export function formMismatch(
   if (!t || t.amount == null || !t.currency || t.recordedCny == null) return null;
   const cny = previewCny(f, latestRate);
   if (cny === null) return null;
-  const sign = (kind: AccountingKind, d: AccountingDirection) => (kind === 'sale') === (d === 'in') ? 1 : -1;
-  const before = entry && !entry.voided && entry.kind === f.kind && entry.target?.id === t.id
-    ? sign(entry.kind, entry.direction) * entry.amountCny : 0;
-  const total = t.recordedCny - before + sign(f.kind, f.direction) * cny;
+  const total = priorCny(t, f, entry) + recordSign(f.kind, f.direction) * cny;
   return recordMismatch({ amount: t.amount, currency: t.currency }, total, latestRate);
+}
+
+/** The same weighing in a dollar record's own terms: its figure as written and
+ *  the book's total in dollars, this entry as typed and the rest at the latest
+ *  rate. Null for a yuan record, which reads in the book's own currency. */
+export function formMismatchInOrder(
+  f: EntryForm, latestRate: number | null, entry?: Pick<AcctEntry, 'kind' | 'direction' | 'amountCny' | 'target' | 'voided'>,
+): { currency: 'USD'; figure: number; recorded: number } | null {
+  const t = f.target;
+  if (!t || t.amount == null || t.currency !== 'USD' || !latestRate) return null;
+  const amount = Number(f.amount);
+  if (!f.amount || !Number.isFinite(amount) || amount <= 0) return null;
+  const usd = f.currency === 'USD' ? amount : amount / latestRate;
+  const recorded = priorCny(t, f, entry) / latestRate + recordSign(f.kind, f.direction) * usd;
+  return { currency: 'USD', figure: t.amount, recorded: Math.round(recorded * 100) / 100 };
 }
 
 export type FormError =

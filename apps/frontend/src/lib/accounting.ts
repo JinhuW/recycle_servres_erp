@@ -283,6 +283,20 @@ export const signedCny = (e: Pick<AcctEntry, 'direction' | 'amountCny'>) =>
   e.direction === 'in' ? e.amountCny : -e.amountCny;
 
 /**
+ * An entry's signed figure in its order's own currency, read the way the sell
+ * order's Received is: as written when the currencies match, a dollar entry on
+ * a CNY order at the rate it was booked at, a yuan entry on a dollar order at
+ * the latest rate.
+ */
+export function signedNative(
+  e: Pick<AcctEntry, 'direction' | 'amount' | 'currency' | 'amountCny'>,
+  currency: AccountingCurrency, cnyPerUsd: number,
+): number {
+  const v = e.currency === currency ? e.amount : currency === 'CNY' ? e.amountCny : e.amountCny / cnyPerUsd;
+  return Math.round((e.direction === 'in' ? v : -v) * 100) / 100;
+}
+
+/**
  * What a CNY sell order still has to bring in: its total less what was booked
  * on the order itself. A case's refund settles the case; it doesn't reopen
  * what the buyer owes.

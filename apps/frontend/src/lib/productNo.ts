@@ -32,3 +32,25 @@ export function productCount(lines: ReadonlyArray<{ no?: number | null }>): numb
   }
   return nos.size + unsaved;
 }
+
+// A partial transfer's clone keeps its source's #, so two lots of one product
+// can both read "PO-1347 #1". Where they sit side by side, each such lot gets a
+// letter in the order it was made — "#1a" the source, "#1b" the clone — and a
+// lot whose # is its own keeps no letter.
+export function splitLotLetters(
+  lots: ReadonlyArray<{ id: string; order_id: string; po_line_no?: number | null; created_at: string }>,
+): Map<string, string> {
+  const byNo = new Map<string, { id: string; created_at: string }[]>();
+  for (const l of lots) {
+    if (l.po_line_no == null) continue;
+    const k = `${l.order_id}#${l.po_line_no}`;
+    byNo.set(k, [...(byNo.get(k) ?? []), l]);
+  }
+  const out = new Map<string, string>();
+  for (const same of byNo.values()) {
+    if (same.length < 2) continue;
+    [...same].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+      .forEach((l, i) => out.set(l.id, i < 26 ? String.fromCharCode(97 + i) : String(i + 1)));
+  }
+  return out;
+}

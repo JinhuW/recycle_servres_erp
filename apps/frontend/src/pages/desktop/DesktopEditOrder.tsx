@@ -39,7 +39,7 @@ import {
   linePhotos, deleteLinePhoto, uploadedPhotoCount, useLinePhotoBuffer,
   type LinePhoto, type PendingPhoto,
 } from '../../lib/linePhotos';
-import { groupLines, shouldGroup, displayRows, catTone, pricedTotals, lineSpecLabel } from '../../lib/lineGroups';
+import { groupLines, shouldGroup, displayRows, catTone, pricedTotals, lineSpecLabel, lineIsNamed } from '../../lib/lineGroups';
 import { CostTape } from '../../components/CostTape';
 import { useMarketLookup } from '../../lib/useMarketLookup';
 import { useEscapeKey } from '../../lib/useEscapeKey';
@@ -1577,7 +1577,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                 const finalPrice = server?.finalSellPrice ?? null;
                 const finalQty = server?.finalSoldQty ?? null;
                 const shippedOn = lineShippedOn(server);
-                const filled = !!l.brand || !!l.description;
+                const filled = lineIsNamed(l);
                 const isActive = i === activeIdx;
                 // A folded group still emits its header row, just none of its
                 // lines — otherwise the group would vanish along with them.

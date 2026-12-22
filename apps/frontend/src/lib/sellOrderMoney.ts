@@ -48,6 +48,11 @@ export function readConflict(body: unknown): SellLineConflict | null {
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
 export function conflictText(c: SellLineConflict, t: T): string {
+  // Nobody else holds it: the lot itself came up short (sold, counted down,
+  // moved out of stock).
+  if (!c.sellOrderId && !c.ebayListingId) {
+    return c.free > 0 ? t('sodConflictStockLine', { free: c.free }) : t('sodConflictGoneLine');
+  }
   const holder = [
     c.sellOrderId && t('sodConflictHolderSo', { id: c.sellOrderId }),
     c.ebayListingId && t('sodConflictHolderEbay', { id: c.ebayListingId }),
