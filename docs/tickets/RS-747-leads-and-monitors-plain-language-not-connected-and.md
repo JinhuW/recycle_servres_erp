@@ -2,13 +2,13 @@
 id: RS-747
 title: Leads and Monitors: plain-language not-connected and empty states
 type: bug
-status: in-progress
+status: done
 priority: P2
 created: 2026-12-21
 reporter: jinhu
-branch: JinhuW/ui-review-tickets
+branch: JinhuW/rs-747-leads
 pr:
-version:
+version: 1.535.0
 related: []
 ---
 

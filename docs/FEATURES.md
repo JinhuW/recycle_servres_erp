@@ -3842,8 +3842,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   the `?range=` presets still resolve to the same dates, and `ytd` means
   since 1 January (it was 365 rolling days). The phone dashboard stays on
   the last 30 days (v1.146.0).
-- **Two charts: Cash in and out, and Profit on what sold** (unreleased
-  (RS-746); one Cashflow chart from v1.146.0, and a profit-only weekly chart
+- **Two charts: Cash in and out, and Profit on what sold** (v1.534.0; one Cashflow chart from v1.146.0, and a profit-only weekly chart
   before it). *Cash in and out* puts sales in above the baseline and
   purchases out below it; *Profit on what sold* draws the gross profit as
   bars, a loss in red below the line. Each says its date basis under its
@@ -3890,7 +3889,7 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
 
 ## Oversight extras
 
-- **Leads and Monitors: not connected, empty and filtered** (unreleased (RS-747)).
+- **Leads and Monitors: not connected, empty and filtered** (v1.535.0).
   - **Not connected.** A monitor whose service doesn't answer shows one card:
     what the monitor does, who can connect it, and where to go next. This
     covers Monitors ▸ Reddit, the Facebook fleet tabs and an empty WeChat

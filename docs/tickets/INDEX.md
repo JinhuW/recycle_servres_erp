@@ -13,8 +13,8 @@ See [README.md](./README.md) for what the fields mean.
 | [RS-750](./RS-750-offline-capture-queue-for-the-phone-app.md) | backlog | story | P3 | Offline capture queue for the phone app | — |
 | [RS-749](./RS-749-i18n-completeness-and-design-system-first-pass.md) | in-progress | task | P2 | i18n completeness and design-system first pass | — |
 | [RS-748](./RS-748-phone-app-fixes-for-purchasers-and-managers.md) | in-progress | bug | P1 | Phone app fixes for purchasers and managers | — |
-| [RS-747](./RS-747-leads-and-monitors-plain-language-not-connected-and.md) | in-progress | bug | P2 | Leads and Monitors: plain-language not-connected and empty states | — |
-| [RS-746](./RS-746-shell-home-analysis-activity-and-settings-clarity.md) | done | bug | P2 | Shell, Home, Analysis, Activity and Settings clarity | — |
+| [RS-747](./RS-747-leads-and-monitors-plain-language-not-connected-and.md) | done | bug | P2 | Leads and Monitors: plain-language not-connected and empty states | — |
+| [RS-746](./RS-746-shell-home-analysis-activity-and-settings-clarity.md) | done | bug | P2 | Shell, Home, Analysis, Activity and Settings clarity | 1.534.0 |
 | [RS-745](./RS-745-inventory-transfers-and-market-honest-counts-and-den.md) | in-progress | bug | P2 | Inventory, Transfers and Market: honest counts and denser tables | — |
 | [RS-744](./RS-744-sell-orders-money-state-stage-locking-after-sales-an.md) | in-progress | bug | P1 | Sell orders: money state, stage locking, after-sales and eBay guards | — |
 | [RS-743](./RS-743-payments-and-rmb-flow-correct-currency-guarded-links.md) | in-progress | bug | P1 | Payments and RMB Flow: correct currency, guarded links and ignores | — |
