@@ -5,7 +5,8 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
-| [RS-757](./RS-757-linking-a-bank-payment-to-a-self-paid-po-asks-to-swi.md) | done | story | P2 | Linking a bank payment to a self-paid PO asks to switch it to the Business Account | — |
+| [RS-758](./RS-758-paypal-sync-fails-when-its-last-window-starts-inside.md) | in-review | bug | P2 | PayPal sync fails when its last window starts inside PayPal's refresh lag | — |
+| [RS-757](./RS-757-linking-a-bank-payment-to-a-self-paid-po-asks-to-swi.md) | done | story | P2 | Linking a bank payment to a self-paid PO asks to switch it to the Business Account | 1.543.0 |
 | [RS-756](./RS-756-ui-review-follow-ups-found-by-the-verification-pass.md) | done | bug | P2 | UI review follow-ups found by the verification pass | 1.542.0 |
 | [RS-755](./RS-755-sign-off-sell-orders-from-the-phone.md) | backlog | story | P3 | Sign off sell orders from the phone | — |
 | [RS-754](./RS-754-client-picker-on-submit-and-at-hand-off.md) | backlog | story | P3 | Client picker on Submit and at hand-off | — |

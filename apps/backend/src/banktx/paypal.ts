@@ -389,8 +389,14 @@ export function paypalProvider(env: Env): BankProvider {
       const end = Date.now();
       const balance: WireTxn[] = [];
       const all: WireTxn[] = [];
-      for (let from = start; from < end; from += WINDOW_MS) {
-        const windowEnd = Math.min(from + WINDOW_MS, end);
+      // Windows are cut back from now, so the short remainder falls at the old
+      // end. Cut forward, a range just over a multiple of 31 days left a last
+      // window starting seconds ago, past the hours PayPal's search trails
+      // real time by, and PayPal refuses that start with a 404 that failed
+      // the whole run.
+      const windows: [number, number][] = [];
+      for (let to = end; to > start; to -= WINDOW_MS) windows.unshift([Math.max(start, to - WINDOW_MS), to]);
+      for (const [from, windowEnd] of windows) {
         balance.push(...await listWindow(env, from, windowEnd, true));
         all.push(...await listWindow(env, from, windowEnd, false));
       }
