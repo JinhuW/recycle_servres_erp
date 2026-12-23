@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-23
 reporter: jinhu
 branch: fix/paypal-tail-window
-pr:
+pr: 1444
 version: 1.543.1
 related: []
 ---
