@@ -2224,7 +2224,6 @@ const zh: Record<string, string> = {
   subSaveAsDraft: '保存为草稿',
   subResumedDraft: '继续使用您的空草稿 {id}，不再另建新单。',
   subStartFresh: '新建采购单',
-  subMergeLeftBehind: '产品已加入 {id}，但 {from} 上仍有同样的产品。请从 {from} 中移除，否则会重复计算。',
   subMergePhotosLost: '产品已加入 {id}，但有 {n} 张照片未能一并转移，请在订单页面重新上传。',
   syncNoDraft: '无法连接草稿订单 —— 此产品未保存。将在提交时发送。',
   syncFailed: '无法将此产品保存到服务器。将在提交时发送。',

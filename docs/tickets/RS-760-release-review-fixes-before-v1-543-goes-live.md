@@ -7,7 +7,7 @@ priority: P1
 created: 2026-12-25
 reporter: jinhu
 branch: fix/submit-resume-and-link-currency
-pr:
+pr: 1447
 version: 1.543.1
 related: [RS-742, RS-743, RS-747, RS-748]
 ---
@@ -34,9 +34,8 @@ The review of v1.533.0 to v1.543.0 found five bugs that release added:
 
 ## Acceptance criteria
 
-- [x] After a merge into another Draft, a continued Draft holds none of the
-      products or fees this visit saved to it; if clearing it fails, the page
-      says so.
+- [x] Products saved to a continued Draft are never copied onto a second PO:
+      Save as Draft keeps them there and does not offer another Draft.
 - [x] Submit continues only a Draft with nothing recorded on it, and none when
       filing for someone else.
 - [x] The link picker shows sell orders in dollars, with a difference for

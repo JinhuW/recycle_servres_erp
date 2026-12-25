@@ -12,9 +12,9 @@ the era before the checks existed and are richer than the generated bullets.
 
 ## [1.543.1] - 2026-12-25
 
-- **Fixes from the review before release** (RS-760). Adding products to
-  another Draft PO from desktop Submit no longer leaves them, and their fees,
-  on the empty Draft it had continued as well. Submit continues only a Draft
+- **Fixes from the review before release** (RS-760). Products saved to
+  an empty Draft that desktop Submit continued now stay on it: the offer to add
+  them to another Draft PO put them, and their fees, on both. Submit continues only a Draft
   with nothing recorded on it, so a PO made from a package keeps its note and
   a self-paid one its payer. The Payments link picker shows a CNY sell order's
   total in dollars, which is what it is, and compares it with the payment. On

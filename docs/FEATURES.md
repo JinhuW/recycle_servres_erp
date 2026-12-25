@@ -245,9 +245,10 @@ is not a stage but a flag beside one, set once every line has sold
   (with *Start a new PO* until a product is saved), so visits no longer leave
   empty Drafts behind. Only a Draft with nothing recorded on it is continued:
   one with notes, a payer, fees, a client or a transaction ID is left alone,
-  and so is every Draft when filing for someone else (v1.543.1). The merge
-  picker never deletes a resumed Draft; it takes back off it the products and
-  fees this visit saved there.
+  and so is every Draft when filing for someone else (v1.543.1). Products
+  saved to a resumed Draft stay on it: *Save as Draft* then skips the offer to
+  add them to another Draft. A resumed Draft is never deleted by the merge
+  picker.
 - **Starred fields are the enforced ones.** One rule (`lib/lineRequirements`)
   drives the stars and the blockers on the desktop drawer and the phone form:
   SSD needs capacity, interface and part # (brand over 800GB; a Mixed lot's

@@ -3206,7 +3206,6 @@ export const I18N: Partial<Record<Lang, Record<string, string>>> = {
     subSaveAsDraft: 'Save as Draft',
     subResumedDraft: 'Continuing your empty draft {id} instead of starting another.',
     subStartFresh: 'Start a new PO',
-    subMergeLeftBehind: 'Products added to {id}, but they are also still on {from}. Remove them from {from}, or they will be counted twice.',
     subMergePhotosLost: 'Products added to {id}, but {n} photo(s) could not be moved across. Re-attach them from the order page.',
     // Per-line autosave (mobile): every reason a line can't sync to the server
     // is surfaced — the row never fails silently. It stays local and is re-sent
