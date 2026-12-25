@@ -426,6 +426,10 @@
 .onb-phone .onb-title { font-size: 18px; margin-top: 14px; }
 .onb-phone .onb-foot { padding: 12px 16px 14px; }
 .onb-phone .onb-foot .btn { padding: 10px 14px; font-size: 13.5px; }
+/* Thumb-sized targets on the phone card. */
+.onb-phone .onb-lang button { min-width: 44px; min-height: 44px; }
+.onb-phone .onb-skip { min-height: 44px; }
+.onb-phone .onb-foot .btn { min-height: 44px; }
 .onb-phone .onb-journey-label { font-size: 11px; }
 .onb-phone .onb-stage-name { font-size: 10px; }
 

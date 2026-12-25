@@ -73,7 +73,7 @@ export function nextHeld(held: readonly AccessKey[], fixed: readonly AccessKey[]
   return GRANTABLE_ACCESS.filter(k => next.has(k) && kept.includes(k));
 }
 
-export function AccessGrid({ held, fixed = [], onChange, readOnly = false, editable }: {
+export function AccessGrid({ held, fixed = [], onChange, readOnly = false, editable, worksAll = false }: {
   held: readonly AccessKey[];
   /** On and locked: what the member's role gives. */
   fixed?: readonly AccessKey[];
@@ -81,6 +81,9 @@ export function AccessGrid({ held, fixed = [], onChange, readOnly = false, edita
   readOnly?: boolean;
   /** Which of the rest may be moved now; all of them when left out. */
   editable?: (key: AccessKey) => boolean;
+  /** The Manager role: it works on every tab, so no tab reads as view only,
+   *  and the cost warning, which is about granting a tab, says nothing. */
+  worksAll?: boolean;
 }) {
   const { t } = useT();
   return (
@@ -98,10 +101,10 @@ export function AccessGrid({ held, fixed = [], onChange, readOnly = false, edita
                 <div className="access-row-main">
                   <span className="access-row-label">{row.needs ? t(row.labelKey) : label}</span>
                   <span className="access-row-tags">
-                    <span className={'chip ' + (row.gives === 'work' ? 'info' : 'muted')}>
-                      {t(row.gives === 'work' ? 'accessCanWork' : 'accessViewOnly')}
+                    <span className={'chip ' + (worksAll || row.gives === 'work' ? 'info' : 'muted')}>
+                      {t(worksAll || row.gives === 'work' ? 'accessCanWork' : 'accessViewOnly')}
                     </span>
-                    {row.money && <span className="chip warn">{t('accessShowsCosts')}</span>}
+                    {row.money && !worksAll && <span className="chip warn">{t('accessShowsCosts')}</span>}
                     {isFixed && <span className="chip">{t('accessFromRole')}</span>}
                   </span>
                   {row.noteKey && <span className="access-row-note">{t(row.noteKey)}</span>}

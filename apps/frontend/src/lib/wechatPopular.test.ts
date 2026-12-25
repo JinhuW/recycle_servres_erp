@@ -4,7 +4,7 @@ import { cloudWords, ddrFromQuery, sortWords } from './wechatPopular';
 
 const word = (key: string, over: Partial<WechatRamWord> = {}): WechatRamWord => ({
   key, detail: 'full', ddr: 'DDR4', brand: 'Samsung', capacityGb: 32, code: key, speed: 2666, rank: '2Rx4', form: 'server',
-  traders: 4, buyers: 2, sellers: 2, bid: null, ask: null,
+  traders: 4, buyers: 2, sellers: 2, bid: null, ask: null, daily: [], trend: 'flat',
   ...over,
 });
 const all = (blocks: ReturnType<typeof cloudWords>) => blocks.flatMap(b => b.words);
@@ -77,6 +77,14 @@ describe('sortWords', () => {
     const words = [word('N', { speed: null }), word('A', { speed: 2400 }), word('B', { speed: 3200 })];
     expect(keys(sortWords(words, { col: 'speed', dir: 'desc' }))).toEqual(['B', 'A', 'N']);
     expect(keys(sortWords(words, { col: 'speed', dir: 'asc' }))).toEqual(['A', 'B', 'N']);
+  });
+
+  it('ranks rising above steady above falling, then by traders', () => {
+    const words = [
+      word('down', { trend: 'down', traders: 9 }), word('up', { trend: 'up', traders: 2 }),
+      word('flatBig', { traders: 8 }), word('flatSmall', { traders: 3 }),
+    ];
+    expect(keys(sortWords(words, { col: 'trend', dir: 'desc' }))).toEqual(['up', 'flatBig', 'flatSmall', 'down']);
   });
 
   it('never ranks prices of different tax bases against each other', () => {

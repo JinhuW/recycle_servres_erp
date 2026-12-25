@@ -111,3 +111,37 @@ describe('placeCard', () => {
     expect(p).toEqual({ kind: 'above', bottom: 844 - 780 + 14, arrowLeft: 160 + 35 - 12 - 7 });
   });
 });
+
+describe('the manager tour', () => {
+  const manager = builtInAccess('manager');
+
+  it('has every step string in English and Chinese', () => {
+    for (const shell of shells) {
+      for (const s of tourSteps(shell, manager, 'manager')) {
+        for (const key of [s.titleKey, s.bodyKey, ...s.pointKeys]) {
+          expect(I18N.en?.[key], key).toBeTruthy();
+          expect(zh[key], key).toBeTruthy();
+        }
+      }
+    }
+  });
+
+  it('is about reviewing, paying and selling, not submitting', () => {
+    const ids = tourSteps('desktop', manager, 'manager').map(s => s.id);
+    expect(ids).toEqual(['welcome', 'home', 'review', 'pay', 'sell', 'numbers', 'done']);
+    expect(ids).not.toContain('submit');
+  });
+
+  // A folded group draws its parent, which carries its first child's anchor.
+  it('only points at places a manager has on desktop', () => {
+    const leaves = shownNav(manager, 'home').flatMap(g =>
+      g.items.flatMap(i => (i.kind === 'leaf' ? [i.leaf.id] : [i.target, ...i.children.map(c => c.leaf.id)])));
+    for (const s of tourSteps('desktop', manager, 'manager')) {
+      if (s.anchor) expect([...leaves, 'guide']).toContain(s.anchor);
+    }
+  });
+
+  it('points at nothing on the phone, which has no sidebar', () => {
+    for (const s of tourSteps('phone', manager, 'manager')) expect(s.anchor).toBeNull();
+  });
+});

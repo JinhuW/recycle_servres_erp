@@ -4,6 +4,7 @@ import { Icon, type IconName } from '../../components/Icon';
 import { RouteLink } from '../../components/RouteLink';
 import { DashboardSkeleton } from '../../components/Skeleton';
 import { useT } from '../../lib/i18n';
+import { poStatusLabel, sellStatusLabel } from '../../lib/orderPresentation';
 import { useCan, useHeld } from '../../lib/access';
 import { useEffectiveUser } from '../../lib/tweaks';
 import { fmtCalendarDayShort, fmtDateShort, fmtUSD0 } from '../../lib/format';
@@ -61,7 +62,7 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
       {orders && <div className="home-pipeline">
         {WORKFLOW_STAGES.map(s => (
           <RouteLink key={s.id} to={poStagePath(s.id)} className={'home-stage' + (p.stages[s.id as keyof PurchaserHome['stages']] ? '' : ' empty')}>
-            <span className={'chip dot ' + statusTone(s.label)}>{s.label}</span>
+            <span className={'chip dot ' + statusTone(s.label)}>{poStatusLabel(s.label, t)}</span>
             <span className="home-stage-n mono">{p.stages[s.id as keyof PurchaserHome['stages']]}</span>
             <span className="home-stage-sub">{t(s.id === 'done' ? 'homeStageDoneSub' : `homeStageSub_${s.id}`)}</span>
           </RouteLink>
@@ -69,7 +70,6 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
       </div>}
 
       <div className="home-grid">
-        {can('actions.view') && <MyActionsCard />}
         {orders && <Card title={t('homeOpenPos')} sub={t('homeOpenPosSub', { n: p.openPos.count })}
               more={p.openPos.count > p.openPos.items.length ? { to: '/purchase-orders', label: t('seeAll') } : undefined}>
           {p.openPos.items.length === 0 ? <AllClear text={t('homeNoOpenPos')} /> : (
@@ -89,7 +89,7 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
                         <RouteLink to={'/purchase-orders/' + o.id} className="mono rec-link">{o.id}</RouteLink>
                         {o.supplier && <div className="home-sub">{o.supplier}</div>}
                       </td>
-                      <td><span className={'chip dot ' + statusTone(label)}>{label}</span></td>
+                      <td><span className={'chip dot ' + statusTone(label)}>{poStatusLabel(label, t)}</span></td>
                       <td><Age since={o.since} /></td>
                       <td className="home-next">{nextStep(o, t, locale)}</td>
                       <td className="num mono">{fmtUSD0(o.cost, locale)}</td>
@@ -102,6 +102,7 @@ function PurchaserView({ p }: { p: PurchaserHome }) {
         </Card>}
 
         <div className="home-col">
+          {can('actions.view') && <MyActionsCard />}
           {orders && <Card title={t('homeYourPackages')}
                 sub={[
                   p.packages.moving > 0 ? t('shipMobMovingN', { n: p.packages.moving }) : null,
@@ -174,19 +175,23 @@ function nextStep(o: PurchaserHome['openPos']['items'][number], t: T, locale: st
 
 function ManagerView({ m }: { m: ManagerHome }) {
   const { t, locale } = useT();
+  // A row of zeros reads as nine things to check; only what is waiting shows.
+  const tiles = managerTiles(m).filter(tile => tile.count > 0);
   return (
     <div className="home-body">
-      <div className="home-tiles">
-        {managerTiles(m).map(tile => (
-          <RouteLink key={tile.key} to={tile.to} className={'home-tile' + (tile.count === 0 ? ' empty' : '')}>
-            <span className="home-tile-n mono">{tile.count}</span>
-            <span className="home-tile-label">{t(tile.labelKey)}</span>
-          </RouteLink>
-        ))}
-      </div>
+      {tiles.length > 0 ? (
+        <div className="home-tiles">
+          {tiles.map(tile => (
+            <RouteLink key={tile.key} to={tile.to} className="home-tile">
+              <span className="home-tile-n mono">{tile.count}</span>
+              <span className="home-tile-label">{t(tile.labelKey)}</span>
+            </RouteLink>
+          ))}
+        </div>
+      ) : <AllClear text={t('homeAllClear')} />}
 
+      {/* The review queue is the widest table on the page: it gets the wide track. */}
       <div className="home-grid">
-        <MyActionsCard />
         <Card title={t('homeReviewQueue')}
               sub={m.review.count > 0 ? t('homeReviewSub', { n: m.review.count, mine: m.review.mine }) : undefined}
               more={m.review.count > m.review.items.length ? { to: poStagePath('reviewing'), label: t('seeAll') } : undefined}>
@@ -227,11 +232,14 @@ function ManagerView({ m }: { m: ManagerHome }) {
           )}
         </Card>
 
-        <Card title={t('homeInbound')}
-              sub={t('homeInboundSub', { arriving: m.inbound.arriving, moving: m.inbound.moving, pickups: m.inbound.pickups })}
-              more={{ to: '/shipping', label: t('seeAll') }}>
-          <PackageList items={m.inbound.items} empty={t('homeNoInbound')} showCreator />
-        </Card>
+        <div className="home-col">
+          <MyActionsCard />
+          <Card title={t('homeInbound')}
+                sub={t('homeInboundSub', { arriving: m.inbound.arriving, moving: m.inbound.moving, pickups: m.inbound.pickups })}
+                more={{ to: '/shipping', label: t('seeAll') }}>
+            <PackageList items={m.inbound.items} empty={t('homeNoInbound')} showCreator />
+          </Card>
+        </div>
       </div>
 
       <div className="home-grid-3">
@@ -293,7 +301,7 @@ function ManagerView({ m }: { m: ManagerHome }) {
               {m.signoffs.items.map(s => (
                 <RouteLink key={s.id} to={'/sell-orders/' + s.id} className="home-list-row">
                   <span className="home-list-main"><span className="mono">{s.id}</span> · {s.customer}</span>
-                  <span className="home-list-meta">{s.status}</span>
+                  <span className="home-list-meta">{sellStatusLabel(s.status, t, true)}</span>
                 </RouteLink>
               ))}
             </div>

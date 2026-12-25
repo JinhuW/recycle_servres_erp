@@ -3,6 +3,7 @@ import { Icon } from '../../../components/Icon';
 import { ListSkeleton } from '../../../components/Skeleton';
 import { handleFetchError } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
+import { hrefFor, leadsTabPath, onLinkClick } from '../../../lib/route';
 import { leadsApi, type RedditBuyer, type RedditBuyerTree, type RedditLead } from '../../../lib/redditLeads';
 import { DealRecord, Holder, StageChip, fmtDay, inPool } from './shared';
 
@@ -42,7 +43,13 @@ export function BuyerNetwork({ buyers, buyer, onBuyer, leads, manager, onOpen, o
   const shown = useMemo(() => (buyers ?? []).filter(b => !find || b.username.includes(find.trim().toLowerCase())), [buyers, find]);
 
   if (buyers && buyers.length === 0) {
-    return <div className="card rl-card"><div className="rl-empty"><p>{t('rlNoBuyers')}</p></div></div>;
+    const to = leadsTabPath('import');
+    return (
+      <div className="card rl-card"><div className="rl-empty">
+        <p>{t(manager ? 'rlNoBuyers' : 'rlNoBuyersAsk')}</p>
+        {manager && <a className="btn primary" href={hrefFor(to)} onClick={onLinkClick(to)}>{t('rlImportHarvest')}</a>}
+      </div></div>
+    );
   }
   const lead = (u: string) => leads.get(u);
   const free = tree ? tree.sellers.filter(s => lead(s.username) && inPool(lead(s.username)!))

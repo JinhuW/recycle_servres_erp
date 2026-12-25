@@ -18,7 +18,8 @@ export type IconName =
   | 'truck' | 'cash' | 'refresh' | 'label' | 'package' | 'printer'
   | 'paperclip' | 'file' | 'image' | 'invoice' | 'analytics' | 'calendar'
   | 'note' | 'copy' | 'key' | 'eyeOff' | 'users' | 'keyboard' | 'panelRight'
-  | 'maximize' | 'minimize' | 'chats' | 'target' | 'tree';
+  | 'maximize' | 'minimize' | 'chats' | 'target' | 'tree'
+  | 'cart' | 'database' | 'message' | 'pulse' | 'wallet';
 
 type Props = {
   name: IconName;
@@ -111,6 +112,12 @@ const PATHS: Record<IconName, JSX.Element> = {
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M8 3v4M16 3v4"/></>,
   target: <><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></>,
   tree: <><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 12h10"/></>,
+  // Sidebar glyphs, so no two entries share one.
+  cart: <><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 2-1.6L22 7H6"/></>,
+  database: <><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></>,
+  message: <><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></>,
+  pulse: <><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></>,
+  wallet: <><path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/><path d="M21 9h-5a3 3 0 0 0 0 6h5z"/><path d="M16 12h.01"/></>,
   note: <><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></>,
 };
 

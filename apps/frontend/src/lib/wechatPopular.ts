@@ -1,4 +1,4 @@
-// The day's popular RAM (Monitors ▸ WeChat ▸ Popular): which words the cloud
+// The past 30 days' popular RAM (Monitors ▸ WeChat ▸ Popular): which words the cloud
 // shows, how big each is, and the list's order.
 
 import {
@@ -44,6 +44,8 @@ export function cloudWords(words: readonly WechatRamWord[], by: CloudMeasure): C
     .sort((a, b) => Number(a.brand === null) - Number(b.brand === null) || total(b) - total(a));
 }
 
+const TREND_ORDER = { down: 0, flat: 1, up: 2 } as const;
+
 const SORT_VALUE: Record<string, (w: WechatRamWord) => string | number | null> = {
   module: w => `${w.code} ${w.capacityGb}`,
   brand: w => w.brand,
@@ -52,6 +54,8 @@ const SORT_VALUE: Record<string, (w: WechatRamWord) => string | number | null> =
   traders: w => w.traders,
   buyers: w => w.buyers,
   sellers: w => w.sellers,
+  // Rising, steady, falling; ties by how many traded it.
+  trend: w => TREND_ORDER[w.trend] * 10_000 + w.traders,
 };
 
 /** A price column sorts within each tax basis: across them the figures don't compare. */

@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { Icon } from '../../components/Icon';
 import { Skeleton } from '../../components/Skeleton';
 import { coordinatorApi, type FilterPrompt, type FleetDoc } from '../../lib/coordinator';
 import type { FleetFunnelDay } from '../../lib/fleet';
@@ -346,7 +347,9 @@ export function FlowCard({ fleet, stats, prompt, onSaved, range = 1, now }: {
               <div>
                 <div className="ff-flow-head">
                   <h3>{t(`fbcFlow_${k}`)}</h3>
-                  <span className="mono fp-muted">{t(`fbcFlowWhere_${k}`)}</span>
+                  <span className="fp-muted ff-flow-where" title={t(`fbcFlowWhere_${k}`)} aria-label={t(`fbcFlowWhere_${k}`)}>
+                    <Icon name="info" size={12} />
+                  </span>
                   {form && !draft && (
                     <button type="button" className="btn sm ff-edit-btn" disabled={!editable || !fleet}
                       title={editable ? undefined : t('fbcSettingsReadOnly')}

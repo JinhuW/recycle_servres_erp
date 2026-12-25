@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { resetDb } from './helpers/db';
+import { resetDb, getTestDb } from './helpers/db';
 import { api } from './helpers/app';
 import { loginAs, ALEX } from './helpers/auth';
 
@@ -86,5 +86,40 @@ describe('GET /api/market — pagination, sort & stale filter', () => {
       const stale6 = it.lastPriceAt == null || +new Date(it.lastPriceAt) < sixDaysAgo;
       expect(stale6).toBe(true);
     }
+  });
+
+  // An auto-tracked part with no price yet: no last sell, no average.
+  async function addUnpriced(id: string) {
+    await getTestDb()`
+      INSERT INTO ref_prices (id, category, label, part_number, updated_at)
+      VALUES (${id}, 'RAM', ${'Unpriced ' + id}, ${'UNP-' + id}, NOW() + INTERVAL '1 hour')
+    `;
+  }
+  const unpriced = (i: Item & { avgSell?: number | null }) => i.lastPrice == null && i.avgSell == null;
+
+  it('sorts parts with no price after every priced one, whatever the sort', async () => {
+    const { token } = await loginAs(ALEX);
+    await addUnpriced('unp-a');
+    await addUnpriced('unp-b');
+    for (const sort of ['recent', 'label-asc', 'label-desc', 'oldest', 'paid-high']) {
+      const r = await api<{ total: number; items: Array<Item & { avgSell: number | null }> }>(
+        'GET', `/api/market?sort=${sort}`, { token },
+      );
+      const flags = r.body.items.map(unpriced);
+      expect(flags.filter(Boolean)).toHaveLength(2);
+      // Once the first unpriced row appears, nothing priced follows it.
+      expect(flags.slice(flags.indexOf(true))).toEqual([true, true]);
+    }
+  });
+
+  it('needsPrice lists only the parts with no price', async () => {
+    const { token } = await loginAs(ALEX);
+    await addUnpriced('unp-a');
+    const r = await api<{ total: number; items: Array<Item & { avgSell: number | null }> }>(
+      'GET', '/api/market?needsPrice=1', { token },
+    );
+    expect(r.status).toBe(200);
+    expect(r.body.total).toBe(1);
+    expect(r.body.items.map((i) => i.id)).toEqual(['unp-a']);
   });
 });

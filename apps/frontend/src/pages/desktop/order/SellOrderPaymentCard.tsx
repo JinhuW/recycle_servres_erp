@@ -15,13 +15,15 @@ import '../../../styles/accounting.css';
 // How a sell order was paid: the managers' RMB Flow receipts and the bank
 // payments linked to it. One order can have both, so the switch picks only
 // which kind to add; everything linked stays listed.
-export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version }: {
+export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version, onMoneyChanged }: {
   sellOrderId: string;
   /** False where the API refuses a bank link: a Closed or archived order. */
   takesBank: boolean;
   locale: string;
   /** Changes when the page changed the order, whose total the ledger carries. */
   version: string;
+  /** Money was recorded or linked: the order's Received and Balance due moved. */
+  onMoneyChanged: () => void;
 }) {
   const { t } = useT();
   const can = useCan();
@@ -65,14 +67,14 @@ export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version }
           </div>
           {linking && (
             <div>
-              <RmbReceiptLinkPicker sellOrderId={sellOrderId} onLinked={() => { setLinking(false); reload(); }} />
+              <RmbReceiptLinkPicker sellOrderId={sellOrderId} onLinked={() => { setLinking(false); reload(); onMoneyChanged(); }} />
             </div>
           )}
         </>
       )}
       {addsBank && source === 'business' && (
         <div>
-          <BankTxnLinkPicker orderId={sellOrderId} kind="sale" onLinked={() => setBankGen(g => g + 1)} />
+          <BankTxnLinkPicker orderId={sellOrderId} kind="sale" onLinked={() => { setBankGen(g => g + 1); onMoneyChanged(); }} />
         </div>
       )}
 
@@ -83,7 +85,7 @@ export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version }
       {ledger && ledger.entries.length > 0 && (
         <div className="so-pay-part">
           <div className="acct-card-title">{t('acctCardTitle')}</div>
-          <LedgerRows ledger={ledger} kind="sale" />
+          <LedgerRows ledger={ledger} kind="sale" native />
         </div>
       )}
       {ledger && <LedgerFigure ledger={ledger} kind="sale" />}
@@ -96,6 +98,7 @@ export function SellOrderPaymentCard({ sellOrderId, takesBank, locale, version }
             setRecording(false);
             showSuccessToast(t('acctRecordedToast', { id: r.id }));
             reload();
+            onMoneyChanged();
           }}
         />
       )}

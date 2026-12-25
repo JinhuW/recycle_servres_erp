@@ -4,16 +4,17 @@
 
 /* ── Account strip ── */
 .fbcc-strip { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 12px; scrollbar-width: thin; flex-shrink: 0; }
+/* The Leads/Monitors filter chip (.fp-legend-item), with an account badge. */
 .fbcc-pill {
-  display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;
-  height: 36px; padding: 0 10px 0 7px;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elev);
-  font: inherit; font-size: 12.5px; font-weight: 500; color: var(--fg-muted);
+  display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0;
+  height: 30px; padding: 0 11px 0 5px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elev);
+  font: inherit; font-size: 12px; color: var(--fg-muted);
   white-space: nowrap; cursor: pointer;
 }
 .fbcc-pill:hover { border-color: var(--border-strong); color: var(--fg); }
-.fbcc-pill.on { border-color: var(--c, var(--fg)); color: var(--fg); box-shadow: inset 0 -2px 0 var(--c, var(--fg)); }
-.fbcc-pill.all { padding-left: 10px; }
+.fbcc-pill.on { border-color: var(--fg); color: var(--fg); box-shadow: 0 0 0 1px var(--fg); }
+.fbcc-pill.all { padding-left: 11px; }
 .fbcc-pill.down { color: var(--fg-subtle); }
 .fbcc-n {
   font-size: 11px; font-weight: 650; line-height: 17px; padding: 0 6px; border-radius: 999px;
@@ -205,6 +206,8 @@
 
 /* ── Details ── */
 .fbcc-details { overflow-y: auto; padding: 16px; gap: 18px; background: var(--bg-soft); }
+/* The details column is about a chat; with none open it would be an empty band. */
+.fbcc-work.no-chat { grid-template-columns: 320px minmax(0, 1fr); }
 .fbcc-who-big { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding-top: 6px; }
 .fbcc-who-big h3 { margin: 4px 0 0; font-size: 15px; font-weight: 600; }
 .fbcc-who-big p { margin: 0; font-size: 12.5px; color: var(--fg-muted); }

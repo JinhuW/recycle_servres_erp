@@ -133,7 +133,9 @@
   /* Text */
   --fg: oklch(0.22 0.012 250);
   --fg-muted: oklch(0.48 0.012 250);
-  --fg-subtle: oklch(0.62 0.012 250);
+  /* The small grey text everywhere (hints, captions, table meta): 4.5:1 on
+     the soft canvas, which the lighter 0.62 missed at 3.5:1. */
+  --fg-subtle: oklch(0.53 0.012 250);
 
   /* Accent (profit teal-green) */
   --accent: oklch(0.62 0.13 165);
@@ -228,9 +230,10 @@
   --shadow-sheet: 0 -8px 30px oklch(0.22 0.012 250 / 0.16);
   /* Keyboard focus on a control: a gap in the surface colour, then a solid
      accent band that holds 3:1 against white, the soft canvas and a filled
-     button alike. A field already turns its border accent on focus, so it
-     keeps the quiet soft halo, which shows on every click, not just Tab. */
-  --focus-ring: 0 0 0 2px var(--bg-elev), 0 0 0 4px var(--accent);
+     button alike (the strong accent: the light one was faint beside a black
+     button). A field already turns its border accent on focus, so it keeps
+     the quiet soft halo, which shows on every click, not just Tab. */
+  --focus-ring: 0 0 0 2px var(--bg-elev), 0 0 0 4px var(--accent-strong);
   --focus-ring-field: 0 0 0 3px var(--accent-soft);
 
   /* Motion. */
@@ -264,6 +267,12 @@ html, body, #root {
 body.phone-mode, body.phone-mode #root, body.phone-mode html { overflow: hidden; height: 100%; }
 
 button { font-family: inherit; cursor: pointer; }
+/* The floor for keyboard focus: anything that can take it shows where it is.
+   Zero specificity, so a control's own ring (.btn, .nav-item, …) still wins. */
+:where(a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), [role="button"]):focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 .mono { font-family: var(--font-mono); font-feature-settings: 'tnum'; }
 .tabular { font-variant-numeric: tabular-nums; }
 
@@ -302,10 +311,31 @@ button { font-family: inherit; cursor: pointer; }
   border-color: color-mix(in oklch, var(--accent) 90%, black);
 }
 .btn.ghost:where(:hover:not(:disabled)) { background: var(--bg-soft); }
+/* Destructive: the default outline with red ink, never a red fill (DESIGN.md
+   §7). Its hover washes red so the pointer says what the click does. */
+.btn.danger { color: var(--neg-strong); }
+.btn.danger:where(:hover:not(:disabled)) { background: var(--neg-soft); border-color: var(--neg); }
 .btn.sm { min-height: 26px; padding: 0 var(--space-2); font-size: var(--text-xs); border-radius: var(--radius-sm); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 /* After the variants, which reset border-color at the same weight. */
 .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); border-color: var(--accent); }
+
+/* ===== Empty states (components/EmptyState.tsx) ===== */
+.empty-state {
+  display: grid; justify-items: center; gap: var(--space-2);
+  padding: var(--space-12) var(--space-6);
+  text-align: center;
+  color: var(--fg-subtle);
+}
+.empty-state.compact { padding: var(--space-6) var(--space-4); }
+.empty-state-icon { color: var(--fg-subtle); }
+.empty-state-title { font-size: var(--text-md); font-weight: var(--weight-medium); color: var(--fg); }
+.empty-state-body { font-size: var(--text-sm); color: var(--fg-muted); max-width: 48ch; line-height: var(--leading); }
+.empty-state-action { margin-top: var(--space-2); }
+
+/* A short value that must stay on one line: a date, an id. CJK text may break
+   between any two characters, so "12月20日" splits in a narrow cell. */
+.nowrap { white-space: nowrap; }
 
 /* ===== Forms ===== */
 .input, .select, .textarea {
@@ -354,6 +384,14 @@ button { font-family: inherit; cursor: pointer; }
 .input.ai-low-conf:focus, .select.ai-low-conf:focus {
   border-color: var(--neg);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--neg) 25%, transparent);
+}
+.combobox { position: relative; }
+.combobox > input { padding-right: 30px; }
+.combobox-toggle {
+  position: absolute; right: 4px; top: 0; bottom: 0; width: 28px;
+  display: flex; align-items: center; justify-content: center;
+  border: none; background: transparent; cursor: pointer; padding: 0;
+  color: var(--fg-subtle);
 }
 .input.mono { font-family: var(--font-mono); font-size: var(--text-sm); }
 

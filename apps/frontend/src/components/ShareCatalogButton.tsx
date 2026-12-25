@@ -70,7 +70,9 @@ export function ShareCatalogButton({ showToast }: { showToast?: Toast }) {
       </button>
       {menu && link && (
         <div className="card" role="menu" style={{
-          position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 20, minWidth: 240,
+          // Anchored at the split button's left edge: it opens the page's
+          // action row, so a right-anchored menu ran off the left of the screen.
+          position: 'absolute', top: 'calc(100% + 4px)', left: 0, zIndex: 20, minWidth: 240,
           padding: 6, display: 'flex', flexDirection: 'column', gap: 2, boxShadow: '0 8px 24px rgb(0 0 0 / 0.12)',
         }}>
           <div style={{ fontSize: 12, color: 'var(--fg-subtle)', padding: '4px 8px' }}>

@@ -14,7 +14,8 @@ import { useMemberNames, type MemberOption } from '../../lib/useManagers';
 import { fmtDate, fmtUSD } from '../../lib/format';
 import { useT } from '../../lib/i18n';
 import {
-  createdEventParts, fieldLabel, linePhotoEventDetail, productsCount, renderValue, type Translate,
+  createdEventParts, fieldLabel, linePhotoEventDetail, managerChangedLine, ownerChangedLine, poStageName, poStatusLabel, productsCount,
+  renderValue, sellStatusLabel, type Translate,
 } from '../../lib/orderPresentation';
 import { activityRecordHref, onLinkClick, readHashQuery, replaceHashQuery } from '../../lib/route';
 import { FIELD_KEY, eventAgent } from '../../components/AccountingBits';
@@ -82,6 +83,52 @@ const RANGES: { days: number; tKey: string }[] = [
   { days: 3, tKey: 'acRange3' },
   { days: 7, tKey: 'acRange7' },
 ];
+
+/** A ledger's raw kind as words: `manager_changed` is "Manager changed". */
+export function kindLabel(kind: string, t: Translate): string {
+  const key = 'acKind_' + kind;
+  const s = t(key);
+  if (s !== key) return s;
+  // A kind a later release adds still reads as words until it has its own.
+  const words = kind.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** A changed field's name in the reader's language. */
+export function fieldName(field: string, t: Translate): string {
+  const key = 'acField_' + field;
+  const s = t(key);
+  return s !== key ? s : fieldLabel(field);
+}
+
+// Stage moves carry the lifecycle slug (`ready_to_pay`); a status its English
+// label, read as the record's own chip reads it; everything else its value as
+// the field reads it.
+export function valueText(field: string, v: unknown, ctx: { t: Translate; locale: string; area?: ActivityArea }): string {
+  if (typeof v === 'string' && (field === '' || field === 'lifecycle') && /^[a-z]+(_[a-z]+)*$/.test(v)) {
+    const stage = poStageName(v, ctx.t);
+    if (stage !== v) return stage;
+  }
+  if (typeof v === 'string' && field === 'status') {
+    return ctx.area === 'so' ? sellStatusLabel(v, ctx.t) : poStatusLabel(v, ctx.t);
+  }
+  return renderValue(field, v, ctx.locale);
+}
+
+/** Where a price came from, in words. The person is the row's own. */
+export function priceSourceText(source: unknown, t: Translate): string | null {
+  if (typeof source !== 'string' || !source) return null;
+  const [kind, ...rest] = source.split(':');
+  const ref = rest.join(':');
+  switch (kind) {
+    case 'manual': return t('acPriceSrcManual');
+    case 'import': return t('acPriceSrcImport');
+    case 'mcp': return t('acPriceSrcApp');
+    case 'sale': return ref ? t('acPriceSrcSaleOf', { id: ref }) : t('acPriceSrcSale');
+    case 'bid': return ref ? t('acPriceSrcBidOf', { id: ref }) : t('acPriceSrcBid');
+    default: return source;
+  }
+}
 
 type Change = { field: string; from: unknown; to: unknown };
 type Summary = { diff?: Change; shown?: { k: string; from: string; to: string }; note?: string; plain?: string };
@@ -151,7 +198,7 @@ function summarise(e: Event, ctx: Ctx): Summary {
   if (e.area === 'price') {
     return {
       diff: { field: 'price', from: null, to: d.price },
-      note: [d.source, d.note].filter(Boolean).join(' · ') || undefined,
+      note: [priceSourceText(d.source, t), d.note].filter(Boolean).join(' · ') || undefined,
     };
   }
   // status_meta_changed carries a note or an attachment, not a from/to pair —
@@ -170,6 +217,8 @@ function summarise(e: Event, ctx: Ctx): Summary {
     return { plain: t('acBoxCheckFlagged', { n: String(count) }), note: lines.join(' · ') || undefined };
   }
   if (e.kind === 'ai_review_done') return { plain: aiReviewEventText(d, t) };
+  if (e.area === 'po' && e.kind === 'manager_changed') return { plain: managerChangedLine(d, t) };
+  if (e.area === 'po' && e.kind === 'owner_changed') return { plain: ownerChangedLine(d) };
   // Found stock, as the PO, the sell order and the lot each log it.
   if (e.kind === 'line_found' || e.kind === 'stock_found' || (e.area === 'inv' && e.kind === 'found')) {
     return {
@@ -266,7 +315,6 @@ export function DesktopActivity() {
   // Guards against a slow first request landing after a faster later one and
   // overwriting it with stale rows.
   const reqId = useRef(0);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   const params = useCallback((cursor?: string) => {
@@ -315,11 +363,10 @@ export function DesktopActivity() {
       .finally(() => setLoadingMore(false));
   }, [feed?.nextCursor, loadingMore, params]);
 
-  // Auto-load the next page when the end of the list scrolls into the
-  // register. rootMargin starts the fetch a screenful early so the rows are
-  // usually already there by the time you reach the bottom.
-  useSentinel(
-    sentinelRef, loadMore, !!feed?.nextCursor, { root: scrollRef, rootMargin: '400px 0px' });
+  // Auto-load the next page as the end of the list scrolls into view.
+  // rootMargin starts the fetch a screenful early so the rows are usually
+  // already there by the time you reach the bottom.
+  useSentinel(sentinelRef, loadMore, !!feed?.nextCursor, { rootMargin: '400px 0px' });
 
   const reset = () => {
     setArea('all'); setAction(''); setActor(''); setDays(0); setSearch('');
@@ -414,7 +461,7 @@ export function DesktopActivity() {
       </div>
 
       <div className="ac-register">
-        <div className="ac-scroll" ref={scrollRef}>
+        <div className="ac-scroll">
           <div className="ac-inner">
             <div className="ac-lanes" aria-hidden="true">
               <span />
@@ -486,14 +533,14 @@ export function DesktopActivity() {
                             </>
                           ) : s.diff ? (
                             <>
-                              {s.diff.field && (
-                                <span className="ac-k">{fieldLabel(s.diff.field)} </span>
-                              )}
+                              <span className="ac-k">
+                                {s.diff.field ? fieldName(s.diff.field, t) : kindLabel(e.kind, t)}{' '}
+                              </span>
                               {s.diff.from !== null && s.diff.from !== undefined && (
-                                <span className="ac-was">{renderValue(s.diff.field, s.diff.from, locale)}</span>
+                                <span className="ac-was">{valueText(s.diff.field, s.diff.from, { t, locale, area: e.area })}</span>
                               )}
                               <span className="ac-arr">→</span>
-                              <span className="ac-now">{renderValue(s.diff.field, s.diff.to, locale)}</span>
+                              <span className="ac-now">{valueText(s.diff.field, s.diff.to, { t, locale, area: e.area })}</span>
                               {s.note && <span className="ac-more">{s.note}</span>}
                             </>
                           ) : (
@@ -511,7 +558,7 @@ export function DesktopActivity() {
                             <div className="ac-detail-grid">
                               <Field k={t('acLaneRecord')} v={e.target} />
                               <Field k={t('acFieldArea')} v={t(AREA_TKEY[e.area])} />
-                              <Field k={t('acFieldKind')} v={e.kind} />
+                              <Field k={t('acFieldKind')} v={kindLabel(e.kind, t)} />
                               <Field k={t('acLanePerson')} v={who} />
                               <Field
                                 k={t('acFieldWhen')}
@@ -536,10 +583,10 @@ export function DesktopActivity() {
                               <div className="ac-diffs">
                                 {(e.detail.changes as Change[]).map((c, i) => (
                                   <div key={i}>
-                                    <span className="ac-k">{fieldLabel(c.field)}: </span>
-                                    <span className="ac-was">{renderValue(c.field, c.from, locale)}</span>
+                                    <span className="ac-k">{fieldName(c.field, t)}: </span>
+                                    <span className="ac-was">{valueText(c.field, c.from, { t, locale, area: e.area })}</span>
                                     <span className="ac-arr">→</span>
-                                    <span className="ac-now">{renderValue(c.field, c.to, locale)}</span>
+                                    <span className="ac-now">{valueText(c.field, c.to, { t, locale, area: e.area })}</span>
                                   </div>
                                 ))}
                               </div>

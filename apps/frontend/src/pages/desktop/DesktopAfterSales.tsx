@@ -7,6 +7,7 @@ import {
 import { forEachKeysetPage } from '../../lib/keysetPages';
 import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
+import { sellStatusLabel } from '../../lib/orderPresentation';
 import { handleFetchError } from '../../lib/errorToast';
 import { fmtUSD, fmtMoney, fmtDateShort } from '../../lib/format';
 import { statusTone } from '../../lib/status';
@@ -14,16 +15,17 @@ import {
   afterSalesCasePath, afterSalesNewPath, hrefFor, match, navigate, navigateBack, onLinkClick, readHashQuery, useRoute,
 } from '../../lib/route';
 import { Icon } from '../../components/Icon';
+import { EmptyState } from '../../components/EmptyState';
 import { Modal } from '../../components/Modal';
 import { RecordLink } from '../../components/RecordLink';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { AccountingCard } from './accounting/AccountingCard';
-import { sellOrderStatusShort } from '../../lib/lookups';
 import { useManagerOptions } from '../../lib/useManagers';
 import {
   AFTER_SALES_RESOLUTIONS as RESOLUTIONS, AFTER_SALES_STATUSES as STATUSES, CASEABLE_SELL_STATUSES,
 } from '@recycle-erp/shared';
 import { ActionsPanel, useRecordActions } from './actions/ActionsPanel';
+import { caseLinesValue } from '../../lib/sellOrderMoney';
 
 const CLOSED = new Set<string>(['Resolved', 'Cancelled']);
 
@@ -166,7 +168,7 @@ function CaseList() {
         </div>
 
         {loaded && rows.length === 0 ? (
-          <div className="page-sub" style={{ padding: 24 }}>{t('asEmpty')}</div>
+          <EmptyState icon="refresh" title={t('asEmpty')} />
         ) : (
           <table className="data-table">
             <thead>
@@ -294,10 +296,46 @@ function CaseDetail({ id, onToast }: { id: string } & Props) {
     }
   };
 
+  // Resolving asks for the settlement in its own dialog: the server refuses a
+  // resolved case without one, and the side panel's fields are easy to miss.
+  // The lines' sale value in dollars is where the amount starts.
+  const resolving = moveTo === 'Resolved';
+  const linesValue = caseLinesValue(c.lines);
+  const resolveAmount = Number(draft.amount);
+  const resolveReady = !resolving
+    || (!!draft.resolution && draft.amount.trim() !== '' && Number.isFinite(resolveAmount) && resolveAmount >= 0);
+  const openMove = (to: AfterSalesStatus) => {
+    setMoveTo(to);
+    setMoveNote('');
+    if (to === 'Resolved' && draft.amount.trim() === '' && draft.currency === 'USD' && linesValue > 0) {
+      setDraft(d => ({ ...d, amount: linesValue.toFixed(2) }));
+    }
+  };
+
+  // A Resolve called off leaves the panel as the case has it.
+  const closeMove = () => {
+    if (moving) return;
+    if (resolving) {
+      setDraft(d => ({
+        ...d, resolution: c.resolution ?? '', amount: c.amount == null ? '' : String(c.amount), currency: c.currency,
+      }));
+    }
+    setMoveTo(null);
+  };
+
   const move = async () => {
-    if (!moveTo || moving) return;
+    if (!moveTo || moving || !resolveReady) return;
     setMoving(true);
     try {
+      if (resolving && dirty) {
+        await patchAfterSalesCase(c.id, {
+          issue: draft.issue.trim(),
+          resolution: draft.resolution || null,
+          amount: resolveAmount,
+          currency: draft.currency,
+          assigneeId: draft.assigneeId || null,
+        });
+      }
       await setAfterSalesStatus(c.id, moveTo, moveNote.trim() || undefined);
       onToast?.(t('asMovedToast', { id: c.id, status: t(statusKey(moveTo)) }));
       setMoveTo(null);
@@ -360,7 +398,7 @@ function CaseDetail({ id, onToast }: { id: string } & Props) {
               key={to}
               className={'btn' + (to === 'Resolved' || to === 'Open' ? ' accent' : '')}
               style={to === 'Cancelled' ? { color: 'var(--neg)', borderColor: 'var(--neg)' } : undefined}
-              onClick={() => { setMoveTo(to); setMoveNote(''); }}
+              onClick={() => openMove(to)}
             >
               {actionLabel(to)}
             </button>
@@ -503,18 +541,42 @@ function CaseDetail({ id, onToast }: { id: string } & Props) {
       </div>
 
       {moveTo && (
-        <Modal onClose={() => { if (!moving) setMoveTo(null); }} shellStyle={{ maxWidth: 440 }}>
+        <Modal onClose={closeMove} shellStyle={{ maxWidth: 440 }}>
           <div className="modal-head">
             <div className="modal-title">{t('asMoveTitle', { status: t(statusKey(moveTo)) })}</div>
           </div>
-          <div className="modal-body">
+          <div className="modal-body" style={{ display: 'grid', gap: 12 }}>
+            {resolving && (
+              <>
+                <div style={{ fontSize: 13, color: 'var(--fg-muted)' }}>{t('asResolveNeeds')}</div>
+                <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                  <span>{t('asResolution')}</span>
+                  <select className="select" value={draft.resolution} disabled={awaitingReturn}
+                          aria-invalid={!draft.resolution}
+                          onChange={e => setDraft({ ...draft, resolution: e.target.value as '' | AfterSalesResolution })}>
+                    <option value="" disabled>{t('asResolvePickRes')}</option>
+                    {RESOLUTIONS.map(r => <option key={r} value={r}>{t('asRes_' + r)}</option>)}
+                  </select>
+                </label>
+                <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+                  <span>{t('asAmount')}</span>
+                  <AmountInput amount={draft.amount} currency={draft.currency}
+                               onAmount={amount => setDraft({ ...draft, amount })}
+                               onCurrency={currency => setDraft({ ...draft, currency })} />
+                  <span style={{ color: draft.amount.trim() === '' ? 'var(--neg)' : 'var(--fg-subtle)', fontSize: 11.5 }}>
+                    {draft.amount.trim() === '' ? t('asResolveNeedAmount')
+                      : linesValue > 0 ? t('asAmountFromLines', { amt: fmtUSD(linesValue, locale) }) : t('asAmountHint')}
+                  </span>
+                </label>
+              </>
+            )}
             <textarea className="input" rows={3} placeholder={t('asMoveNotePh')} value={moveNote}
                       onChange={e => setMoveNote(e.target.value)}
                       style={{ resize: 'vertical', fontFamily: 'inherit', lineHeight: 1.5, width: '100%' }} />
           </div>
           <div className="modal-foot">
-            <button className="btn" disabled={moving} onClick={() => setMoveTo(null)}>{t('cancel')}</button>
-            <button className="btn accent" disabled={moving} onClick={move}>{moving ? '…' : t('asMoveConfirm')}</button>
+            <button className="btn" disabled={moving} onClick={closeMove}>{t('cancel')}</button>
+            <button className="btn accent" disabled={moving || !resolveReady} onClick={move}>{moving ? '…' : t('asMoveConfirm')}</button>
           </div>
         </Modal>
       )}
@@ -540,7 +602,10 @@ function NewCaseForm({ onToast }: Props) {
   const [qtyText, setQtyText] = useState<Record<string, string>>({});
   const [issue, setIssue] = useState('');
   const [resolution, setResolution] = useState<'' | AfterSalesResolution>('');
-  const [amount, setAmount] = useState('');
+  const [amount, setAmountRaw] = useState('');
+  // Follows the picked lines' sale value until someone types an amount.
+  const [amountTyped, setAmountTyped] = useState(false);
+  const setAmount = (v: string) => { setAmountRaw(v); setAmountTyped(true); };
   const [currency, setCurrency] = useState<AfterSalesCurrency>('USD');
   const [assigneeId, setAssigneeId] = useState('');
   const [creating, setCreating] = useState(false);
@@ -567,6 +632,11 @@ function NewCaseForm({ onToast }: Props) {
   const eligible = !!order && CASEABLE_SELL_STATUSES.has(order.status);
   const lines = useMemo(() => (order?.lines ?? []).filter(l => l.qty > 0), [order]);
   const anyPicked = Object.values(picked).some(q => q > 0);
+  const pickedValue = caseLinesValue(lines.flatMap(l => (picked[l.id] ?? 0) > 0 ? [{ qty: picked[l.id]!, unitPrice: l.unitPrice }] : []));
+  useEffect(() => {
+    if (amountTyped || currency !== 'USD') return;
+    setAmountRaw(pickedValue > 0 ? pickedValue.toFixed(2) : '');
+  }, [pickedValue, amountTyped, currency]);
 
   const create = async () => {
     if (!order || creating) return;
@@ -625,13 +695,13 @@ function NewCaseForm({ onToast }: Props) {
               </button>
               {order && (
                 <span style={{ fontSize: 13, color: 'var(--fg-subtle)' }}>
-                  {order.customer.name} · <span className={'chip ' + statusTone(order.status)} style={{ fontSize: 10.5 }}>{sellOrderStatusShort(order.status)}</span>
+                  {order.customer.name} · <span className={'chip ' + statusTone(order.status)} style={{ fontSize: 10.5 }}>{sellStatusLabel(order.status, t, true)}</span>
                 </span>
               )}
             </div>
             {order && !eligible && (
               <div style={{ marginTop: 10, fontSize: 13, color: 'var(--neg)' }}>
-                {t('asOrderNotEligible', { status: sellOrderStatusShort(order.status) })}
+                {t('asOrderNotEligible', { status: sellStatusLabel(order.status, t, true) })}
               </div>
             )}
           </div>
@@ -719,7 +789,9 @@ function NewCaseForm({ onToast }: Props) {
                 <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
                   <span>{t('asAmount')}</span>
                   <AmountInput amount={amount} currency={currency} onAmount={setAmount} onCurrency={setCurrency} />
-                  <span style={{ color: 'var(--fg-subtle)', fontSize: 11.5 }}>{t('asAmountHint')}</span>
+                  <span style={{ color: 'var(--fg-subtle)', fontSize: 11.5 }}>
+                    {pickedValue > 0 && currency === 'USD' ? t('asAmountFromLines', { amt: fmtUSD(pickedValue, locale) }) : t('asAmountHint')}
+                  </span>
                 </label>
                 <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
                   <span>{t('asAssignee')}</span>

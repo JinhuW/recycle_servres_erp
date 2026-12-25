@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '../../components/Icon';
 import { Modal } from '../../components/Modal';
 import { ListSkeleton } from '../../components/Skeleton';
@@ -22,6 +23,8 @@ import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { shareOrCopy } from '../../lib/shareOrCopy';
 import { formatPaymentNo, formatTxnNo, PAYMENT_NOTE_MAX } from '@recycle-erp/shared';
 import { PaymentIgnoreRules } from './PaymentIgnoreRules';
+import { ConfirmDialog } from './settings/dialogs';
+import { dueOf, linkGap, needsLinkConfirm, rankByGap } from '../../lib/paymentLink';
 import { useFixedPopover } from './popoverPlacement';
 import '../../styles/accounting.css';
 
@@ -247,6 +250,10 @@ type PaymentRow = Omit<Leg, 'source'> & {
 
 type Feed = { rows: PaymentRow[]; nextCursor: string | null };
 
+type Toast = (msg: string, kind?: 'success' | 'warn' | 'error') => void;
+// A write that can be taken back from the toast it raised.
+type Undoable = (msg: string, undo: () => Promise<unknown>) => void;
+
 // Linked to anything — a PO's cost, a PO's commission or a sell order.
 const isLinkedRow = (r: PaymentRow): boolean => !!r.orderId || !!r.sellOrderId;
 
@@ -289,6 +296,8 @@ type Stats = {
   transfers: { count: number };
   // Added in v1.124.0 — optional for the same reason as suggested above.
   disputes?: { count: number; amount: number };
+  // Sources with no keys. Optional for the same deploy-skew reason.
+  notConfigured?: string[];
   // `disputeError` is set when PayPal refuses the disputes API while the
   // transaction sync is fine, which is its own state and not a sync failure.
   // `syncError` is that sync failure: an account whose last pull failed.
@@ -353,6 +362,10 @@ type ActResult = {
   orderTxnFilled?: boolean;
   // /join and /leave: the payment the transaction ended up in.
   paymentNo?: number;
+  // /link to a PO's cost: who the PO says paid.
+  orderId?: string | null;
+  orderPayment?: 'company' | 'self';
+  orderPaidByName?: string | null;
 };
 
 // Vertical padding is zeroed because the 32px height is smaller than
@@ -388,7 +401,7 @@ const REASON_TKEY: Record<Suggestion['reason'], string | null> = {
   txn: 'payReasonTxn', exact: 'payReasonExact', near: 'payReasonNear', search: null,
 };
 
-export function DesktopPayments({ onToast }: { onToast: (msg: string) => void }) {
+export function DesktopPayments({ onToast }: { onToast: Toast }) {
   const { t, locale } = useT();
   const mayWork = useMayWork('payments.view');
 
@@ -422,6 +435,24 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   const [loadingMore, setLoadingMore] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const reqId = useRef(0);
+  // The page's own toast for a write that can be taken back. The app toast
+  // carries no action, and a link or an ignore moves the row out of the list,
+  // so there is nothing left on screen to reverse it from.
+  const [undo, setUndo] = useState<{ msg: string; run: () => Promise<unknown> } | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (undoTimer.current) clearTimeout(undoTimer.current); }, []);
+  const undoable: Undoable = useCallback((msg, run) => {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    setUndo({ msg, run });
+    undoTimer.current = setTimeout(() => setUndo(null), 8000);
+  }, []);
+  const runUndo = async () => {
+    if (!undo) return;
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    const { run } = undo;
+    setUndo(null);
+    if (await run()) onToast(t('payUndone'));
+  };
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   // `/payments/po/<id>` — arrived from a PO's row. The list shows that PO's
@@ -565,8 +596,8 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
       const r = await api.post<SyncResult>('/api/bank-transactions/sync', {});
       const inserted = Object.values(r.perSource).reduce((sum, s) => sum + (s?.inserted ?? 0), 0);
       const failed = Object.entries(r.perSource).filter(([, s]) => s?.error).map(([k]) => k);
-      if (failed.length) onToast(t('paySyncFailed', { source: failed.join(', ') }));
-      else if (r.notConfigured.length === 2) onToast(t('payNotConfigured'));
+      if (failed.length) onToast(t('paySyncFailed', { source: failed.join(', ') }), 'warn');
+      else if (r.notConfigured.length === 2) onToast(t('payNotConfigured'), 'warn');
       else onToast(t('paySyncDone', { n: inserted }));
       afterMutation();
     } catch (e) {
@@ -576,10 +607,31 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
     }
   };
 
+  // Company money linked as the cost of a PO saved as self-paid: the PO
+  // names the wrong payer, so ask whether it should say Business Account.
+  // Asked here, where every link passes, rather than in the row and the drawer.
+  const [switchAsk, setSwitchAsk] = useState<{ orderId: string; payer: string | null } | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const switchToBusiness = async () => {
+    if (!switchAsk || switching) return;
+    setSwitching(true);
+    try {
+      await api.patch(`/api/orders/${encodeURIComponent(switchAsk.orderId)}`, { payment: 'company' });
+      onToast(t('paySwitchedToast', { id: switchAsk.orderId }));
+      setSwitchAsk(null);
+      afterMutation();
+    } catch (e) {
+      handleFetchError(e);
+    } finally {
+      setSwitching(false);
+    }
+  };
+
   const act = async (path: string, body?: unknown): Promise<ActResult | null> => {
     try {
       const r = await api.post<ActResult>(`/api/bank-transactions/${path}`, body ?? {});
       afterMutation();
+      if (r.orderPayment === 'self' && r.orderId) setSwitchAsk({ orderId: r.orderId, payer: r.orderPaidByName ?? null });
       return r;
     } catch (e) {
       handleFetchError(e);
@@ -595,6 +647,9 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
   }, [stats]);
 
   const disputeError = (stats?.sources ?? []).find(s => s.disputeError)?.disputeError ?? null;
+  const notConnected = stats?.notConfigured ?? [];
+  // Neither bank: nothing can ever arrive, so an empty list is not a drained one.
+  const noBank = notConnected.length >= 2;
   const syncErrors = (stats?.sources ?? []).filter(s => s.syncError);
 
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -666,6 +721,13 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
           {disputeError && (
             <span className="chip dot neg" style={{ fontSize: 11 }} title={disputeError}>
               {DISPUTE_FORBIDDEN.test(disputeError) ? t('payDisputeUnauthorised') : t('payDisputeSyncFailed')}
+            </span>
+          )}
+          {notConnected.length > 0 && (
+            <span className="chip dot warn" style={{ fontSize: 11 }} title={t('payNotConnectedHint')}>
+              {t('payNotConnected', {
+                source: notConnected.map(x => SOURCE_LABEL[x as PaymentRow['source']] ?? x).join(', '),
+              })}
             </span>
           )}
           {/* A failing account otherwise only shows as rows that never
@@ -846,7 +908,12 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
           <div style={{ padding: '36px 16px', textAlign: 'center', color: 'var(--fg-subtle)', fontSize: 13 }}>
             {/* An empty money-out queue IS the drained queue; only the
                 money-in lens makes "nothing left to reconcile" a lie. */}
-            {!pinned && status === 'unlinked' && direction !== 'in' ? t('payEmptyUnlinked') : t('payEmpty')}
+            {noBank && !pinned && !settledQ ? (
+              <>
+                <div style={{ fontWeight: 600, color: 'var(--fg)' }}>{t('payEmptyNoBank')}</div>
+                <div style={{ marginTop: 4 }}>{t('payEmptyNoBankSub')}</div>
+              </>
+            ) : !pinned && status === 'unlinked' && direction !== 'in' ? t('payEmptyUnlinked') : t('payEmpty')}
           </div>
         ) : (
           <div className="table-scroll">
@@ -876,6 +943,7 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
                     mayWork={mayWork}
                     act={act}
                     onToast={onToast}
+                    undoable={undoable}
                   />
                 ))}
               </tbody>
@@ -899,13 +967,34 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
           mayWork={mayWork}
           act={act}
           onToast={onToast}
+          undoable={undoable}
           members={members}
           refresh={afterMutation}
           onClose={() => setDrawer(null)}
         />
       )}
+      {switchAsk && (
+        <ConfirmDialog
+          title={t('paySwitchTitle')}
+          message={t(switchAsk.payer ? 'paySwitchMsg' : 'paySwitchMsgNoName', { id: switchAsk.orderId, name: switchAsk.payer ?? '' })}
+          confirmLabel={t('paySwitchConfirm')}
+          cancelLabel={t('paySwitchKeep')}
+          busy={switching}
+          onCancel={() => setSwitchAsk(null)}
+          onConfirm={() => void switchToBusiness()}
+        />
+      )}
       {rulesOpen && (
         <PaymentIgnoreRules readOnly={!mayWork} onClose={() => setRulesOpen(false)} onChanged={afterMutation} onToast={onToast} />
+      )}
+      {undo && (
+        <div className="toast-wrap">
+          <div className="toast info bc-undo" role="status">
+            <Icon name="check2" size={16} />
+            <span>{undo.msg}</span>
+            <button type="button" onClick={() => void runUndo()}>{t('bcUndo')}</button>
+          </div>
+        </div>
       )}
     </>
   );
@@ -914,31 +1003,69 @@ export function DesktopPayments({ onToast }: { onToast: (msg: string) => void })
 // Links a payment and says what happened. Shared by the row's rail and the
 // drawer, so both toast the same thing.
 async function linkPayment(
-  rowId: string, target: LinkTarget, act: Act, onToast: (msg: string) => void, t: Translate,
+  rowId: string, target: LinkTarget, act: Act, undoable: Undoable, t: Translate,
 ): Promise<boolean> {
   const r = await act(`${rowId}/link`, target);
   if (!r) return false;
   // The link filled the PO's empty transaction field, which is a second
   // thing that happened to a screen the manager isn't looking at.
   const id = 'orderId' in target ? target.orderId : target.sellOrderId;
-  onToast(t('orderId' in target && target.kind === 'commission' ? 'payLinkedCommissionToast'
-    : r.orderTxnFilled ? 'payLinkedFilledToast' : 'payLinkedToast', { id }));
+  undoable(
+    t('orderId' in target && target.kind === 'commission' ? 'payLinkedCommissionToast'
+      : r.orderTxnFilled ? 'payLinkedFilledToast' : 'payLinkedToast', { id }),
+    () => act(`${rowId}/unlink`, { undo: true, clearOrderTxn: !!r.orderTxnFilled }),
+  );
   return true;
+}
+
+async function ignorePayment(rowId: string, act: Act, undoable: Undoable, t: Translate): Promise<void> {
+  if (await act(`${rowId}/ignore`)) undoable(t('payIgnoredToast'), () => act(`${rowId}/unignore`));
+}
+
+// A link the amounts don't support waits for a yes. Picked in the popover,
+// asked here: the popover closes on any click outside it, a dialog included.
+type PendingLink = { target: LinkTarget; id: string; gap: number; due: number };
+
+function LinkConfirm({ pending, amount, currency, locale, onCancel, onConfirm }: {
+  pending: PendingLink; amount: number; currency: string; locale: string;
+  onCancel: () => void; onConfirm: () => void;
+}) {
+  const { t } = useT();
+  // Portalled: from the row it would render inside the rail's nowrap cell,
+  // which runs the message off the dialog's edge.
+  return createPortal(
+    <ConfirmDialog
+      zIndex={120}
+      title={t('payLinkConfirmTitle', { id: pending.id })}
+      message={t(pending.gap > 0 ? 'payLinkConfirmOver' : 'payLinkConfirmUnder', {
+        paid: fmtMoney(Math.abs(amount), currency, locale),
+        due: fmtUSD(pending.due, locale),
+        diff: fmtUSD(Math.abs(pending.gap), locale),
+        id: pending.id,
+      })}
+      confirmLabel={t('payLinkConfirmYes')}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />,
+    document.body,
+  );
 }
 
 type Act = (path: string, body?: unknown) => Promise<ActResult | null>;
 
-function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
+function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast, undoable }: {
   row: PaymentRow;
   open: boolean;
   onOpen: () => void;
   locale: string;
   mayWork: boolean;
   act: Act;
-  onToast: (msg: string) => void;
+  onToast: Toast;
+  undoable: Undoable;
 }) {
   const { t } = useT();
   const [picking, setPicking] = useState(false);
+  const [pendingLink, setPendingLink] = useState<PendingLink | null>(null);
   const linkBtnRef = useRef<HTMLButtonElement>(null);
   const [pairDismissed, setPairDismissed] = useState(false);
 
@@ -948,7 +1075,12 @@ function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
   const stopClick = (e: React.MouseEvent) => e.stopPropagation();
 
   const link = async (target: LinkTarget) => {
-    if (await linkPayment(row.id, target, act, onToast, t)) setPicking(false);
+    if (await linkPayment(row.id, target, act, undoable, t)) setPicking(false);
+  };
+  const pick = (p: PickedLink) => {
+    if (!p.confirm) { void link(p.target); return; }
+    setPicking(false);
+    setPendingLink(p.confirm);
   };
 
   // A sole, high-confidence candidate earns the row a named chip and a primary
@@ -1039,7 +1171,7 @@ function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
           )}
         </td>
         <td className="num mono" style={{ color: row.amount > 0 ? 'var(--pos)' : undefined, whiteSpace: 'nowrap' }}>
-          {fmtSigned(row.amount, locale)}
+          {fmtSigned(row.amount, locale, row.currency)}
         </td>
         {/* A linked payment can't carry an assignee (migration 0116), so the
             API fills this with the PO's owner instead. */}
@@ -1157,9 +1289,6 @@ function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
                     <button type="button" className="btn sm ghost" onClick={() => setPairDismissed(true)}>
                       {t('payNotSame')}
                     </button>
-                    <button type="button" className="btn sm ghost" onClick={() => void act(`${row.id}/ignore`)}>
-                      {t('payIgnore')}
-                    </button>
                   </span>
                   <button type="button" className="btn sm primary" onClick={() => void group(grouping.id)}>
                     {t('payGroup')}
@@ -1167,11 +1296,9 @@ function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
                 </>
               ) : (
                 <>
-                  <span className="pay-sec">
-                    <button type="button" className="btn sm ghost" onClick={() => void act(`${row.id}/ignore`)}>
-                      {t('payIgnore')}
-                    </button>
-                  </span>
+                  {/* Ignore lives in the payment's drawer, not here: one
+                      stray click beside Link took a real payment out of the
+                      queue. */}
                   {/* POST /:id/link refuses a transfer — the PayPal leg of the
                       same payment is what links — so the button could only
                       fail. Not a transfer, in the expansion, is the way back. */}
@@ -1191,10 +1318,18 @@ function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
               <LinkPicker
                 txnId={row.id}
                 amount={row.amount}
+                currency={row.currency ?? 'USD'}
                 anchor={linkBtnRef}
-                onPick={link}
+                onPick={pick}
                 onClose={() => setPicking(false)}
                 locale={locale}
+              />
+            )}
+            {pendingLink && (
+              <LinkConfirm
+                pending={pendingLink} amount={row.amount} currency={row.currency ?? 'USD'} locale={locale}
+                onCancel={() => setPendingLink(null)}
+                onConfirm={() => { const p = pendingLink; setPendingLink(null); void link(p.target); }}
               />
             )}
           </td>
@@ -1208,14 +1343,15 @@ function PaymentTr({ row, open, onOpen, locale, mayWork, act, onToast }: {
 // it came to, what it is linked to, every transaction it holds, and what can
 // still be done to it. It reads its own payment by PAY number rather than
 // trusting the list's row, which a link or an ignore can filter away.
-function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast, members, refresh, onClose }: {
+function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast, undoable, members, refresh, onClose }: {
   paymentNo: number | null;
   seed: PaymentRow;
   version: number;
   locale: string;
   mayWork: boolean;
   act: Act;
-  onToast: (msg: string) => void;
+  onToast: Toast;
+  undoable: Undoable;
   members: Member[];
   refresh: () => void;
   onClose: () => void;
@@ -1223,6 +1359,7 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
   const { t } = useT();
   const [row, setRow] = useState<PaymentRow>(seed);
   const [pickingLink, setPickingLink] = useState(false);
+  const [pendingLink, setPendingLink] = useState<PendingLink | null>(null);
   const linkBtnRef = useRef<HTMLButtonElement>(null);
   const [pickingPair, setPickingPair] = useState(false);
   const pairBtnRef = useRef<HTMLButtonElement>(null);
@@ -1250,7 +1387,12 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
   const payId = row.paymentNo != null ? formatPaymentNo(row.paymentNo) : null;
 
   const link = async (target: LinkTarget) => {
-    if (await linkPayment(row.id, target, act, onToast, t)) setPickingLink(false);
+    if (await linkPayment(row.id, target, act, undoable, t)) setPickingLink(false);
+  };
+  const pick = (p: PickedLink) => {
+    if (!p.confirm) { void link(p.target); return; }
+    setPickingLink(false);
+    setPendingLink(p.confirm);
   };
   const group = async (otherId: string) => {
     if (await act(`${row.id}/pair`, { otherId })) onToast(t('payGroupedToast'));
@@ -1290,7 +1432,7 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
         <div className="acct-hero">
           <div className="acct-hero-dir">{row.counterparty ?? '—'}</div>
           <div className="acct-fig mono" style={{ color: row.amount > 0 ? 'var(--pos)' : undefined }}>
-            {fmtSigned(row.amount, locale)}
+            {fmtSigned(row.amount, locale, row.currency)}
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
             {settled !== 'settled' && (
@@ -1372,8 +1514,15 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
                 </button>
                 {pickingLink && (
                   <LinkPicker
-                    txnId={row.id} amount={row.amount} anchor={linkBtnRef} align="left"
-                    onPick={link} onClose={() => setPickingLink(false)} locale={locale}
+                    txnId={row.id} amount={row.amount} currency={row.currency ?? 'USD'} anchor={linkBtnRef} align="left"
+                    onPick={pick} onClose={() => setPickingLink(false)} locale={locale}
+                  />
+                )}
+                {pendingLink && (
+                  <LinkConfirm
+                    pending={pendingLink} amount={row.amount} currency={row.currency ?? 'USD'} locale={locale}
+                    onCancel={() => setPendingLink(null)}
+                    onConfirm={() => { const p = pendingLink; setPendingLink(null); void link(p.target); }}
                   />
                 )}
               </span>
@@ -1436,7 +1585,7 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
             {!linked && !dead && !(hasFees(row) && feesLeft(row) <= 0) && (
               <button
                 type="button" className="btn sm ghost"
-                onClick={() => void act(`${row.id}/${row.ignored ? 'unignore' : 'ignore'}`)}
+                onClick={() => void (row.ignored ? act(`${row.id}/unignore`) : ignorePayment(row.id, act, undoable, t))}
               >
                 {t(row.ignored ? 'payUnignore' : 'payIgnore')}
               </button>
@@ -1555,7 +1704,7 @@ function PaymentDrawer({ paymentNo, seed, version, locale, mayWork, act, onToast
                   className="mono"
                   style={{ marginLeft: 'auto', textDecoration: leg.passthrough ? 'line-through' : undefined, color: leg.passthrough ? 'var(--fg-subtle)' : undefined }}
                 >
-                  {fmtSigned(leg.amount, locale)}
+                  {fmtSigned(leg.amount, locale, row.currency)}
                 </span>
               </div>
               <div className="muted pay-txn-sub">
@@ -1866,13 +2015,16 @@ function DisputeDetail({ dispute: d, locale }: { dispute: Dispute; locale: strin
 // search over recent candidates — neither carries a transaction id — with an
 // exact amount badged. Money in opens on the sell-order tab, money out on the
 // PO, because that is what each almost always is.
-function LinkPicker({ txnId, amount, anchor, align = 'right', onPick, onClose, locale }: {
+type PickedLink = { target: LinkTarget; confirm: PendingLink | null };
+
+function LinkPicker({ txnId, amount, currency, anchor, align = 'right', onPick, onClose, locale }: {
   txnId: string;
   amount: number;
+  currency: string;
   anchor: React.RefObject<HTMLElement | null>;
   // Right under the row's rail, left in the drawer, where the button opens the bar.
   align?: 'left' | 'right';
-  onPick: (target: LinkTarget) => void;
+  onPick: (picked: PickedLink) => void;
   onClose: () => void;
   locale: string;
 }) {
@@ -1913,6 +2065,41 @@ function LinkPicker({ txnId, amount, anchor, align = 'right', onPick, onClose, l
     }, query ? 250 : 0);
     return () => clearTimeout(timer);
   }, [txnId, query, target]);
+
+  // What each candidate still expects, and how far this payment is from it.
+  // Every figure the server sends is in USD, a sell order's too whatever it
+  // was sold in, so only a USD payment gets a gap.
+  const dueFor = (r: Suggestion | SoSuggestion | CommissionSuggestion): number | null => {
+    if (currency !== 'USD') return null;
+    if (target === 'po') { const s = r as Suggestion; return dueOf(s.totalCost, s.linkedTotal); }
+    if (target === 'commission') { const s = r as CommissionSuggestion; return dueOf(s.commission, s.linkedTotal); }
+    return dueOf((r as SoSuggestion).total);
+  };
+  const gapFor = (r: Suggestion | SoSuggestion | CommissionSuggestion) => linkGap(amount, dueFor(r));
+  // Closest first; a transaction-id match is proof, so it keeps the top.
+  const ranked = rows === null ? null
+    : rankByGap<Suggestion | SoSuggestion | CommissionSuggestion>(
+      rows, gapFor, r => target === 'po' && (r as Suggestion).reason === 'txn');
+  const choose = (r: Suggestion | SoSuggestion | CommissionSuggestion, linkTarget: LinkTarget) => {
+    const gap = gapFor(r);
+    const due = dueFor(r);
+    onPick({
+      target: linkTarget,
+      confirm: needsLinkConfirm(gap) && due != null ? { target: linkTarget, id: r.id, gap: gap!, due } : null,
+    });
+  };
+  const gapChip = (r: Suggestion | SoSuggestion | CommissionSuggestion) => {
+    const gap = gapFor(r);
+    if (gap == null) return null;
+    if (!needsLinkConfirm(gap)) {
+      return <span className="chip pos" style={{ fontSize: 10.5 }}>{t(gap === 0 ? 'payGapExact' : 'payGapClose')}</span>;
+    }
+    return (
+      <span className="chip warn" style={{ fontSize: 10.5 }}>
+        {t(gap > 0 ? 'payGapOver' : 'payGapUnder', { amt: fmtUSD(Math.abs(gap), locale) })}
+      </span>
+    );
+  };
 
   const searching = query.trim() !== '';
   const heading = searching ? 'payPickResults'
@@ -1992,34 +2179,30 @@ function LinkPicker({ txnId, amount, anchor, align = 'right', onPick, onClose, l
             )}
           </div>
         )}
-        {rows === null ? (
+        {ranked === null ? (
           <div style={{ padding: 12, color: 'var(--fg-subtle)', fontSize: 12.5 }}>{t('payMoreLoading')}</div>
-        ) : rows.length === 0 ? (
+        ) : ranked.length === 0 ? (
           <div style={{ padding: 12, color: 'var(--fg-subtle)', fontSize: 12.5 }}>{t(empty)}</div>
-        ) : target === 'po' ? (rows as Suggestion[]).map((s, i) => {
+        ) : target === 'po' ? (ranked as Suggestion[]).map((s, i) => {
           const reasonKey = REASON_TKEY[s.reason];
           // The ranked list carries every hint the server gave: why the PO is
           // here, how far apart in time, how far off in amount, and whether
           // something already paid it.
           return (
-            <button key={s.id} type="button" onClick={() => onPick({ orderId: s.id })} style={rowStyle}>
+            <button key={s.id} type="button" onClick={() => choose(s, { orderId: s.id })} style={rowStyle}>
               {head(s.id, reasonKey && t(reasonKey))}
               <span className="muted" style={{ fontSize: 12, whiteSpace: 'normal' }}>
                 {fmtUSD(s.totalCost, locale)} · {fmtDateShort(s.createdAt, locale)}
                 {s.createdByName ? ` · ${s.createdByName}` : ''}
               </span>
               <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                {!searching && i === 0 && rows.length > 1 && (
+                {!searching && i === 0 && ranked.length > 1 && (
                   <span className="chip info" style={{ fontSize: 10.5 }}>{t('payMatchBest')}</span>
                 )}
+                {gapChip(s)}
                 {s.dayGap !== null && (
                   <span className={'chip ' + CONFIDENCE_TONE[s.confidence]} style={{ fontSize: 10.5 }}>
                     {gapLabel(s.dayGap, t)}
-                  </span>
-                )}
-                {s.reason === 'near' && s.amountDiff !== null && (
-                  <span className="chip muted" style={{ fontSize: 10.5 }}>
-                    {t('payMatchAmountOff', { amt: fmtUSD(Math.abs(s.amountDiff), locale) })}
                   </span>
                 )}
                 {s.sellerName && (
@@ -2036,15 +2219,16 @@ function LinkPicker({ txnId, amount, anchor, align = 'right', onPick, onClose, l
               </span>
             </button>
           );
-        }) : target === 'so' ? (rows as SoSuggestion[]).map(s => (
-          <button key={s.id} type="button" onClick={() => onPick({ sellOrderId: s.id })} style={rowStyle}>
+        }) : target === 'so' ? (ranked as SoSuggestion[]).map(s => (
+          <button key={s.id} type="button" onClick={() => choose(s, { sellOrderId: s.id })} style={rowStyle}>
             {head(s.id, s.reason === 'exact' ? t('payReasonExact') : null)}
             <span className="muted" style={{ fontSize: 12, whiteSpace: 'normal' }}>
               {fmtUSD(s.total, locale)} · {s.status} · {fmtDateShort(s.createdAt, locale)} · {s.customerName}
             </span>
+            {gapChip(s) && <span style={{ display: 'flex', gap: 4 }}>{gapChip(s)}</span>}
           </button>
-        )) : (rows as CommissionSuggestion[]).map(s => (
-          <button key={s.id} type="button" onClick={() => onPick({ orderId: s.id, kind: 'commission' })} style={rowStyle}>
+        )) : (ranked as CommissionSuggestion[]).map(s => (
+          <button key={s.id} type="button" onClick={() => choose(s, { orderId: s.id, kind: 'commission' })} style={rowStyle}>
             {head(s.id, s.reason === 'exact' ? t('payReasonExact') : null)}
             <span className="muted" style={{ fontSize: 12, whiteSpace: 'normal' }}>
               {s.commission != null ? t('payCommissionOf', { amt: fmtUSD(s.commission, locale) }) : '—'}
@@ -2052,6 +2236,7 @@ function LinkPicker({ txnId, amount, anchor, align = 'right', onPick, onClose, l
               {' · '}{fmtDateShort(s.createdAt, locale)}
               {s.createdByName ? ` · ${s.createdByName}` : ''}
             </span>
+            {gapChip(s) && <span style={{ display: 'flex', gap: 4 }}>{gapChip(s)}</span>}
           </button>
         ))}
       </div>

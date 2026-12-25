@@ -3,7 +3,7 @@ import { ACCOUNTING_KINDS, ACCOUNTING_METHODS, KIND_TARGET, type AccountingKind,
 import { FeeTypeField } from '../../../components/FeeTypeField';
 import { Modal } from '../../../components/Modal';
 import { Icon } from '../../../components/Icon';
-import { FIGURE_KEY, MismatchWarn, Yuan, recordActionKey, targetStatusLabel } from '../../../components/AccountingBits';
+import { FIGURE_KEY, MismatchWarn, Yuan, mismatchConfirmText, recordActionKey, targetStatusLabel } from '../../../components/AccountingBits';
 import { AcctAttachments, AcctPendingAttachments } from '../../../components/AcctAttachments';
 import { useT } from '../../../lib/i18n';
 import { fmtMoney } from '../../../lib/format';
@@ -55,6 +55,9 @@ export function EntryDialog({ preset, entry, onClose, onSaved, onAttachmentsChan
         <EntryFields f={f} entry={entry} onAttachmentsChanged={onAttachmentsChanged} />
       </form>
       <div className="modal-foot">
+        {f.confirmMismatch && f.mismatch && (
+          <span className="acct-confirm-why" role="status">{mismatchConfirmText(t, f.mismatch)}</span>
+        )}
         <button type="button" className="btn" onClick={onClose} disabled={f.busy}>{t('cancel')}</button>
         <button type="submit" form="acct-entry-form" className="btn accent" disabled={f.busy || f.reading || f.payerLocked}>
           {f.busy ? '…' : f.confirmMismatch ? t('acctSaveAnyway') : entry ? t('acctSaveEdit') : action}
@@ -148,7 +151,7 @@ function EntryFields({ f, entry, onAttachmentsChanged }: {
         )}
       </div>
       <AccountingAmountSources f={f} />
-      <MismatchWarn m={f.mismatch} t={t} locale={locale} />
+      <MismatchWarn m={f.mismatch} t={t} locale={locale} inOrder={f.mismatchInOrder} />
       {form.currency === 'USD' && f.preview != null && (
         <PreviewLine value={f.preview} />
       )}

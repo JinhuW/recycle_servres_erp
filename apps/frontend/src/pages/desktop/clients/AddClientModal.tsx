@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { Modal } from '../../../components/Modal';
+import { Button } from '../../../components/Button';
 import { api } from '../../../lib/api';
 import { showErrorDialog } from '../../../lib/errorToast';
 import { useT } from '../../../lib/i18n';
@@ -16,9 +17,14 @@ export function AddClientModal({ onClose, onCreated }: {
   const [phone, setPhone] = useState('');
   const [city, setCity] = useState('');
   const [saving, setSaving] = useState(false);
+  // Shown once they have tried to save, beside the field rather than in a
+  // dialog that hides the form it is about.
+  const [tried, setTried] = useState(false);
+  const nameMissing = !name.trim();
 
   const submit = async () => {
-    if (!name.trim()) { showErrorDialog(t('cliNeedName')); return; }
+    setTried(true);
+    if (nameMissing) return;
     setSaving(true);
     try {
       const r = await api.post<{ id: string }>('/api/suppliers', {
@@ -40,7 +46,10 @@ export function AddClientModal({ onClose, onCreated }: {
         <label className="cli-field">
           <span>{t('cliFieldName')}</span>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)}
-            placeholder={t('cliFieldNamePh')} autoFocus />
+            placeholder={t('cliFieldNamePh')} autoFocus
+            aria-invalid={(tried && nameMissing) || undefined}
+            aria-describedby={tried && nameMissing ? 'cli-add-name-err' : undefined} />
+          {tried && nameMissing && <small id="cli-add-name-err" className="cli-field-err">{t('cliNeedName')}</small>}
         </label>
         <div className="cli-field-row">
           <label className="cli-field">
@@ -56,9 +65,9 @@ export function AddClientModal({ onClose, onCreated }: {
         <p className="cli-form-hint">{t('cliAddHint')}</p>
         <div className="cli-form-foot">
           <button type="button" className="btn" onClick={onClose}>{t('cancel')}</button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>
+          <Button type="submit" variant="primary" disabled={saving}>
             {saving ? t('cliSaving') : t('cliAddSubmit')}
-          </button>
+          </Button>
         </div>
       </form>
     </Modal>

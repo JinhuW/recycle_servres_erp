@@ -52,7 +52,7 @@ describe('Worker document fallback', () => {
     expect(await res.text()).toBe(INDEX);
   });
 
-  it.each(['/vnc/homelab-1', '/fleet', '/asdf/qwe', '/inventory/', '/v/sometoken'])(
+  it.each(['/vnc/homelab-1', '/fleetx', '/asdf/qwe', '/inventory/', '/v/sometoken'])(
     '404s an unknown path %s with a page',
     async (path) => {
       const res = await get(path);
@@ -137,7 +137,7 @@ describe('service worker navigation allowlist', () => {
   });
 
   it('does not match unknown paths, so they reach the Worker 404', () => {
-    for (const p of ['/vnc/homelab-1', '/fleet', '/inventory/x', '/submitx', '/authorize2', '/login/x']) {
+    for (const p of ['/vnc/homelab-1', '/fleetx', '/inventory/x', '/submitx', '/authorize2', '/login/x']) {
       expect(allowed(p)).toBe(false);
     }
   });

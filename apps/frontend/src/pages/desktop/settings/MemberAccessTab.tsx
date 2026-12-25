@@ -106,7 +106,7 @@ export function MemberAccessTab({
       ) : role.locked ? (
         <>
           <div className="help">{t('memAccessManagerAll')}</div>
-          <AccessGrid held={GRANTABLE_ACCESS} readOnly />
+          <AccessGrid held={GRANTABLE_ACCESS} readOnly worksAll />
         </>
       ) : (
         <>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
 import { useT } from '../../lib/i18n';
+import { categoryName } from '../../lib/orderPresentation';
 import { useCan, useMayWork, useStockMoney } from '../../lib/access';
 import { usePreference } from '../../lib/preferences';
 import { usePersisted, useScrollMemory, forgetPersisted } from '../../lib/listMemory';
@@ -77,41 +78,41 @@ type Props = {
 
 type ColId =
   | 'id' | 'date' | 'category' | 'partNumber' | 'warehouse' | 'condition'
-  | 'qty' | 'unitCost' | 'sellPrice' | 'profit' | 'margin' | 'submitter';
+  | 'qty' | 'unitCost' | 'totalCost' | 'sellPrice' | 'profit' | 'margin' | 'submitter';
 
 // Columns the grouped view can actually honor. The rest (id/date/profit/
 // margin/submitter) are lot-level only and have no grouped column, so the
 // Columns menu hides them while in grouped view instead of listing dead toggles.
 const GROUPED_COL_IDS = new Set<ColId>([
-  'category', 'partNumber', 'warehouse', 'condition', 'qty', 'unitCost', 'sellPrice',
+  'category', 'partNumber', 'warehouse', 'condition', 'qty', 'unitCost', 'totalCost', 'sellPrice', 'margin',
 ]);
 
 // Sub-filter facets per category. `key` doubles as the facets-response key the
 // backend returns; `param` is what the query string sends (the backend uses
 // `form` as the param shortcut for the `form_factor` column).
-type AttrSpec = { key: string; param: string; label: string; format?: (v: string) => string };
+type AttrSpec = { key: string; param: string; tKey: string; format?: (v: string) => string };
 const ATTR_SCHEMA: Record<'RAM' | 'SSD' | 'HDD', AttrSpec[]> = {
   RAM: [
-    { key: 'generation',     param: 'generation',     label: 'Generation' },
-    { key: 'speed',          param: 'speed',          label: 'Speed', format: v => `${v} MHz` },
-    { key: 'brand',          param: 'brand',          label: 'Brand' },
-    { key: 'capacity',       param: 'capacity',       label: 'Capacity' },
-    { key: 'type',           param: 'type',           label: 'Device' },
-    { key: 'classification', param: 'classification', label: 'Form' },
-    { key: 'rank',           param: 'rank',           label: 'Rank' },
+    { key: 'generation',     param: 'generation',     tKey: 'generation' },
+    { key: 'speed',          param: 'speed',          tKey: 'invAttrSpeed', format: v => `${v} MHz` },
+    { key: 'brand',          param: 'brand',          tKey: 'brand' },
+    { key: 'capacity',       param: 'capacity',       tKey: 'capacity' },
+    { key: 'type',           param: 'type',           tKey: 'invAttrDevice' },
+    { key: 'classification', param: 'classification', tKey: 'invAttrForm' },
+    { key: 'rank',           param: 'rank',           tKey: 'rank' },
   ],
   SSD: [
-    { key: 'brand',       param: 'brand',     label: 'Brand' },
-    { key: 'capacity',    param: 'capacity',  label: 'Capacity' },
-    { key: 'interface',   param: 'interface', label: 'Interface' },
-    { key: 'form_factor', param: 'form',      label: 'Form factor' },
+    { key: 'brand',       param: 'brand',     tKey: 'brand' },
+    { key: 'capacity',    param: 'capacity',  tKey: 'capacity' },
+    { key: 'interface',   param: 'interface', tKey: 'invAttrInterface' },
+    { key: 'form_factor', param: 'form',      tKey: 'formFactor' },
   ],
   HDD: [
-    { key: 'brand',       param: 'brand',     label: 'Brand' },
-    { key: 'capacity',    param: 'capacity',  label: 'Capacity' },
-    { key: 'interface',   param: 'interface', label: 'Interface' },
-    { key: 'form_factor', param: 'form',      label: 'Form factor' },
-    { key: 'rpm',         param: 'rpm',       label: 'RPM', format: v => `${v} RPM` },
+    { key: 'brand',       param: 'brand',     tKey: 'brand' },
+    { key: 'capacity',    param: 'capacity',  tKey: 'capacity' },
+    { key: 'interface',   param: 'interface', tKey: 'invAttrInterface' },
+    { key: 'form_factor', param: 'form',      tKey: 'formFactor' },
+    { key: 'rpm',         param: 'rpm',       tKey: 'rpm', format: v => `${v} RPM` },
   ],
 };
 // Numeric attrs need natural sort (2400 before 16000); the rest collate as
@@ -164,19 +165,21 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
     usePersisted<Map<string, InventoryRow>>('desktop.inventory.selectedRows', new Map());
 
   // Persisted column visibility
-  const ALL_COLS: { id: ColId; label: string; managerOnly?: boolean }[] = useMemo(() => ([
-    { id: 'id',         label: 'ID' },
-    { id: 'date',       label: 'Date' },
-    { id: 'category',   label: 'Category' },
-    { id: 'partNumber', label: 'Part #' },
-    { id: 'warehouse',  label: 'Warehouse' },
-    { id: 'condition',  label: 'Condition' },
-    { id: 'qty',        label: 'Qty' },
-    { id: 'unitCost',   label: 'Unit cost', managerOnly: true },
-    { id: 'sellPrice',  label: 'Sell price' },
-    { id: 'profit',     label: 'Profit',    managerOnly: true },
-    { id: 'margin',     label: 'Margin',    managerOnly: true },
-    { id: 'submitter',  label: 'Submitted by' },
+  const ALL_COLS: { id: ColId; tKey: string; managerOnly?: boolean; defaultOff?: boolean }[] = useMemo(() => ([
+    { id: 'id',         tKey: 'invColId' },
+    { id: 'date',       tKey: 'date' },
+    { id: 'category',   tKey: 'category' },
+    { id: 'partNumber', tKey: 'partNumber' },
+    { id: 'warehouse',  tKey: 'warehouse' },
+    { id: 'condition',  tKey: 'condition' },
+    { id: 'qty',        tKey: 'qty' },
+    { id: 'unitCost',   tKey: 'unitCost', managerOnly: true },
+    // Off until asked for: the table already runs past 1280 px wide.
+    { id: 'totalCost',  tKey: 'totalCost', managerOnly: true, defaultOff: true },
+    { id: 'sellPrice',  tKey: 'sellPrice' },
+    { id: 'profit',     tKey: 'profit',    managerOnly: true },
+    { id: 'margin',     tKey: 'margin',    managerOnly: true },
+    { id: 'submitter',  tKey: 'submittedBy' },
   ]), []);
   const TOGGLEABLE_COLS = useMemo(
     () => ALL_COLS.filter(c => c.id === 'sellPrice' ? shows.price : !c.managerOnly || shows.cost),
@@ -187,7 +190,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
   // that don't exist for purchasers.
   const colsKey = seesStock ? 'inventory.cols.manager' : 'inventory.cols.purchaser';
   const defaultCols = useMemo(
-    () => ALL_COLS.filter(c => !c.managerOnly || seesStock).map(c => c.id) as string[],
+    () => ALL_COLS.filter(c => (!c.managerOnly || seesStock) && !c.defaultOff).map(c => c.id) as string[],
     [ALL_COLS, seesStock],
   );
   const [products, setProducts] = useState<ProductGroup[]>([]);
@@ -212,6 +215,8 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
   const [whProductCounts, setWhProductCounts] =
     useState<Record<string, number>>({});
   const [whProductTotal, setWhProductTotal] = useState<number>(0);
+  // Products on their way to each warehouse: not counted there until received.
+  const [whInbound, setWhInbound] = useState<Record<string, number>>({});
 
   // `Other` carries no spec columns, so its item type is the only facet — and
   // the only one whose chips are localized, hence built here rather than in
@@ -221,7 +226,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
       return [{
         key: 'item_type',
         param: 'itemType',
-        label: t('itPanelTitle'),
+        tKey: 'itPanelTitle',
         format: (v: string) => (v === UNTYPED_ITEM ? t('itUntyped') : v),
       }];
     }
@@ -339,6 +344,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
         products: ProductGroup[];
         facets?: Record<string, Record<string, number>>;
         warehouse_counts?: Record<string, number>;
+        warehouse_in_transit?: Record<string, number>;
         total?: number;
         sellable_ids?: string[];
       }>(`/api/inventory/products?${productsQuery}`)
@@ -348,6 +354,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
           setProductsLoaded(true);
           setFacets(r.facets ?? {});
           setWhProductCounts(r.warehouse_counts ?? {});
+          setWhInbound(r.warehouse_in_transit ?? {});
           setWhProductTotal(r.total ?? r.products.length);
           setSellableIds(r.sellable_ids ?? null);
         })
@@ -379,7 +386,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
   const warehouseCounts = useMemo(() => {
     if (Object.keys(whProductCounts).length) return whProductCounts;
     const m: Record<string, number> = {};
-    items.forEach(r => { if (r.warehouse_id) m[r.warehouse_id] = (m[r.warehouse_id] ?? 0) + 1; });
+    items.forEach(r => { if (r.warehouse_id && r.status !== 'In Transit') m[r.warehouse_id] = (m[r.warehouse_id] ?? 0) + 1; });
     return m;
   }, [whProductCounts, items]);
   const allWarehousesCount = whProductTotal || items.length;
@@ -568,6 +575,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
     partNumber: r.part_number,
     shortCode: r.short_code,
     qty: r.qty,
+    committedQty: r.committed_qty,
     unitCost: r.unit_cost,
     sellPrice: r.sell_price,
     warehouseId: r.warehouse_id,
@@ -658,8 +666,8 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
           {(mayWork || !seesStock) && (
             <div className="page-sub">
               {mayWork
-                ? 'Pick items across warehouses to create a sell order. Select rows in Reviewing or Done status.'
-                : 'Showing only items you submitted. Cost and margin are restricted by role.'}
+                ? t('invSubWork')
+                : t('invSubOwn')}
             </div>
           )}
           {seesStock && <ViewOnlyNote access="inventory.view" text={mayTransfer ? t('invTransferOnlyNote') : undefined} />}
@@ -684,11 +692,11 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
             </button>
           )}
           <button className="btn" onClick={() => setShowActivity(true)}>
-            <Icon name="history" size={14} /> Activity log
+            <Icon name="history" size={14} /> {t('invActivityLog')}
           </button>
           {!seesStock && (
-            <button className="btn" onClick={() => showToast?.('Use the phone app to capture new parts', 'success')}>
-              <Icon name="plus" size={14} /> New entry
+            <button className="btn" onClick={() => showToast?.(t('invNewEntryPhone'), 'success')}>
+              <Icon name="plus" size={14} /> {t('invNewEntry')}
             </button>
           )}
           {mayTransfer && (
@@ -722,7 +730,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               disabled={selectedItems.length === 0}
               onClick={openSellOrderDraft}
             >
-              <Icon name="tag" size={14} /> Create sell order
+              <Icon name="tag" size={14} /> {t('invCreateSo')}
               {selectedItems.length > 0 && (
                 <span style={{
                   marginLeft: 4, padding: '1px 7px',
@@ -755,6 +763,11 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               <Icon name="warehouse" size={13} />
               <span>{w.short ?? w.id}</span>
               <span className="wh-count">{warehouseCounts[w.id] ?? 0}</span>
+              {(whInbound[w.id] ?? 0) > 0 && (
+                <span className="wh-inbound" title={t('whInboundTitle', { n: whInbound[w.id]! })}>
+                  {t('whInboundN', { n: whInbound[w.id]! })}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -782,7 +795,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
             <div className="seg">
               {categoryFilterOptions().map(f => (
                 <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>
-                  {f === 'all' ? t('filterAllCats') : f}
+                  {f === 'all' ? t('filterAllCats') : categoryName(f, t)}
                 </button>
               ))}
             </div>
@@ -902,7 +915,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
                           }}>
                             {on && <Icon name="check" size={9} />}
                           </span>
-                          {c.label}
+                          {t(c.tKey)}
                         </button>
                       );
                     })}
@@ -916,12 +929,12 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
         {attrSchema.length > 0 && (
           <RefinePanel
             id="inv-subfilter-body"
-            title={<>{t('invRefinePre')} <strong>{filter}</strong></>}
+            title={<>{t('invRefinePre')} <strong>{categoryName(filter, t)}</strong></>}
             open={attrPanelOpen}
             onOpen={setAttrPanelOpen}
             rows={attrSchema.map(spec => ({
               key: spec.key,
-              label: spec.label,
+              label: t(spec.tKey),
               values: sortAttrValues(spec.key, Object.keys(facets[spec.key] ?? {})),
               counts: facets[spec.key] ?? {},
               format: spec.format,
@@ -951,6 +964,8 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
                 warehouse:  isVis('warehouse'),
                 sellPrice:  shows.price && isVis('sellPrice'),
                 condition:  isVis('condition'),
+                totalCost:  isVis('totalCost'),
+                margin:     isVis('margin'),
               }}
               selected={selected}
               selectAllState={selectAllState}
@@ -977,6 +992,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
               }}
               onEditLot={(lotId) => onEditItem(lotId)}
               onEbaySent={refetchInventory}
+              onLabelPrinted={(name) => showToast?.(t('pkLabelPrinted', { id: name }))}
             />
           )}
           {productsLoaded && products.length === 0 && (
@@ -991,7 +1007,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
           fontSize: 12, color: 'var(--fg-subtle)',
         }}>
-          <div>{loadedOnce ? `Showing ${items.length} ${items.length === 1 ? 'entry' : 'entries'}` : 'Loading inventory…'}</div>
+          <div>{loadedOnce ? t('invShowingN', { n: items.length }) : t('invLoading')}</div>
         </div>
       </div>
 
@@ -1000,19 +1016,19 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
         <div className="sel-bar">
           <div className="sel-bar-info">
             <div className="sel-bar-pill">
-              {selectedTotals.lines} {selectedTotals.lines === 1 ? 'line' : 'lines'}
+              {t('invSelLines', { n: selectedTotals.lines })}
             </div>
             <span className="sel-bar-divider" />
             <div>
               <span className="sel-bar-num">{selectedTotals.qty}</span>{' '}
-              <span className="sel-bar-label">units</span>
+              <span className="sel-bar-label">{t('invSelUnits')}</span>
             </div>
             {shows.price && (
               <>
                 <span className="sel-bar-divider" />
                 <div>
                   <span className="sel-bar-num">{fmtUSD0(selectedTotals.value, locale)}</span>{' '}
-                  <span className="sel-bar-label">est. revenue</span>
+                  <span className="sel-bar-label">{t('invSelRevenue')}</span>
                 </div>
               </>
             )}
@@ -1025,7 +1041,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
                   : t('invSelectAllFilter', { n: filterSellableIds.length })}
               </button>
             )}
-            <button className="btn ghost" onClick={clearSelection}>Clear</button>
+            <button className="btn ghost" onClick={clearSelection}>{t('invClearSel')}</button>
             {mayWork && (
               <button className="btn" onClick={openSendToEbay}>
                 <Icon name="package" size={14} /> {t('ebSendTitle')}
@@ -1042,7 +1058,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
                   <Icon name="plus" size={14} /> {t('invAddToSo')}
                 </button>
                 <button className="btn accent" onClick={openSellOrderDraft}>
-                  <Icon name="tag" size={14} /> Create sell order
+                  <Icon name="tag" size={14} /> {t('invCreateSo')}
                 </button>
               </>
             )}
@@ -1107,7 +1123,7 @@ export function DesktopInventory({ onEditItem, showToast }: Props) {
             setTransferItems(null);
             clearSelection();
             refetchInventory();
-            showToast?.(t('transferredToast', { n, warehouse: destShort }), 'success');
+            showToast?.(n === 1 ? t('transferredToastOne', { warehouse: destShort }) : t('transferredToast', { n, warehouse: destShort }), 'success');
           }}
         />
       )}
@@ -1215,9 +1231,11 @@ function InventoryQuickView({
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
               <span className={'chip ' + (item.category === 'RAM' ? 'info' : item.category === 'SSD' ? 'pos' : item.category === 'HDD' ? 'cool' : 'warn')} style={{ fontSize: 10.5 }}>
-                {item.category}
+                {categoryName(item.category, t)}
               </span>
-              <span className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{item.id}</span>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
+                {item.po_line_no != null ? `${item.order_id} #${item.po_line_no}` : item.order_id}
+              </span>
             </div>
             <div style={{ fontSize: 16, fontWeight: 600 }}>{title}</div>
             <div style={{ fontSize: 12, color: 'var(--fg-subtle)', marginTop: 2 }}>{sub}</div>
@@ -1230,10 +1248,10 @@ function InventoryQuickView({
           <div>
             <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: 8 }}>
               <div style={{ fontSize: 11, color: 'var(--fg-subtle)', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600 }}>
-                This line
+                {t('invQvThisLine')}
               </div>
               <div className="mono" style={{ fontSize: 22, fontWeight: 600 }}>
-                {item.qty}<span style={{ fontSize: 12, color: 'var(--fg-subtle)', marginLeft: 4 }}>units</span>
+                {item.qty}<span style={{ fontSize: 12, color: 'var(--fg-subtle)', marginLeft: 4 }}>{t('invSelUnits')}</span>
               </div>
             </div>
             {total > 0 && (
@@ -1258,17 +1276,17 @@ function InventoryQuickView({
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                       <Icon name="truck" size={11} style={{ color: 'var(--info)' }} />
                       <span className="mono" style={{ fontWeight: 600, color: 'var(--info)' }}>{agg.inTransit}</span>
-                      <span style={{ color: 'var(--fg-subtle)' }}>in transit</span>
+                      <span style={{ color: 'var(--fg-subtle)' }}>{t('invQvInTransit')}</span>
                     </span>
                   )}
                   {agg.inStock > 0 && (
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                       <Icon name="warehouse" size={11} style={{ color: 'var(--pos)' }} />
                       <span className="mono" style={{ fontWeight: 600, color: 'var(--pos)' }}>{agg.inStock}</span>
-                      <span style={{ color: 'var(--fg-subtle)' }}>in stock</span>
+                      <span style={{ color: 'var(--fg-subtle)' }}>{t('invQvInStock')}</span>
                     </span>
                   )}
-                  <span style={{ marginLeft: 'auto', color: 'var(--fg-subtle)' }}>across part number</span>
+                  <span style={{ marginLeft: 'auto', color: 'var(--fg-subtle)' }}>{t('invQvAcrossPn')}</span>
                 </div>
               </>
             )}
@@ -1279,19 +1297,19 @@ function InventoryQuickView({
             display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0,
             border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden',
           }}>
-            <QVCell label="Warehouse" value={
+            <QVCell label={t('warehouse')} value={
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <Icon name="warehouse" size={11} style={{ color: 'var(--fg-subtle)' }} />
                 {item.warehouse_short ?? '—'}
               </span>
             } />
-            <QVCell label="Condition" value={item.condition} borderLeft />
-            <QVCell label="Part number" value={<>
+            <QVCell label={t('condition')} value={item.condition} borderLeft />
+            <QVCell label={t('fieldPartNumber')} value={<>
               <span className="mono" style={{ fontSize: 12 }}>{item.part_number ?? '—'}</span>
-              {item.category === 'RAM' && <div style={{ fontSize: 11, marginTop: 4 }}>{t('ramShortCode')}: {item.short_code ?? t('ramShortCodeUnknown')}</div>}
+              {item.category === 'RAM' && item.short_code && <div style={{ fontSize: 11, marginTop: 4 }}>{t('ramShortCode')}: {item.short_code}</div>}
             </>} borderTop />
             {showsPrice && (
-              <QVCell label="Sell price" value={
+              <QVCell label={t('sellPrice')} value={
                 <span className="mono" style={{ fontWeight: 600 }}>
                   {item.sell_price != null ? fmtUSD(item.sell_price, locale) : '—'}
                 </span>
@@ -1314,7 +1332,7 @@ function InventoryQuickView({
           {/* Submitter */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, color: 'var(--fg-subtle)' }}>
             <span className="avatar" style={{ width: 22, height: 22, fontSize: 10 }}>{item.user_initials}</span>
-            Submitted by <span style={{ color: 'var(--fg)', fontWeight: 500 }}>{item.user_name}</span> · {fmtDateShort(item.created_at, locale)}
+            {t('submittedBy')} <span style={{ color: 'var(--fg)', fontWeight: 500 }}>{item.user_name}</span> · {fmtDateShort(item.created_at, locale)}
           </div>
 
           {/* Change log — merged across every PO line with this part number */}
@@ -1359,9 +1377,9 @@ function InventoryQuickView({
           padding: '12px 20px', borderTop: '1px solid var(--border)',
           background: 'var(--bg-soft)', display: 'flex', justifyContent: 'flex-end', gap: 8,
         }}>
-          <button className="btn" onClick={onClose}>Close</button>
+          <button className="btn" onClick={onClose}>{t('close')}</button>
           <button className="btn accent" onClick={onOpen}>
-            <Icon name={mayWork ? 'edit' : 'arrow'} size={13} /> {mayWork ? 'Edit details' : t('invOpenDetails')}
+            <Icon name={mayWork ? 'edit' : 'arrow'} size={13} /> {mayWork ? t('invEditDetails') : t('invOpenDetails')}
           </button>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ALL_ACCESS, builtInAccess, type AccessKey } from '@recycle-erp/shared';
-import { DESKTOP_NAV, desktopViewFor, mayFollow, mayOpen, shownNav, type NavLeaf, type ShownLeaf, type ShownParent } from './desktopNav';
+import { DESKTOP_NAV, desktopViewFor, mayFollow, mayOpen, shownNav, viewLabelKeys, type NavLeaf, type ShownLeaf, type ShownParent } from './desktopNav';
 import { I18N } from './i18n';
 import { DESKTOP_VIEW_TO_PATH, type DesktopViewId } from './route';
 import type { Role } from './types';
@@ -52,18 +52,22 @@ describe('shownNav', () => {
     expect(leads('manager', 'websubmissions')?.open).toBe(true);
     expect(leads('manager', 'websubmissions')?.children.map(c => c.active)).toEqual([false, true, false]);
     expect(leads('manager', 'leadsFacebook')?.children.map(c => c.active)).toEqual([false, false, true]);
-    expect(leads('purchaser', 'home')?.children.map(c => c.leaf.id)).toEqual(['leadsReddit']);
+    expect(leads('purchaser', 'home')?.children.map(c => c.leaf.id)).toEqual(['leadsReddit', 'coordinator']);
     // Only ever a child now, never its own top-level row.
     expect(shownNav(held('manager'), 'home').flatMap(g => g.items)
       .some(i => i.kind === 'leaf' && i.leaf.id === 'websubmissions')).toBe(false);
   });
 
-  it('gives purchasers the Facebook pool and Settings, with no Reddit monitor', () => {
+  it('gives purchasers the Facebook pool under Leads, not Oversight, with no Reddit monitor', () => {
     const items = oversight('purchaser', 'home')?.items ?? [];
-    expect(items.map(i => (i.kind === 'leaf' ? i.leaf.id : i.parent.tKey))).toEqual(['nav_monitors', 'settings']);
-    const parent = items.find((i): i is ShownParent => i.kind === 'parent');
-    expect(parent?.children.map(c => c.leaf.id)).toEqual(['coordinator']);
-    expect(parent?.target).toBe('coordinator');
+    expect(items.map(i => (i.kind === 'leaf' ? i.leaf.id : i.parent.tKey))).toEqual(['settings']);
+    const fb = leaf('purchaser', 'coordinator', 'coordinator');
+    expect(fb?.leaf.tKey).toBe('nav_fb_accounts');
+    expect(fb?.active).toBe(true);
+    expect(viewLabelKeys('coordinator', held('purchaser'))).toEqual(['nav_leads', 'nav_fb_accounts']);
+    // Whoever runs the fleet keeps it as a monitor.
+    expect(viewLabelKeys('coordinator', held('manager'))).toEqual(['nav_monitors', 'nav_coordinator']);
+    expect(leaf('manager', 'home', 'coordinator')?.leaf.tKey).toBe('nav_coordinator');
   });
 
   it('shows Monitors closed elsewhere, pointing at Facebook', () => {
@@ -291,5 +295,22 @@ describe('mayFollow', () => {
   it('opens one the caller knows is the viewer\'s own, still only with the PO page', () => {
     expect(mayFollow(['orders.view'], '/purchase-orders/PO-1', true)).toBe(true);
     expect(mayFollow(['activity.view'], '/purchase-orders/PO-1', true)).toBe(false);
+  });
+});
+
+describe('viewLabelKeys', () => {
+  it('names a view as the sidebar does, its group first', () => {
+    expect(viewLabelKeys('analysis')).toEqual(['nav_analysis']);
+    expect(viewLabelKeys('inventorydata')).toEqual(['nav_inventory', 'nav_inventory_data']);
+    expect(viewLabelKeys('internaltx')).toEqual(['nav_accounting', 'nav_payments']);
+  });
+});
+
+describe('sidebar icons', () => {
+  it('gives every entry, parents included, an icon no other entry uses', () => {
+    const icons = DESKTOP_NAV.flatMap(g => g.items)
+      .flatMap(i => ('children' in i ? [i.icon, ...i.children.map(c => c.icon)] : [i.icon]));
+    const twice = icons.filter((n, i) => icons.indexOf(n) !== i);
+    expect(twice).toEqual([]);
   });
 });

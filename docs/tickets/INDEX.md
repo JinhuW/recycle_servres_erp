@@ -5,6 +5,24 @@ See [README.md](./README.md) for what the fields mean.
 
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
+| [RS-760](./RS-760-release-review-fixes-before-v1-543-goes-live.md) | in-review | bug | P1 | Release review fixes before v1.543 goes live | 1.543.1 |
+| [RS-757](./RS-757-linking-a-bank-payment-to-a-self-paid-po-asks-to-swi.md) | done | story | P2 | Linking a bank payment to a self-paid PO asks to switch it to the Business Account | 1.543.0 |
+| [RS-756](./RS-756-ui-review-follow-ups-found-by-the-verification-pass.md) | done | bug | P2 | UI review follow-ups found by the verification pass | 1.542.0 |
+| [RS-755](./RS-755-sign-off-sell-orders-from-the-phone.md) | backlog | story | P3 | Sign off sell orders from the phone | — |
+| [RS-754](./RS-754-client-picker-on-submit-and-at-hand-off.md) | backlog | story | P3 | Client picker on Submit and at hand-off | — |
+| [RS-753](./RS-753-submit-order-as-one-flow-ending-at-in-transit.md) | backlog | story | P3 | Submit order as one flow ending at In Transit | — |
+| [RS-752](./RS-752-migrate-off-scale-font-sizes-and-inline-styles-to-to.md) | backlog | task | P3 | Migrate off-scale font sizes and inline styles to tokens | — |
+| [RS-751](./RS-751-build-the-hidden-settings-general-notifications-dail.md) | backlog | story | P3 | Build the hidden Settings General notifications, daily FX and fiscal year | — |
+| [RS-750](./RS-750-offline-capture-queue-for-the-phone-app.md) | backlog | story | P3 | Offline capture queue for the phone app | — |
+| [RS-749](./RS-749-i18n-completeness-and-design-system-first-pass.md) | done | task | P2 | i18n completeness and design-system first pass | 1.538.0 |
+| [RS-748](./RS-748-phone-app-fixes-for-purchasers-and-managers.md) | done | bug | P1 | Phone app fixes for purchasers and managers | 1.541.0 |
+| [RS-747](./RS-747-leads-and-monitors-plain-language-not-connected-and.md) | done | bug | P2 | Leads and Monitors: plain-language not-connected and empty states | 1.535.0 |
+| [RS-746](./RS-746-shell-home-analysis-activity-and-settings-clarity.md) | done | bug | P2 | Shell, Home, Analysis, Activity and Settings clarity | 1.534.0 |
+| [RS-745](./RS-745-inventory-transfers-and-market-honest-counts-and-den.md) | done | bug | P2 | Inventory, Transfers and Market: honest counts and denser tables | 1.537.0 |
+| [RS-744](./RS-744-sell-orders-money-state-stage-locking-after-sales-an.md) | done | bug | P1 | Sell orders: money state, stage locking, after-sales and eBay guards | 1.540.0 |
+| [RS-743](./RS-743-payments-and-rmb-flow-correct-currency-guarded-links.md) | done | bug | P1 | Payments and RMB Flow: correct currency, guarded links and ignores | 1.539.0 |
+| [RS-742](./RS-742-po-lifecycle-box-check-honest-submit-enforced-fields.md) | done | bug | P1 | PO lifecycle: box check, honest Submit, enforced fields, clear earnings | 1.536.0 |
+| [RS-741](./RS-741-wechat-popular-ram-over-the-past-30-days-with-a-tren.md) | done | story | P2 | WeChat popular RAM over the past 30 days, with a trend per module | 1.533.0 |
 | [RS-740](./RS-740-wechat-popular-ram-by-day-ddr5-and-ddr4-pages.md) | done | story | P2 | WeChat popular RAM by day, DDR5 and DDR4 pages | 1.532.0 |
 | [RS-739](./RS-739-found-stock-is-not-added-twice-after-a-reload-or-ret.md) | done | bug | P1 | Found stock is not added twice after a reload or retry | 1.529.1 |
 | [RS-738](./RS-738-record-and-link-sell-order-fees.md) | done | story | P2 | Record and link sell order fees | 1.530.0 |

@@ -196,7 +196,7 @@ describe('reopening a Done sell order', () => {
       warehouseId: l.warehouseId, condition: l.condition,
     }));
     const saved = await api('PATCH', `/api/sell-orders/${id}`, {
-      token: mgr, body: { lines, linesVersion: got.body.order.linesVersion },
+      token: mgr, body: { lines, linesVersion: got.body.order.linesVersion, amendReason: 'short one unit' },
     });
     expect(saved.status).toBe(200);
     expect(await heldFor(lot.id, id)).toBe(2);

@@ -216,13 +216,17 @@ export function fillRamSpec(s: WechatRamSpec, facts: readonly WechatRamFact[]): 
 }
 
 export type WechatRamPrice = { bucket: WechatPriceBucket; median: number; traders: number };
+export type WechatRamTrend = 'up' | 'down' | 'flat';
 export type WechatRamWord = WechatRamSpec & {
   key: string; detail: WechatRamDetail; // a partial word has no speed, rank, form or price
-  traders: number; buyers: number; sellers: number;
-  bid: WechatRamPrice | null; ask: WechatRamPrice | null;
+  traders: number; buyers: number; sellers: number; // different people over the whole window
+  bid: WechatRamPrice | null; ask: WechatRamPrice | null; // from the last 7 days only
+  daily: (number | null)[]; // traders per day, oldest first, one per window day; null for a day not built
+  trend: WechatRamTrend; // the last 7 days against the 7 before
 };
 export type WechatRamPopular = {
-  date: string; ddr: WechatRamDdr; ready: boolean;
+  from: string; date: string; // the window, both ends included; `date` is the newest day
+  ddr: WechatRamDdr; ready: boolean;
   words: WechatRamWord[]; // most traders first, then buyers, then key
   unplaced: number; // traders whose posts give no generation, even after filling
   coverage: { groups: number; priced: number }; // full and noForm groups in the 7 days to `date`; those with 3+ usable bidders in one bucket

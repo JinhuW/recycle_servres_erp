@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { PhHeader } from '../components/PhHeader';
 import { useT } from '../lib/i18n';
+import { categoryName } from '../lib/orderPresentation';
 import { api } from '../lib/api';
 import { handleFetchError } from '../lib/errorToast';
 import { fmtUSD, fmtUSD0, relTime } from '../lib/format';
@@ -74,13 +75,13 @@ export function Market() {
 
         <div style={{ position: 'relative', marginTop: 12 }}>
           <Icon name="search" size={13} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--fg-subtle)' }} />
-          <input className="input" placeholder={t('searchPart')} style={{ paddingLeft: 32, height: 38, fontSize: 13, width: '100%' }} value={search} onChange={e => setSearch(e.target.value)} />
+          <input className="input" placeholder={t('searchPart')} style={{ paddingLeft: 32, height: 44, fontSize: 13, width: '100%' }} value={search} onChange={e => setSearch(e.target.value)} />
         </div>
 
         <div className="ph-chip-scroller">
           {categoryFilterOptions().map(f => (
             <button key={f} className={'ph-chip-btn ' + (filter === f ? 'active' : '')} onClick={() => setFilter(f)}>
-              {f === 'all' ? t('filterAll') : f}
+              {f === 'all' ? t('filterAll') : categoryName(f, t)}
             </button>
           ))}
         </div>

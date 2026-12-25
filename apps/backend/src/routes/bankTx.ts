@@ -21,11 +21,12 @@ import {
   matchSummaries, openRowFrag, pairCandidatesBatch, unlinkedFrag, PAIR_AUTO_WINDOW_DAYS, PAIR_PICK_WINDOW_DAYS,
   type MatchLeg, type PairCandidate, type PairLeg,
 } from '../banktx/match';
-import { applyIgnoreRules, ignoreRuleMatchFrag, revertIgnoreRule } from '../banktx/ignoreRules';
+import { applyIgnoreRules, previewIgnoreRule, revertIgnoreRule, RULE_PATTERN_MIN } from '../banktx/ignoreRules';
 import {
   countsFrag, displayLegFrag, feeSumFrag, feesCoverFrag, hasFeesFrag, mergePaymentsTx, paymentHasTxnNoFrag, paymentIsNoFrag, paymentTotalFrag,
   pinJoinedTransfersTx, resolvePaymentNo, splitIntoNewPaymentTx, spreadPaymentStateTx,
 } from '../banktx/payments';
+import { pickBankProviders } from '../banktx';
 import { syncBankTransactions } from '../banktx/sync';
 import { SETTLE_DEAD, isDead } from '../banktx/types';
 import { actAsTx, getDb, type SqlLike } from '../db';
@@ -547,6 +548,9 @@ bankTx.get('/stats', async (c) => {
     ignored: { count: agg.ignored_count },
     transfers: { count: agg.transfer_count },
     disputes: { count: agg.dispute_count, amount: agg.dispute_amount },
+    // Sources with no keys. Without this the page can't tell an empty queue
+    // from a bank nobody connected, and says "nothing left to reconcile".
+    notConfigured: pickBankProviders(c.env).notConfigured,
     sources: sources.map((s) => ({
       source: s.source,
       lastSyncedAt: s.last_synced_at,
@@ -647,6 +651,8 @@ bankTx.post('/:id/link', async (c) => {
   // the rows as this transaction holds them, not on a snapshot a rival
   // ignore, pair or link could have moved past.
   let done: { kind: string; orderTxnFilled: boolean };
+  // Set inside the transaction; read after it.
+  const seen: { payer: { payment: string; name: string | null } | null } = { payer: null };
   try {
     done = await sql.begin(async (tx) => {
       // A link can void or move the PO's RMB entries (0199), on this manager's behalf.
@@ -684,9 +690,12 @@ bankTx.post('/:id/link', async (c) => {
         // take turns. The Payments page links a second on purpose and sends
         // no such flag.
         const sole = body.sole === true && !commission;
-        const order = await tx<{ archived_at: Date | null }[]>`
-          SELECT archived_at FROM orders WHERE id = ${orderId} ${sole ? tx`FOR NO KEY UPDATE` : tx``}`;
+        const order = await tx<{ archived_at: Date | null; payment: string; payer_name: string | null }[]>`
+          SELECT o.archived_at, o.payment, u.name AS payer_name
+          FROM orders o LEFT JOIN users u ON u.id = o.paid_by
+          WHERE o.id = ${orderId} ${sole ? tx`FOR NO KEY UPDATE OF o` : tx``}`;
         if (order.length === 0) throw new BankRefusal(404, 'Order not found');
+        seen.payer = { payment: order[0].payment, name: order[0].payer_name };
         // The picker never offers an archived PO; a typed or stale id is refused
         // the same way, since an archived PO is out of every money reader and a
         // payment linked to it would vanish from both sides.
@@ -739,11 +748,20 @@ bankTx.post('/:id/link', async (c) => {
   return c.json({
     ok: true, orderId: orderId ?? null, sellOrderId: sellOrderId ?? null,
     linkKind: done.kind, orderTxnFilled: done.orderTxnFilled,
+    // The PO's payer, for a cost payment only: money from the company's
+    // account on a PO saved as self-paid is the Payments page's cue to ask
+    // whether the PO should say Business Account.
+    ...(seen.payer && done.kind === 'payment' ? { orderPayment: seen.payer.payment, orderPaidByName: seen.payer.name } : {}),
   });
 });
 
+// `undo` takes back a link made a moment ago: it leaves no auto-link
+// tombstone (the link it reverses was a person's, not a rejected suggestion),
+// and with `clearOrderTxn` empties the PO transaction ID that link filled in.
 bankTx.post('/:id/unlink', async (c) => {
   const sql = getDb(c.env);
+  const body = await c.req.json<{ undo?: boolean; clearOrderTxn?: boolean }>().catch(() => ({} as { undo?: boolean; clearOrderTxn?: boolean }));
+  const undo = body.undo === true;
   try {
     await sql.begin(async (tx) => {
       await actAsTx(tx, c.var.user.id);
@@ -756,8 +774,22 @@ bankTx.post('/:id/unlink', async (c) => {
       await tx`
         UPDATE bank_transactions
         SET order_id = NULL, sell_order_id = NULL, link_kind = NULL, link_auto = FALSE,
-            linked_by = NULL, linked_at = NULL, no_auto_link = TRUE
+            linked_by = NULL, linked_at = NULL, no_auto_link = no_auto_link OR ${!undo}
         WHERE id IN ${tx(group.map((l) => l.id))}`;
+      const orderId = group.find((l) => l.order_id)?.order_id ?? null;
+      const txnId = group.find((l) => l.paypal_txn_id)?.paypal_txn_id ?? null;
+      if (!undo || body.clearOrderTxn !== true || !orderId || !txnId) return;
+      // Only while it still names this payment: someone may have typed another
+      // id since.
+      const cleared = await tx`
+        UPDATE orders SET paypal_txn_id = NULL
+        WHERE id = ${orderId} AND paypal_txn_id = ${txnId}
+        RETURNING id`;
+      if (cleared.length > 0) {
+        await writeOrderEvent(tx, orderId, c.var.user.id, 'meta_changed', {
+          changes: [{ field: 'paypal_txn_id', from: txnId, to: null }],
+        });
+      }
     });
   } catch (e) {
     if (e instanceof BankRefusal) return c.json({ error: e.message }, e.status);
@@ -1361,6 +1393,7 @@ function parseRuleBody(body: RuleBody):
   | { ok: false; error: string } {
   const pattern = typeof body.pattern === 'string' ? body.pattern.trim() : '';
   if (!pattern) return { ok: false, error: 'pattern is required' };
+  if (pattern.length < RULE_PATTERN_MIN) return { ok: false, error: `pattern must be at least ${RULE_PATTERN_MIN} characters` };
   if (pattern.length > RULE_PATTERN_MAX) return { ok: false, error: `pattern must be at most ${RULE_PATTERN_MAX} characters` };
   const label = typeof body.label === 'string' ? body.label.trim() : '';
   if (label.length > RULE_LABEL_MAX) return { ok: false, error: `label must be at most ${RULE_LABEL_MAX} characters` };
@@ -1386,7 +1419,8 @@ function shapeRule(r: RuleRow) {
 function rulesQuery(sql: SqlClient | TransactionSql, id?: string) {
   return sql<RuleRow[]>`
     SELECT r.id, r.source, r.pattern, r.label, r.created_at, u.name AS created_by_name,
-           (SELECT COUNT(*) FROM bank_transactions bt WHERE bt.ignore_rule_id = r.id)::int AS matched
+           -- Payments, not transactions: a PayPal charge and its settlement are one.
+           (SELECT COUNT(DISTINCT bt.payment_id) FROM bank_transactions bt WHERE bt.ignore_rule_id = r.id)::int AS matched
     FROM bank_ignore_rules r
     LEFT JOIN users u ON u.id = r.created_by
     WHERE ${id ? sql`r.id = ${id}` : sql`TRUE`}
@@ -1398,31 +1432,17 @@ bankTx.get('/ignore-rules', async (c) => {
   return c.json({ rules: rules.map(shapeRule) });
 });
 
-// What a rule would take, before it exists. Same predicate as the apply pass
-// minus the pair spread, so the count reads as logical payments.
+// What a rule would take, before it exists, counted the way the saved rule's
+// `matched` is: in payments.
 bankTx.get('/ignore-rules/preview', async (c) => {
-  const sql = getDb(c.env);
   const parsed = parseRuleBody({ source: c.req.query('source'), pattern: c.req.query('pattern') });
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-  const rule = { source: parsed.source, pattern: parsed.pattern };
-  const [agg] = await sql<{ count: number }[]>`
-    SELECT COUNT(*)::int AS count FROM bank_transactions bt
-    WHERE ${ignoreRuleMatchFrag(sql, 'bt', rule)} AND ${openRowFrag(sql, 'bt')}
-      AND ${unlinkedFrag(sql, 'bt')} AND NOT bt.no_auto_ignore
-      AND ${displayLegFrag(sql, 'bt')}`;
-  const sample = await sql`
-    SELECT bt.id, bt.source, bt.posted_at, bt.amount::float AS amount, bt.counterparty, bt.description
-    FROM bank_transactions bt
-    WHERE ${ignoreRuleMatchFrag(sql, 'bt', rule)} AND ${openRowFrag(sql, 'bt')}
-      AND ${unlinkedFrag(sql, 'bt')} AND NOT bt.no_auto_ignore
-      AND ${displayLegFrag(sql, 'bt')}
-    ORDER BY bt.posted_at DESC, bt.id DESC
-    LIMIT 5`;
+  const { count, sample } = await previewIgnoreRule(getDb(c.env), { source: parsed.source, pattern: parsed.pattern });
   return c.json({
-    count: agg.count,
+    count,
     sample: sample.map((r) => ({
       id: r.id, source: r.source, postedAt: r.posted_at, amount: r.amount,
-      counterparty: r.counterparty, description: r.description,
+      counterparty: r.counterparty, description: r.description, currency: r.currency,
     })),
   });
 });
@@ -1471,11 +1491,19 @@ bankTx.delete('/ignore-rules/:id', async (c) => {
   const id = c.req.param('id');
   if (!UUID_RE.test(id)) return c.json({ error: 'Not found' }, 404);
   const result = await sql.begin(async (tx) => {
-    const reverted = await revertIgnoreRule(tx, id);
+    const held = await tx<{ payment_id: string }[]>`
+      SELECT DISTINCT payment_id FROM bank_transactions WHERE ignore_rule_id = ${id}`;
+    await revertIgnoreRule(tx, id);
     const del = await tx`DELETE FROM bank_ignore_rules WHERE id = ${id}`;
     if (del.count === 0) return null;
-    const reclaimed = await applyIgnoreRules(tx);
-    return { restored: Math.max(0, reverted - reclaimed) };
+    await applyIgnoreRules(tx);
+    if (held.length === 0) return { restored: 0 };
+    // In payments, like `matched`: what is back in the queue, not what
+    // another rule claimed again.
+    const [back] = await tx<{ n: number }[]>`
+      SELECT COUNT(DISTINCT payment_id)::int AS n FROM bank_transactions
+      WHERE payment_id IN ${tx(held.map((h) => h.payment_id))} AND NOT ignored`;
+    return { restored: back.n };
   });
   if (!result) return c.json({ error: 'Not found' }, 404);
   return c.json({ ok: true, restored: result.restored });

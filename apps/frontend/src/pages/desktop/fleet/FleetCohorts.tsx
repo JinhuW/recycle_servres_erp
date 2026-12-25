@@ -146,9 +146,14 @@ export function CohortBody({ report }: { report: FleetCohortReport }) {
       {report.arms.length > 1 && <CohortTable rows={report.arms} label={() => t('fleetCohortAllBatches')} />}
       <CohortTable rows={report.groups} label={label} />
       {report.accounts.length > 0 && <CohortAccounts rows={report.accounts} />}
-      <p className="fp-muted fleet-note fleet-cohort-note">{t('fleetCohortFailedHint')}</p>
-      <p className="fp-muted fleet-note fleet-cohort-note">{t('fleetCohortRules')}</p>
-      <p className="fp-muted fleet-note fleet-cohort-note">{t('fleetCohortRecoveryNote')}</p>
+      {/* The method behind the counts matters to whoever audits them, not
+          to every reader of the table. */}
+      <details className="fleet-method">
+        <summary>{t('fleetCohortHowCounted')}</summary>
+        <p className="fp-muted fleet-note fleet-cohort-note">{t('fleetCohortFailedHint')}</p>
+        <p className="fp-muted fleet-note fleet-cohort-note">{t('fleetCohortRules')}</p>
+        <p className="fp-muted fleet-note fleet-cohort-note">{t('fleetCohortRecoveryNote')}</p>
+      </details>
     </>
   );
 }

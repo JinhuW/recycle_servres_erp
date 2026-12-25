@@ -49,12 +49,30 @@ export type ReviewMoney = {
   cost: number;
   profit: number;
   rate: number;
-  commission: number;
-  // What the purchaser is paid: the commission, plus the cost back when
-  // they paid it.
-  earns: number;
+  // Null until every product is priced (earningsSplit).
+  commission: number | null;
+  // The cost back, when the purchaser paid it.
+  reimbursement: number;
   lotPrice: boolean;
 };
+
+// What a PO pays its purchaser is two figures that mean different things, so
+// every surface shows them apart: the cost fronted on a self-paid order, owed
+// back whatever the goods sell for, and the commission. The commission is
+// taken on the profit floored at 0, as the server books it, and is not known
+// until every product is priced: before that the "profit" is the priced
+// part's revenue against the whole cost, which read as a negative earning.
+// `unpriced` counts products that still have units: one counted down to 0
+// brings no revenue either way.
+export function earningsSplit(o: {
+  revenue: number; cost: number; rate: number | null;
+  unpriced: number; selfReimbursed: boolean;
+}): { commission: number | null; reimbursement: number } {
+  return {
+    commission: o.unpriced === 0 ? Math.max(0, o.revenue - o.cost) * (o.rate ?? 0) : null,
+    reimbursement: o.selfReimbursed ? o.cost : 0,
+  };
+}
 
 // The Commission tab's formula, over the PO as Approve will leave it.
 export function reviewMoney(o: ReviewMoneyInput): ReviewMoney {
@@ -74,20 +92,22 @@ export function reviewMoney(o: ReviewMoneyInput): ReviewMoney {
   let priced = 0;
   let total = 0;
   let revenue = 0;
+  let unpriced = 0;
   for (const l of o.lines) {
     total += 1;
-    if (!isPricedSellPrice(l.sellPrice)) continue;
+    if (!isPricedSellPrice(l.sellPrice)) { if (qtyOf(l) > 0) unpriced += 1; continue; }
     priced += 1;
     revenue += qtyOf(l) * (l.sellPrice as number);
   }
   const rate = o.commissionRate ?? 0;
   const profit = revenue - cost.total;
-  const commission = profit * rate;
+  const { commission, reimbursement } = earningsSplit({
+    revenue, cost: cost.total, rate, unpriced, selfReimbursed: o.selfReimbursed,
+  });
   return {
     priced, total, revenue,
     goods: cost.goods, fees: cost.fees, cost: cost.total,
-    profit, rate, commission,
-    earns: (o.selfReimbursed ? cost.total : 0) + commission,
+    profit, rate, commission, reimbursement,
     lotPrice,
   };
 }

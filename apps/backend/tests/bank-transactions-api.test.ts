@@ -257,6 +257,30 @@ describe('bank transactions API', () => {
     expect(refused.status).toBe(400);
   });
 
+  it("a cost link reports the PO's payer; a commission link does not", async () => {
+    await seedPairedAndSingles();
+    const { token } = await loginAs(ALEX);
+    const poId = await createPO(token);
+    const [alex] = await getTestDb()`SELECT id, name FROM users WHERE email = ${ALEX}`;
+    await getTestDb()`UPDATE orders SET payment = 'self', payment_method = NULL, paid_by = ${alex.id} WHERE id = ${poId}`;
+
+    type LinkBody = { linkKind: string; orderPayment?: string; orderPaidByName?: string | null };
+    const self = await api<LinkBody>('POST', `/api/bank-transactions/${await idOf('m-wire')}/link`, { token, body: { orderId: poId } });
+    expect(self.status).toBe(200);
+    expect(self.body).toMatchObject({ linkKind: 'payment', orderPayment: 'self', orderPaidByName: alex.name });
+
+    const other = await createPO(token);
+    const company = await api<LinkBody>('POST', `/api/bank-transactions/${await idOf(TXN_A)}/link`, { token, body: { orderId: other } });
+    expect(company.body).toMatchObject({ linkKind: 'payment', orderPayment: 'company', orderPaidByName: null });
+
+    await api('POST', `/api/bank-transactions/${await idOf('m-wire')}/unlink`, { token });
+    const commission = await api<LinkBody>('POST', `/api/bank-transactions/${await idOf('m-wire')}/link`, {
+      token, body: { orderId: poId, kind: 'commission' },
+    });
+    expect(commission.body.linkKind).toBe('commission');
+    expect(commission.body.orderPayment).toBeUndefined();
+  });
+
   it('a taught PayPal counterparty skips card charges and paired payment legs', async () => {
     await syncBankTransactions(testEnv, [
       fakeProvider('paypal', [
@@ -709,6 +733,37 @@ describe('bank transactions API', () => {
       WHERE order_id = ${poId} AND kind = 'meta_changed'`;
     expect(events).toHaveLength(1);
     expect(events[0].actor_id).toBe(user.id);
+  });
+
+  it('an undone link leaves no tombstone and empties the transaction id it filled', async () => {
+    await seedPairedAndSingles();
+    const { token } = await loginAs(ALEX);
+    const poId = await createPO(token);
+    const db = getTestDb();
+    const legId = await idOf('m-settle');
+    await api('POST', `/api/bank-transactions/${legId}/link`, { token, body: { orderId: poId } });
+
+    const r = await api('POST', `/api/bank-transactions/${legId}/unlink`, { token, body: { undo: true, clearOrderTxn: true } });
+    expect(r.status).toBe(200);
+    const legs = await db`SELECT order_id, no_auto_link FROM bank_transactions WHERE external_id IN (${TXN_A}, 'm-settle')`;
+    expect(legs.every((l) => l.order_id === null && l.no_auto_link === false)).toBe(true);
+    expect((await db`SELECT paypal_txn_id FROM orders WHERE id = ${poId}`)[0].paypal_txn_id).toBeNull();
+    const events = await db`
+      SELECT detail FROM order_events WHERE order_id = ${poId} AND kind = 'meta_changed' ORDER BY created_at, id`;
+    expect(events.map((e) => (e.detail as { changes: { to: string | null }[] }).changes[0].to)).toEqual([TXN_A, null]);
+
+    // A transaction id someone typed since is theirs, and stays.
+    await api('POST', `/api/bank-transactions/${legId}/link`, { token, body: { orderId: poId } });
+    await db`UPDATE orders SET paypal_txn_id = 'TYPEDBYHAND' WHERE id = ${poId}`;
+    await api('POST', `/api/bank-transactions/${legId}/unlink`, { token, body: { undo: true, clearOrderTxn: true } });
+    expect((await db`SELECT paypal_txn_id FROM orders WHERE id = ${poId}`)[0].paypal_txn_id).toBe('TYPEDBYHAND');
+  });
+
+  it('stats says which sources have no bank connection', async () => {
+    const { token } = await loginAs(ALEX);
+    const r = await api<{ notConfigured: string[] }>('GET', '/api/bank-transactions/stats', { token });
+    expect(r.status).toBe(200);
+    expect(r.body.notConfigured.sort()).toEqual(['mercury', 'paypal']);
   });
 
   it('linking never overwrites a transaction id the PO already names', async () => {

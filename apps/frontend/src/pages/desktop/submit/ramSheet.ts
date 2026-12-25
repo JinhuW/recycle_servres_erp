@@ -99,7 +99,7 @@ export function isPristineLine(l: Line): boolean {
     && !l._dbId
     && !l.scanImageId
     && !l.brand && !l.partNumber && !l.description
-    && (l.qty === '' || l.qty == null)
+    && (l.qty === '' || l.qty == null || l.qty === 1)
     && (l.unitCost === '' || l.unitCost == null)
     && !(l.photos?.length);
 }

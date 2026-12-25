@@ -30,7 +30,12 @@ export function DesktopDashboard() {
   // "Today" is the business day, not the viewer's — the brush's right edge and
   // every preset are anchored to it so two offices see one calendar.
   const today = useMemo(() => todayIn(REPORTING_TZ), []);
-  const [range, setRange] = useState<RangeValue>(() => ({ ...resolvePreset('30d', today, null), preset: '30d' }));
+  // A purchaser's numbers are their own few POs: the last month is usually
+  // empty, so they open on everything since the first record.
+  const [range, setRange] = useState<RangeValue>(() => {
+    const preset = user?.role === 'manager' ? '30d' : 'all';
+    return { ...resolvePreset(preset, today, null), preset };
+  });
   const [bucket, setBucket] = useState<Bucket | 'auto'>('auto');
 
   // The role-preview tweak flips `user.role`; refetch so the dashboard
@@ -48,6 +53,14 @@ export function DesktopDashboard() {
       .catch(e => { if (alive) setLoading(false); handleFetchError(e); });
     return () => { alive = false; };
   }, [range.from, range.to, bucket, effRole]);
+
+  // "All" can only reach back to the first record once a read has said when that was.
+  const firstSeen = data?.bounds.first ?? null;
+  useEffect(() => {
+    if (range.preset !== 'all' || !firstSeen) return;
+    const all = resolvePreset('all', today, firstSeen);
+    if (all.from !== range.from) setRange({ ...all, preset: 'all' });
+  }, [firstSeen, range.preset, range.from, today]);
 
   if (!user) return null;
   const isManager = user.role === 'manager';
@@ -69,7 +82,7 @@ export function DesktopDashboard() {
     <>
       <div className="page-head">
         <div>
-          <h1 className="page-title">{isManager ? t('teamDashboard') : t('yourNumbers')}</h1>
+          <h1 className="page-title">{t('nav_analysis')}</h1>
           <div className="page-sub">
             {isManager ? t('teamDashboardSub') : t('dashRangeMine', { range: rangeLabel, n: k.count })}
           </div>
@@ -121,23 +134,39 @@ export function DesktopDashboard() {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 'var(--gap)' }}>
-        <div className="card">
-          <div className="card-head" style={{ gap: 16 }}>
-            <div>
-              <div className="card-title">{t('chartCashflow')}</div>
-              <div className="card-sub">{t('chartCashflowSub')} · {rangeLabel}</div>
+      <div className="dash-charts">
+        <div className="dash-charts-col">
+          <div className="card">
+            <div className="card-head" style={{ gap: 16 }}>
+              <div>
+                <div className="card-title">{t('chartCashTitle')}</div>
+                <div className="card-sub">{t(isManager ? 'chartCashSub' : 'chartCashSubMine')} · {rangeLabel}</div>
+              </div>
+              <div className="seg" role="tablist" aria-label={t('chartBucketAriaLabel')}>
+                {(['day', 'week', 'month'] as const).map(b => (
+                  <button key={b} className={activeBucket === b ? 'active' : ''} onClick={() => setBucket(b)}>
+                    {t(BUCKET_KEY[b])}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="seg" role="tablist" aria-label={t('chartBucketAriaLabel')}>
-              {(['day', 'week', 'month'] as const).map(b => (
-                <button key={b} className={activeBucket === b ? 'active' : ''} onClick={() => setBucket(b)}>
-                  {t(BUCKET_KEY[b])}
-                </button>
-              ))}
+            <div className="card-body">
+              <CashflowChart show="cash" label={t('chartCashTitle')} series={data.series} bucket={data.window.bucket}
+                             from={data.window.from} to={data.window.to} locale={locale} />
             </div>
           </div>
-          <div className="card-body">
-            <CashflowChart series={data.series} bucket={data.window.bucket} from={data.window.from} to={data.window.to} locale={locale} />
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <div className="card-title">{t(isManager ? 'chartProfitTitle' : 'chartProfitTitleMine')}</div>
+                <div className="card-sub">{t(isManager ? 'chartProfitSub' : 'chartProfitSubMine')} · {rangeLabel}</div>
+              </div>
+            </div>
+            <div className="card-body">
+              <CashflowChart show="profit" label={t(isManager ? 'chartProfitTitle' : 'chartProfitTitleMine')}
+                             series={data.series} bucket={data.window.bucket}
+                             from={data.window.from} to={data.window.to} locale={locale} />
+            </div>
           </div>
         </div>
 

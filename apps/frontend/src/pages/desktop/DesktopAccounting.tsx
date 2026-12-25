@@ -8,7 +8,7 @@ import { Icon } from '../../components/Icon';
 import { RouteLink } from '../../components/RouteLink';
 import { RecordLink } from '../../components/RecordLink';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
-import { Yuan, kindLabel, mismatchText, recordPath } from '../../components/AccountingBits';
+import { Yuan, kindLabel, mismatchIsPartial, mismatchText, recordPath } from '../../components/AccountingBits';
 import { useCan, useMayWork } from '../../lib/access';
 import { useT } from '../../lib/i18n';
 import { useAuth } from '../../lib/auth';
@@ -217,9 +217,9 @@ export function DesktopAccounting({ onToast }: Props) {
                   <th>{t('acctFieldPaidBy')}</th>
                   <th>{t('acctFieldMethod')}</th>
                   <th className="acct-num">{t('acctColRecordAmount')}</th>
-                  <th className="acct-num">{t('acctReceived')}</th>
-                  <th className="acct-num">{t('acctPaid')}</th>
-                  <th className="acct-num" title={managerName ? t('acctBalanceHintManager', { name: managerName }) : t('acctBalanceHint')}>{t('acctBalance')}</th>
+                  <th className="acct-num">{t('acctColReceivedCny')}</th>
+                  <th className="acct-num">{t('acctColPaidCny')}</th>
+                  <th className="acct-num" title={managerName ? t('acctBalanceHintManager', { name: managerName }) : t('acctBalanceHint')}>{t('acctColBalanceCny')}</th>
                   <th className="acct-tick-col">{t('acctColReview')}</th>
                 </tr>
               </thead>
@@ -305,26 +305,29 @@ function Amount({ row, locale }: { row: AcctRow; locale: string }) {
     <>
       <Yuan value={row.amountCny} locale={locale} className={row.direction === 'in' && !row.voided ? 'acct-in' : undefined} />
       {row.currency === 'USD' && row.fxRate !== null && (
-        <span className="acct-sub">{fmtMoney(row.amount, 'USD', locale)} @ {row.fxRate.toFixed(2)}</span>
+        /* Four places, as stored: at two the row's own sum stops adding up. */
+        <span className="acct-sub">{fmtMoney(row.amount, 'USD', locale)} @ {row.fxRate.toFixed(4)}</span>
       )}
     </>
   );
 }
 
 // The record's own figure, with a red ! when the whole book's total for it
-// is more than 2% off.
+// is more than 2% over. Short of it is a part payment, the normal state of an
+// order paid in instalments, so it reads as progress, not as an error.
 function RecordAmount({ row }: { row: AcctRow }) {
   const { t, locale } = useT();
   const rec = row.record;
   if (!rec || rec.amount === null) return null;
   const m = row.mismatch;
+  const partial = !!m && mismatchIsPartial(m);
   return (
     <>
       <span className="acct-rec-amt">
-        {m && <span className="acct-mismatch" role="img" aria-label={t('acctMismatchShort')}>!</span>}
+        {m && !partial && <span className="acct-mismatch" role="img" aria-label={t('acctMismatchShort')}>!</span>}
         <span className="acct-fig">{fmtMoney(rec.amount, rec.currency, locale)}</span>
       </span>
-      {m && <span className="acct-sub acct-mismatch-why">{mismatchText(t, m, locale)}</span>}
+      {m && <span className={'acct-sub ' + (partial ? 'acct-partial' : 'acct-mismatch-why')}>{mismatchText(t, m, locale)}</span>}
     </>
   );
 }

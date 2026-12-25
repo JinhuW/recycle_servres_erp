@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  lineMargin, parsePriceInput, planSheet, reviewMoney, suggestedSell,
+  earningsSplit, lineMargin, parsePriceInput, planSheet, reviewMoney, suggestedSell,
   type SheetCell, type SheetPreview,
 } from './reviewPricing';
 import type { ResolvedMarketValue } from './useMarketLookup';
@@ -37,23 +37,25 @@ const lines = [
 ];
 
 describe('reviewMoney', () => {
-  it('follows the Commission tab: revenue over priced lines, cost all-in, commission on the profit', () => {
+  it('follows the Commission tab: revenue over priced lines, cost all-in, no commission while a line is unpriced', () => {
     const m = reviewMoney({ lines, totalCost: null, otherFees: 7, commissionRate: 0.5, selfReimbursed: false });
     expect(m).toMatchObject({ priced: 2, total: 3, revenue: 108, goods: 105, fees: 7, cost: 112, lotPrice: false });
     expect(m.profit).toBe(-4);
-    expect(m.commission).toBe(-2);
-    expect(m.earns).toBe(-2);
+    expect(m.commission).toBeNull();
+    expect(m.reimbursement).toBe(0);
   });
 
-  it('pays the cost back on a self-paid PO', () => {
-    const m = reviewMoney({ lines, totalCost: null, otherFees: 0, commissionRate: 0.4, selfReimbursed: true });
+  it('pays the cost back on a self-paid PO, apart from the commission', () => {
+    const priced = lines.map(l => ({ ...l, sellPrice: l.sellPrice ?? 31 }));
+    const m = reviewMoney({ lines: priced, totalCost: null, otherFees: 0, commissionRate: 0.4, selfReimbursed: true });
     expect(m.cost).toBe(105);
-    expect(m.commission).toBeCloseTo(1.2);
-    expect(m.earns).toBeCloseTo(106.2);
+    expect(m.commission).toBeCloseTo((170 - 105) * 0.4);
+    expect(m.reimbursement).toBe(105);
   });
 
   it('reads an unset rate as 0', () => {
-    const m = reviewMoney({ lines, totalCost: null, otherFees: 0, commissionRate: null, selfReimbursed: false });
+    const priced = lines.map(l => ({ ...l, sellPrice: l.sellPrice ?? 31 }));
+    const m = reviewMoney({ lines: priced, totalCost: null, otherFees: 0, commissionRate: null, selfReimbursed: false });
     expect(m.rate).toBe(0);
     expect(m.commission).toBe(0);
   });
@@ -66,6 +68,11 @@ describe('reviewMoney', () => {
     // A stored total that mirrors the lines is not a lot price.
     const mirror = reviewMoney({ lines, totalCost: 105, otherFees: 0, commissionRate: 0.5, selfReimbursed: false });
     expect(mirror).toMatchObject({ goods: 105, lotPrice: false });
+  });
+
+  it('does not wait on the price of a product Approve sets to 0', () => {
+    const m = reviewMoney({ lines, totalCost: null, otherFees: 0, commissionRate: 0.5, selfReimbursed: false, zeroed: new Set(['b']) });
+    expect(m.commission).toBeCloseTo((108 - 45) * 0.5);
   });
 
   it('drops a line Approve will zero from the revenue, and from a goods total that follows the lines', () => {
@@ -83,6 +90,23 @@ describe('reviewMoney', () => {
       lines: partly, totalCost: null, otherFees: 0, commissionRate: 0.5, selfReimbursed: false, zeroed: new Set(['a']),
     });
     expect(z).toMatchObject({ revenue: 25 + 8, goods: 10 + 60 + 5 });
+  });
+});
+
+describe('earningsSplit', () => {
+  const base = { revenue: 100, cost: 80, rate: 0.1, unpriced: 0, selfReimbursed: false };
+  it('takes commission on the profit once every product is priced', () => {
+    expect(earningsSplit(base).commission).toBeCloseTo(2);
+  });
+  it('has no commission figure while any product is unpriced', () => {
+    expect(earningsSplit({ ...base, unpriced: 1 }).commission).toBeNull();
+  });
+  it('never earns a negative commission, as the server books it', () => {
+    expect(earningsSplit({ ...base, revenue: 50 }).commission).toBe(0);
+  });
+  it('owes the cost back only on a self-paid PO', () => {
+    expect(earningsSplit(base).reimbursement).toBe(0);
+    expect(earningsSplit({ ...base, selfReimbursed: true }).reimbursement).toBe(80);
   });
 });
 

@@ -80,6 +80,8 @@ export type PricedTotals = {
   cost: number;
   profit: number;
   count: number;
+  /** Lines with units still unpriced — what the commission waits on. */
+  unpriced: number;
 };
 
 /**
@@ -91,15 +93,15 @@ export type PricedTotals = {
  * can't mean one thing on capture and another on edit.
  */
 export function pricedTotals(lines: readonly GroupableLine[]): PricedTotals {
-  let revenue = 0, cost = 0, count = 0;
+  let revenue = 0, cost = 0, count = 0, unpriced = 0;
   for (const line of lines) {
-    if (!isPriced(line)) continue;
+    if (!isPriced(line)) { if (num(line.qty) > 0) unpriced += 1; continue; }
     const q = num(line.qty);
     revenue += q * num(line.sellPrice);
     cost += q * num(line.unitCost);
     count += 1;
   }
-  return { revenue, cost, profit: revenue - cost, count };
+  return { revenue, cost, profit: revenue - cost, count, unpriced };
 }
 
 export type DisplayRow<T> = {
@@ -161,4 +163,10 @@ export function lineSpecLabel(l: SpecFields): string | null {
   if (l.category === 'SSD') return `${l.brand ?? ''} ${l.capacity ?? ''} ${l.interface ?? ''}`.trim();
   if (l.category === 'HDD') return `${l.brand ?? ''} ${l.capacity ?? ''} ${l.rpm ? l.rpm + 'rpm' : ''}`.trim();
   return null;
+}
+
+/** Whether a line has anything to be named by yet. A drive with no brand still
+ *  reads by its capacity and interface; only an empty one is "Not filled in". */
+export function lineIsNamed(l: SpecFields & { description?: string | null }): boolean {
+  return !!(lineSpecLabel(l) || (l.description ?? '').trim());
 }

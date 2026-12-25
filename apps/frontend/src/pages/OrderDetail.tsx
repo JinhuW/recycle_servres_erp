@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { Icon } from '../components/Icon';
+import { PhSheet } from '../components/PhSheet';
 import { PhHeader } from '../components/PhHeader';
 import { SoldBadge } from '../components/SoldBadge';
 import { ImageLightbox } from '../components/ImageLightbox';
@@ -12,6 +13,8 @@ import { useManagerTakeover } from '../components/ManagerTakeoverDialog';
 import { StatusChangeDialog } from '../components/StatusChangeDialog';
 import { PhHandoffSheet } from '../components/PhHandoffSheet';
 import { ZeroCostConfirmDialog } from '../components/ZeroCostConfirmDialog';
+import { UncountedApproveDialog } from '../components/UncountedApproveDialog';
+import { CommissionUnpaidNotice } from '../components/CommissionUnpaidNotice';
 import { zeroCostLines } from '../lib/lineRequirements';
 import { PhScrollJump } from '../components/PhScrollJump';
 import { AttachmentChip } from '../components/AttachmentChip';
@@ -43,8 +46,8 @@ import { PACKAGE_SOURCES, packageSourceLabelKey, type PackageSource } from '../l
 import { FMT_HINT_KEY } from '../lib/useAddPackageForm';
 import { refreshPackage } from '../lib/packages';
 import { lookbackFacts, type StageId } from '../lib/orderLookback';
-import { LIFECYCLE_LABEL, poStageName } from '../lib/orderPresentation';
-import { readStageMoved } from '../lib/boxCheck';
+import { LIFECYCLE_LABEL, poStageName, poStatusLabel } from '../lib/orderPresentation';
+import { checkProgress, readStageMoved, type ChecksResponse } from '../lib/boxCheck';
 import { PackageJourney } from './desktop/PackageJourney';
 import { PhAccountingSection } from '../components/PhAccountingSection';
 import { PhAccountingSheet } from '../components/PhAccountingSheet';
@@ -256,6 +259,10 @@ export function OrderDetail({
   const [zeroCostAsk, setZeroCostAsk] = useState<ReadonlyArray<Order['lines'][number]> | null>(null);
   const [zeroCostConfirmed, setZeroCostConfirmed] = useState(false);
   const [commissionOpen, setCommissionOpen] = useState(false);
+  // The box check as it stood when the sheet was asked for: the sheet reads it
+  // back, and fewer ticked than products asks first.
+  const [boxProgress, setBoxProgress] = useState<{ checked: number; total: number } | null>(null);
+  const [uncountedAsk, setUncountedAsk] = useState(false);
   const takeover = useManagerTakeover();
   // The mover's answer to the takeover question, carried through the
   // commission sheet or the Done dialog to the move it confirms. Cleared when
@@ -301,6 +308,7 @@ export function OrderDetail({
     && (isArchived || effectiveStatus !== 'Draft' || !!order.everSubmitted);
   const [showArchive, setShowArchive] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   // The archive endpoint's answer when stock sits on open sell orders: the
   // modal turns into that question until the user confirms or cancels.
   const [archiveConflict, setArchiveConflict] = useState<ArchiveConflict | null>(null);
@@ -542,6 +550,10 @@ export function OrderDetail({
     return i >= 0 ? ORDER_STATUSES[i + 1] ?? null : null;
   })();
   const canAdvance = !!nextStatus && !advancing && !saving;
+  const advanceLabel = advancing ? t('advancing')
+    : nextStatus === 'Done' ? t('lifecycleMarkDone')
+    : nextStatus === 'Ready to Pay' ? t('lifecycleMarkReadyToPay')
+    : t('lifecycleAdvance', { status: nextStatus ?? '' });
 
   // The move is relative — "the next stage" — so it names the stage this page
   // shows: from a stale page it would otherwise step a PO one past where the
@@ -612,7 +624,17 @@ export function OrderDetail({
     if (answer === null) return;
     // Ready to Pay fixes the commission, so the manager confirms it on the
     // way in — the sheet saves the fields and then advances.
-    if (nextStatus === 'Ready to Pay') { setTakeoverAnswer(answer); setCommissionOpen(true); return; }
+    if (nextStatus === 'Ready to Pay') {
+      let progress: { checked: number; total: number };
+      try {
+        progress = checkProgress(order.lines, (await api.get<ChecksResponse>(`/api/orders/${order.id}/checks`)).lines);
+      } catch (e) { handleFetchError(e); return; }
+      setBoxProgress(progress);
+      setTakeoverAnswer(answer);
+      if (progress.checked < progress.total) setUncountedAsk(true);
+      else setCommissionOpen(true);
+      return;
+    }
     // A linked payment or legacy screenshot settles the evidence prompt.
     if (nextStatus === 'Done' && proof.commissionAtts.length === 0) {
       try {
@@ -699,7 +721,7 @@ export function OrderDetail({
   const headerTitle = section === 'products' ? `${t('products')} · ${order.lines.length}` : order.id;
   const headerSub = section === 'products'
     ? `${order.id} · ${totals.qty} ${totals.qty === 1 ? t('unit') : t('units2')}`
-    : orderLocked ? `${effectiveStatus} · ${t('poLockedShort')}` : `${effectiveStatus} · ${itemsUnits}`;
+    : orderLocked ? `${poStatusLabel(effectiveStatus, t)} · ${t('poLockedShort')}` : `${poStatusLabel(effectiveStatus, t)} · ${itemsUnits}`;
   const unpricedCount = order.lines.length - totals.priced;
 
   // What the Delivery fold reads back when closed, and what the readiness
@@ -975,8 +997,20 @@ export function OrderDetail({
                 : reached
                   ? 'var(--fg)'
                   : 'var(--border-strong)';
+              const name = poStatusLabel(s, t);
+              const canLook = reached && !active;
+              // The whole column is the target: a 22px dot alone is too small to
+              // hit with a thumb.
               return (
-                <div key={s} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, position: 'relative' }}>
+                <div
+                  key={s}
+                  role={canLook ? 'button' : undefined}
+                  tabIndex={canLook ? 0 : undefined}
+                  aria-label={canLook ? t('eoLookbackTip', { s: name }) : undefined}
+                  onClick={canLook ? () => setView(view === s ? null : s) : active ? () => setView(null) : undefined}
+                  onKeyDown={canLook ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setView(view === s ? null : s); } } : undefined}
+                  style={{ flex: 1, minHeight: 44, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, position: 'relative', cursor: canLook ? 'pointer' : undefined }}
+                >
                   {i > 0 && (
                     <span aria-hidden style={{
                       position: 'absolute', top: 10, right: '50%', width: '100%', height: 2,
@@ -985,10 +1019,6 @@ export function OrderDetail({
                     }} />
                   )}
                   <span
-                    role={reached && !active ? 'button' : undefined}
-                    tabIndex={reached && !active ? 0 : undefined}
-                    aria-label={reached && !active ? t('eoLookbackTip', { s }) : undefined}
-                    onClick={reached && !active ? () => setView(view === s ? null : s) : active ? () => setView(null) : undefined}
                     style={{
                       width: 22, height: 22, borderRadius: '50%',
                       background: reached ? dotColor : 'var(--bg-elev)',
@@ -999,7 +1029,6 @@ export function OrderDetail({
                       position: 'relative', zIndex: 1,
                       boxShadow: active ? '0 0 0 3px color-mix(in oklch, ' + dotColor + ' 18%, transparent)'
                         : view === s ? '0 0 0 3px var(--bg-soft), 0 0 0 4px var(--fg)' : 'none',
-                      cursor: reached && !active ? 'pointer' : undefined,
                     }}
                   >
                     {locked ? <Icon name="lock" size={10} /> : reached && !active ? <Icon name="check" size={10} stroke={3} /> : (i + 1)}
@@ -1008,7 +1037,7 @@ export function OrderDetail({
                     fontSize: 10.5, fontWeight: active ? 600 : 500,
                     color: active ? 'var(--fg)' : 'var(--fg-subtle)',
                     textAlign: 'center', lineHeight: 1.1,
-                  }}>{s}</span>
+                  }}>{name}</span>
                 </div>
               );
             })}
@@ -1018,10 +1047,10 @@ export function OrderDetail({
             <div style={{ marginTop: 14, borderTop: '1px dashed var(--border)', paddingTop: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                 <span style={{ fontSize: 10.5, color: 'var(--fg-subtle)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                  {t('eoLookbackTitle', { s: view })}
+                  {t('eoLookbackTitle', { s: poStatusLabel(view, t) })}
                 </span>
-                <button type="button" className="ph-btn ghost" style={{ marginLeft: 'auto', height: 30, padding: '0 10px' }} onClick={() => setView(null)}>
-                  {t('eoBackToCurrent', { s: effectiveStatus })}
+                <button type="button" className="ph-btn ghost" style={{ marginLeft: 'auto', marginBlock: -7, height: 44, padding: '0 10px', flex: '0 0 auto' }} onClick={() => setView(null)}>
+                  {t('eoBackToCurrent', { s: poStatusLabel(effectiveStatus, t) })}
                 </button>
               </div>
               {(() => {
@@ -1039,7 +1068,7 @@ export function OrderDetail({
                         case 'handoffLabel':
                           return <div key={i}>{t('acHandoffLabel')} <span className="mono" style={{ color: 'var(--fg-subtle)' }}>· {[f.carrier, f.trackingNumber].filter(Boolean).join(' ')}</span></div>;
                         case 'advanced':
-                          return <div key={i}>{t('eoLookbackAdvanced', { who: f.who ?? t('eoSomeone'), when: fmtDate(f.when, locale), to: LIFECYCLE_LABEL[f.to] ?? f.to })}</div>;
+                          return <div key={i}>{t('eoLookbackAdvanced', { who: f.who ?? t('eoSomeone'), when: fmtDate(f.when, locale), to: poStageName(f.to, t) })}</div>;
                         case 'doneNote':
                           return <div key={i} style={{ whiteSpace: 'pre-wrap' }}>{f.note}</div>;
                         case 'doneFile':
@@ -1068,7 +1097,7 @@ export function OrderDetail({
                     <button
                       type="button"
                       className="ph-btn ghost"
-                      style={{ marginLeft: 'auto', height: 30, padding: '0 10px' }}
+                      style={{ marginLeft: 'auto', marginBlock: -7, height: 44, padding: '0 10px', flex: '0 0 auto' }}
                       onClick={() => void refreshPkg()}
                       disabled={refreshState === 'busy'}
                     >
@@ -1121,11 +1150,7 @@ export function OrderDetail({
               disabled={!canAdvance}
             >
               <Icon name="flag" size={14} />
-              {advancing
-                ? t('advancing')
-                : nextStatus === 'Done' ? t('lifecycleMarkDone')
-                  : nextStatus === 'Ready to Pay' ? t('lifecycleMarkReadyToPay')
-                  : t('lifecycleAdvance', { status: nextStatus })}
+              {advanceLabel}
             </button>
           )}
           {!nextStatus && orderLocked && !isArchived && (
@@ -1277,7 +1302,7 @@ export function OrderDetail({
                 <button
                   type="button"
                   className="btn sm ghost"
-                  style={{ padding: '0 8px', minHeight: 0, height: 24, fontSize: 11.5 }}
+                  style={{ padding: '0 8px', minHeight: 44, marginBlock: -10, fontSize: 11.5 }}
                   disabled={followingLines}
                   onClick={() => { void followLines(); }}
                 >
@@ -1610,40 +1635,58 @@ export function OrderDetail({
               {fmtUSD(cost.total, locale)}
             </div>
           </div>
+          {/* Download, archive and delete are rare and two of them are
+              destructive, so they sit one tap away behind More instead of
+              beside the thumb's next step. */}
           <button
+            type="button"
             className="ph-icon-btn"
-            onClick={() => api.download(`/api/orders/${order.id}/spreadsheet`, `${order.id}.xlsx`).catch(handleFetchError)}
-            aria-label={t('downloadPoXlsx')}
-            style={{
-              width: 50, height: 50, borderRadius: 14,
-              border: '1px solid var(--border-strong)',
-              background: 'var(--bg-elev)', color: 'var(--fg-muted)',
-              flex: '0 0 auto',
-            }}
+            onClick={() => setMoreOpen(true)}
+            aria-label={t('phPoMore')}
+            aria-haspopup="dialog"
+            style={{ width: 50, height: 50, borderRadius: 14, border: '1px solid var(--border-strong)', color: 'var(--fg-muted)' }}
           >
-            <Icon name="download" size={16} />
+            <Icon name="more" size={18} />
           </button>
-          {canDelete && (
+          {dirty && canAnnotate ? (
             <button
-              className="ph-icon-btn"
-              onClick={() => { setTypedId(''); setShowDelete(true); }}
-              aria-label={t('deleteOrder')}
-              style={{
-                width: 50, height: 50, borderRadius: 14,
-                border: '1px solid var(--border-strong)',
-                background: 'var(--bg-elev)',
-                color: 'var(--neg)',
-                flex: '0 0 auto',
+              className="ph-btn dark"
+              onClick={save}
+              disabled={saving}
+            >
+              <Icon name="check" size={16} /> {saving ? '…' : t('save')}
+            </button>
+          ) : nextStatus ? (
+            // The next stage, the same move as the button in the status card,
+            // kept in reach once that card has scrolled away.
+            <button className="ph-btn dark" onClick={advance} disabled={!canAdvance} style={{ minWidth: 0 }}>
+              <Icon name="flag" size={14} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{advanceLabel}</span>
+            </button>
+          ) : <div style={{ flex: 1 }} />}
+        </div>
+      </div>
+      {moreOpen && (
+        <PhSheet onBackdrop={() => setMoreOpen(false)} aria-label={t('phPoMore')}>
+          <div className="ph-more-list">
+            <button
+              type="button"
+              className="ph-more-item"
+              onClick={() => {
+                setMoreOpen(false);
+                api.download(`/api/orders/${order.id}/spreadsheet`, `${order.id}.xlsx`).catch(handleFetchError);
               }}
             >
-              <Icon name="trash" size={16} />
+              <Icon name="download" size={16} /> {t('downloadPoXlsx')}
             </button>
-          )}
-          {canArchive && (
-            <button
-              className="ph-icon-btn"
-              onClick={async () => {
-                if (isArchived) {
+            {canArchive && (
+              <button
+                type="button"
+                className="ph-more-item"
+                disabled={archiving}
+                onClick={async () => {
+                  setMoreOpen(false);
+                  if (!isArchived) { setShowArchive(true); return; }
                   setArchiving(true);
                   try {
                     await unarchiveOrder(order.id);
@@ -1656,34 +1699,26 @@ export function OrderDetail({
                   } finally {
                     setArchiving(false);
                   }
-                } else {
-                  setShowArchive(true);
-                }
-              }}
-              disabled={archiving}
-              aria-label={isArchived ? t('unarchiveOrder') : t('archiveOrder')}
-              style={{
-                width: 50, height: 50, borderRadius: 14,
-                border: '1px solid var(--border-strong)',
-                background: isArchived ? 'oklch(0.96 0.04 295)' : 'var(--bg-elev)',
-                color: isArchived ? 'oklch(0.45 0.16 295)' : 'var(--fg-muted)',
-                flex: '0 0 auto',
-              }}
-            >
-              <Icon name={isArchived ? 'rotate' : 'box'} size={16} />
+                }}
+              >
+                <Icon name={isArchived ? 'rotate' : 'box'} size={16} /> {isArchived ? t('unarchiveOrder') : t('archiveOrder')}
+              </button>
+            )}
+            {canDelete && (
+              <button
+                type="button"
+                className="ph-more-item danger"
+                onClick={() => { setMoreOpen(false); setTypedId(''); setShowDelete(true); }}
+              >
+                <Icon name="trash" size={16} /> {t('deleteOrder')}
+              </button>
+            )}
+            <button type="button" className="ph-more-item cancel" onClick={() => setMoreOpen(false)}>
+              {t('cancel')}
             </button>
-          )}
-          {dirty && canAnnotate && (
-            <button
-              className="ph-btn dark"
-              onClick={save}
-              disabled={saving}
-            >
-              <Icon name="check" size={16} /> {saving ? '…' : t('save')}
-            </button>
-          )}
-        </div>
-      </div>
+          </div>
+        </PhSheet>
+      )}
       </>
       )}
 
@@ -1915,8 +1950,17 @@ export function OrderDetail({
           }}
         />
       )}
+      {uncountedAsk && boxProgress && (
+        <UncountedApproveDialog
+          checked={boxProgress.checked}
+          total={boxProgress.total}
+          onCancel={() => { setUncountedAsk(false); setTakeoverAnswer(null); }}
+          onConfirm={() => { setUncountedAsk(false); setCommissionOpen(true); }}
+        />
+      )}
       {commissionOpen && (
         <PhCommissionSheet
+          boxCheck={boxProgress}
           ownerId={ownerId} onOwner={pickOwner}
           ownerOptions={ownerOptions}
           commissionPct={commissionPct} onCommissionPct={v => setMeta({ commissionPct: v })}
@@ -1940,7 +1984,7 @@ export function OrderDetail({
           attachments={commissionShots}
           apiBase="/api/orders"
           variant="purchase"
-          notice={commissionPayments.hidden && t('cpHiddenInPreview')}
+          notice={<CommissionUnpaidNotice hidden={commissionPayments.hidden} />}
           // The note live-saves inside the dialog, so a cancel still needs a
           // refetch for the read-only block to reflect it.
           onCancel={() => { setDoneDialogOpen(false); setTakeoverAnswer(null); refetchOrder(); }}

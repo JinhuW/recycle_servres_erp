@@ -27,7 +27,18 @@ declare global {
     __showToast?: (msg: string, tone?: 'success' | 'error' | 'warn') => void;
     __showErrorDialog?: (msg: string, details?: string[], title?: string) => void;
     __genericErrorMessage?: string;
+    /** The viewer's words for a backend `error`, or undefined to show the
+     *  backend's own text. Set by LangProvider (lib/i18n.tsx). */
+    __localizeApiError?: (error: string, hasDetail: boolean) => string | undefined;
+    __noConnection?: { title: string; msg: string };
   }
+}
+
+/** The request never reached the server: no signal, or the network dropped it. */
+export function isNetworkError(err: unknown): boolean {
+  if (err instanceof ApiError) return false;
+  return err instanceof TypeError
+    || (typeof navigator !== 'undefined' && navigator.onLine === false);
 }
 
 export function showErrorDialog(msg: string, details?: string[], title?: string): void {
@@ -124,6 +135,13 @@ export function handleFetchError(err: unknown): void {
     requestId: api?.requestId,
   });
 
+  // "Failed to fetch" says nothing a person can act on; the cause is theirs to see.
+  if (isNetworkError(err)) {
+    const nc = typeof window !== 'undefined' ? window.__noConnection : undefined;
+    showErrorDialog(nc?.msg ?? 'No connection. Check your signal and try again.', undefined, nc?.title);
+    return;
+  }
+
   const fallback = (typeof window !== 'undefined' && window.__genericErrorMessage)
     || 'Something went wrong. Please try again.';
   // The dialog's title is already "Something went wrong", so falling back to
@@ -132,9 +150,11 @@ export function handleFetchError(err: unknown): void {
   const msg = raw || fallback;
 
   // The reference the user can quote and we can grep. Only shown when the
-  // backend answered — a request that never landed has no id to give.
+  // backend answered — a request that never landed has no id to give — and
+  // only for a fault of ours: a 4xx says what to change, and an id beside it
+  // reads as a crash.
   const details: string[] = [];
-  if (api?.requestId) {
+  if (api?.requestId && api.status >= 500) {
     const where = api.path ? `${api.method ?? 'GET'} ${api.path}` : 'request';
     details.push(`${where} · ${api.requestId}`);
   }

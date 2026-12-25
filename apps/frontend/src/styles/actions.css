@@ -127,7 +127,7 @@ a.act-link:hover { background: var(--accent-soft); }
 .act-st-done { background: var(--pos-soft); color: var(--pos); }
 
 /* Phone: My actions on Home, a PO's actions, and the card sheets (components/PhActions.tsx). */
-.ph-section-h .ph-act-add { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; border: none; background: transparent; color: var(--accent-strong); font: inherit; font-size: 12px; font-weight: 600; padding: 4px; cursor: pointer; }
+.ph-section-h .ph-act-add { display: inline-flex; align-items: center; gap: 4px; border: none; background: transparent; color: var(--accent-strong); font: inherit; font-size: 12px; font-weight: 600; min-height: 44px; padding: 0 8px; margin: -12px -8px -12px auto; cursor: pointer; }
 .ph-act-row { width: 100%; margin-top: 8px; font: inherit; color: inherit; cursor: pointer; }
 .ph-act-title { font-size: 13.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph-act-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--fg-subtle); }

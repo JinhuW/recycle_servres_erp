@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { groupLines, shouldGroup, displayRows } from './lineGroups';
+import { groupLines, shouldGroup, displayRows, lineIsNamed } from './lineGroups';
 
 // The grouped table and the per-category cost breakdown both read this, so a
 // disagreement here would show as a subtotal that doesn't match its group.
@@ -115,5 +115,14 @@ describe('displayRows', () => {
   it('stops folding once the PO is no longer mixed, headers or not', () => {
     const noLongerMixed = [line('RAM', 1, 10), line('RAM', 2, 30)];
     expect(rows(noLongerMixed, ['RAM']).every(r => !r.hidden)).toBe(true);
+  });
+});
+
+describe('lineIsNamed', () => {
+  it('names a drive with no brand from its specs', () => {
+    expect(lineIsNamed({ category: 'SSD', brand: null, capacity: '960GB', interface: 'SATA' })).toBe(true);
+    expect(lineIsNamed({ category: 'SSD', brand: null, capacity: null, interface: null })).toBe(false);
+    expect(lineIsNamed({ category: 'Other', description: 'Riser card' })).toBe(true);
+    expect(lineIsNamed({ category: 'Other', description: '  ' })).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { formatPaymentNo, formatTxnNo, type ActivityArea } from '@recycle-erp/shared';
-import { SHELL_PATHS } from './shellPaths';
+import { SHELL_PATHS, isShellPath } from './shellPaths';
 
 /**
  * Tiny hash-based router. No external deps. The app's "URL" is the part after
@@ -35,7 +35,10 @@ export function readPath(): string {
   const p = window.location.pathname || '/';
   if (p === '/authorize') return '/authorize';
   if (LAUNCH_PATHS.has(p)) return p;
-  return '/';
+  // A path that is no page of ours reads as itself, so the shell says "Page
+  // not found" as it does for an unknown hash route. The edge 404s these;
+  // a dev server or a stale cache may still hand the shell over.
+  return isShellPath(p) ? '/' : p;
 }
 
 // Moves a real-path launch into the hash, query included, so a reload lands

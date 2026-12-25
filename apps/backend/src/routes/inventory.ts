@@ -183,9 +183,10 @@ function inventoryWhereFrag(
     : sql`l.status NOT IN ('Sold', ${ARCHIVED_LINE_STATUS})`;
   // Effective warehouse = override on the line if present, else the parent
   // order's warehouse. Lets a manager transfer a line to a different warehouse
-  // without rewriting the order.
+  // without rewriting the order. A line in transit already carries its
+  // destination but is in neither warehouse until it is received.
   const whFrag       = warehouse === NO_WAREHOUSE ? sql`COALESCE(l.warehouse_id, o.warehouse_id) IS NULL`
-    : warehouse ? sql`COALESCE(l.warehouse_id, o.warehouse_id) = ${warehouse}` : sql`TRUE`;
+    : warehouse ? sql`(COALESCE(l.warehouse_id, o.warehouse_id) = ${warehouse} AND l.status <> 'In Transit')` : sql`TRUE`;
   const searchFrag   = lineSearchFrag(sql, search);
   const attrFrag     = attrFragments(sql, attrs);
   const pendingFrag  = pendingSellOrderFrag(sql, hidePending);
@@ -933,7 +934,8 @@ inventory.get('/transfer-orders', requireAccess('transfers.view'), async (c) => 
   type LineRow = Record<string, unknown> & { transfer_order_id: string };
   const lines = orderIds.length === 0 ? [] : (await sql`
     SELECT l.id, l.transfer_order_id, l.category, l.brand, l.capacity, l.generation,
-           l.type, l.description, l.part_number, l.qty, l.position, l.status,
+           l.type, l.description, l.part_number, l.serial_number, l.qty, l.position, l.status,
+           l.order_id, l.product_no,
            te.detail->>'from' AS from_wh,
            fw.short AS from_short,
            te.created_at AS transferred_at
@@ -1030,7 +1032,11 @@ inventory.get('/products', async (c) => {
     status: string; health: number | null; created_at: string; collected_at: string;
     warehouse_id: string | null; warehouse_short: string | null;
     user_name: string; user_initials: string; image_url: string | null;
+    committed_qty: number;
   };
+  // Units committed sell orders and live listings hold, so the row's free
+  // stock is the figure the take dialog will offer.
+  const seesHeld = canRead(u, 'sellorders.view');
 
   const rows = (await sql`
     SELECT l.id, l.order_id, ${poLineNo(sql, 'l')} AS po_line_no, o.user_id,
@@ -1044,7 +1050,8 @@ inventory.get('/products', async (c) => {
            COALESCE(l.warehouse_id, o.warehouse_id) AS warehouse_id,
            w.short AS warehouse_short,
            u.name AS user_name, u.initials AS user_initials,
-           img.delivery_url AS image_url
+           img.delivery_url AS image_url,
+           ${seesHeld ? committedQtySql(sql, sql`l.id`) : sql`0`}::int AS committed_qty
     FROM order_lines l
     JOIN orders o ON o.id = l.order_id
     JOIN users  u ON u.id = o.user_id
@@ -1090,7 +1097,11 @@ inventory.get('/products', async (c) => {
   // vanish from the bar — same applies to warehouses.
   type FacetKey = keyof AttrFilters;
   const FACET_KEYS: FacetKey[] = ['brand','capacity','generation','type','classification','rank','speed','interface','form_factor','rpm','item_type'];
-  const lotMatchesWarehouse = (l: Row): boolean => !warehouse || l.warehouse_id === warehouse;
+  // An In Transit lot already carries its destination warehouse, but the
+  // goods are not there until the transfer is received: it lists under All
+  // warehouses only, and the destination's pill counts it as inbound.
+  const lotMatchesWarehouse = (l: Row): boolean =>
+    !warehouse || (l.warehouse_id === warehouse && l.status !== 'In Transit');
   const lotMatchesAttr = (l: Row, skip: FacetKey | null): boolean => {
     for (const fk of FACET_KEYS) {
       if (fk === skip) continue;
@@ -1166,9 +1177,10 @@ inventory.get('/products', async (c) => {
     const head = lots[0];
     const isSingleton = key.startsWith('line:');
 
-    let qty = 0, inTransit = 0, inStock = 0, reviewing = 0;
+    let qty = 0, inTransit = 0, inStock = 0, reviewing = 0, held = 0;
     let costMin = Infinity, costMax = -Infinity, costWeighted = 0;
     const whs = new Set<string>();
+    const transitTo = new Set<string>();
     const submitters = new Set<string>();
     let mixed = false;
     let repPn: string | null = null;
@@ -1176,13 +1188,15 @@ inventory.get('/products', async (c) => {
 
     for (const l of lots) {
       qty += l.qty;
+      const lotHeld = isSellableLineStatus(l.status) ? Math.min(l.qty, l.committed_qty) : 0;
+      held += lotHeld;
       if (l.status === 'In Transit') inTransit += l.qty;
-      else if (l.status === 'Done') inStock += l.qty;
-      else if (l.status === 'Reviewing') reviewing += l.qty;
+      else if (l.status === 'Done') inStock += l.qty - lotHeld;
+      else if (l.status === 'Reviewing') reviewing += l.qty - lotHeld;
       costMin = Math.min(costMin, l.unit_cost);
       costMax = Math.max(costMax, l.unit_cost);
       costWeighted += l.unit_cost * l.qty;
-      if (l.warehouse_short) whs.add(l.warehouse_short);
+      if (l.warehouse_short) (l.status === 'In Transit' ? transitTo : whs).add(l.warehouse_short);
       if (l.user_name) submitters.add(l.user_name);
       if (repPn === null && l.part_number) repPn = l.part_number;
       if (new Date(l.collected_at) > new Date(collectedAt)) collectedAt = l.collected_at;
@@ -1203,11 +1217,12 @@ inventory.get('/products', async (c) => {
       item_type: head.item_type, rpm: head.rpm,
       mixed_spec: isSingleton ? false : mixed,
       qty,
-      qty_in_transit: inTransit, qty_in_stock: inStock, qty_reviewing: reviewing,
+      qty_in_transit: inTransit, qty_in_stock: inStock, qty_reviewing: reviewing, qty_held: held,
       lot_count: lots.length,
       po_count: new Set(lots.map((l) => l.order_id)).size,
       sell_price: head.sell_price,
       warehouses: [...whs],
+      transit_to: [...transitTo],
       created_at: head.created_at,
       collected_at: collectedAt,
       submitters: [...submitters],
@@ -1219,6 +1234,7 @@ inventory.get('/products', async (c) => {
         serial_number: l.serial_number, part_number: l.part_number, short_code: shortCodeOf(l),
         warehouse_id: l.warehouse_id, warehouse_short: l.warehouse_short,
         qty: l.qty, status: l.status, image_url: l.image_url,
+        ...(seesHeld ? { committed_qty: l.committed_qty } : {}),
         // The lot's own spec, not the head's: a part number such as "Mixed"
         // groups unrelated modules, and a lot picked from the group goes onto
         // a sell order or transfer under the label built from these.
@@ -1257,14 +1273,20 @@ inventory.get('/products', async (c) => {
   // filters still applied. `total` is the "All warehouses" pill count under
   // the same attribute filters.
   const warehouseProducts: Record<string, number> = {};
+  const warehouseInbound: Record<string, number> = {};
   let totalProducts = 0;
   for (const key of order) {
     const lots = groups.get(key)!.filter((l) => lotMatchesAttr(l, null));
     if (!lots.length) continue;
     totalProducts += 1;
     const whs = new Set<string>();
-    for (const l of lots) if (l.warehouse_id) whs.add(l.warehouse_id);
+    const inbound = new Set<string>();
+    for (const l of lots) {
+      if (!l.warehouse_id) continue;
+      (l.status === 'In Transit' ? inbound : whs).add(l.warehouse_id);
+    }
     for (const w of whs) warehouseProducts[w] = (warehouseProducts[w] ?? 0) + 1;
+    for (const w of inbound) warehouseInbound[w] = (warehouseInbound[w] ?? 0) + 1;
   }
 
   // Each lot's eBay links, for the lots on this page only, in one query.
@@ -1280,6 +1302,7 @@ inventory.get('/products', async (c) => {
       : listed,
     facets,
     warehouse_counts: warehouseProducts,
+    warehouse_in_transit: warehouseInbound,
     total: totalProducts,
     ...(whole ? { sellable_ids: sellableIds } : {}),
   });
@@ -2240,19 +2263,42 @@ async function transferPriorStatuses(
 // re-confirms it rather than it being promoted to fully stocked by mistake.
 const LEGACY_PRIOR_STATUS = 'Reviewing';
 
-// Receive a whole transfer order. Validates the order is
-// Pending (row-locked inside the tx), returns every still-In-Transit line
-// under it to the status it had before the transfer with a 'received' event,
-// and marks the order Received.
+// Receive a transfer order, whole or in part. Validates the order is Pending
+// (row-locked inside the tx). With no body every still-In-Transit line goes
+// back to the status it had before the transfer, with a 'received' event.
+// A body { lines: [{ id, qty }] } names what arrived: a line counted in full
+// is received as above; a line counted short is split like a partial
+// transfer, so the counted units land and the rest stays In Transit under the
+// same order; 0 or an unnamed line stays in transit. The order is Received
+// once nothing under it is in transit, and stays Pending until then.
 inventory.post('/transfer-orders/:id/receive', requireAccess('transfers.view'), async (c) => {
   const u = c.var.user;
   const id = c.req.param('id');
   const sql = getDb(c.env);
 
+  const body = (await c.req.json().catch(() => null)) as { lines?: unknown } | null;
+  let counted: Map<string, number> | null = null;
+  if (body && body.lines !== undefined) {
+    if (!Array.isArray(body.lines) || body.lines.length === 0) {
+      return c.json({ error: 'lines must be a non-empty array' }, 400);
+    }
+    counted = new Map();
+    for (const raw of body.lines) {
+      const r = (raw ?? {}) as { id?: unknown; qty?: unknown };
+      if (typeof r.id !== 'string' || !UUID_RE.test(r.id)) return c.json({ error: 'each line needs a valid line id' }, 400);
+      if (typeof r.qty !== 'number' || !Number.isInteger(r.qty) || r.qty < 0) {
+        return c.json({ error: 'each received qty must be a whole number of 0 or more' }, 400);
+      }
+      const key = r.id.toLowerCase();
+      if (counted.has(key)) return c.json({ error: `line ${r.id} appears more than once` }, 400);
+      counted.set(key, r.qty);
+    }
+  }
+
   // Lock the order row inside the tx and re-check status there — prevents two
   // concurrent receives from both passing the guard and double-writing events.
-  type Outcome = { code: 404 | 400; msg: string } | { code: 200 };
-  let outcome: Outcome = { code: 200 };
+  type Outcome = { code: 404 | 400; msg: string } | { code: 200; status: string };
+  let outcome: Outcome = { code: 200, status: 'Received' };
 
   await sql.begin(async (tx) => {
     const ord = (await tx`
@@ -2265,18 +2311,86 @@ inventory.post('/transfer-orders/:id/receive', requireAccess('transfers.view'), 
       return;
     }
     const lines = (await tx`
-      SELECT l.id, (o.archived_at IS NOT NULL) AS archived
+      SELECT l.id, l.qty, l.order_id, l.product_no, (o.archived_at IS NOT NULL) AS archived
       FROM order_lines l JOIN orders o ON o.id = l.order_id
       WHERE l.transfer_order_id = ${id} AND l.status = 'In Transit'
+      ORDER BY l.id
       FOR UPDATE OF l
-    `) as unknown as Array<{ id: string; archived: boolean }>;
-    if (lines.length > 0) {
+    `) as unknown as Array<{ id: string; qty: number; order_id: string; product_no: number; archived: boolean }>;
+    if (counted) {
+      const inTransit = new Map(lines.map((l) => [l.id, l]));
+      for (const [lid, q] of counted) {
+        const l = inTransit.get(lid);
+        if (!l) { outcome = { code: 400, msg: `line ${lid} is not in transit on ${id}` }; return; }
+        if (q > l.qty) {
+          outcome = { code: 400, msg: `${l.order_id} #${l.product_no} has only ${l.qty} units in transit` };
+          return;
+        }
+      }
+      if ([...counted.values()].every((q) => q === 0)) {
+        outcome = { code: 400, msg: 'nothing to receive: every received qty is 0' };
+        return;
+      }
+    }
+    const take = (l: { id: string; qty: number }) => (counted ? (counted.get(l.id) ?? 0) : l.qty);
+    const whole = lines.filter((l) => take(l) === l.qty);
+    const part = lines.filter((l) => take(l) > 0 && take(l) < l.qty);
+
+    const prior = await transferPriorStatuses(tx, [...whole, ...part].map((l) => l.id), id);
+    const priorOf = (lid: string) => prior.get(lid) ?? LEGACY_PRIOR_STATUS;
+
+    // A short count leaves the line in transit with what is still missing and
+    // lands a clone with what arrived. The clone copies the line's
+    // 'transferred' row too: the transfer list, reopen and discard read a
+    // line's origin, prior status and peer from it, so a discard after a
+    // reopen merges both halves back into the lot they were split from.
+    const landedLines: Array<{ id: string; archived: boolean }> = whole.map((l) => ({ id: l.id, archived: l.archived }));
+    for (const l of part) {
+      const q = take(l);
+      await tx`
+        UPDATE order_lines
+           SET qty = qty - ${q},
+               qty_purchased = CASE WHEN qty_purchased IS NULL THEN NULL ELSE qty_purchased - ${q} END
+         WHERE id = ${l.id}
+      `;
+      const clone = (await tx`
+        INSERT INTO order_lines (
+          order_id, category, brand, capacity, generation, type, classification, rank, speed,
+          interface, form_factor, description, item_type, part_number, chip_number, condition,
+          qty, unit_cost, sell_price, status,
+          scan_image_id, scan_confidence, position, product_no,
+          health, rpm, warehouse_id, transfer_order_id, found_of, found_note
+        )
+        SELECT order_id, category, brand, capacity, generation, type, classification, rank, speed,
+               interface, form_factor, description, item_type, part_number, chip_number, condition,
+               ${q}, unit_cost, sell_price, 'In Transit',
+               scan_image_id, scan_confidence, position, product_no,
+               health, rpm, warehouse_id, transfer_order_id, found_of, found_note
+          FROM order_lines WHERE id = ${l.id}
+        RETURNING id
+      `) as unknown as Array<{ id: string }>;
+      const cloneId = clone[0].id;
+      await tx`
+        INSERT INTO inventory_events (order_line_id, actor_id, kind, detail, created_at)
+        SELECT ${cloneId}::uuid, actor_id, 'transferred',
+               detail || jsonb_build_object('qty', ${q}::int, 'split_from', ${l.id}::text),
+               created_at
+          FROM inventory_events
+         WHERE order_line_id = ${l.id} AND kind = 'transferred'
+           AND detail->>'transfer_order_id' = ${id}
+         ORDER BY created_at DESC
+         LIMIT 1
+      `;
+      prior.set(cloneId, priorOf(l.id));
+      landedLines.push({ id: cloneId, archived: l.archived });
+    }
+
+    if (landedLines.length > 0) {
       // Bulk statements over unnest'd arrays, not a per-line UPDATE+INSERT
       // pair: a 200-line transfer order used to fire 400 sequential round-trips
       // inside the tx, holding the order_lines locks the whole time.
-      const lineIds = lines.map((l) => l.id);
-      const prior = await transferPriorStatuses(tx, lineIds, id);
-      const restored = lineIds.map((lid) => prior.get(lid) ?? LEGACY_PRIOR_STATUS);
+      const lineIds = landedLines.map((l) => l.id);
+      const restored = lineIds.map(priorOf);
       // A line received into an archived PO lands at Archived instead: the
       // PO's goods are out of stock, and a stock-status line behind the archive
       // flag is hidden from every list yet unknown to unarchive. Only a line
@@ -2284,7 +2398,7 @@ inventory.post('/transfer-orders/:id/receive', requireAccess('transfers.view'), 
       // with a pending transfer. The status row is what unarchive restores
       // from, so it names the restored status; reopen 409s on such a transfer
       // until then.
-      const landed = lines.map((l, i) => (l.archived ? ARCHIVED_LINE_STATUS : restored[i]));
+      const landed = landedLines.map((l, i) => (l.archived ? ARCHIVED_LINE_STATUS : restored[i]));
       await tx`
         UPDATE order_lines l
            SET status = v.status
@@ -2298,8 +2412,8 @@ inventory.post('/transfer-orders/:id/receive', requireAccess('transfers.view'), 
                                   'field', 'status', 'from', 'In Transit', 'to', v.status)
         FROM unnest(${lineIds}::uuid[], ${restored}::text[]) AS v(id, status)
       `;
-      const archivedIds = lineIds.filter((_, i) => lines[i].archived);
-      const archivedFrom = restored.filter((_, i) => lines[i].archived);
+      const archivedIds = lineIds.filter((_, i) => landedLines[i].archived);
+      const archivedFrom = restored.filter((_, i) => landedLines[i].archived);
       if (archivedIds.length > 0) {
         await tx`
           INSERT INTO inventory_events (order_line_id, actor_id, kind, detail)
@@ -2308,6 +2422,11 @@ inventory.post('/transfer-orders/:id/receive', requireAccess('transfers.view'), 
           FROM unnest(${archivedIds}::uuid[], ${archivedFrom}::text[]) AS v(id, status)
         `;
       }
+    }
+    const stillMoving = whole.length + part.length < lines.length || part.length > 0;
+    if (stillMoving) {
+      outcome = { code: 200, status: 'Pending' };
+      return;
     }
     await tx`
       UPDATE transfer_orders
@@ -2320,7 +2439,7 @@ inventory.post('/transfer-orders/:id/receive', requireAccess('transfers.view'), 
     const err = outcome as { code: 404 | 400; msg: string };
     return c.json({ error: err.msg }, err.code);
   }
-  return c.json({ ok: true, id });
+  return c.json({ ok: true, id, status: (outcome as { status: string }).status });
 });
 
 // Re-open a received transfer order. Manager-only. Reverts the lines that

@@ -1,6 +1,7 @@
-// The purchaser walkthrough: which steps each shell shows, who gets it
-// without asking, and the open/closed state the shells, the replay entries
-// and the phone's install card all read.
+// The walkthroughs: the purchaser's, which opens by itself on a first sign-in,
+// and the manager's, which only Guide opens. Which steps each shell shows, who
+// gets one without asking, and the open/closed state the shells, the replay
+// entries and the phone's install card all read.
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { AccessKey } from '@recycle-erp/shared';
@@ -12,11 +13,16 @@ export type TourShell = 'desktop' | 'phone';
 
 // Each is a `data-tour` attribute on something the shell already renders —
 // labels are translated, so text and class selectors would not hold.
-export type TourAnchor = 'home' | 'submit' | 'history' | 'market' | 'guide' | 'me';
+export type TourAnchor = 'home' | 'submit' | 'history' | 'market' | 'guide' | 'me'
+  | 'payments' | 'sellorders' | 'analysis';
 
 export type TourVisual =
   | 'journey' | 'numbers' | 'categories' | 'handoff' | 'payment'
-  | 'stages' | 'commission' | 'tools' | 'ready';
+  | 'stages' | 'commission' | 'tools' | 'ready'
+  | 'mgrJourney' | 'mgrQueue' | 'mgrTools' | 'none';
+
+/** Who a tour is for: a manager's work is reviewing and paying, not submitting. */
+export type TourAudience = 'purchaser' | 'manager';
 
 export type TourStep = {
   id: string;
@@ -33,8 +39,30 @@ const STEP_NEEDS: Record<string, readonly AccessKey[]> = {
   tools: ['market.view', 'clients.view'],
 };
 
+// The manager's tour points at the sidebar, which only the desktop has.
+function managerSteps(shell: TourShell): TourStep[] {
+  const at = (a: TourAnchor): TourAnchor | null => (shell === 'desktop' ? a : null);
+  return [
+    { id: 'welcome', titleKey: 'onbMgrWelcomeTitle', bodyKey: 'onbMgrWelcomeBody', pointKeys: [], visual: 'mgrJourney', anchor: null },
+    { id: 'home', titleKey: 'onbMgrHomeTitle', bodyKey: 'onbMgrHomeBody', pointKeys: [], visual: 'mgrQueue', anchor: at('home') },
+    {
+      id: 'review', titleKey: 'onbMgrReviewTitle', bodyKey: 'onbMgrReviewBody',
+      pointKeys: ['onbMgrReviewPointCount', 'onbMgrReviewPointPrice', 'onbMgrReviewPointBack'],
+      visual: 'stages', anchor: at('history'),
+    },
+    {
+      id: 'pay', titleKey: 'onbMgrPayTitle', bodyKey: 'onbMgrPayBody',
+      pointKeys: ['onbMgrPayPointCommission', 'onbMgrPayPointLink'], visual: 'none', anchor: at('payments'),
+    },
+    { id: 'sell', titleKey: 'onbMgrSellTitle', bodyKey: 'onbMgrSellBody', pointKeys: [], visual: 'mgrTools', anchor: at('sellorders') },
+    { id: 'numbers', titleKey: 'onbMgrNumbersTitle', bodyKey: 'onbMgrNumbersBody', pointKeys: [], visual: 'none', anchor: at('analysis') },
+    { id: 'done', titleKey: 'onbMgrDoneTitle', bodyKey: 'onbMgrDoneBody', pointKeys: [], visual: 'ready', anchor: at('guide') },
+  ];
+}
+
 /** The tour, less the steps about pages the viewer doesn't have. */
-export function tourSteps(shell: TourShell, held: readonly AccessKey[]): TourStep[] {
+export function tourSteps(shell: TourShell, held: readonly AccessKey[], audience: TourAudience = 'purchaser'): TourStep[] {
+  if (audience === 'manager') return managerSteps(shell);
   const desk = shell === 'desktop';
   const steps: TourStep[] = [
     { id: 'welcome', titleKey: 'onbWelcomeTitle', bodyKey: 'onbWelcomeBody', pointKeys: [], visual: 'journey', anchor: null },

@@ -221,4 +221,54 @@ describe('sell order edit guards', () => {
     }
     expect((await eventsOf(id)).filter(e => e.kind === 'signed_off')).toHaveLength(1);
   });
+  describe('from Shipped on, a commercial edit is an amendment', () => {
+    const ship = async (id: string, to = 'Shipped') =>
+      expect((await api('POST', `/api/sell-orders/${id}/status`, { token: mgr, body: { to, note: 'x' } })).status).toBe(200);
+
+    for (const status of ['Shipped', 'Awaiting payment']) {
+      it(`refuses ${status} product, customer and currency edits without a reason`, async () => {
+        const { id } = await createOrder();
+        await ship(id, status);
+        const loaded = await detail(id);
+        const lines = resend(loaded.lines).map(l => ({ ...l, unitPrice: l.unitPrice + 1 }));
+        const [{ id: other }] = await getTestDb()<{ id: string }[]>`
+          SELECT id FROM customers WHERE id <> ${await firstCustomerId(mgr)} LIMIT 1`;
+        for (const body of [
+          { lines, linesVersion: loaded.linesVersion },
+          { customerId: other },
+          { currency: 'CNY', lines },
+          { lines, amendReason: '   ' },
+        ]) {
+          const r = await patch(id, body);
+          expect(r.status).toBe(409);
+          expect(r.body.code).toBe('amend_required');
+        }
+        expect((await detail(id)).linesVersion).toBe(loaded.linesVersion);
+        expect((await eventsOf(id)).some(e => e.kind === 'amended')).toBe(false);
+      });
+    }
+
+    it('keeps notes free, and records the reason an amendment gives', async () => {
+      const { id } = await createOrder();
+      await ship(id);
+      expect((await patch(id, { notes: 'tracking 1Z999' })).status).toBe(200);
+      const loaded = await detail(id);
+      const lines = resend(loaded.lines).map(l => (l.inventoryId ? { ...l, qty: 1 } : l));
+      expect((await patch(id, { lines, amendReason: 'x'.repeat(501) })).status).toBe(400);
+      const r = await patch(id, { lines, linesVersion: loaded.linesVersion, amendReason: '  one unit DOA  ' });
+      expect(r.status).toBe(200);
+      expect((await detail(id)).lines.find(l => l.inventoryId)!.qty).toBe(1);
+      const amended = (await eventsOf(id)).filter(e => e.kind === 'amended');
+      expect(amended).toHaveLength(1);
+      expect(amended[0]!.detail).toMatchObject({ reason: 'one unit DOA' });
+    });
+
+    it('asks no reason before Shipped', async () => {
+      const { id } = await createOrder();
+      await ship(id, 'Packing');
+      const loaded = await detail(id);
+      expect((await patch(id, { lines: resend(loaded.lines), linesVersion: loaded.linesVersion })).status).toBe(200);
+      expect((await eventsOf(id)).some(e => e.kind === 'amended')).toBe(false);
+    });
+  });
 });

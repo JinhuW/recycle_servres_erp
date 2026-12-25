@@ -9,8 +9,8 @@ import { roleName } from '../lib/roles';
 // keeps full trust), but a role picked here narrows what the app shows to what
 // that role sees. Rendered by DesktopApp / MobileApp when
 // useAuth().pendingRoleChoice is true. Reload doesn't re-arm the flag — the
-// stored preview governs from then on; users can flip it from Settings →
-// Tweaks at any time.
+// stored preview governs from then on; users can flip it from the menu under
+// their name at any time.
 type Props = { variant?: 'desktop' | 'mobile' };
 
 export function RolePicker({ variant = 'mobile' }: Props) {
@@ -31,19 +31,18 @@ export function RolePicker({ variant = 'mobile' }: Props) {
     catch { setFailed(true); setBusy(false); }
   };
 
+  // Each says what the choice changes, not the role's name again.
   const options: Array<{
     id: string | null;
     icon: 'shield' | 'user';
     title: string;
     sub: string;
-    chip: string;
   }> = [
     {
       id: null,
       icon: 'shield',
       title: t('continueAsManager'),
-      sub: t('managerFullAccess'),
-      chip: t('role_manager'),
+      sub: t('rolePickManagerSub'),
     },
     ...choices.map(r => {
       const name = roleName(t, r);
@@ -51,8 +50,8 @@ export function RolePicker({ variant = 'mobile' }: Props) {
         id: r.id,
         icon: 'user' as const,
         title: t('continueAsRole', { name }),
-        sub: t(r.id === 'purchaser' ? 'purchaserOwn' : 'rolePreviewSub'),
-        chip: name,
+        sub: r.id === 'purchaser' ? t('rolePickPurchaserSub')
+          : r.id === 'ebay' ? t('rolePickEbaySub') : t('rolePreviewSub', { name }),
       };
     }),
   ];
@@ -110,10 +109,6 @@ export function RolePicker({ variant = 'mobile' }: Props) {
                     <div style={{ fontWeight: 600, fontSize: 14 }}>{o.title}</div>
                     <div style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{o.sub}</div>
                   </div>
-                  <span className="chip">
-                    <Icon name={o.icon} size={12} />
-                    {o.chip}
-                  </span>
                 </button>
               );
             })}
@@ -163,10 +158,6 @@ export function RolePicker({ variant = 'mobile' }: Props) {
                     <div style={{ fontWeight: 600, fontSize: 14 }}>{o.title}</div>
                     <div style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{o.sub}</div>
                   </div>
-                  <span className="chip">
-                    <Icon name={o.icon} size={12} />
-                    {o.chip}
-                  </span>
                 </button>
               );
             })}

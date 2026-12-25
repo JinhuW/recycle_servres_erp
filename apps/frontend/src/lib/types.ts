@@ -354,6 +354,7 @@ export type SellOrderEventKind =
   | 'line_edited'
   | 'meta_changed'
   | 'price_adjusted'
+  | 'amended'
   | 'status_meta_changed'
   | 'attachment_added'
   | 'attachment_removed'

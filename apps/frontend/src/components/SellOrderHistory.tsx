@@ -23,6 +23,7 @@ const KIND_ICON: Record<SellOrderEvent['kind'], IconName> = {
   line_edited:         'edit',
   meta_changed:        'settings',
   price_adjusted:      'dollar',
+  amended:             'edit',
   status_meta_changed: 'paperclip',
   attachment_added:    'paperclip',
   attachment_removed:  'paperclip',
@@ -48,6 +49,7 @@ const KIND_TONE: Record<SellOrderEvent['kind'], Tone> = {
   line_edited:         'info',
   meta_changed:        'muted',
   price_adjusted:      'warn',
+  amended:             'warn',
   status_meta_changed: 'muted',
   attachment_added:    'muted',
   attachment_removed:  'muted',
@@ -111,6 +113,8 @@ const FIELD_KEY: Record<string, string> = {
   warehouse_id:       'fieldWarehouse',
   inventory_id:       'fieldInventoryLine',
   note:               'fieldStatusNote',
+  invoiceAmount:      'fieldInvoiceAmount',
+  dueDate:            'fieldDueDate',
   attachment_added:   'fieldAttachmentAdded',
   attachment_removed: 'fieldAttachmentRemoved',
 };
@@ -227,12 +231,14 @@ function summarize(event: SellOrderEvent, locale: string, t: TFn): React.ReactNo
         : '';
       return <>{t('historyPriceAdjusted')}: <b>{from}</b> → <b>{to}</b>{pct}</>;
     }
+    case 'amended':
+      return <>{t('historyAmended')}: "{String(d.reason ?? '')}"</>;
     case 'status_meta_changed': {
       const status = lifecycleLabel(t, String(d.status));
       const field  = String(d.field);
       const label  = fieldLabel(t, field);
-      if (field === 'note') {
-        return <>{label} {t('historyStatusMetaOn')} <b>{status}</b>: {renderValue('note', d.to, locale)}</>;
+      if (field === 'note' || field === 'invoiceAmount' || field === 'dueDate') {
+        return <>{label} {t('historyStatusMetaOn')} <b>{status}</b>: {renderValue(field, d.to, locale)}</>;
       }
       return <>{label} {t('historyStatusMetaOn')} <b>{status}</b>: {String(d.filename ?? '')}</>;
     }

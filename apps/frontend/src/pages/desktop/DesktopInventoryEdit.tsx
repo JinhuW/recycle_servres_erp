@@ -3,6 +3,7 @@ import { Icon, type IconName } from '../../components/Icon';
 import { RouteLink } from '../../components/RouteLink';
 import { RecordLink, linkedSentence } from '../../components/RecordLink';
 import { useT } from '../../lib/i18n';
+import { sellStatusLabel } from '../../lib/orderPresentation';
 import type { Translate } from '../../lib/orderPresentation';
 import { foundQty } from '../../lib/foundStock';
 import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
@@ -35,6 +36,7 @@ import { Modal } from '../../components/Modal';
 import { useCan, useMayWork, useStockMoney } from '../../lib/access';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { SendToEbayDialog } from './ebay/ListingRows';
+import { PrintStockLabelButton } from './LabelPrint';
 
 type DetailRow = {
   id: string;
@@ -43,6 +45,7 @@ type DetailRow = {
   classification: string | null; rank: string | null; speed: string | null;
   interface: string | null; form_factor: string | null; description: string | null;
   part_number: string | null; chip_number: string | null; condition: string;
+  item_type?: string | null;
   qty: number; unit_cost: number; sell_price: number | null;
   status: string;
   health: number | null;
@@ -288,6 +291,8 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
 
   const cat = item.category;
   const itemTitle = lineSpecLabel(item) ?? (item.description ?? 'Inventory item');
+  // How the PO page and the label name this lot; its uuid means nothing to anyone.
+  const lotRef = item.product_no != null ? `${item.order_id} #${item.product_no}` : item.order_id;
 
   // Aggregate peers by warehouse for the Stock card.
   const stock = (() => {
@@ -373,7 +378,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--fg-subtle)', marginBottom: 10 }}>
         <button onClick={cancel} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--fg-subtle)', cursor: 'pointer', fontSize: 'inherit', fontFamily: 'inherit' }}>{t('inventoryTitle')}</button>
         <Icon name="chevronRight" size={12} />
-        <span className="mono">{item.id.slice(0, 8)}</span>
+        <span className="mono">{lotRef}</span>
         {mayWork && (
           <>
             <Icon name="chevronRight" size={12} />
@@ -398,7 +403,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
               {dirty && <span className="chip warn" style={{ fontSize: 10.5 }}>{t('ieUnsaved')}</span>}
             </h1>
             <div className="page-sub" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <span className="mono">{item.id.slice(0, 8)}</span>
+              <span className="mono">{lotRef}</span>
               <span style={{ color: 'var(--border-strong)' }}>·</span>
               <span className="mono" style={{ color: 'var(--fg-muted)' }}>{draft.partNumber || '—'}</span>
               <span style={{ color: 'var(--border-strong)' }}>·</span>
@@ -408,6 +413,14 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
           </div>
         </div>
         <div className="page-actions">
+          <PrintStockLabelButton
+            variant="full"
+            lot={{
+              ...item, item_type: item.item_type ?? null, po_line_no: item.product_no,
+              part_number: draft.partNumber || item.part_number,
+            }}
+            onPrinted={(name) => showSuccessToast(t('pkLabelPrinted', { id: name }))}
+          />
           {mayWork ? (
             <>
               <button
@@ -469,7 +482,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
         <BlockedByOpenOrdersBanner
           orders={blocked.orders}
           fields={blocked.fields}
-          itemId={item.id}
+          lotRef={lotRef}
           onDismiss={() => setBlocked(null)}
         />
       )}
@@ -530,7 +543,7 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
         <div className="save-bar">
           <div className="save-bar-msg">
             <span className="chip warn" style={{ fontSize: 10.5 }}>{t('ieUnsaved')}</span>
-            <span>{t('ieUnsavedChangesPre')} <strong>{itemTitle || item.id.slice(0, 8)}</strong>{t('ieUnsavedChangesPost')}</span>
+            <span>{t('ieUnsavedChangesPre')} <strong>{itemTitle || lotRef}</strong>{t('ieUnsavedChangesPost')}</span>
           </div>
           <div className="save-bar-actions">
             <button className="btn" onClick={cancel}>{t('cancel')}</button>
@@ -544,10 +557,11 @@ export function DesktopInventoryEdit({ itemId, onCancel, onSaved }: Props) {
       {sendingToEbay && sellable !== null && (
         <SendToEbayDialog
           inventoryId={item.id}
-          lotRef={item.product_no != null ? `${item.order_id} #${item.product_no}` : item.order_id}
+          lotRef={lotRef}
           sellable={sellable}
           defaultSpec={itemTitle}
           defaultPrice={item.sell_price}
+          unitCost={item.unit_cost}
           onClose={() => setSendingToEbay(false)}
           onSent={(ids) => {
             setSendingToEbay(false);
@@ -636,7 +650,7 @@ function DetailsPanel({
                 </Spec>
               )}
 
-              {cat === 'RAM' && <RamShortCode line={draft} />}
+              {cat === 'RAM' && <RamShortCode line={draft} quiet />}
               <div className="divider" />
 
               <div className="grid-2">
@@ -815,7 +829,7 @@ function DetailsPanel({
                       <td><RouteLink to={'/sell-orders/' + so.id} className="mono rec-link" style={{ fontSize: 12.5 }}>{so.id}</RouteLink></td>
                       <td style={{ fontSize: 13 }}>{so.customer_name ?? '—'}</td>
                       <td>
-                        <span className={'chip ' + soTone(so.status)} style={{ fontSize: 10.5 }}>{so.status}</span>
+                        <span className={'chip ' + soTone(so.status)} style={{ fontSize: 10.5 }}>{sellStatusLabel(so.status, t, true)}</span>
                       </td>
                       <td className="mono" style={{ textAlign: 'right' }}>{so.qty}</td>
                       <td className="mono" style={{ textAlign: 'right' }}>{fmtUSD(so.unit_price, locale)}</td>
@@ -956,7 +970,7 @@ function SpecFacts({ item }: { item: DetailRow }) {
   return (
     <>
       <div className="grid-2">{rows.map(([label, value]) => <Row key={label} label={label} value={value || null} />)}</div>
-      {cat === 'RAM' && <RamShortCode line={item} />}
+      {cat === 'RAM' && <RamShortCode line={item} quiet />}
       <div className="divider" />
       <div className="grid-2">
         <Row label={t('partNumber')} value={item.part_number || null} />
@@ -1367,8 +1381,7 @@ function SummaryColumn({
                 </div>
               </div>
               <button
-                className="btn"
-                style={{ color: 'var(--neg)', borderColor: 'color-mix(in oklch, var(--neg) 30%, var(--border))' }}
+                className="btn danger"
                 onClick={() => showErrorDialog(t('ieArchiveNotImpl'))}
               >
                 {t('archive')}
@@ -1403,11 +1416,11 @@ function SummaryRow({ label, value }: { label: string; value: React.ReactNode })
 // while a non-Done sell order references the line. The diagram names the
 // blocking orders so the user can act on them directly.
 function BlockedByOpenOrdersBanner({
-  orders, fields, itemId, onDismiss,
+  orders, fields, lotRef, onDismiss,
 }: {
   orders: LinkedSellOrder[];
   fields: string[];
-  itemId: string;
+  lotRef: string;
   onDismiss: () => void;
 }) {
   const { t } = useT();
@@ -1469,7 +1482,7 @@ function BlockedByOpenOrdersBanner({
           <Icon name="box" size={14} style={{ color: 'var(--fg-subtle)' }} />
           <div>
             <div style={{ fontSize: 12, fontWeight: 600 }}>{t('ieInventoryLineLabel')}</div>
-            <div className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{itemId.slice(0, 8)}</div>
+            <div className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>{lotRef}</div>
           </div>
         </div>
 

@@ -64,6 +64,9 @@ export function OrderReview({
   const { t, locale } = useT();
   const [submitting, setSubmitting] = useState(false);
   const totalQty = lines.reduce((a, l) => a + l.qty, 0);
+  // The running cost, so a buyer haggling over a pile knows where it stands
+  // without adding the rows up.
+  const totalCost = lines.reduce((a, l) => a + (Number(l.unitCost) || 0) * (Number(l.qty) || 0), 0);
   // What the review list calls each line not saved yet: new 1, new 2…
   const newNos = newOrdinals(lines);
 
@@ -98,8 +101,9 @@ export function OrderReview({
       <RolePreviewBanner />
       <PhHeader
         title={t('reviewOrder')}
-        sub={t('itemCount', { n: productCount(lines), label: productCount(lines) === 1 ? t('item') : t('items'), q: totalQty })}
-        leading={<button className="ph-icon-btn" onClick={onCancel}><Icon name="chevronLeft" size={16} /></button>}
+        sub={t('itemCount', { n: productCount(lines), label: productCount(lines) === 1 ? t('item') : t('items'), q: totalQty })
+          + (lines.length ? ' · ' + fmtUSD(totalCost, locale) : '')}
+        leading={<button className="ph-icon-btn" onClick={onCancel} aria-label={t('back')}><Icon name="chevronLeft" size={16} /></button>}
       />
       <div className="ph-scroll" style={{ paddingBottom: 230 }}>
         <div className="ph-section-h" style={{ paddingTop: 10 }}>
@@ -152,7 +156,7 @@ export function OrderReview({
                 <button
                   onClick={(e) => { e.stopPropagation(); onEditLine(i); }}
                   className="ph-icon-btn"
-                  style={{ width: 28, height: 28, color: 'var(--fg-subtle)' }}
+                  style={{ color: 'var(--fg-subtle)' }}
                   aria-label={t('edit')}
                 >
                   <Icon name="edit" size={13} />
@@ -160,7 +164,7 @@ export function OrderReview({
                 <button
                   onClick={(e) => { e.stopPropagation(); onRemoveLine(i); }}
                   className="ph-icon-btn"
-                  style={{ width: 28, height: 28, color: 'var(--fg-subtle)' }}
+                  style={{ color: 'var(--fg-subtle)' }}
                   aria-label={t('delete')}
                 >
                   <Icon name="trash" size={13} />

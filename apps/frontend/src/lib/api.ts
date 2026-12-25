@@ -254,10 +254,18 @@ async function request<T>(
 // What the user reads when a call fails. `error` is often a machine code, with
 // the sentence in `detail`, and a status code means nothing to the person who
 // has to act on it. `status` stays on ApiError for code and the operator's log.
+//
+// A known `error` (lib/apiErrors.ts) is read in the viewer's language; in
+// English the backend's own `detail` sentence, being more specific, still wins.
 export function responseReason(json: unknown): string {
   if (json && typeof json === 'object') {
     const { detail, error } = json as { detail?: unknown; error?: unknown };
-    if (typeof detail === 'string' && detail) return detail;
+    const hasDetail = typeof detail === 'string' && !!detail;
+    if (typeof error === 'string' && error && typeof window !== 'undefined') {
+      const localized = window.__localizeApiError?.(error, hasDetail);
+      if (localized) return localized;
+    }
+    if (hasDetail) return detail as string;
     if (typeof error === 'string' && error) return error;
   }
   return (typeof window !== 'undefined' && window.__genericErrorMessage)
@@ -402,6 +410,13 @@ export const deleteOrder = (orderId: string) =>
 export const discardTransferOrder = (id: string) =>
   api.delete<{ ok: true; id: string }>(`/api/inventory/transfer-orders/${id}`);
 
+// `lines` names what arrived per line; a line counted short stays in transit
+// with the rest, and the order stays Pending until nothing is left moving.
+export const receiveTransferOrder = (id: string, lines: Array<{ id: string; qty: number }>) =>
+  api.post<{ ok: true; id: string; status: 'Pending' | 'Received' }>(
+    `/api/inventory/transfer-orders/${id}/receive`, { lines },
+  );
+
 // ── After-sales cases (manager-only) ──
 export type { AfterSalesStatus, AfterSalesResolution } from '@recycle-erp/shared';
 // A case's amount is in its own currency, which defaults to the sell order's.
@@ -541,6 +556,12 @@ export const patchEbayListing = (id: string, body: {
   title?: string | null; spec?: string | null; condition?: string | null; notes?: string | null;
   listPrice?: number; ebayItemId?: string; ebayUrl?: string;
 }) => api.patch<{ ok: true; status: EbayListingStatus }>(ebayPath(id), body);
+/** Whether Publish can reach eBay, and the fee rate recent sales paid; any eBay desk user may read it. */
+export type EbayDesk = {
+  publish: { ready: boolean; reason: 'not_configured' | 'no_key' | 'not_connected' | 'token_unreadable' | null };
+  fees: { rate: number; sales: number } | null;
+};
+export const loadEbayDesk = () => api.get<EbayDesk>('/api/ebay/desk');
 export const publishEbayListing = (id: string) =>
   api.post<{ ok: true; status: 'Listed'; offerId: string; itemId: string; url: string; reusedOffer: boolean }>(
     ebayPath(id) + '/publish', {});

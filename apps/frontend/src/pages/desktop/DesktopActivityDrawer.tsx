@@ -8,6 +8,7 @@ import { statusTone } from '../../lib/status';
 import { ListSkeleton } from '../../components/Skeleton';
 import { useStockMoney } from '../../lib/access';
 import { useT } from '../../lib/i18n';
+import { fieldLabel, poStatusLabel } from '../../lib/orderPresentation';
 
 // Workspace-wide inventory activity log, shown as a right-side drawer.
 // Ported from design/inventory.jsx#HistoryDrawer with the local SUBMISSIONS
@@ -31,14 +32,14 @@ type Event = {
 
 type Filter = 'all' | 'created' | 'status' | 'edited' | 'priced' | 'transferred' | 'received' | 'reopened';
 
-const ACTION_META: Record<string, { icon: IconName; label: string; dot: string }> = {
-  created:     { icon: 'plus',  label: 'Created',     dot: 'var(--pos)' },
-  status:      { icon: 'arrow', label: 'Status',      dot: 'var(--info)' },
-  edited:      { icon: 'edit',  label: 'Edit',        dot: 'var(--warn)' },
-  priced:      { icon: 'tag',   label: 'Priced',      dot: 'var(--accent)' },
-  transferred: { icon: 'truck', label: 'Transferred', dot: 'var(--info)' },
-  received:    { icon: 'check', label: 'Received',    dot: 'var(--pos)' },
-  reopened:    { icon: 'refresh', label: 'Re-opened',  dot: 'var(--warn)' },
+const ACTION_META: Record<string, { icon: IconName; tKey: string; dot: string }> = {
+  created:     { icon: 'plus',  tKey: 'invEvF_created', dot: 'var(--pos)' },
+  status:      { icon: 'arrow', tKey: 'invEvF_status', dot: 'var(--info)' },
+  edited:      { icon: 'edit',  tKey: 'invEvF_edited', dot: 'var(--warn)' },
+  priced:      { icon: 'tag',   tKey: 'invEvF_priced', dot: 'var(--accent)' },
+  transferred: { icon: 'truck', tKey: 'invEvF_transferred', dot: 'var(--info)' },
+  received:    { icon: 'check', tKey: 'invEvF_received', dot: 'var(--pos)' },
+  reopened:    { icon: 'refresh', tKey: 'invEvF_reopened', dot: 'var(--warn)' },
 };
 
 export function DesktopActivityDrawer({ onClose }: { onClose: () => void }) {
@@ -141,7 +142,7 @@ export function DesktopActivityDrawer({ onClose }: { onClose: () => void }) {
                 className={filter === f ? 'active' : ''}
                 onClick={() => setFilter(f)}
               >
-                {f === 'all' ? t('all') : ACTION_META[f]?.label ?? f}
+                {f === 'all' ? t('all') : ACTION_META[f] ? t(ACTION_META[f].tKey) : f}
                 <span style={{
                   marginLeft: 6, fontSize: 10.5, padding: '1px 6px',
                   borderRadius: 999, background: 'var(--bg-soft)',
@@ -228,7 +229,7 @@ export function DesktopActivityDrawer({ onClose }: { onClose: () => void }) {
           display: 'flex', alignItems: 'center', gap: 6,
         }}>
           <Icon name="shield" size={11} />
-          Audit log is immutable — events cannot be edited or deleted.
+          {t('invEvImmutableFoot')}
         </div>
       </div>
     </div>
@@ -237,17 +238,13 @@ export function DesktopActivityDrawer({ onClose }: { onClose: () => void }) {
 
 // ─── Event card ──────────────────────────────────────────────────────────────
 function EventCard({ event, itemLabel }: { event: Event; itemLabel: string }) {
+  const { t, locale } = useT();
   const d = event.detail as Record<string, unknown>;
-  const time = new Date(event.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const time = new Date(event.created_at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
 
   const summary =
-      event.kind === 'created'     ? 'Item created'
-    : event.kind === 'status'      ? 'Status changed'
-    : event.kind === 'priced'      ? 'Sell price updated'
-    : event.kind === 'transferred' ? 'Transferred'
-    : event.kind === 'received'    ? 'Received'
-    : event.kind === 'reopened'    ? 'Re-opened'
-    : event.kind === 'edited'      ? `${String(d.field ?? 'Field')} updated`
+      event.kind === 'edited'      ? t('invEvFieldUpdated', { field: d.field ? fieldLabel(String(d.field), t) : t('invEvField') })
+    : ACTION_META[event.kind]      ? t('invEv_' + event.kind)
     : event.kind;
 
   const field = String(d.field ?? '');
@@ -267,9 +264,9 @@ function EventCard({ event, itemLabel }: { event: Event; itemLabel: string }) {
           {summary}
           {field === 'status' && from != null && to != null && (
             <span style={{ marginLeft: 8, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-              <span className={'chip ' + statusTone(String(from))} style={{ fontSize: 10.5 }}>{String(from)}</span>
+              <span className={'chip ' + statusTone(String(from))} style={{ fontSize: 10.5 }}>{poStatusLabel(String(from), t)}</span>
               <Icon name="arrow" size={11} style={{ color: 'var(--fg-subtle)' }} />
-              <span className={'chip dot ' + statusTone(String(to))} style={{ fontSize: 10.5 }}>{String(to)}</span>
+              <span className={'chip dot ' + statusTone(String(to))} style={{ fontSize: 10.5 }}>{poStatusLabel(String(to), t)}</span>
             </span>
           )}
           {field && field !== 'status' && from != null && to != null && (
@@ -282,7 +279,7 @@ function EventCard({ event, itemLabel }: { event: Event; itemLabel: string }) {
           {event.kind === 'transferred' && from != null && to != null && (
             <span style={{ marginLeft: 8, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--fg-subtle)' }}>
               {transferQty != null && (
-                <span className="mono" style={{ color: 'var(--fg)', fontWeight: 500 }}>{transferQty} units</span>
+                <span className="mono" style={{ color: 'var(--fg)', fontWeight: 500 }}>{t('units', { n: transferQty })}</span>
               )}
               <span style={{ color: 'var(--border)' }}>·</span>
               <span className="mono">{String(from)}</span>
@@ -292,7 +289,7 @@ function EventCard({ event, itemLabel }: { event: Event; itemLabel: string }) {
           )}
           {event.kind === 'received' && d.at != null && (
             <span style={{ marginLeft: 8, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--fg-subtle)' }}>
-              <span>at</span>
+              <span>{t('invEvAt')}</span>
               <span className="mono" style={{ color: 'var(--fg)', fontWeight: 500 }}>{String(d.at)}</span>
             </span>
           )}

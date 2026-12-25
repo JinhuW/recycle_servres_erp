@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  canCreatePo, groupInbound, inboundAction, inboundSummary, journeyPos,
+  arrivingSoon, canCreatePo, groupInbound, inboundAction, inboundSummary, journeyPos,
 } from './shippingInbound';
 import type { InboundRow } from './shippingList';
 import type { TrackedPackage } from './packages';
@@ -106,5 +106,19 @@ describe('shared row predicates (desktop CTAs use these too)', () => {
     expect(canCreatePo(pkg({ status: 'in_transit' }), false)).toBe(false);
     expect(canCreatePo(pkg({ status: 'in_transit' }), true)).toBe(true);
     expect(canCreatePo(pkg({ status: 'delivered', orderId: 'PO-9' }), true)).toBe(false);
+  });
+});
+
+describe('arrivingSoon', () => {
+  // 18:00 in Denver on Dec 21 is already Dec 22 in UTC.
+  const now = new Date('2026-12-22T01:00:00Z');
+  it('counts a moving box due today or tomorrow on the Denver clock', () => {
+    expect(arrivingSoon(pkgRow({ status: 'in_transit', trackingEta: '2026-12-22T20:00:00Z' }), now)).toBe(true);
+    expect(arrivingSoon(pkgRow({ status: 'purchased', trackingEta: '2026-12-20T20:00:00Z' }), now)).toBe(true);
+  });
+  it('leaves out later, undated and finished boxes', () => {
+    expect(arrivingSoon(pkgRow({ status: 'in_transit', trackingEta: '2026-12-23T20:00:00Z' }), now)).toBe(false);
+    expect(arrivingSoon(pkgRow({ status: 'in_transit', trackingEta: null }), now)).toBe(false);
+    expect(arrivingSoon(pkgRow({ status: 'delivered', trackingEta: '2026-12-22T20:00:00Z' }), now)).toBe(false);
   });
 });

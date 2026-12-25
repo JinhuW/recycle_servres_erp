@@ -27,6 +27,25 @@ export async function validateSellLines(
   lines: SellLine[],
   excludeOrderId: string | null,
 ): Promise<string | null> {
+  return (await checkSellLines(tx, lines, excludeOrderId))?.msg ?? null;
+}
+
+// A line asking for units other orders already hold. The editor puts this on
+// the line it belongs to, in the viewer's language; the message is for the
+// callers that only print.
+export type SellLineConflict = {
+  inventoryId: string; requested: number; free: number; committed: number;
+  sellOrderId: string | null; ebayListingId: string | null;
+};
+export type SellLineRefusal = { msg: string; conflict?: SellLineConflict };
+
+/** validateSellLines, saying which line ran into others' commitments. */
+export async function checkSellLines(
+  tx: postgres.TransactionSql,
+  lines: SellLine[],
+  excludeOrderId: string | null,
+): Promise<SellLineRefusal | null> {
+  const refuse = (msg: string | null) => (msg === null ? null : { msg });
   // Keyed lower-case: two spellings of one uuid are one lot, and summed apart
   // each would pass the cap on its own.
   const demand = new Map<string, number>();
@@ -41,7 +60,7 @@ export async function validateSellLines(
     if (l.qty === 0) { held.add(lot); continue; }
     demand.set(lot, (demand.get(lot) ?? 0) + l.qty);
   }
-  if (demand.size === 0 && held.size === 0) return null;
+  if (demand.size === 0 && held.size === 0) return refuse(null);
   // One statement, in id order: two orders naming the same lines in a
   // different order would otherwise each hold one row while waiting on the
   // other's, and Postgres would abort one of them as a deadlock.
@@ -57,28 +76,37 @@ export async function validateSellLines(
   `;
   const byId = new Map(locked.map(r => [r.id.toLowerCase(), r]));
   for (const lot of held) {
-    if (!byId.has(lot)) return `inventory lot ${lot} not found — reload the order`;
+    if (!byId.has(lot)) return refuse(`inventory lot ${lot} not found — reload the order`);
   }
-  if (demand.size === 0) return null;
+  if (demand.size === 0) return refuse(null);
   // Read after the locks, so no rival can commit units in between.
   const claims = await committedClaimsByLine(tx, [...demand.keys()], { excludeOrderId });
   for (const [inventoryId, qty] of demand) {
     const inv = byId.get(inventoryId);
-    if (!inv) return `inventory lot ${inventoryId} not found`;
+    const claim = claims.get(inventoryId);
+    // Every way a lot came up short carries the conflict, so the take dialog
+    // can mark the line and say so plainly instead of echoing the message.
+    const short = (msg: string, free: number) => ({
+      msg,
+      conflict: {
+        inventoryId: inv?.id ?? inventoryId, requested: qty, free: Math.max(0, free), committed: claim?.qty ?? 0,
+        sellOrderId: claim?.sellOrderId ?? null, ebayListingId: claim?.ebayListingId ?? null,
+      },
+    });
+    if (!inv) return short(`inventory lot ${inventoryId} not found`, 0);
     // Named the way the PO page and the sell order show it.
     const ref = `${inv.order_id} #${inv.product_no}`;
     if (!isSellableLineStatus(inv.status))
-      return `${ref} is not sellable (status=${inv.status})`;
-    if (inv.archived_at !== null) return `${ref} is on an archived order`;
-    if (qty > inv.qty) return `qty ${qty} exceeds inventory available ${inv.qty} on ${ref}`;
-    const claim = claims.get(inventoryId);
+      return short(`${ref} is not sellable (status=${inv.status})`, 0);
+    if (inv.archived_at !== null) return short(`${ref} is on an archived order`, 0);
     const remaining = inv.qty - (claim?.qty ?? 0);
+    if (qty > inv.qty) return short(`qty ${qty} exceeds inventory available ${inv.qty} on ${ref}`, remaining);
     if (claim && qty > remaining) {
       const name = claim.partNumber
         ? `${claim.label} (${claim.partNumber})`
         : claim.label ?? ref;
-      return `qty ${qty} exceeds the ${remaining} left of ${name}`
-        + ` — ${claim.qty} already committed to ${claimHolders(claim)}`;
+      return short(`qty ${qty} exceeds the ${remaining} left of ${name}`
+        + ` — ${claim.qty} already committed to ${claimHolders(claim)}`, remaining);
     }
   }
   return null;
@@ -107,7 +135,7 @@ export type CreateDraftInput = {
 
 export type CreateDraftResult =
   | { ok: true; id: string; customerId: string; lineCount: number; productCount: number; currency: SupportedCurrency }
-  | { ok: false; error: string };
+  | { ok: false; error: string; conflict?: SellLineConflict };
 
 // One sell_order_lines INSERT, shared by createSellOrderDraft and the sell-order
 // routes so the column list lives in one place. Callers pass the already
@@ -178,8 +206,8 @@ export async function createSellOrderDraftTx(
   // Validated before the id is drawn: a refusal still commits the caller's
   // tx, so a counter bumped first would stay bumped and every refused create
   // would leave a hole in the SO numbering.
-  const err = await validateSellLines(tx, input.lines, null);
-  if (err) return { ok: false, error: err };
+  const err = await checkSellLines(tx, input.lines, null);
+  if (err) return { ok: false, error: err.msg, ...(err.conflict ? { conflict: err.conflict } : {}) };
   const nextId = await nextHumanId(tx, 'SO', 'SO');
   await tx`
     INSERT INTO sell_orders (id, customer_id, status, notes, created_by,

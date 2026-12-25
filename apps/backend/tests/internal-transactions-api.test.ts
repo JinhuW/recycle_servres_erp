@@ -52,7 +52,7 @@ async function seedPaymentPair(): Promise<void> {
 type RecordRow = {
   id: string; title: string | null; note: string | null;
   memberCount: number; totalIn: number; totalOut: number; net: number;
-  members?: { id: string; source: string; legs: unknown[] }[];
+  members?: { id: string; source: string; currency: string; legs: unknown[] }[];
 };
 
 async function createRecord(
@@ -156,6 +156,8 @@ describe('internal transactions API', () => {
     expect(one.body.members).toHaveLength(1);
     expect(one.body.members![0].source).toBe('paired');
     expect(one.body.members![0].legs).toHaveLength(2);
+    // Each member says its currency, so the page never prints a EUR row as dollars.
+    expect(one.body.members![0].currency).toBe('USD');
   });
 
   it('refuses a transaction that is linked to a purchase order', async () => {

@@ -286,8 +286,12 @@ shared stylesheet; don't fork a page-local look-alike.
 - **`.btn.accent` is reserved for money-positive commits**: record payment,
   mark paid, confirm sale. Not for "Save" or "Next".
 - `.btn.ghost` for tertiary/toolbar actions and inside `.sel-bar`.
-- Destructive actions are a default `.btn` with `--neg-strong` ink inside a
-  confirmation dialog; there is no red filled button.
+- Destructive actions are `.btn.danger` (`<Button variant="danger">`): the
+  default outline with `--neg-strong` ink, a red wash on hover, usually inside
+  a confirmation dialog; there is no red filled button.
+- New buttons use `components/Button.tsx` (`variant` primary / secondary /
+  danger / accent / ghost, `size` sm / md / lg); a link styled as a button
+  takes `buttonClass()`. There is no `btn-primary`, `btn-sm` or `btn-ghost`.
 - Order in a footer: secondary left of primary, primary rightmost.
 - Split actions: `.popmenu-wrap` + `.popmenu` / `.popmenu-item`; the caret
   rotates via `[aria-expanded]`.
@@ -336,7 +340,9 @@ beyond the chart rule in §2.
 ### Tables — `.table`
 The ERP's main surface; keep them calm.
 - Wrap wide tables in `.table-scroll`; the actions column is `.col-actions`
-  (sticky right). Long in-card tables cap height (`.lb-scroll`) with a
+  (sticky right) and the first column pins left once the table scrolls, with
+  a soft edge on each side where content is hidden. Put the row's name in the
+  first column. Long in-card tables cap height (`.lb-scroll`) with a
   sticky header.
 - `th`: `--text-2xs`, uppercase, `--tracking-caps`, `--fg-muted`, on
   `--bg-soft`. Sortable headers use `SortTh`.
@@ -350,6 +356,10 @@ The ERP's main surface; keep them calm.
 - Hover: `tr.row-hover`. Selection: `tr.row-selected` (`--accent-soft`) and
   the floating `.sel-bar` for bulk actions.
 - Empty cell: `—` in `.muted`, not blank and not "N/A".
+- Empty list: `components/EmptyState.tsx` (icon, title, why, one action), not
+  a page-local `.xx-empty` class.
+- A date in a cell carries `.nowrap`: CJK text breaks between any two
+  characters, so "12月20日" splits in a narrow column.
 - Loading: `TableSkeleton` from `components/Skeleton.tsx`, never a spinner
   over an empty table.
 - One status chip per row is plenty; extra facts go in muted text.
@@ -431,6 +441,8 @@ The ERP's main surface; keep them calm.
 
 **Don't**
 - Add a font size, spacing value, radius or shadow that isn't a token.
+  `tests/designLint.test.ts` fails a file that gains a literal font size or a
+  `var(--token, #hex)` fallback.
 - Put a shadow on a card at rest, or a border plus a shadow on a popover's
   children.
 - Use `--warn` for text, or `--accent` for anything that isn't

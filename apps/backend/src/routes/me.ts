@@ -39,11 +39,20 @@ me.get('/', async (c) => {
     ${poFeeBasis(sql)}
     WHERE so.status = 'Done' AND po.user_id = ${u.id}
   `)[0] as { count: number; revenue: number; profit: number; commission: number };
+  // The POs they have bought, which is what a buyer means by "orders": the
+  // sold-line count above stays at 0 until a sell order closes, and read as
+  // "0 orders" to someone with a page of them. Drafts and archived POs are not
+  // purchases yet, or no longer.
+  const orders = (await sql<{ n: number }[]>`
+    SELECT COUNT(*)::int AS n FROM orders
+    WHERE user_id = ${u.id} AND lifecycle <> 'draft' AND archived_at IS NULL
+  `)[0].n;
 
   const r2dp = (v: number) => Math.round(v * 100) / 100;
   return c.json({
     user: u,
     stats: {
+      orders,
       count: stats.count,
       revenue: r2dp(stats.revenue),
       profit: r2dp(stats.profit),

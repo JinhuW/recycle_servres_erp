@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import type { WechatRamDdr, WechatRamPopular, WechatRamPrice, WechatRamWord, WechatSide } from '@recycle-erp/shared';
+import type {
+  WechatRamDdr, WechatRamPopular, WechatRamPrice, WechatRamTrend, WechatRamWord, WechatSide,
+} from '@recycle-erp/shared';
 import { Icon } from '../../components/Icon';
 import { Skeleton } from '../../components/Skeleton';
 import { nextSort, SortTh, type SortState } from '../../components/SortTh';
@@ -12,8 +14,9 @@ import { BUCKET_TAX_KEY, fmtPrice, wechatApi } from '../../lib/wechatMarket';
 import { cloudWords, sortWords, type CloudMeasure, type CloudWord } from '../../lib/wechatPopular';
 
 // ─── Monitors ▸ WeChat ▸ Popular ──────────────────────────────────────────────
-// The day's RAM by how many different traders posted it, one generation at a
-// time: a word cloud in brand blocks, or the same words as a table.
+// The past 30 days' RAM by how many different traders posted it, one
+// generation at a time: a word cloud in brand blocks, or the same words as a
+// table, each with its traders per day.
 
 const DDRS: readonly WechatRamDdr[] = ['DDR5', 'DDR4'];
 const MEASURES: readonly { by: CloudMeasure; key: string }[] = [
@@ -29,6 +32,13 @@ const formMark = (w: WechatRamWord, t: T) =>
 const wordSpec = (w: WechatRamWord, t: T) =>
   (w.detail === 'partial' ? t('wxPopPartial') : [w.speed, w.rank, formMark(w, t)].filter(Boolean).join(' · '));
 const brandName = (w: Pick<WechatRamWord, 'brand'>, t: T) => w.brand ?? t('wxPopNoBrand');
+const TREND: Record<WechatRamTrend, { icon: 'arrowUp' | 'arrowDown' | 'minus'; key: string }> = {
+  up: { icon: 'arrowUp', key: 'wxPopTrendUp' },
+  down: { icon: 'arrowDown', key: 'wxPopTrendDown' },
+  flat: { icon: 'minus', key: 'wxPopTrendFlat' },
+};
+const fmtShort = (date: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(new Date(`${date}T00:00:00Z`));
 
 export function PopularTab({ date, ddr, onDdr }: {
   date: string | null;
@@ -100,7 +110,10 @@ export function PopularTab({ date, ddr, onDdr }: {
       <div className="card-head">
         <div>
           <h2 className="card-title">{t('wxPopTitle')}</h2>
-          <span className="card-sub">{t(view === 'cloud' ? 'wxPopSub' : 'wxPopSubList')}</span>
+          <span className="card-sub">
+            {data && t('wxPopRange', { from: fmtShort(data.from, locale), to: fmtShort(data.date, locale) })}
+            {' '}{t(view === 'cloud' ? 'wxPopSub' : 'wxPopSubList')}
+          </span>
         </div>
         {view === 'cloud' && shown > 0 && (
           <span className="wx-flow-legend">
@@ -244,6 +257,11 @@ function WordCard({ id, word: w, open, locale }: { id: string; word: CloudWord; 
           <dt>{t('wxAsk')}</dt><dd><Price price={w.ask} side="sell" locale={locale} /></dd>
         </>}
       </dl>
+      <div className="wx-word-card-trend">
+        <span>{t('wxPopDaily')}</span>
+        <TrendMark trend={w.trend} />
+      </div>
+      <TrendBars daily={w.daily} />
     </div>
   );
 }
@@ -256,6 +274,32 @@ function Price({ price, side, locale }: { price: WechatRamPrice | null; side: We
     <span className={`wx-price wx-${side}`}>
       <b>{fmtPrice(price.median, price.bucket, locale)}</b>{tax && <em>{t(tax)}</em>}
     </span>
+  );
+}
+
+// ── The trend ─────────────────────────────────────────────────────────────────
+
+function TrendMark({ trend }: { trend: WechatRamTrend }) {
+  const { t } = useT();
+  const m = TREND[trend];
+  return (
+    <span className={`wx-trend is-${trend}`} title={t('wxPopTrendHint')}>
+      <Icon name={m.icon} size={12} />{t(m.key)}
+    </span>
+  );
+}
+
+/** Traders per day, oldest first; a day with no report is a gap, not a zero. */
+function TrendBars({ daily }: { daily: (number | null)[] }) {
+  const most = Math.max(1, ...daily.map(n => n ?? 0));
+  const w = 4, gap = 1, h = 24;
+  return (
+    <svg className="wx-trend-bars" width={daily.length * (w + gap) - gap} height={h} aria-hidden="true">
+      {daily.map((n, i) => n == null
+        ? <rect key={i} x={i * (w + gap)} y={h - 1} width={w} height={1} className="is-gap" />
+        : <rect key={i} x={i * (w + gap)} y={h - Math.max(1, (n / most) * h)} width={w} height={Math.max(1, (n / most) * h)}
+          className={n ? undefined : 'is-zero'} />)}
+    </svg>
   );
 }
 
@@ -278,6 +322,7 @@ function WordList({ words, locale }: { words: WechatRamWord[]; locale: string })
             <SortTh col="traders" sort={sort} onSort={onSort} className="wx-num">{t('wxColTraders')}</SortTh>
             <SortTh col="buyers" sort={sort} onSort={onSort} className="wx-num">{t('wxActBuyers')}</SortTh>
             <SortTh col="sellers" sort={sort} onSort={onSort} className="wx-num">{t('wxActSellers')}</SortTh>
+            <SortTh col="trend" sort={sort} onSort={onSort} title={t('wxPopTrendHint')}>{t('wxPopTrend')}</SortTh>
             <SortTh col="bid" sort={sort} onSort={onSort} className="wx-num" title={t('wxPopPriceSort')}>{t('wxColBid')}</SortTh>
             <SortTh col="ask" sort={sort} onSort={onSort} className="wx-num" title={t('wxPopPriceSort')}>{t('wxColAsk')}</SortTh>
           </tr>
@@ -296,6 +341,7 @@ function WordList({ words, locale }: { words: WechatRamWord[]; locale: string })
               <td className="wx-num">{w.traders}</td>
               <td className="wx-num">{w.buyers}</td>
               <td className="wx-num">{w.sellers}</td>
+              <td><span className="wx-trend-cell"><TrendBars daily={w.daily} /><TrendMark trend={w.trend} /></span></td>
               <td className="wx-num"><Price price={w.bid} side="buy" locale={locale} /></td>
               <td className="wx-num"><Price price={w.ask} side="sell" locale={locale} /></td>
             </tr>

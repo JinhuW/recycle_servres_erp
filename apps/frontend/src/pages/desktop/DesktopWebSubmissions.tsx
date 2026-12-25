@@ -3,12 +3,14 @@ import { api } from '../../lib/api';
 import { webSubChanged } from '../../lib/webSubmissions';
 import { useT } from '../../lib/i18n';
 import { DESKTOP_VIEW_TO_PATH, matchWebsiteLead, navigate, useRoute, websiteLeadPath } from '../../lib/route';
+import { FilterChips } from '../../components/FilterChips';
 import { Icon } from '../../components/Icon';
 import { RecordLink } from '../../components/RecordLink';
 import { ViewOnlyNote } from '../../components/ViewOnlyNote';
 import { useCan, useMayWork } from '../../lib/access';
 import { SubmissionThread, type MailMode } from './DesktopWebSubmissionThread';
 import { ActionsPanel, useRecordActions } from './actions/ActionsPanel';
+import { quoteValueLabel } from '../../lib/webLeadLabels';
 
 // Manager inbox for the public website forms: ram4cash.com sell lots and
 // recycleservers.com quote requests. A sell lot becomes a Draft PO only when
@@ -66,6 +68,9 @@ type ListResponse = { items: WebSubmission[]; nextCursor: string | null; counts:
 const STATUSES: Status[] = ['new', 'contacted', 'converted', 'archived', 'spam'];
 const STATUS_TONE: Record<Status, string> = {
   new: 'accent', contacted: 'info', converted: 'pos', archived: 'muted', spam: 'neg',
+};
+const STATUS_DOT: Record<Status | 'all', string> = {
+  all: 'var(--fg-subtle)', new: 'var(--accent)', contacted: 'var(--info)', converted: 'var(--pos)', archived: 'var(--fg-muted)', spam: 'var(--neg)',
 };
 const SITE_LABEL: Record<Site, string> = { ram4cash: 'ram4cash.com', recycleservers: 'recycleservers.com' };
 
@@ -181,6 +186,12 @@ function SubmissionList({ onToast }: Props) {
   };
 
   const total = counts ? STATUSES.reduce((n, s) => n + counts[s], 0) : null;
+  const filtered = status !== 'all' || site !== 'all' || query !== '';
+  // Why the list is empty: nothing ever came in, nothing new is waiting, or
+  // the filters hide what there is.
+  const emptyKey = total === 0 && site === 'all' && !query ? 'webSubEmptyNever'
+    : status === 'new' && site === 'all' && !query ? 'webSubEmptyNoNew'
+    : 'webSubEmptyFiltered';
 
   return (
     <>
@@ -190,26 +201,19 @@ function SubmissionList({ onToast }: Props) {
           <div className="page-sub">{t('webSubSubtitle')}</div>
           <ViewOnlyNote access="leads_website.view" />
         </div>
-        <div className="page-actions">
-          {(['all', 'ram4cash', 'recycleservers'] as const).map(s => (
-            <button key={s} className={'btn' + (site === s ? ' accent' : '')} onClick={() => setSite(s)}>
-              {s === 'all' ? t('webSubSiteAll') : SITE_LABEL[s]}
-            </button>
-          ))}
-        </div>
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
-        {(['all', ...STATUSES] as const).map(s => (
-          <button key={s} className={'btn' + (status === s ? ' accent' : '')} onClick={() => setStatus(s)}>
-            {t(s === 'all' ? 'webSubStatusAll' : `webSubStatus_${s}`)}
-            {counts && (
-              <span className="mono" style={{ marginLeft: 6, opacity: 0.7 }}>
-                {s === 'all' ? total : counts[s]}
-              </span>
-            )}
-          </button>
-        ))}
+        <FilterChips label={t('webSubColStatus')} value={status} onChange={setStatus}
+          chips={(['all', ...STATUSES] as const).map(s => ({
+            key: s, label: t(s === 'all' ? 'webSubStatusAll' : `webSubStatus_${s}`), tone: STATUS_DOT[s],
+            count: counts ? (s === 'all' ? total ?? 0 : counts[s]) : undefined,
+          }))} />
+        <span className="ws-chip-sep" aria-hidden="true" />
+        <FilterChips label={t('webSubColSite')} value={site} onChange={setSite}
+          chips={(['all', 'ram4cash', 'recycleservers'] as const).map(s => ({
+            key: s, label: s === 'all' ? t('webSubSiteAll') : SITE_LABEL[s], tone: 'var(--fg-subtle)',
+          }))} />
         <input
           className="input"
           style={{ marginLeft: 'auto', minWidth: 240 }}
@@ -222,7 +226,10 @@ function SubmissionList({ onToast }: Props) {
       {items === null ? (
         <div className="page-sub" style={{ padding: 24 }}>{t('webSubLoading')}</div>
       ) : items.length === 0 ? (
-        <div className="page-sub" style={{ padding: 24 }}>{t('webSubEmpty')}</div>
+        <div className="card ws-empty">
+          <p>{t(emptyKey)}</p>
+          {filtered && <button className="btn sm" onClick={() => { setStatus('all'); setSite('all'); setQ(''); }}>{t('webSubShowAll')}</button>}
+        </div>
       ) : (
         <div className="card" style={{ padding: 0, flexShrink: 0 }}>
           <table className="data-table">
@@ -297,6 +304,7 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
   const [s, setS] = useState<WebSubmission | null>(null);
   const [missing, setMissing] = useState(false);
   const [note, setNote] = useState('');
+  const [draftStatus, setDraftStatus] = useState<Status>('new');
   const [busy, setBusy] = useState(false);
   // Unknown until the thread loads; the header keeps the mailto link until
   // the backend says it can send.
@@ -310,6 +318,10 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
       .catch(e => { if (live) { setMissing(true); onToast?.(errMsg(e), 'error'); } });
     return () => { live = false; };
   }, [id, onToast]);
+  // A reply or a conversion moves the status on the server; left behind here,
+  // the next note saved would move it back.
+  const savedStatus = s?.status;
+  useEffect(() => { if (savedStatus) setDraftStatus(savedStatus); }, [savedStatus]);
 
   const patch = async (body: { status?: Status; staffNote?: string }) => {
     setBusy(true);
@@ -391,7 +403,7 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
           {mayWork && (
             <>
               {mailMode && mailMode !== 'off' ? (
-                <button className="btn" onClick={() => {
+                <button className={'btn' + (quote ? ' accent' : '')} onClick={() => {
                   // The whole draft, so its From / To / Subject stay in view too.
                   (composerRef.current?.closest('.ws-mail-draft') ?? composerRef.current)
                     ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -400,9 +412,16 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
                   <Icon name="mail" size={13} /> {t('webSubReplyHere')}
                 </button>
               ) : (
-                <a className="btn" href={`mailto:${s.email}?subject=${replySubject}`}>
+                <a className={'btn' + (quote ? ' accent' : '')} href={`mailto:${s.email}?subject=${replySubject}`}>
                   <Icon name="mail" size={13} /> {t('webSubReply')}
                 </a>
+              )}
+              {/* A quote has no record to create: the next step is the reply,
+                  then marking it contacted. */}
+              {quote && s.status === 'new' && (
+                <button className="btn" disabled={busy} onClick={() => patch({ status: 'contacted' })}>
+                  <Icon name="check" size={13} /> {t('webSubMarkContacted')}
+                </button>
               )}
               {sell && !s.orderId && (
                 <button className="btn accent" disabled={busy} onClick={convert}>
@@ -453,14 +472,14 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
             )}
             {quote && (
               <>
-                <Field label={t('webSubCustomerType')} value={quote.customer_type} />
+                <Field label={t('webSubCustomerType')} value={quoteValueLabel(t, 'customer_type', quote.customer_type)} />
                 <Field label={t('webSubHardware')} value={quote.hardware.join(', ')} />
                 <Field label={t('webSubQuantity')} value={quote.quantity} />
-                <Field label={t('webSubCondition')} value={quote.condition} />
-                <Field label={t('webSubDataHandling')} value={quote.data_handling} />
-                <Field label={t('webSubPickupMethod')} value={quote.pickup_method} />
+                <Field label={t('webSubCondition')} value={quoteValueLabel(t, 'condition', quote.condition)} />
+                <Field label={t('webSubDataHandling')} value={quoteValueLabel(t, 'data_handling', quote.data_handling)} />
+                <Field label={t('webSubPickupMethod')} value={quoteValueLabel(t, 'pickup_method', quote.pickup_method)} />
                 <Field label={t('webSubZip')} value={quote.origin_zip} />
-                <Field label={t('webSubTimeline')} value={quote.timeline} />
+                <Field label={t('webSubTimeline')} value={quoteValueLabel(t, 'timeline', quote.timeline)} />
               </>
             )}
             <Field label={t('webSubNotes')} value={s.notes} />
@@ -561,9 +580,9 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
               </label>
               <select
                 className="input"
-                value={s.status}
+                value={draftStatus}
                 disabled={busy || s.status === 'converted'}
-                onChange={e => patch({ status: e.target.value as Status })}
+                onChange={e => setDraftStatus(e.target.value as Status)}
                 style={{ width: '100%', marginBottom: 12 }}
               >
                 {STATUSES.filter(x => x !== 'converted' || s.status === 'converted').map(x => (
@@ -575,9 +594,13 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
               </label>
               <textarea className="textarea" rows={5} value={note} onChange={e => setNote(e.target.value)}
                         style={{ width: '100%' }} />
-              <button className="btn" style={{ marginTop: 8 }}
-                      disabled={busy || note === (s.staffNote ?? '')}
-                      onClick={() => patch({ staffNote: note })}>
+              {/* Status and note save together, with the one button. */}
+              <button className="btn primary" style={{ marginTop: 8 }}
+                      disabled={busy || (note === (s.staffNote ?? '') && draftStatus === s.status)}
+                      onClick={() => patch({
+                        ...(draftStatus !== s.status ? { status: draftStatus } : {}),
+                        ...(note !== (s.staffNote ?? '') ? { staffNote: note } : {}),
+                      })}>
                 {t('save')}
               </button>
             </>

@@ -1,6 +1,7 @@
 import { Icon } from './Icon';
 import { fmtUSD } from '../lib/format';
 import { useT } from '../lib/i18n';
+import { earningsSplit } from '../lib/reviewPricing';
 import { PhSheet } from './PhSheet';
 
 // Who the order is for and what they earn — the desktop Commission tab's
@@ -37,9 +38,10 @@ type FieldsProps = {
 function commissionPreview(pct: string, m: CommissionMath) {
   const parsed = pct.trim() === '' ? null : Number(pct);
   const rate = parsed !== null && Number.isFinite(parsed) ? parsed / 100 : 0;
-  const profit = m.revenue - m.totalCost;
-  const onProfit = profit * rate;
-  return { rate, profit, onProfit, earns: (m.selfReimbursed ? m.totalCost : 0) + onProfit };
+  return earningsSplit({
+    revenue: m.revenue, cost: m.totalCost, rate,
+    unpriced: m.lineCount - m.pricedCount, selfReimbursed: m.selfReimbursed,
+  });
 }
 
 export function PhCommissionFields(p: FieldsProps) {
@@ -88,10 +90,9 @@ export function PhCommissionFields(p: FieldsProps) {
       <div style={{ display: 'grid', gap: 6, paddingTop: 8, borderTop: '1px dashed var(--border)' }}>
         {row(t('revenue'), fmtUSD(p.math.revenue, p.locale))}
         {row(t('eoCost'), fmtUSD(p.math.totalCost, p.locale))}
-        {row(t('eoCommissionOnProfit'), fmtUSD(pv.onProfit, p.locale))}
-        {p.math.selfReimbursed && row(t('eoSelfPay'), fmtUSD(p.math.totalCost, p.locale))}
+        {row(t('eoCommissionOnProfit'), pv.commission === null ? '—' : fmtUSD(pv.commission, p.locale), true)}
+        {p.math.selfReimbursed && row(t('eoSelfPay'), fmtUSD(pv.reimbursement, p.locale), true)}
         {p.math.reimbursedTo && row(t('eoReimbursedTo', { name: p.math.reimbursedTo }), fmtUSD(p.math.totalCost, p.locale))}
-        {row(t('eoPurchaserEarns'), fmtUSD(pv.earns, p.locale), true)}
         {p.math.pricedCount < p.math.lineCount && (
           <div style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
             {t('eoUnpricedLinesHint', { n: p.math.lineCount - p.math.pricedCount })}
@@ -104,6 +105,8 @@ export function PhCommissionFields(p: FieldsProps) {
 }
 
 type SheetProps = FieldsProps & {
+  /** Products ticked in the box check, read when the sheet was asked for. */
+  boxCheck: { checked: number; total: number } | null;
   deliverySummary: string;
   paymentSummary: string;
   busy: boolean;
@@ -134,6 +137,15 @@ export function PhCommissionSheet(p: SheetProps) {
         <button type="button" className="ph-ho-close" onClick={p.onClose} disabled={p.busy}>{t('cancel')}</button>
       </div>
       <div className="ho-body">
+        {p.boxCheck && (p.boxCheck.checked < p.boxCheck.total ? (
+          <div className="ho-sec">
+            <div className="ho-sec-head">
+              <span className="ho-check miss" aria-hidden="true">!</span>
+              <span className="ho-sec-title">{t('phCsBoxCheck')}</span>
+              <span className="ho-sec-sum">{t('phCsCounted', { n: p.boxCheck.checked, m: p.boxCheck.total })}</span>
+            </div>
+          </div>
+        ) : done(t('phCsBoxCheck'), t('phCsCounted', { n: p.boxCheck.checked, m: p.boxCheck.total })))}
         {done(t('poReadyDelivery'), p.deliverySummary)}
         {done(t('hoPayment'), p.paymentSummary)}
         <div className="ho-sec">

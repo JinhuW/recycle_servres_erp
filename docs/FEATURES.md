@@ -53,7 +53,8 @@ been placed through it.
   affects and what they gain and lose.
 - **What a tab gives a non-Manager.** Seven tabs give the tab as purchasers
   have it (Analysis, Actions, Purchase orders, Clients, Leads ▸ Reddit, Market
-  value, Monitors ▸ Facebook) and eBay gives the operator's desk. Transfers
+  value, Monitors ▸ Facebook, which sits under Leads as Facebook accounts for
+  anyone without fleet control) and eBay gives the operator's desk. Transfers
   gives creating and receiving one (v1.529.0); discarding and re-opening stay
   a Manager's. The other eleven give it **view only** in this release, costs
   included except on Inventory ▸ Stock: the page says
@@ -97,8 +98,9 @@ been placed through it.
   pages yet." with none). The role's own name shows in the sidebar, the top
   bar and Settings ▸ Account.
 - **Preview as any role** (v1.522.0, replacing preview as purchaser). At
-  sign-in a manager picks Manager or any other role; later, Tweaks (the gear
-  at the bottom right) ▸ Role on the desktop, Profile ▸ Role on the phone. A
+  sign-in a manager picks Manager or any other role; later, the menu under
+  their name at the foot of the sidebar ▸ Role on the desktop (the floating
+  Tweaks gear until v1.534.0), Profile ▸ Role on the phone. A
   banner says "Previewing as <role>." with **Leave preview**. Reads follow the
   previewed role's tabs: the reads already converted to accesses (sell orders,
   activity, payments and the rest) answer only what the role reads even while
@@ -214,6 +216,11 @@ been placed through it.
 - **Replay.** The Guide button in the desktop top bar, for every role, and
   Profile › Getting started on the phone. The phone's install card stays
   hidden while the walkthrough is open.
+- **Managers get their own tour** (v1.534.0). Guide opens seven
+  steps for a manager (not one previewing another role): Home as the queue,
+  reviewing a PO, paying and booking it, pricing and selling, Analysis, and
+  where to replay it. It never opens by itself and ends with Done, not Start
+  an order. A folded sidebar group carries its first child's spotlight.
 
 ## Purchase orders
 
@@ -222,6 +229,50 @@ moves Draft → In Transit → Reviewing → Ready to Pay → Done ("submitted" 
 the event written when it leaves Draft, not a stage). Sold
 is not a stage but a flag beside one, set once every line has sold
 (v1.246.0).
+
+**PO lifecycle tightened** (v1.536.0, RS-742):
+
+- **Ready to Pay asks when the box isn't counted.** Moving a Reviewing PO to
+  Ready to Pay from the PO page (header or stage panel) or the phone reads the
+  box check first. With fewer products ticked than the PO has, it asks
+  *N of M counted — approve anyway?* (desktop also offers *Open Review mode*).
+  The phone's Ready to Pay sheet shows a Box check row. Review mode's Approve
+  still waits for every product.
+- **Submit saves a Draft, and says so.** The desktop button reads *Save as
+  Draft*; the toast on both shells reads *Saved as Draft PO-x*, and the app
+  opens that PO, where *Mark as In Transit* is the next step. Opening Submit
+  while one of your own Drafts has no products yet continues that Draft
+  (with *Start a new PO* until a product is saved), so visits no longer leave
+  empty Drafts behind. Only a Draft with nothing recorded on it is continued:
+  one with notes, a payer, fees, a client or a transaction ID is left alone,
+  and so is every Draft when filing for someone else (v1.543.1). Products
+  saved to a resumed Draft stay on it: *Save as Draft* then skips the offer to
+  add them to another Draft. A resumed Draft is never deleted by the merge
+  picker.
+- **Starred fields are the enforced ones.** One rule (`lib/lineRequirements`)
+  drives the stars and the blockers on the desktop drawer and the phone form:
+  SSD needs capacity, interface and part # (brand over 800GB; a Mixed lot's
+  part # is made from its specs), HDD needs brand, capacity, interface, RPM
+  and part #, Other needs type and part #. After a Confirm or Save that
+  stops, each blank field is outlined on the form. A saved line nobody has
+  edited isn't held to the rule.
+- **Commission and reimbursement are shown apart.** The PO footer, Commission
+  tab, Review mode and the phone show *‹name› · commission* and, on a
+  self-paid PO, *‹name› · reimbursement*. Commission reads *—* until every
+  product with units is priced and is never negative (profit is floored at 0,
+  as the server books it).
+- **Done says when commission is unpaid.** The Done dialog (opened only when
+  no commission payment is on the PO) carries a warning saying so.
+- **PO list:** Status sits next to Order ID; Submitter is hidden for
+  purchasers; the stage rail's first chip reads *Open* while Done is hidden;
+  dates stay on one line.
+- **PO page header** shows the stage chip and, when the viewer can make it,
+  the next-step button.
+- **Review mode** keeps Approve in a sticky footer with products checked and
+  the commission, and says *PO-x moved to Ready to Pay* before the box label
+  prints.
+- **A purchaser opening a Reviewing PO** sees it read-only with *Request
+  change*; editing (which returns it to Draft) starts from that button.
 
 **The PO list as a board** (v1.469.0, RS-597). A List / Board switch on
 Purchase orders (remembered per user) shows the same POs as cards in one
@@ -290,8 +341,8 @@ A purchaser can drag only their own Draft.
   that existed with no rate keep NULL (read as 0%), and a manager clearing
   the rate still lands on NULL.
 - **On the phone a PO is two screens** (v1.154.0). The Orders list no longer
-  unfolds a row in place: tapping the card, or the pencil on its right (an
-  eye once the PO is Ready to Pay, Done or archived), opens
+  unfolds a row in place: tapping the card (marked with a pencil, or an eye
+  once the PO is Ready to Pay, Done or archived) opens
   `/purchase-orders/:id` — the order itself: the id as the title with the
   stage under it, the stepper, on a Draft a *Before you submit* list of what
   still blocks the hand-off (products and their cost, then whichever of
@@ -1092,6 +1143,16 @@ A purchaser can drag only their own Draft.
     route then refuses with a 409 when the PO already has a live payment,
     under the PO's row lock, so two tabs cannot each link one. The Payments
     page sends no flag and still links more than one.
+  - **A self-paid PO is asked about** (v1.543.0, RS-757). Linking a payment
+    on Payments as the cost of a PO saved as self-paid asks *Switch the PO to
+    the Business Account?*, naming the payer; yes saves it as Business-paid
+    (`PATCH /api/orders/:id`), no leaves it. A self-paid PO with a live linked
+    cost payment names it on its RMB Flow side with a *Switch to Business
+    Account* button. Not asked for a commission, a sell order, a refund or a
+    PO already Business-paid.
+  - **One book per side** (v1.543.0). The Business Account side shows *Bank
+    payments* only; a Business-paid PO's RMB entries (voided by the move) are
+    on the RMB Flow side, read-only, under the save-first hint.
   - **A link counts as the transaction.** A linked cost payment answers the
     transaction-ID rule, so a Mercury-paid PO leaves Draft with no id typed,
     and `txnRequired` reads false. A linked PayPal row also fills the PO's id
@@ -1473,6 +1534,11 @@ history.
 
 ## Clients (the people we buy from)
 
+- **Add and Edit check the name in the form** (v1.539.0, RS-743): an
+  empty name is marked on the field with *A name is required.*, not in a
+  blocking dialog. Counts read right in the singular (*1 person you buy
+  from*, *1 PO*, *1 unit*), and the buttons use the design system's
+  `btn primary` / `sm` / `ghost`.
 - **A client link opens that client** (v1.258.7): `/#/clients/<id>` drives
   the drawer, a row click writes the id to the URL and closing returns to
   the list, so a copied link and Back/Forward land on the same client.
@@ -1815,6 +1881,40 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 `Archived` status and are out of every stock view until the PO is unarchived
 (v1.137.0); like Sold, they are reachable through an explicit status filter.
 
+- **In-transit lots count at a warehouse only once they are there**
+  (v1.537.0, RS-745). A transfer stamps the destination on a lot as it
+  leaves, and a PO line In Transit already names its warehouse, but neither is
+  on that shelf yet. The warehouse pills and the warehouse filter leave In
+  Transit lots out; each pill shows "+N inbound" for the products on their way,
+  and the product row says "in transit to DAL". They count once received.
+- **A denser stock table** (v1.537.0, RS-745). Product name and spec sit on
+  two short lines, the part # stays on one, a short code shows only when a lot
+  recorded one, and the counts read "1 lot · 1 PO". The cost column is *Unit
+  cost*; *Total cost* (off by default) and *Margin* (sell price against the
+  average unit cost) are in the Columns menu.
+- **Print a lot's label from stock** (v1.537.0, RS-745): a printer button on
+  each lot in the expanded product and *Print label* on the item page print
+  the same label Review mode prints for a checked product (PO-x #n, part #,
+  spec, units), to the label printer when it is connected, else the print
+  dialog. Lots are named PO-x #n on the item page and in the quick view, not
+  by their uuid.
+- **Free stock reads the same as the take dialog** (v1.542.0, RS-756). A
+  product's quantity breakdown counts units committed sell orders and live
+  eBay listings hold as "N held by orders", not as in stock or reviewing, and
+  each lot shows its own held count, so the row agrees with the free figure
+  *Create sell order* offers. When stock drops between opening the take dialog
+  and saving it (sold, counted down, moved out of stock), the dialog marks the
+  line with what is left ("Only 2 left in stock now", "No longer in stock")
+  instead of the server's message. The quick view, the item page and the take
+  dialog say nothing about a short code that isn't recorded.
+- **Two lots of one PO line read apart** (v1.542.0, RS-756). A partial
+  transfer receive leaves two lots that both carried "PO-x #1"; in the
+  expanded product they read "#1a" (the older) and "#1b".
+- **The Product column stays put** (v1.542.0, RS-756):
+  scrolled sideways, the grouped table keeps the chevron, checkbox and product
+  name pinned. A product's lots take their natural width, so the pinned
+  Actions sit after Status instead of over it.
+
 - **Found stock: units the lot didn't count go in at $0** (v1.517.0, RS-715).
   When the shelf holds more of a product than its lot says, usually a PO box
   undercounted at review, a manager adds the extra as found units.
@@ -2026,6 +2126,33 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
 
 ## Sell orders
 
+- **Money state and stage locking** (v1.540.0).
+  - The order summary shows **Received** (RMB Flow receipts and linked bank
+    payments, converted into the order's currency), **Balance due** and
+    **Margin** (profit over cost, coloured by sign) under the total. A short
+    payment reads "Remaining $X" in amber, not as an error; a paid order
+    reads Paid in full. Received is shown to those who can read RMB Flow or
+    bank payments, margin to those who can read costs.
+  - The list has a **Due** column: what is still owed from Shipped on, with
+    the invoice due date ("by Dec 15"; "Overdue since Dec 15" in red once it passes). A Done order with
+    no receipt or payment linked reads **No receipt** there, and its page
+    opens with a red "Done, but no receipt is linked" banner.
+  - **From Shipped on, the products, prices, customer and currency are what
+    the customer was sent**: they read as on a Done order, behind an
+    **Amend…** button that asks why. The reason is stored as an `amended`
+    event in History. The API refuses the change without one (409
+    `amend_required`), for edits, Adjust total and Move lines alike. Status
+    moves, notes and evidence stay open.
+  - The status dialog names its note for the step (Shipping note, Invoice
+    note, Payment note). **Awaiting payment asks for the invoice amount and
+    due date** (Use order total fills the amount); both show with the step's
+    evidence. Mark shipped no longer says the customer is notified.
+  - Archive is a plain button: archiving only hides the order.
+  - Creating an order from inventory shows, per line, how many units other
+    orders hold, and caps the quantity at what is free. A lot taken by
+    someone else meanwhile is marked on its line with what is free and who
+    holds the rest (API: `code: committed_elsewhere` with the conflict).
+    Profit and margin there are coloured by sign.
 - **The list's Total is in the order's own currency** (v1.420.1): ¥ and the RMB
   amount on an RMB order, the same figure as the order's page, and $ on a USD
   order. The status tiles, the Excel export and the add-to-order picker stay in
@@ -2360,6 +2487,14 @@ the Sold flag beside its stage (v1.246.0); nothing about its lines changes. Line
     on the Payments page, and links are removed there.
   - Others see the sides their tabs open, with nothing to link. Linking never
     changes the order's status. See [RMB Flow](#rmb-flow).
+  - **In the order's currency** (v1.542.0, RS-756). A dollar order's RMB
+    Flow rows and net received read in dollars, the book's yuan beside them in
+    small type, and *Record receipt* weighs a part payment or an overpayment in
+    dollars too ("$3,000.00 (¥21,300.00) of the order's …"). When the form asks
+    for a second click, the line beside *Save anyway* says why: a part payment,
+    or a book more than 2% over the order. Recording or linking a payment moves
+    the order summary's *Received* and *Balance due* at once, without a reload,
+    and leaves a draft being edited as it was.
 - **A Fees card holds what the sale cost us** (v1.530.0): shipping, payment
   processing, marketplace, packing, customs and duty, insurance, testing and
   repair, or another named fee, each with its dollar amount and note. A fee is
@@ -2793,6 +2928,17 @@ manager, or a purchaser given the desk, v1.509.0) posts it, records what sold, a
 around checking inventory, not shipping: no buyer, shipping or fee details are
 shown.
 
+- **Publish waits for eBay** (v1.540.0): while eBay isn't set up
+  or connected, a listing's Publish to eBay is disabled and says why, with a
+  link to Settings ▸ eBay (or, for someone who can't open Settings, who to
+  ask). Pasting the eBay link still works. `GET /api/ebay/desk` answers
+  whether Publish can reach eBay and the fee rate recent confirmed sales
+  paid.
+- **Send to eBay estimates the net** (v1.540.0): under the rows
+  it shows the sales if every unit sells, eBay's fees at the rate of the last
+  180 days' confirmed sales (or that none are known yet), the units' cost
+  (for those who can read costs) and the estimated net and margin.
+
 - **Sending stock** (managers). Tick lots in Inventory and press **Send to
   eBay** in the selection bar to send them together, one listing per lot
   (v1.480.0). **Send to eBay** is also in each sellable lot's
@@ -2898,6 +3044,12 @@ lower price (**Discount**). Purchasers never see the page or the API. In the
 sidebar the page is **Sell orders ▸ After-sales**, beside **Orders**, the
 sell-order list (v1.531.0; a top-level entry before).
 
+- **Resolving asks for the settlement** (v1.540.0): moving a case
+  to Resolved opens a dialog with the resolution and amount, and Move stays
+  off until both are set. A new case's amount follows the picked products'
+  quantity × sale price (in dollars) until someone types one; the hint under
+  it says what it came from.
+
 - **Opening a case** (v1.251.0). `#/after-sales/new`, or the After-sales
   button on a sell order's page or its row in the list (v1.256.0). The form loads the order, refuses one that is
   Draft, Packing or Closed (nothing has shipped, or nothing was sold), and
@@ -2999,6 +3151,28 @@ PO's commission, or to sell orders (v1.257.0). Everything the Business
 Account paid lives here; the RMB Flow is for money that did not go through
 it.
 
+- **Guarded links and ignores, amounts in their own currency** (v1.539.0,
+  RS-743).
+  - Every amount on the page (row, drawer, transactions, rule preview,
+    internal transactions) is printed in the payment's own currency: a EUR
+    payment reads `−EUR 950.00`, not `−$950.00`.
+  - The Link picker shows each candidate's difference from what the order still
+    expects (its figure less what is already linked): *Exact amount*, *Within
+    $1*, or *$221.19 over* / *short*. Candidates are ranked closest first; a
+    transaction-id match stays on top. Picking one more than $1 off asks to
+    confirm, naming both figures, and a short payment can be linked as a part
+    payment.
+  - A link raises a toast with **Undo**. Undo unlinks without leaving the
+    auto-link tombstone, and empties the PO transaction ID the link filled in,
+    if it still names this payment (`POST /:id/unlink` with `undo`,
+    `clearOrderTxn`).
+  - Ignore is no longer a hover button beside Link on the row; it is in the
+    payment's drawer, and raises an **Undo** toast.
+  - With no bank connected, the header shows *Not connected: Mercury, PayPal*
+    (`/stats` answers `notConfigured`), Sync now says so as a warning instead of
+    a green ✓, and an empty list says no bank is connected rather than
+    *Nothing left to reconcile*.
+
 - Transaction ingest with auto-pair and auto-link (v1.90.0), a background sync
   loop behind a manager-only API (v1.91.0), and a Payments page (v1.92.0).
   Search waits 200 ms after typing stops; filter chips apply at once
@@ -3091,6 +3265,14 @@ it.
   rule-ignored PayPal charge still pairs with its trailing Mercury settlement,
   which is then ignored with it. Everything still unlinked from before
   2026-08-01 was ignored once, by migration, in the same release.
+  - Since v1.539.0 (RS-743): a rule needs at least 3 characters (the editor
+    and the API both refuse a shorter one); a payment with a dispute on any of
+    its transactions, or still pending, is never ignored by a rule (a pending
+    one is taken by the first sync after it settles); and the preview, the
+    saved rule's *Ignored* count and the toasts all count payments, with the
+    same predicate, so the preview equals what saving ignores. It used to
+    count the display transaction only, and missed a payment that matched on
+    its settlement leg.
 - **The Mercury IO credit card is synced alongside checking and savings**
   (v1.176.0), so card charges appear, pending ones included. The card payoff
   from checking, like any move between our own Mercury accounts, is a transfer.
@@ -3158,6 +3340,10 @@ it.
   its record. Their totals read a transfer's two opposite-signed legs as two
   real movements (so a transfer nets to zero) while a payment pair — the same
   money seen twice — still counts once.
+  - **New internal transaction** opens a form (name required, note, and
+    transactions to file) and saves nothing until Save; it used to write an
+    *Untitled* record on the click. **Delete record** asks to confirm, saying
+    its transactions stay as transfers (v1.539.0, RS-743).
 - **A row states one verdict and offers one action** (v1.120.0). The Status
   column was folded into the Purchase order column — they answered the same
   question — so a row now reads a linked PO with its cost, a suggested PO with
@@ -3457,6 +3643,12 @@ is who paid, below).
     or *from the sell order's payment receiver*.
 - **The page** (`#/accounting`, the sidebar's **Accounting ▸ RMB Flow**,
   beside Accounting ▸ Payments; the page-sub prints the breadcrumb).
+  - Since v1.539.0 (RS-743): a USD entry's rate shows at 4 decimals, as
+    stored (it read `@ 6.70` for 6.7038); the book's money columns read
+    *Received (¥)*, *Paid (¥)*, *Balance (¥)*; and a record the book has paid
+    only part of reads *Part paid: ¥X of ¥Y, ¥Z to go* in the muted tone, in
+    the table and under the form's Amount. The red ! is kept for a book more
+    than 2% *over* the record.
   - The period (the dashboard's chip, Oct 31, 2026 → today by default since
     v1.400.0; *This month* before) and the manager (all, or one) are the
     band's scope.
@@ -3622,6 +3814,14 @@ status guard.
   `prior_status` its transfer recorded, Reviewing or Done — instead of
   promoting every line to Done; reopen accepts either. The transfer-orders list
   pages by cursor (`?limit=&cursor=`) instead of stopping at 200.
+- **Confirm received asks first and takes a count per line** (v1.537.0,
+  RS-745). Each in-transit lot is listed with an Arrived qty, preset to what
+  was sent. A lot counted short lands what arrived and keeps the rest in
+  transit, and the order stays Pending until everything is in. The transfer
+  dialog flags a missing destination or a bad quantity inline instead of a
+  second modal. Transfer dates use the app's shared format, and the printed
+  manifest lists each lot (PO-x #n) with part # / serial, From, To and a
+  Counted column, with shipped-from and received-at signature lines.
 
 ## Market values
 
@@ -3636,6 +3836,17 @@ over MCP.
   as sources in its confidence note. It says "no cost data" and "no feed
   connected" instead, and counts only the team's own sales.
 - A line can be priced while the buy can still change (v1.54.0).
+- **Needs price, honest red, live max buy** (v1.537.0, RS-745). A *Needs
+  price* filter lists the parts with no price; every sort puts unpriced parts
+  after priced ones. Last paid is green on target, amber when a little over
+  the max buy, and red only when the buy gave away more than half the target
+  margin. The manual price dialog starts from the best known price and shows
+  the resulting max buy as you type. The how-to banner can be dismissed per
+  user and brought back.
+- **A saved price moves its row at once** (v1.542.0, RS-756): the max buy
+  and the last-paid tone follow the new price without a reload. At 1440 the
+  columns fit the screen, every header reads whole and the trend % stays on
+  one line.
 - **eBay sold low** (v1.525.0, RS-727): the lowest price per single unit among
   eBay US sales of the last 30 days whose title names the part, before
   shipping, linked to the sale. A lot counts at its price divided by its units
@@ -3719,15 +3930,33 @@ over MCP.
   list (`areas`), and the server leaves every other area out of the rows and
   the counts. An area a later release adds never reaches a tab still open on
   an older bundle, which in v1.317 crashed on opening an Accounting row.
-- Loads as you scroll, with a pinned column head (v1.38.0), and "Open record"
-  opens the record (v1.51.x).
+- Loads as you scroll (v1.38.0), and "Open record" opens the record
+  (v1.51.x). Since v1.534.0 the page is the one scroller: the
+  register grows with its rows under the pinned filter deck, where it used to
+  scroll inside a box under a page that scrolled too.
+- **Readable words for every change** (v1.534.0). The detail's
+  *What happened* names each raw kind (`manager_changed` reads "Manager
+  changed"; a kind added later reads as words until it has its own), changed
+  fields are named in the reader's language, a PO stage move reads "Reviewing
+  → Ready to Pay", and a change of manager or purchaser reads as the
+  sentence the PO's own history uses.
+- **Statuses and price sources in words** (v1.542.0, RS-756). An inventory
+  status change reads in the reader's language ("在途 → 已完成"), a sell order's
+  in its own words, and a price row says where the price came from ("set by
+  hand", "imported from a file", "from sale SO-4005", "synced from sell order
+  SO-4005") instead of `manual:<email>`.
 - Member/permission changes are **absent** — they write no audit rows
   anywhere today.
 
 ## Home
 
-What is waiting on the viewer (v1.350.0). `/` on both shells, and where an
-unknown path lands. The money figures moved to Analysis, below. One request,
+What is waiting on the viewer (v1.350.0). `/` on both shells. An unknown
+path said nothing and showed Home until v1.534.0; now it says
+*Page not found* with a link Home, and a page the viewer's role doesn't open
+lands on Home with a toast naming it ("Inventory › Stock isn't open to your
+role."). A page typed without the `#` (`/analysis`, `/settings`, any page
+root) opens that page instead of Home or the edge's 404. Any other plain path the shell is handed (a dev server, a stale cache) says
+*Page not found* too (v1.542.0, RS-756). The money figures moved to Analysis, below. One request,
 `GET /api/home`, scoped by the effective role, so a manager previewing as a
 purchaser gets the purchaser's Home over their own work. Every count reads
 the predicate of the page it opens. Home re-reads on returning to the tab and
@@ -3749,9 +3978,13 @@ every two minutes.
   - Tiles for arriving today or tomorrow, packages needing a hand, POs in
     review, purchaser edits to check, commission to pay, sell orders to sign
     off, unlinked payments out, cash flow to add (v1.486.0), and RMB Flow
-    for them.
+    for them. Since v1.534.0 a tile at zero is left out, and with
+    all of them at zero one line says nothing is waiting.
   - The review queue, oldest first, with box-check progress, open AI findings
-    (error and warn) and who has it, plus unacknowledged reverts.
+    (error and warn) and who has it, plus unacknowledged reverts. It has the
+    wide column, with My actions and Inbound beside it (v1.534.0;
+    in the narrow one it was cut off at 1280). A purchaser's open POs have
+    the wide column the same way.
   - Inbound packages, problems first, then by ETA; pickups in transit are
     counted too.
   - Money to move: Ready to Pay and its commission, sell orders awaiting
@@ -3774,7 +4007,11 @@ every two minutes.
 ## Analysis
 
 The money dashboard, at `/analysis` (it was `/dashboard`, the home page,
-until v1.350.0, and that path still resolves). It is one page: the managers'
+until v1.350.0, and that path still resolves). It is called Analysis
+everywhere: the sidebar, its title, Home's *Open Analysis* button and the
+phone (it was also "Team dashboard", "Team numbers", "Team performance" and
+"Your numbers" until v1.534.0). A purchaser's opens on all time,
+since the first record; a manager's on the last 30 days. It is one page: the managers'
 second tab, the stock snapshot, was removed in v1.498.0 (RS-667) in favour of
 Inventory ▸ Data. On the phone it is the Numbers screen, opened from Home.
 
@@ -3816,12 +4053,16 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   the `?range=` presets still resolve to the same dates, and `ytd` means
   since 1 January (it was 365 rolling days). The phone dashboard stays on
   the last 30 days (v1.146.0).
-- **The cashflow chart** shows sales in above the baseline, purchases out
-  below it, and the gross profit on what sold as a line, in day, week or
-  month buckets that follow the span (overridable). Buckets are clipped to
-  the window, so the series sums to the tiles. Hovering gives one tooltip
-  with all three figures for the bucket (v1.146.0; it was a profit-only
-  weekly chart labelled by ISO week number).
+- **Two charts: Cash in and out, and Profit on what sold** (v1.534.0; one Cashflow chart from v1.146.0, and a profit-only weekly chart
+  before it). *Cash in and out* puts sales in above the baseline and
+  purchases out below it; *Profit on what sold* draws the gross profit as
+  bars, a loss in red below the line. Each says its date basis under its
+  title: for a manager, sales and profit on the day each sell order was Done
+  and purchases on the PO date; for a purchaser, their reviewed POs on the
+  PO date. One chart had drawn the profit line over spend bars dated
+  differently, which read as a loss. Day, week or month buckets follow the
+  span (overridable) and are clipped to the window, so each series sums to
+  the tiles.
 - **Three contribution cards** — Cost, Sell orders, Profit — say who drove
   each figure: cost by supplier, purchaser or category; sales and profit by
   customer, "sourced by" or category. Each lists every contributor, largest
@@ -3858,6 +4099,43 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
   only their own money, so the ranking is computed server-side.
 
 ## Oversight extras
+
+- **Leads and Monitors: not connected, empty and filtered** (v1.535.0).
+  - **Not connected.** A monitor whose service doesn't answer shows one card:
+    what the monitor does, who can connect it, and where to go next. This
+    covers Monitors ▸ Reddit, the Facebook fleet tabs and an empty WeChat
+    page. The card never names an env var, scope or script.
+    - Reddit ▸ Settings stays usable under the card, so the redditapis.com key
+      can be saved before the tracker is connected.
+    - The fleet card links to Account pool, which works without the fleet.
+    - The WeChat card links managers to Settings ▸ Connectors.
+    - The eBay "not set up" line and the Facebook chats Telegram setup read the
+      same way. The Telegram fields are now **App ID** and **App hash**.
+  - **Empty lists.** Each says why it is empty and offers one action:
+    - Reddit Pool, My leads, Team and Buyer network tell "nothing imported
+      yet" apart from "every seller is claimed". Managers get Import a
+      harvest. My leads no longer sends you to an empty Pool.
+    - The account pool offers Import or Clear filters.
+    - Cities offers Add city.
+    - Website leads separate never received, nothing new and filtered out,
+      with Show all leads.
+    - Facebook chats offer Show every chat.
+  - **Filters.** The fleet table and the account pool open on **All** (they
+    opened on Healthy and Available, which hid everything when those were
+    empty). The pool's legend gains an All chip.
+    - Website leads, fleet Tasks and the Facebook chats use the same
+      dot-and-count filter chips as the rest of the fleet.
+    - The chats page drops its third column until a chat is open.
+  - **Fleet Tasks.** Start the round now and Search a city now stay disabled,
+    with the reason and a link to Cities, while no city or item is enabled.
+  - **Plainer fleet words.**
+    - Analysis stages keep their code locations in a hover tip.
+    - The cohort report's method notes fold under "How these are counted".
+    - "Reached HEALTHY" reads "Reached healthy", and "Arm" reads "Engine".
+    - The engine line and the minutes note are reworded.
+  - **Website quotes.** The form's codes read as words ("Within 30 days",
+    "Wipe the drives"). Reply is the primary button, with Mark contacted
+    beside it. Triage saves status and note together with one Save.
 
 - **Tracker** — admin page and API proxy for the Reddit listing monitor, with a
   fleet status filter and infinite scroll (v1.64.0, v1.65.0).  In the sidebar
@@ -4059,15 +4337,21 @@ Per-role. Purchasers see projected profit from their own Done POs (v0.1.10).
     Search and *Priced lines only* filter it. A quote with no brand reads
     *No brand given* and sorts last, whether memtrade wrote 未注明 or
     nothing (v1.312.2).
-  - **Popular** (v1.532.0, RS-740) is the day's RAM as a word cloud, DDR5 and
-    DDR4 on pages of their own (`?view=popular&ddr=ddr5`). With no day in the
-    address it opens on the newest full one, and it remembers the generation
+  - **Popular** (v1.532.0, RS-740) is the RAM of the past 30 days as a word
+    cloud, DDR5 and DDR4 on pages of their own (`?view=popular&ddr=ddr5`). The
+    30 days end on the newest full day, whatever day the address names, and
+    the tab has no day picker (v1.533.0, RS-741); it remembers the generation
     last used. A word is one module: brand, short code, capacity, speed, rank,
     and server or desktop/laptop (*PC*). Its size is the number of different
     people who posted it, or only buyers or sellers; each person counts once.
     Blue is mostly buyers (60% or more), green mostly sellers, black balanced.
     Pointing at a word shows its counts with the middle bid and ask in the one
-    price basis most traders used; a click keeps that open. The cloud holds up
+    price basis most traders used, from the last seven days only, and its
+    traders per day as bars, a day with no report left as a gap; a click keeps
+    that open. Each module is *Rising* or *Falling* when the last seven days
+    have at least a quarter and two more (or fewer) different traders than the
+    seven before, else *Steady*; **List** shows it as a sortable Trend column
+    (v1.533.0). The cloud holds up
     to 60 modules with two or more people, in blocks by brand; **List** has
     every module and sorts.
     - A full part number in a post wins over what the post says. A missing
@@ -5869,9 +6153,58 @@ orders and inventory. `docs/mcp.md` is the setup guide.
   phone can zoom. Dialogs and phone sheets keep Tab inside them; proof
   uploads and item-type picks work from the keyboard; the phone's capture
   button and every hardware field have accessible names.
+- **The desktop shell, made clearer** (v1.534.0):
+  - Language, density and (for a manager) the role preview moved from the
+    gear floating at the bottom right, which sat over row actions and
+    footers, into a menu opened from the viewer's name at the foot of the
+    sidebar. The language there says it is the viewer's own.
+  - Keyboard: a *Skip to content* link is the first Tab stop; every control
+    that takes focus shows a ring (the strong accent, also on black
+    buttons); the small grey text was darkened to 4.5:1 on every surface.
+  - Sign-in starts with an empty email on a device nobody has signed in on
+    (it showed a made-up address); the last address used on the device is
+    still filled in. The manager's role picker says what each choice does
+    rather than repeating the role's name in a chip.
+  - Settings opens on the section in its address and keeps the open one
+    there (`#/settings?section=roles`), so a copied link lands on it. A
+    member with only Account and Connectors reads a subtitle about their own
+    account, not the workspace.
+  - Settings ▸ General hides the notification switches, Auto-update FX and
+    Fiscal year start, which the server stored but nothing read (RS-751
+    builds them). Display language has its own card saying it is per user;
+    the old copy said it applied to every user. Every field saves as it is
+    changed or left, the model too (no Save button), and a *Saved* toast
+    confirms each.
+  - On Settings ▸ Roles, the Manager role's tabs all read *Can work*, with no
+    *View only* or cost warning: those describe what granting a tab gives,
+    and Manager works everywhere.
+  - An Actions card's *About* picker starts on *All records*, searching every
+    kind of record the viewer can link at once.
 - **The RMB Flow is on the phone too** (v1.310.0): a Home link for managers, the
   book as a screen of its own, and the order's entries inside the PO page's
   Cost Payment and Commission folds. See [RMB Flow](#rmb-flow).
+
+- **中文 reaches the busy screens** (v1.538.0). The PO and
+  sell-order status chips, the stage rail and Home's pipeline, the category
+  "Other", Inventory's subtitle, buttons, selection bar and quick view, the
+  Inventory activity drawer, and the field names and values on Activity and
+  the PO history read in Chinese. The backend's common refusals ("Not found",
+  "Forbidden", "invalid body", "Order is archived…") are shown as a sentence
+  in the viewer's language (`lib/apiErrors.ts`); in English a specific
+  `detail` from the backend still wins. List dates no longer wrap to two
+  lines ("12月 / 20日") at 1280px.
+- **One button, one empty state, distinct icons** (v1.538.0).
+  `components/Button.tsx` has primary, secondary, danger, accent and ghost
+  variants; Clients' buttons now use it (its old `btn-primary` class didn't
+  exist, so they rendered as plain outlines), and the red-filled confirm
+  buttons in sell orders and packing are the one danger style: an outline
+  with red ink. `components/EmptyState.tsx` is the shared empty list (used on
+  Transfers and After-sales so far). No two sidebar entries share an icon.
+  Wide desktop tables keep their first column pinned while they scroll
+  sideways, with a soft edge where content has slid under it and at the far
+  edge while more is to the right. The frontend test run fails a change that
+  adds a literal font size or a `var(--token, #hex)` fallback to a file
+  (`tests/designLint.test.ts`, a per-file ratchet).
 
 One bundle, two lazy-loaded shells chosen in `App.tsx`: viewport under 720px →
 `MobileApp`; else `DesktopApp`. The third, the `/v/<token>` vendor portal, was
@@ -5942,6 +6275,68 @@ removed in v1.191.0.
   720px loads the phone shell, which has no sell-order routes.
 - The mobile shell is a **PWA** with install onboarding, a service worker and a
   share target, scoped to mobile only (v0.1.1).
+- **The phone makes no offline promise** (v1.541.0, RS-748). The install
+  card no longer says the app works offline. A product, a submit or a draft
+  that can't reach the server says **No connection** with a **Retry**; the
+  product stays on the list unsaved until Retry sends it. Any other call that
+  never landed says No connection too, not "Failed to fetch". A queue that
+  saves offline is RS-750.
+- **Phone fixes for purchasers and managers** (v1.541.0, RS-748):
+  - The Orders list leads each row with what the PO cost (goods plus fees)
+    and labels the profit, which reads "—" until a line is priced. The whole
+    card is one link; a purchaser's own list drops the owner coin.
+  - A PO's action bar holds the total, a **More** button (Download Excel,
+    Archive or Restore, Delete, in a sheet) and the next step as its primary
+    button, or Save while there are unsaved edits.
+  - Buttons, chips, check rows, segmented controls and dialog buttons are at
+    least 44px.
+  - Profile's lifetime stats read **POs submitted** (not drafts or archived),
+    **Profit on sold** and **Commission on sold**, with a line saying the last
+    two count only closed sell orders. `GET /api/me` adds `stats.orders`. The
+    notifications sheet no longer points to Profile ▸ Notifications, which
+    opens it.
+  - The product form starts at Qty 1. **Save & add another** keeps the
+    category and opens a blank form for the next one. A refused save outlines
+    each missing field, says so under Qty and Unit cost, and scrolls to the
+    first; a missing Part # is marked the same way instead of a dialog. The
+    review header shows the running total, and the PO's Products screen shows
+    each line's Part # beside its specs.
+  - Without a camera the capture screen says *Camera unavailable* and makes
+    Upload the main button; it no longer draws a pretend label. Its buttons
+    have accessible names.
+  - A refused request's error no longer prints a request id; only a server
+    fault does.
+  - A manager's Home tiles for POs in review and Ready to Pay, and the Ready
+    to Pay money row, open the Orders list filtered to that stage
+    (`/purchase-orders?stage=`, the link the desktop list takes too). The
+    manager's fifth tab is Inventory.
+- **Phone and purchaser follow-ups** (v1.542.0):
+  - The profile sheets' Cancel / Save / Done / Close, the Part # chevron, the
+    serial scan button, the tour card's buttons and the PO's stage steps are
+    44px targets; on the PO a whole stage column opens what it recorded.
+  - Phone stage names are translated: the PO stepper and header, and the
+    Orders status chips.
+  - A manager's **Arriving today or tomorrow** and **Packages needing a hand**
+    tiles open Shipping on just those boxes, the whole team's
+    (`/shipping?show=arriving|needs`), with **Show all mine** to go back.
+    **Sell orders to sign off**, which has no phone list, is drawn dashed and
+    plain, not as a link.
+  - The Orders header counts submitted POs by Profile's rule (no drafts, no
+    archived), and a purchaser's **Any status** includes Done.
+  - A purchaser's PO under review is marked view only: on the phone list and
+    the desktop list (eye, not pencil), and on the desktop page, titled
+    **Order** with a **View only** chip and no Cancel or Save until
+    **Request change** (or a note to save).
+  - Desktop Submit starts each product at Qty 1, and its save dialog is
+    titled **Save as Draft**. The desktop PO list shows "—" for revenue and
+    profit until a line is priced.
+  - Profile's About row shows the running build's version, the one the About
+    sheet shows. On the capture screens a toast drops in from the top, clear
+    of Add product and Save & add another. Warehouse chips on order cards wrap
+    instead of being cut off.
+  - For someone who doesn't run the fleet (no `fleet.control`, so a
+    purchaser), the Facebook account pool is **Leads ▸ Facebook accounts**,
+    not under Oversight. Managers keep **Monitors ▸ Facebook**.
 - **Tapping into a field no longer zooms the page on an iPhone or iPad**
   (v1.332.1). iOS zooms into any focused field under 16px and stays zoomed,
   and the phone's fields were 14px. Since v1.510.0 the phone's form fields

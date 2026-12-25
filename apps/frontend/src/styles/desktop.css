@@ -145,6 +145,30 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 }
 .avatar-name { font-size: var(--text-sm); font-weight: var(--weight-semibold); line-height: var(--leading-tight); }
 .avatar-role { font-size: var(--text-2xs); color: var(--fg-subtle); }
+.user-menu-btn {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 10px;
+  padding: 4px 6px; margin: -4px -6px;
+  border: none; background: transparent; border-radius: var(--radius-md);
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.user-menu-btn:hover, .user-menu-btn[aria-expanded="true"] { background: color-mix(in oklch, var(--fg) 4%, transparent); }
+.user-menu-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.user-menu-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.user-menu-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu-cog { color: var(--fg-subtle); flex-shrink: 0; }
+
+/* First stop for the keyboard: straight past the sidebar to the page. */
+.skip-link {
+  position: fixed; top: 8px; left: 8px; z-index: 200;
+  padding: 8px 14px;
+  border: 1px solid var(--fg); border-radius: var(--radius-md);
+  background: var(--fg); color: var(--fg-on-inverse);
+  font: inherit; font-size: var(--text-sm); font-weight: var(--weight-medium);
+  transform: translateY(-160%);
+}
+.skip-link:focus-visible { transform: none; outline: none; box-shadow: var(--focus-ring); }
+.main:focus { outline: none; }
 
 /* ===== Main content =====
    .main is a fixed-height flex column (topbar, role banner, then .page).
@@ -212,30 +236,13 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 .role-preview-banner .role-preview-leave { margin-left: auto; flex-shrink: 0; }
 .role-preview-select { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); color: var(--fg-subtle); }
 
-/* ===== Tweaks floating panel ===== */
-.tweaks-fab {
-  position: fixed;
-  bottom: 18px;
-  right: 18px;
-  z-index: 90;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--bg-elev);
-  border: 1px solid var(--border-strong);
-  color: var(--fg-muted);
-  display: grid;
-  place-items: center;
-  box-shadow: var(--shadow-md);
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-}
-.tweaks-fab:focus-visible { outline: none; box-shadow: var(--shadow-md), var(--focus-ring); }
-.tweaks-fab:hover { color: var(--fg); border-color: var(--fg-muted); }
+/* ===== Tweaks, from the user menu =====
+   Opens above the name at the foot of the sidebar; fixed, so the folded rail
+   doesn't clip it. */
 .tweaks-pop {
   position: fixed;
   bottom: 64px;
-  right: 18px;
+  left: 12px;
   z-index: 95;
   width: 280px;
   background: var(--bg-elev);
@@ -264,6 +271,7 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   text-transform: uppercase;
   letter-spacing: var(--tracking-caps);
 }
+.tweak-hint { font-size: var(--text-xs); color: var(--fg-subtle); }
 
 /* ===== Sticky save bar =====
    Anchored at the bottom of an edit page; visible while the draft is dirty.
@@ -555,8 +563,9 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 .oe-foot {
   position: sticky; bottom: 0; z-index: 5;
   padding: 12px 16px;
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  /* Flex, not a fixed grid: the money stats are two or three (a self-paid
+     order adds what is owed back). */
+  display: flex;
   gap: 18px;
   align-items: center;
   background: var(--bg-elev);
@@ -565,11 +574,9 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.06);
 }
 .oe-foot-stat { white-space: nowrap; }
-.oe-foot-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; font-size: var(--text-xs); }
+.oe-foot-state { flex: 1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; font-size: var(--text-xs); }
 .oe-foot-dirty { display: inline-flex; align-items: center; gap: 6px; color: var(--info); }
 .oe-foot-actions { display: flex; gap: 8px; justify-content: flex-end; }
-/* The Tweaks gear floats at the page's bottom-right corner; keep Save clear of it. */
-.oe-foot { padding-right: 64px; }
 
 /* Narrow window: one column — items, then status/details/Save, then what the
    side held (payment detail, ledger, activity). The stepper keeps every stage
@@ -843,6 +850,97 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 }
 .table .col-actions :is(button, a):focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
+/* The first column rides pinned to the left, so a row keeps its name while the
+   money columns scroll past; a soft edge on its right appears once anything
+   has slid under it. Both ride the same scroll timeline as the Actions edge:
+   at rest the cell stays transparent and keeps whatever its row is painted
+   (hover, selection), and only once content slides beneath does it fill. A
+   browser without scroll timelines leaves the column unpinned rather than
+   pinned over a see-through cell.
+   The far edge of a table with no pinned Actions column carries the hint
+   through the classic local/scroll background pair: the bg-elev cover travels
+   with the content and hides the scroll-attached shade at the end. Body cells
+   are transparent, so the shade shows through them. */
+.table-scroll {
+  background:
+    linear-gradient(to left, var(--bg-elev) 30%, transparent) right / 24px 100% no-repeat local,
+    linear-gradient(to left, color-mix(in oklch, var(--fg) 8%, transparent), transparent) right / 12px 100% no-repeat scroll;
+}
+@supports (animation-timeline: scroll()) {
+  .table-scroll .table > :is(thead, tbody) > tr > :first-child {
+    --pin-bg: var(--bg-elev);
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    animation: col-first-fill linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+  .table-scroll .table > thead > tr > th:first-child { --pin-rest: var(--bg-soft); --pin-bg: var(--bg-soft); z-index: 3; }
+  .table-scroll .table tr.row-hover:hover > td:first-child { --pin-rest: var(--bg-soft); --pin-bg: var(--bg-soft); }
+  .table-scroll .table tr.row-selected > td:first-child { --pin-rest: var(--accent-soft); --pin-bg: var(--accent-soft); }
+  .table-scroll .table > :is(thead, tbody) > tr > :first-child::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 100%;
+    width: 12px;
+    pointer-events: none;
+    background: linear-gradient(to right, color-mix(in oklch, var(--fg) 8%, transparent), transparent);
+    opacity: 0;
+    animation: col-first-edge linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+}
+@keyframes col-first-fill {
+  0%       { background-color: var(--pin-rest, transparent); }
+  1%, 100% { background-color: var(--pin-bg); }
+}
+@keyframes col-first-edge {
+  0%       { opacity: 0; }
+  6%, 100% { opacity: 1; }
+}
+
+/* Inventory's grouped table names its product in the second column, after the
+   chevron and checkbox: that column rides pinned too, right after a first
+   column of fixed width, and carries the edge in its place. */
+.table-scroll .table.inv-groups > :is(thead, tbody) > tr > :first-child:not([colspan]) {
+  width: 56px; min-width: 56px; max-width: 56px; box-sizing: border-box;
+}
+@supports (animation-timeline: scroll()) {
+  .table-scroll .table.inv-groups > :is(thead, tbody) > tr > .inv-pin-product {
+    --pin-bg: var(--bg-elev);
+    position: sticky;
+    left: 56px;
+    z-index: 1;
+    animation: col-first-fill linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+  .table-scroll .table.inv-groups > thead > tr > th.inv-pin-product { --pin-rest: var(--bg-soft); --pin-bg: var(--bg-soft); z-index: 3; }
+  .table-scroll .table.inv-groups tr.row-hover:hover > td.inv-pin-product { --pin-rest: var(--bg-soft); --pin-bg: var(--bg-soft); }
+  .table-scroll .table.inv-groups tr.row-selected > td.inv-pin-product { --pin-rest: var(--accent-soft); --pin-bg: var(--accent-soft); }
+  .table-scroll .table.inv-groups > :is(thead, tbody) > tr > :first-child::after { content: none; }
+  .table-scroll .table.inv-groups > :is(thead, tbody) > tr > .inv-pin-product::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 100%;
+    width: 12px;
+    pointer-events: none;
+    background: linear-gradient(to right, color-mix(in oklch, var(--fg) 8%, transparent), transparent);
+    opacity: 0;
+    animation: col-first-edge linear both;
+    animation-timeline: scroll(nearest inline);
+  }
+  /* The expanded lots row is one wide cell: it scrolls with the table. */
+  .table-scroll .table.inv-groups > tbody > tr > td[colspan] { position: static; animation: none; }
+}
+/* A product's lots take their natural width rather than the wide table's
+   minimum, so the pinned Actions sit after Status instead of over it. */
+.table-scroll .table.inv-lot-table { min-width: 0; width: auto; }
+.inv-lot-held { font-family: var(--font-sans); font-size: var(--text-2xs); font-weight: 400; color: var(--fg-subtle); margin-top: 2px; white-space: nowrap; }
+
 /* ===== Layout helpers ===== */
 .divider { height: 1px; background: var(--border); margin: var(--space-4) 0; }
 .row { display: flex; gap: var(--gap, 16px); }
@@ -1044,7 +1142,8 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   .sidebar .brand > div:not(.brand-mark),
   .sidebar .nav-section,
   .sidebar .nav-item > span:not(.badge),
-  .sidebar .sidebar-foot > div:not(.avatar) { display: none; }
+  .sidebar .sidebar-foot :is(.user-menu-text, .user-menu-cog) { display: none; }
+  .sidebar .user-menu-btn { flex: none; margin: 0; padding: 2px; }
   .sidebar .nav-item { justify-content: center; padding: 10px 0; }
   .sidebar .nav-item .badge { margin-left: 0; }
   /* Submit order's icon is a plus too; two pluses in a 64px column read as a glitch. */
@@ -1090,6 +1189,8 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   margin-left: 2px;
 }
 .wh-pill.active .wh-count { background: color-mix(in oklch, var(--fg-on-inverse) 15%, transparent); color: var(--fg-on-inverse); }
+.wh-pill .wh-inbound { font-size: var(--text-2xs); color: var(--info); font-variant-numeric: tabular-nums; }
+.wh-pill.active .wh-inbound { color: var(--fg-on-inverse); opacity: 0.8; }
 
 /* Selected row highlight */
 .table tr.row-selected td { background: var(--accent-soft); }
@@ -1411,6 +1512,22 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
 }
 .so-signoff-foot.warn { color: var(--warn-strong); }
 .so-signoff-step-note { margin-top: 10px; display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--fg-subtle); }
+/* From Shipped on the products are the customer's invoice: the bar says so and
+   holds the Amend action; once amending, it carries the reason given. */
+.so-amend-bar {
+  display: flex; align-items: flex-start; gap: var(--space-2);
+  margin-bottom: var(--space-3); padding: 10px 12px; border-radius: var(--radius-md);
+  background: var(--bg-soft); border: 1px solid var(--border);
+  font-size: var(--text-xs); color: var(--fg-muted); line-height: 1.5;
+}
+.so-amend-bar.amending { background: var(--warn-soft); border-color: color-mix(in oklch, var(--warn) 30%, transparent); color: var(--warn-strong); }
+.so-unpaid-banner {
+  display: flex; gap: var(--space-2); margin-bottom: 18px; padding: 10px 14px;
+  border-radius: var(--radius-md); background: var(--neg-soft); color: var(--neg);
+  font-size: var(--text-sm); line-height: 1.5;
+}
+.so-money { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px dashed var(--border); }
+.so-line-conflict td { background: var(--neg-soft); }
 /* Sits in the uppercase section head; it is a control, not a heading. */
 .so-group-seg { margin-left: 12px; text-transform: none; letter-spacing: normal; }
 .so-group-seg button { padding: 4px 10px; font-size: var(--text-xs); }
@@ -1421,8 +1538,7 @@ body.desktop.env-dev #root { padding-top: var(--env-bar-h); }
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.06);
-  /* The Tweaks gear floats at the page's bottom-right corner; keep Save clear of it. */
-  padding: 12px 64px 12px 16px;
+  padding: 12px 16px;
   gap: 12px;
 }
 @media (max-width: 1100px) {
@@ -2579,7 +2695,7 @@ span.so-step:not(.active):hover { border-color: var(--border); }
    column head and the rows can't drift apart. */
 .ac-lanes, .ac-row {
   display: grid;
-  grid-template-columns: 3px 74px 148px 126px 132px minmax(240px, 1fr);
+  grid-template-columns: 3px 74px minmax(110px, 148px) minmax(96px, 126px) minmax(100px, 132px) minmax(200px, 1fr);
   align-items: center;
   gap: 0 14px;
 }
@@ -2640,40 +2756,20 @@ span.so-step:not(.active):hover { border-color: var(--border); }
 }
 .ac-reset:hover { color: var(--fg); }
 
-/* Activity page variant — page-head, filter deck and the legend stay put;
-   only the register's inner .ac-scroll moves. Same shape as .page-history.
-
-   This is also what makes the column head pin. `.ac-scroll` sets overflow-x,
-   which forces overflow-y to `auto` too, so it is already a scroll container
-   and `position: sticky` inside it clamps to ITS box — with the page doing
-   the scrolling, the head just rode away with the register. Giving the
-   register a bounded height makes .ac-scroll the real scroller, and the head
-   and day rules stick where you'd expect. */
-.page.page-activity {
-  overflow: hidden;
-  padding-bottom: 8px;
-}
-.page.page-activity > .ac-register {
-  flex: 1;
-  min-height: 0;
-}
+/* The page is the one scroller: the register grows with its rows and the
+   filter deck pins above them. A register with its own scroll box under a
+   page that also scrolled left two scrollbars and a few rows of list at
+   1280. The lane head is not sticky: the deck already holds the top. */
 .ac-register {
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  overflow: hidden;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  flex-shrink: 0;
 }
-.ac-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.ac-inner { min-width: 900px; }
+.ac-scroll { border-radius: var(--radius) var(--radius) 0 0; overflow: clip; }
 
 .ac-lanes {
   padding: 9px 16px 9px 0;
@@ -2683,7 +2779,6 @@ span.so-step:not(.active):hover { border-color: var(--border); }
   font-size: 10px; font-weight: var(--weight-medium);
   text-transform: uppercase; letter-spacing: 0.09em;
   color: var(--fg-subtle);
-  position: sticky; top: 0; z-index: 5;
 }
 
 /* Day break — a full-bleed hairline carrying the date in the rule itself, the
@@ -3048,12 +3143,11 @@ span.so-step:not(.active):hover { border-color: var(--border); }
   z-index: 2;
 }
 
-/* Shortcut down to the commit bar once it has scrolled out of view. Sits to
-   the left of the tweaks fab, which owns the corner. */
+/* Shortcut down to the commit bar once it has scrolled out of view. */
 .jump-bottom-fab {
   position: fixed;
   bottom: 18px;
-  right: 64px;
+  right: 18px;
   z-index: 90;
   width: 36px;
   height: 36px;
@@ -3597,6 +3691,8 @@ span.so-step:not(.active):hover { border-color: var(--border); }
 .cli-field > span { color: var(--fg-muted); }
 .cli-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
 .cli-form-hint { font-size: 11.5px; color: var(--fg-muted); margin: 0; }
+.cli-field .input[aria-invalid="true"] { border-color: var(--neg); }
+.cli-field-err { color: var(--neg); font-size: 11.5px; }
 .cli-form-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .cli-pick { display: flex; gap: 5px; flex-wrap: wrap; }
 .cli-pick-btn { height: 34px; padding: 0 11px; border-radius: var(--radius-md);
@@ -3614,12 +3710,12 @@ span.so-step:not(.active):hover { border-color: var(--border); }
    click.  The status column was dropped into this one (they answered the same
    question — what is this money attached to?), freeing a column for an actions
    rail. */
-/* `width: 1%` on a nowrap cell in an auto-layout table shrinks it to its
-   content, so the table's slack lands on the payee column — which has the
-   longest variable content — instead of stranding the verdict mid-table, an
-   arm's length from the button that acts on it. */
-.pay-table .pay-link { white-space: nowrap; width: 1%; }
-.pay-link-in { display: inline-flex; align-items: center; gap: 6px; }
+/* The verdict column keeps one width whatever the row holds: a linked row's
+   order, cost and kind wrap inside it instead of widening the column and
+   squeezing every payee on the page. */
+.pay-table .pay-link { width: 190px; min-width: 190px; }
+.pay-link-in { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.pay-link-in > * { white-space: nowrap; }
 
 /* The note rides under the payee, clipped to a line: it is a reminder on the
    collapsed row, and the expanded row has the whole text. */
@@ -3633,7 +3729,7 @@ span.so-step:not(.active):hover { border-color: var(--border); }
   color: var(--fg-muted);
 }
 
-/* Owner. Same content-hugging trick, so the slack still lands on the payee
+/* Owner. `width: 1%` on a nowrap cell shrinks it to its content, so the slack lands on the payee
    cell — the only one that can use it. */
 .pay-table .pay-owner { white-space: nowrap; width: 1%; }
 .pay-owner-in { display: inline-flex; align-items: center; gap: 7px; }
@@ -4135,9 +4231,11 @@ span.so-step:not(.active):hover { border-color: var(--border); }
 .dash-chart .dash-chart-xlabel { font-size: 10.5px; fill: var(--fg-subtle); }
 .dash-chart .dash-chart-in { fill: var(--info); }
 .dash-chart .dash-chart-out { fill: var(--chart-out); }
+.dash-charts { display: grid; grid-template-columns: 2fr 1fr; gap: var(--gap); align-items: start; }
+.dash-charts-col { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.dash-chart .dash-chart-profit { fill: var(--accent); }
+.dash-chart .dash-chart-loss { fill: var(--neg); }
 .dash-chart .dash-chart-bar.is-hover { opacity: 0.8; }
-.dash-chart .dash-chart-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.dash-chart .dash-chart-dot { fill: var(--accent); stroke: var(--bg-elev); stroke-width: 2; }
 .dash-chart .dash-chart-crosshair { stroke: var(--fg-subtle); stroke-width: 1; }
 .dash-chart .dash-chart-hit { fill: transparent; }
 .dash-chart .dash-chart-hit:focus { outline: none; }
@@ -4637,6 +4735,21 @@ button.rsheet-box:hover { background: color-mix(in oklch, var(--accent) 10%, tra
 .bc-compare-market { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); display: grid; gap: 3px; font-size: var(--text-xs); }
 .bc-compare-market .mono { font-weight: var(--weight-semibold); }
 .bc-compare-market .muted { font-size: 11.5px; }
+/* Review mode's sticky bar, the PO page's footer in shape. */
+.bc-foot {
+  position: sticky; bottom: 0; z-index: 5;
+  display: flex; align-items: center; gap: 18px;
+  padding: 12px 64px 12px 16px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.06);
+}
+.bc-foot-k { font-size: 11px; color: var(--fg-subtle); }
+.bc-foot-v { font-weight: var(--weight-semibold); font-size: 17px; font-variant-numeric: tabular-nums; }
+.bc-foot-v.pos { color: var(--pos); }
+.bc-foot-note { flex: 1; min-width: 0; font-size: var(--text-xs); color: var(--fg-subtle); }
+.bc-money-reimb b { font-size: 16px; color: var(--fg); }
 .bc-finish-earn { display: flex; justify-content: space-between; align-items: baseline; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 12.5px; }
 .bc-finish-earn span { color: var(--fg-subtle); }
 .bc-finish-earn b { font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
@@ -4674,8 +4787,6 @@ button.rsheet-box:hover { background: color-mix(in oklch, var(--accent) 10%, tra
    fold a 1080-wide iPad in landscape. Shares the Review mode shell
    (`.app-focus`) and its meter, legend, table and scan box. */
 .app.app-focus .main { height: 100dvh; }
-/* Nobody changes density mid-pack. */
-body:has(.pk-page) .tweaks-fab, body:has(.pk-page) .tweaks-pop { display: none; }
 .pk-page { display: flex; flex-direction: column; gap: 16px; max-width: 1400px; width: 100%; margin: 0 auto; }
 .pk-page > .page-head { margin-bottom: 0; }
 .pk-page button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
@@ -5038,6 +5149,9 @@ body:has(.pk-page) .tweaks-fab, body:has(.pk-page) .tweaks-pop { display: none; 
 .home-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap, 16px); align-items: start; }
 .home-col { display: flex; flex-direction: column; gap: var(--gap, 16px); }
 .home-card .card-head { align-items: flex-start; }
+/* A narrow window scrolls the table inside its card rather than cutting it off. */
+.home-card .card-body:has(> .home-table) { overflow-x: auto; }
+.home-body > .home-clear { padding: 2px 0; }
 .home-more { font-size: var(--text-xs); color: var(--fg-subtle); text-decoration: none; white-space: nowrap; }
 .home-more:hover { color: var(--accent-strong); }
 
@@ -5124,3 +5238,9 @@ a.home-money-row:hover .home-money-label { color: var(--accent-strong); }
 .pay-sourced { display: grid; gap: 12px; }
 .pay-sourced > .seg { justify-self: start; max-width: 100%; }
 .pay-sourced > .field-hint { margin-top: -6px; }
+.pay-bank-linked {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 12px; border-radius: var(--radius-sm);
+  background: var(--info-soft); font-size: var(--text-sm);
+}
+.pay-bank-linked > .btn { margin-left: auto; }

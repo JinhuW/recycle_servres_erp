@@ -78,6 +78,10 @@
   --fp-color: var(--accent);
   --fp-tint: var(--accent-soft);
 }
+.fp-all {
+  --fp-color: var(--fg-subtle);
+  --fp-tint: var(--bg-soft);
+}
 .fp-taken {
   --fp-color: var(--info);
   --fp-tint: var(--info-soft);
@@ -387,6 +391,9 @@
   text-align: center;
   color: var(--fg-muted);
   white-space: normal !important;
+}
+.fp-empty p {
+  margin: 0 0 10px;
 }
 /* Stacked, not wrapped: whether a subtitle fits beside the title depends on
    its length, and the Fleet and Pool asides must read the same. */
@@ -3996,8 +4003,91 @@ tr.wx-quiet td {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.wx-word-card-trend {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: var(--space-2) 0 var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+.wx-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+.wx-trend.is-up { color: var(--pos); }
+.wx-trend.is-down { color: var(--neg); }
+.wx-trend-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.wx-trend-bars {
+  display: block;
+  flex: none;
+}
+.wx-trend-bars rect { fill: var(--accent); }
+.wx-trend-bars rect.is-zero { fill: var(--border-strong); }
+.wx-trend-bars rect.is-gap { fill: var(--border); }
 @media (prefers-reduced-motion: reduce) {
   .wx-word {
     transition: none;
   }
+}
+
+/* NotConnectedCard: a monitor whose service isn't reachable. */
+.nc-body {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--fg-muted);
+}
+.nc-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 68ch;
+}
+.nc-text p {
+  margin: 0;
+}
+.nc-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+}
+.nc-who {
+  font-size: var(--text-xs);
+}
+.nc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Website leads: an empty list says why, with one way out. */
+.ws-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 16px;
+  color: var(--fg-muted);
+  text-align: center;
+}
+.ws-empty p {
+  margin: 0;
+  max-width: 60ch;
+}
+.ws-chip-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 4px;
+  background: var(--border);
 }

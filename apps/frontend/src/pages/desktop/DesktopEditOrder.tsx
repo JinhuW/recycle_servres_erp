@@ -9,7 +9,7 @@ import { useAuth } from '../../lib/auth';
 import { useEffectiveUser } from '../../lib/tweaks';
 import { api, deleteOrder, archiveOrder, unarchiveOrder, followLineTotal, ApiError } from '../../lib/api';
 import { readArchiveConflict, type ArchiveConflict } from '../../lib/archiveConflict';
-import { readStageMoved } from '../../lib/boxCheck';
+import { checkProgress, readStageMoved, type ChecksResponse } from '../../lib/boxCheck';
 import { costPayerLabel, poStageName } from '../../lib/orderPresentation';
 import { costPayerDraft, payerAfterOwnerChange, payerChoices } from '../../lib/poFacets';
 import { useMembers } from '../../lib/useManagers';
@@ -18,7 +18,7 @@ import { SoldBadge } from '../../components/SoldBadge';
 import { handleFetchError, showErrorDialog } from '../../lib/errorToast';
 import { fmtUSD, fmtDateShort } from '../../lib/format';
 import {
-  ORDER_STATUSES, LIFECYCLE_STATUS, lifecycleOf,
+  ORDER_STATUSES, LIFECYCLE_STATUS, lifecycleOf, statusTone,
 } from '../../lib/status';
 import { poEffectiveCost, parseFeeInput, feeEq, rateEq, readStoredGoodsTotal } from '../../lib/poTotals';
 import type { Category, Order, OrderLine, Warehouse } from '../../lib/types';
@@ -39,20 +39,23 @@ import {
   linePhotos, deleteLinePhoto, uploadedPhotoCount, useLinePhotoBuffer,
   type LinePhoto, type PendingPhoto,
 } from '../../lib/linePhotos';
-import { groupLines, shouldGroup, displayRows, catTone, pricedTotals, lineSpecLabel } from '../../lib/lineGroups';
+import { groupLines, shouldGroup, displayRows, catTone, pricedTotals, lineSpecLabel, lineIsNamed } from '../../lib/lineGroups';
 import { CostTape } from '../../components/CostTape';
 import { useMarketLookup } from '../../lib/useMarketLookup';
 import { useEscapeKey } from '../../lib/useEscapeKey';
 import { confirmDiscard, useUnsavedGuard } from '../../lib/unsavedGuard';
 import { derivePoPermissions, lineShippedOn } from '../../lib/poPermissions';
 import { ImageLightbox } from '../../components/ImageLightbox';
-import { cascadePatch, serialIssue } from '@recycle-erp/shared';
+import { cascadePatch, formatPaymentNo, serialIssue } from '@recycle-erp/shared';
 import { lineRequirements, missingFieldNames, zeroCostLines } from '../../lib/lineRequirements';
 import { SerialCheckDialog, type SerialLineIssue } from '../../components/SerialCheckDialog';
 import { OrderActivityLog } from '../../components/OrderActivityLog';
 import { RevertNoticeDialog } from '../../components/RevertNoticeDialog';
 import { HandoffDialog } from '../../components/HandoffDialog';
 import { ZeroCostConfirmDialog } from '../../components/ZeroCostConfirmDialog';
+import { UncountedApproveDialog } from '../../components/UncountedApproveDialog';
+import { CommissionUnpaidNotice } from '../../components/CommissionUnpaidNotice';
+import { earningsSplit } from '../../lib/reviewPricing';
 import { PaymentFields } from '../../components/PaymentFields';
 import type { HandoffDelivery, HandoffMethod } from '../../lib/handoff';
 import { usePaymentProof } from '../../lib/usePaymentProof';
@@ -71,7 +74,7 @@ import { StageLookback } from './order/StageLookback';
 import { OrderFooter } from './order/OrderFooter';
 import { PoPaymentsLedger } from './order/PoPaymentsLedger';
 import { BankTxnLinkPicker } from '../../components/BankTxnLinkPicker';
-import { hasLiveCostPayment, showCostPicker, type CostLinkState } from '../../lib/poPayments';
+import { hasLiveCostPayment, liveCostPayment, showCostPicker, type CostLinkState, type LedgerLink } from '../../lib/poPayments';
 import { AccountingCard } from './accounting/AccountingCard';
 import type { SavedEntry } from '../../lib/useAccountingEntryForm';
 import { StatusChangeDialog, type StatusAttachment } from '../../components/StatusChangeDialog';
@@ -148,9 +151,15 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // sell price goes through the inventory line PATCH, which takes it on a
   // closed-book PO; PATCH /api/orders refuses every line field there.
   const {
-    effectiveStatus, isArchived, orderLocked, canEditOrder, revertOnSave,
+    effectiveStatus, isArchived, orderLocked, canEditOrder: mayEditOrder, revertOnSave,
     isOwnerOrManager, canAnnotate, canReopen, paymentReview,
   } = derivePoPermissions({ isPurchaser, userId: user?.id, order });
+  // A purchaser's edit to a PO under review pulls it back to Draft, so the
+  // page opens it read-only and the edit is asked for, not stumbled into.
+  const reviewHold = isPurchaser && effectiveStatus === 'Reviewing' && !isArchived;
+  const [changeRequested, setChangeRequested] = useState(false);
+  const viewOnlyReview = reviewHold && !changeRequested;
+  const canEditOrder = mayEditOrder && !viewOnlyReview;
   const notesOpen = canAnnotate || paymentReview;
   const [status, setStatus] = useState(effectiveStatus);
   // The stage as last written. Normally the one the page opened with, but a
@@ -186,6 +195,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // fields and advances in one call, so it wants a clean page underneath.
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [zeroCostAsk, setZeroCostAsk] = useState<ReadonlyArray<EditLine> | null>(null);
+  const [uncountedAsk, setUncountedAsk] = useState<{ checked: number; total: number } | null>(null);
   const [zeroCostConfirmed, setZeroCostConfirmed] = useState(false);
   const [doneNote, setDoneNote] = useState(order.statusMeta?.['Done']?.note ?? '');
   const [doneAttachments, setDoneAttachments] = useState<StatusAttachment[]>(
@@ -239,6 +249,18 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   // aside, and a second goes through the Payments page on purpose. Unknown
   // until the ledger answers, which hides the picker too.
   const [costLink, setCostLink] = useState<CostLinkState>(null);
+  // A bank payment linked as the cost of a PO saved as self-paid, from
+  // Payments: the RMB Flow side names it rather than drawing the bank ledger,
+  // since one side shows one book.
+  const [rmbBankLinked, setRmbBankLinked] = useState<number | null>(null);
+  useEffect(() => {
+    if (!isManager || order.payment !== 'self') { setRmbBankLinked(null); return; }
+    let alive = true;
+    api.get<{ payments: LedgerLink[] }>(`/api/bank-transactions/by-order/${encodeURIComponent(order.id)}`)
+      .then(r => { if (alive) setRmbBankLinked(liveCostPayment(r.payments)?.paymentNo ?? null); })
+      .catch(() => { /* the hint is a side note; the page works without it */ });
+    return () => { alive = false; };
+  }, [isManager, order.id, order.payment]);
   const costLinkKey = `${order.id}:${costLedgerKey}`;
   const [lines, setLines] = useState<EditLine[]>(() => order.lines.map(orderLineToEditLine));
   // Files picked for a line that has no DB id to hang them off yet — one added
@@ -608,6 +630,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
     return {
       qty, cost, revenue: priced.revenue,
       pricedCount: priced.count, pricedProfit: priced.profit, pricedCost: priced.cost,
+      unpriced: priced.unpriced,
     };
   }, [lines]);
 
@@ -717,10 +740,11 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   const payGap = paymentGap(order.linkedPaid, cost.total, payment);
   const effectiveProfit = totals.revenue - effectiveTotalCost;
   const commissionRateApplied = commissionRateValue ?? 0;
-  const commissionOnProfit = effectiveProfit * commissionRateApplied;
   const { selfReimbursed, reimbursedTo } = payerDraft;
-  const purchaserEarn =
-    (selfReimbursed ? effectiveTotalCost : 0) + commissionOnProfit;
+  const earnings = earningsSplit({
+    revenue: totals.revenue, cost: effectiveTotalCost, rate: commissionRateApplied,
+    unpriced: totals.unpriced, selfReimbursed,
+  });
 
   // Unsaved edits by section — the tabs' blue dots and the footer's count.
   // "products" is the items card above the tabs: no tab, but it counts.
@@ -806,9 +830,10 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
   const costRequired = (l: EditLine) => !l._id || !!l._dirty;
   // A line already on the PO may be counted down to 0; a new one needs 1.
   // A typed $0 cost is an answer (asked about when the PO leaves Draft); a
-  // blank one is still missing.
+  // blank one is still missing. The identity fields follow the cost: a line
+  // saved before today's rule is asked for them once someone edits it.
   const lineRule = (l: EditLine) =>
-    lineRequirements(l, { requireCost: costRequired(l), allowZeroQty: !!l._id, allowZeroCost: true });
+    lineRequirements(l, { requireCost: costRequired(l), requireSpecs: costRequired(l), allowZeroQty: !!l._id, allowZeroCost: true });
   const lineReady = (l: EditLine) => lineRule(l).ready;
   // Line readiness gates only the saves that actually write lines. A note-only
   // save or a stage move sends none, so an incomplete legacy line must not
@@ -1299,6 +1324,13 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
       setHandoffOpen(true);
       return;
     }
+    if (s === 'Ready to Pay' && savedStatus === 'Reviewing') {
+      try {
+        const r = await api.get<ChecksResponse>(`/api/orders/${order.id}/checks`);
+        const progress = checkProgress(order.lines, r.lines);
+        if (progress.checked < progress.total) { setUncountedAsk(progress); return; }
+      } catch (e) { handleFetchError(e); return; }
+    }
     moveTo(s);
   };
   // A commission payment just created is Done's evidence, so the next step is
@@ -1327,6 +1359,14 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
     // advanceTo reads the page as it first renders; the step runs once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const openReview = () => {
+    // The check replaces this page; unsaved edits would go with it.
+    if (dirty) { showErrorDialog(t('bcSaveFirst')); return; }
+    enterReview({
+      id: order.id, lifecycle: lifecycleOf(savedStatus) ?? order.lifecycle,
+      archived: isArchived, manager: order.manager,
+    });
+  };
   const nextStage = ORDER_STATUSES[currentIdx + 1] ?? null;
   const nextStep = nextStage ? {
     label: t('eoMarkAs', { s: nextStage }),
@@ -1388,33 +1428,46 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
             <Icon name="chevronLeft" size={12} /> {t('backToOrders')}
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <h1 className="page-title" style={{ margin: 0 }}>{t('editOrder')}</h1>
+            <h1 className="page-title" style={{ margin: 0 }}>{viewOnlyReview ? t('eoViewTitle') : t('editOrder')}</h1>
             <span className="mono" style={{
               fontSize: 13, fontWeight: 600, padding: '3px 9px',
               borderRadius: 5, background: 'var(--bg-soft)',
               border: '1px solid var(--border)', whiteSpace: 'nowrap',
             }}>{order.id}</span>
+            {/* Where the PO stands, at the top: the stepper card that says so
+                sits below the cost tape. */}
+            <span className={'chip dot ' + statusTone(savedStatus)} style={{ whiteSpace: 'nowrap' }}>
+              {poStageName(lifecycleOf(savedStatus) ?? order.lifecycle, t)}
+            </span>
+            {isArchived && <span className="chip muted">{t('archivedLowercaseChip')}</span>}
             <OrderCategoryChips categories={order.categories} max={3} />
           </div>
           <div className="page-sub" style={{ marginTop: 6 }}>
-            {fmtDateShort(order.createdAt, locale)} · {t('submittedBy')} {order.userName.split(' ')[0]}{order.manager && <> · {t('poManager')} {order.manager.name.split(' ')[0]}</>} · {products === 1 ? t('historyLineCountOne', { n: 1 }) : t('historyLineCountMany', { n: products })} · {t('editOrderSub')}
+            {fmtDateShort(order.createdAt, locale)} · {t('submittedBy')} {order.userName.split(' ')[0]}{order.manager && <> · {t('poManager')} {order.manager.name.split(' ')[0]}</>} · {products === 1 ? t('historyLineCountOne', { n: 1 }) : t('historyLineCountMany', { n: products })}{!viewOnlyReview && <> · {t('editOrderSub')}</>}
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignSelf: 'flex-start', flexWrap: 'wrap' }}>
+          {/* The stage panel's own button, repeated where the eye lands. Only
+              a move this viewer can make: a dead button here would read as a
+              broken page. At Reviewing Review mode leads, so this one steps
+              back. */}
+          {nextStep && nextStage && !stepDisabled(nextStage) && (
+            <button
+              className={'btn' + (isManager && savedStatus === 'Reviewing' ? '' : ' accent')}
+              onClick={nextStep.onClick}
+              disabled={nextStep.disabled}
+              title={nextStep.hint ?? undefined}
+            >
+              <Icon name="arrow" size={13} /> {nextStep.label}
+            </button>
+          )}
           {isManager && (
             // Leads at Reviewing, when the box is on the bench; still there
             // at every other stage for a recount. Hidden in purchaser preview,
             // which the box check route bounces.
             <button
               className={'btn' + (savedStatus === 'Reviewing' ? ' accent' : '')}
-              onClick={() => {
-                // The check replaces this page; unsaved edits would go with it.
-                if (dirty) { showErrorDialog(t('bcSaveFirst')); return; }
-                enterReview({
-                  id: order.id, lifecycle: lifecycleOf(savedStatus) ?? order.lifecycle,
-                  archived: isArchived, manager: order.manager,
-                });
-              }}
+              onClick={openReview}
               title={t('bcOpenTip')}
             >
               <Icon name="package" size={13} /> {t('bcOpen')}
@@ -1461,6 +1514,20 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
           )}
         </div>
       </div>
+      {reviewHold && !changeRequested && (
+        <div className="card" style={{
+          padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10,
+          background: 'var(--bg-soft)', borderStyle: 'dashed',
+        }}>
+          <Icon name="eye" size={14} style={{ color: 'var(--fg-subtle)', flexShrink: 0 }} />
+          <div style={{ flex: 1, fontSize: 12.5, color: 'var(--fg-muted)', lineHeight: 1.45 }}>
+            <strong style={{ color: 'var(--fg)' }}>{t('lifecycleManagerLock')}</strong> · {t('eoReviewHoldBody')}
+          </div>
+          <button className="btn sm" onClick={() => setChangeRequested(true)}>
+            <Icon name="edit" size={12} /> {t('eoRequestChange')}
+          </button>
+        </div>
+      )}
       {isArchived && (
         <div className="card" style={{
           padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10,
@@ -1490,7 +1557,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span className="chip mono">{t('subUnitsCost', { n: totals.qty, cost: fmtUSD(totals.cost, locale) })}</span>
-            <span className="chip mono">{order.id} · {t('subStatusEditing')}</span>
+            <span className="chip mono">{order.id} · {viewOnlyReview ? t('subStatusViewOnly') : t('subStatusEditing')}</span>
             {canEditOrder && (
               <span style={{ marginLeft: 'auto' }}><AddLineMenu onAdd={addLine} /></span>
             )}
@@ -1523,7 +1590,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                 const finalPrice = server?.finalSellPrice ?? null;
                 const finalQty = server?.finalSoldQty ?? null;
                 const shippedOn = lineShippedOn(server);
-                const filled = !!l.brand || !!l.description;
+                const filled = lineIsNamed(l);
                 const isActive = i === activeIdx;
                 // A folded group still emits its header row, just none of its
                 // lines — otherwise the group would vanish along with them.
@@ -1892,9 +1959,9 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                 linksPayment={isManager}
                 sources={isManager ? {
                   // Bank payments linked to this PO on the Payments page;
-                  // invisible until something links. A PO saved as
-                  // Business-paid still shows its RMB book, read-only, so
-                  // the entries voided by the move stay reachable.
+                  // invisible until something links. Each side shows its own
+                  // book only: the RMB entries a Business-paid PO voided are
+                  // on the RMB Flow side.
                   business: (
                     <>
                       {showCostPicker(canEditOrder, costLink, costLinkKey) && (
@@ -1911,14 +1978,30 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
                         // A ledger that could not be read shows the picker:
                         // the link itself refuses a second payment.
                         onLoaded={rows => setCostLink({ key: costLinkKey, linked: rows !== null && hasLiveCostPayment(rows) })} />
-                      {order.payment === 'company' && <AccountingCard scope={{ orderId: order.id, kind: 'purchase' }} />}
                     </>
                   ),
                   // The book refuses a PO saved as Business-paid, so the
                   // switch has to be saved before Record means anything.
-                  rmb: order.payment === 'company'
-                    ? <div className="acct-hint">{t('paySaveFirstRmb')}</div>
-                    : <AccountingCard key={order.paidBy?.id ?? ''} scope={{ orderId: order.id, kind: 'purchase' }} />,
+                  rmb: order.payment === 'company' ? (
+                    <>
+                      <div className="acct-hint">{t('paySaveFirstRmb')}</div>
+                      <AccountingCard scope={{ orderId: order.id, kind: 'purchase' }} />
+                    </>
+                  ) : (
+                    <>
+                      {rmbBankLinked != null && (
+                        <div className="pay-bank-linked" role="status">
+                          <span>{t('payBankLinkedOnRmb', { no: formatPaymentNo(rmbBankLinked) })}</span>
+                          {canEditOrder && (
+                            <button type="button" className="btn sm" onClick={() => setPayer('company', null)}>
+                              {t('paySwitchToBusiness')}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      <AccountingCard key={order.paidBy?.id ?? ''} scope={{ orderId: order.id, kind: 'purchase' }} />
+                    </>
+                  ),
                 } : undefined}
               />
             </div>
@@ -1933,14 +2016,14 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
               isPurchaser={isPurchaser} orderLocked={orderLocked} isArchived={isArchived}
               rateLocked={orderLocked && !paymentReview}
               selfReimbursed={selfReimbursed} reimbursedTo={reimbursedTo}
-              purchaserEarn={purchaserEarn}
+              commission={earnings.commission}
+              reimbursement={earnings.reimbursement}
               effectiveTotalCost={effectiveTotalCost}
               revenue={totals.revenue}
               fees={cost.fees}
               otherFeesNote={otherFeesNote}
               effectiveProfit={effectiveProfit}
               commissionRateApplied={commissionRateApplied}
-              commissionOnProfit={commissionOnProfit}
               lineCount={lines.length}
               pricedCount={totals.pricedCount}
               firstName={order.userName.split(' ')[0]}
@@ -2010,7 +2093,8 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
         fees={cost.fees}
         goodsOverridden={goodsOverridden}
         earnName={order.userName.split(' ')[0]}
-        earn={purchaserEarn}
+        commission={earnings.commission}
+        reimbursement={selfReimbursed ? earnings.reimbursement : null}
         dirtySections={[
           dirtyBy.products ? t('poReadyProducts') : null,
           dirtyBy.delivery ? t('eoTabDelivery') : null,
@@ -2025,6 +2109,8 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
         onSave={attemptSave}
         saving={saving}
         hasChanges={dirty}
+        // Notes stay open under review and save without pulling the PO back.
+        viewOnly={viewOnlyReview}
         saveTitle={saveBlockers[0]}
         locale={locale}
       />
@@ -2052,6 +2138,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
             ? lineHeldTitle(t, activeShippedOn) : undefined}
           sellPriceEditable={paymentReview}
           missingFields={missingNamesFor(lines[activeIdx])}
+          missingKeys={lineRule(lines[activeIdx]).missingKeys}
           market={marketFor(lines[activeIdx].partNumber)}
           photoCtx={{
             orderId: order.id,
@@ -2320,7 +2407,7 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
           attachments={commissionShots}
           apiBase="/api/orders"
           variant="purchase"
-          notice={commissionPayments.hidden && t('cpHiddenInPreview')}
+          notice={<CommissionUnpaidNotice hidden={commissionPayments.hidden} />}
           onCancel={() => setDoneDialogOpen(false)}
           onConfirm={({ note }) => {
             setDoneNote(note);
@@ -2331,6 +2418,15 @@ export function DesktopEditOrder({ order, onCancel, onSaved, onReload }: Props) 
         />
       )}
       <CommissionPaidByConfirm paidBy={commissionPaidBy} />
+      {uncountedAsk && (
+        <UncountedApproveDialog
+          checked={uncountedAsk.checked}
+          total={uncountedAsk.total}
+          onCancel={() => setUncountedAsk(null)}
+          onReview={() => { setUncountedAsk(null); openReview(); }}
+          onConfirm={() => { setUncountedAsk(null); moveTo('Ready to Pay'); }}
+        />
+      )}
       {doneAsk && (
         <CommissionDoneAsk
           orderId={order.id}

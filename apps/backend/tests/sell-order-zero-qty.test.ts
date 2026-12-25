@@ -35,10 +35,11 @@ async function createOrder(mgr: string, lines: object[]): Promise<string> {
 
 // The editor's save: every line sent back in order, with `edit` applied.
 function patchLines(mgr: string, id: string, lines: DetailLine[],
-  edit: (l: DetailLine) => Partial<{ qty: number; unitPrice: number }> = () => ({})) {
+  edit: (l: DetailLine) => Partial<{ qty: number; unitPrice: number }> = () => ({}), extra: object = {}) {
   return api('PATCH', `/api/sell-orders/${id}`, {
     token: mgr,
     body: {
+      ...extra,
       lines: lines.map(l => ({
         inventoryId: l.inventoryId, category: l.category, label: l.label, subLabel: l.sub,
         partNumber: l.partNumber, qty: l.qty, unitPrice: l.nativeUnitPrice,
@@ -179,7 +180,7 @@ describe('sell order lines at qty 0', () => {
   it('a shipped order zeroed afterwards cannot be marked done', async () => {
     const id = await createOrder(mgr, [typedLine('ZQ-T1', 2)]);
     expect((await setStatus(mgr, id, 'Shipped')).status).toBe(200);
-    expect((await patchLines(mgr, id, await detailLines(mgr, id), () => ({ qty: 0 }))).status).toBe(200);
+    expect((await patchLines(mgr, id, await detailLines(mgr, id), () => ({ qty: 0 }), { amendReason: 'returned' })).status).toBe(200);
     expect((await setStatus(mgr, id, 'Done')).status).toBe(409);
   });
 
