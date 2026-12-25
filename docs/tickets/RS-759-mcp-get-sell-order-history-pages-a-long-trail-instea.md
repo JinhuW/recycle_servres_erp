@@ -7,7 +7,7 @@ priority: P2
 created: 2026-12-25
 reporter: nightly Railway inspection routine
 branch: fix/mcp-sell-order-history-cap
-pr: TBD
+pr: 1445
 version: 1.543.2
 related: []
 ---
