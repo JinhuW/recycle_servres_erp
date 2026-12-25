@@ -177,4 +177,28 @@ describe('paypal transaction search', () => {
     expect(txns).toHaveLength(1);
     expect(txns[0].settleStatus).toBe('settled');
   });
+  it('never starts a window inside the hours PayPal trails real time by', async () => {
+    // PayPal answers a start later than its last refresh with a 404, which
+    // failed the whole run whenever the range ran a little past 31 or 62 days.
+    const LAG = 3 * 3_600_000;
+    const windows: [number, number][] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/v1/oauth2/token')) return json({ access_token: 'tok', expires_in: 32400 });
+      const q = new URL(url).searchParams;
+      const from = Date.parse(q.get('start_date')!);
+      if (from > Date.now() - LAG) {
+        return new Response(JSON.stringify({ name: 'INVALID_REQUEST', message: 'Data for the given start date is not available.' }), { status: 404 });
+      }
+      if (q.get('balance_affecting_records_only') === 'Y') windows.push([from, Date.parse(q.get('end_date')!)]);
+      return json({ transaction_details: [], total_pages: 1 });
+    }));
+
+    const since = Date.now() - 62 * DAY - 60_000;
+    await paypalProvider(env).fetchSince(new Date(since).toISOString());
+
+    expect(windows).toHaveLength(3);
+    expect(windows[0][0]).toBe(since);
+    for (let i = 1; i < windows.length; i++) expect(windows[i][0]).toBe(windows[i - 1][1]);
+    for (const [from, to] of windows) expect(to - from).toBeLessThanOrEqual(31 * DAY);
+  });
 });
