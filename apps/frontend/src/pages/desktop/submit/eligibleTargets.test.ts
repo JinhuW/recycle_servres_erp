@@ -56,16 +56,31 @@ describe('eligibleDraftTargets', () => {
 describe('resumableDraft', () => {
   it('picks the newest empty draft of the user’s own', () => {
     const orders = [
-      mk({ id: 'OLD', lineCount: 0, createdAt: '2026-05-01T00:00:00Z' }),
-      mk({ id: 'NEW', lineCount: 0, createdAt: '2026-05-20T00:00:00Z' }),
+      mk({ id: 'OLD', lineCount: 0, totalCost: null, createdAt: '2026-05-01T00:00:00Z' }),
+      mk({ id: 'NEW', lineCount: 0, totalCost: null, createdAt: '2026-05-20T00:00:00Z' }),
       mk({ id: 'FULL', lineCount: 3, createdAt: '2026-05-30T00:00:00Z' }),
     ];
     expect(resumableDraft(orders, 'me')?.id).toBe('NEW');
   });
 
+  it('leaves alone an empty draft that already records a purchase', () => {
+    const empty = { lineCount: 0, totalCost: null };
+    const recorded: Partial<OrderSummary>[] = [
+      { notes: 'Created from delivered package · UPS' },
+      { payment: 'self' },
+      { paypalTxnId: '9XY' },
+      { supplier: { id: 's1', name: 'Acme' } },
+      { otherFees: 12 },
+      { otherFeesNote: 'freight' },
+      { totalCost: 500 },
+    ];
+    for (const r of recorded) expect(resumableDraft([mk({ ...empty, ...r })], 'me')).toBeNull();
+    expect(resumableDraft([mk(empty)], 'me')?.id).toBe('PO-1');
+  });
+
   it('resumes nothing when every draft has lines, or the empty one is someone else’s', () => {
     expect(resumableDraft([mk({ id: 'FULL' })], 'me')).toBeNull();
-    expect(resumableDraft([mk({ id: 'THEIRS', lineCount: 0, userId: 'someone' })], 'me')).toBeNull();
-    expect(resumableDraft([mk({ id: 'MOVED', lineCount: 0, lifecycle: 'in_transit' })], 'me')).toBeNull();
+    expect(resumableDraft([mk({ id: 'THEIRS', lineCount: 0, totalCost: null, userId: 'someone' })], 'me')).toBeNull();
+    expect(resumableDraft([mk({ id: 'MOVED', lineCount: 0, totalCost: null, lifecycle: 'in_transit' })], 'me')).toBeNull();
   });
 });
