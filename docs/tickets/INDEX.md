@@ -6,6 +6,7 @@ See [README.md](./README.md) for what the fields mean.
 | ID | Status | Type | Pri | Title | Shipped |
 |---|---|---|---|---|---|
 | [RS-760](./RS-760-release-review-fixes-before-v1-543-goes-live.md) | in-review | bug | P1 | Release review fixes before v1.543 goes live | 1.543.1 |
+| [RS-759](./RS-759-mcp-get-sell-order-history-pages-a-long-trail-instea.md) | in-review | bug | P2 | MCP get_sell_order_history pages a long trail instead of refusing it | 1.543.2 |
 | [RS-757](./RS-757-linking-a-bank-payment-to-a-self-paid-po-asks-to-swi.md) | done | story | P2 | Linking a bank payment to a self-paid PO asks to switch it to the Business Account | 1.543.0 |
 | [RS-756](./RS-756-ui-review-follow-ups-found-by-the-verification-pass.md) | done | bug | P2 | UI review follow-ups found by the verification pass | 1.542.0 |
 | [RS-755](./RS-755-sign-off-sell-orders-from-the-phone.md) | backlog | story | P3 | Sign off sell orders from the phone | — |

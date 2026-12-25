@@ -3,7 +3,7 @@
 // for which routes belong here.
 
 import { segment } from '../bridge';
-import { type BridgedTool, B, S, flag, str, tool } from './bridgeKit';
+import { type BridgedTool, B, OFFSET_ARG, S, flag, offsetArg, sliceBySize, str, tool } from './bridgeKit';
 
 type OrderLine = {
   id: string; no: number; category: string | null; label: string | null; sub: string | null;
@@ -25,9 +25,21 @@ export const SALES_TOOLS: BridgedTool[] = [
   tool('sellorder:read', 'get_sell_order_history', 'Sell order history',
     'The audit trail of one sell order, oldest first: `events`, each with id, kind (e.g. created, status_changed, ' +
     'line_edited, meta_changed), detail (what changed; customer ids resolved to names), createdAt and actor ' +
-    '{ id, name, initials } (null for system changes).',
-    { id: S('sell order id, e.g. "SO-1234"') },
-    (r, a) => r.get(`/api/sell-orders/${segment(a.id, 'id')}/events`), ['id']),
+    '{ id, name, initials } (null for system changes). kind keeps only events of that kind. A long trail comes in ' +
+    'parts: `total`, `count` and `complete` say how much came back; when `complete` is false, call again with ' +
+    'offset = nextOffset for the rest.',
+    {
+      id: S('sell order id, e.g. "SO-1234"'),
+      kind: S('only events of this kind, e.g. "status_changed"'),
+      offset: OFFSET_ARG,
+    },
+    async (r, a) => {
+      // A busy order's trail outgrows one answer, so it is paged rather than refused.
+      const { events, ...rest } = await r.get(`/api/sell-orders/${segment(a.id, 'id')}/events`, {}, { cap: false });
+      const kind = str(a, 'kind');
+      const rows = (events as Array<{ kind: string }>).filter(e => !kind || e.kind === kind);
+      return sliceBySize(rest, 'events', rows, offsetArg(a));
+    }, ['id']),
 
   tool('sellorder:read', 'get_sell_order_packing_list', 'Sell order packing list',
     'What to pack for one sell order, per warehouse the lots are in now (warehouses A to Z, "Unassigned" last), ' +
