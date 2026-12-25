@@ -213,4 +213,36 @@ describe('MCP ops:read and sell-order extras', () => {
       expect(missing.text).toMatch(/404/);
     }
   });
+
+  it('a sell order history past the size cap comes in parts, not as an error', async () => {
+    const sql = getTestDb();
+    const so = (await sql<{ id: string }[]>`SELECT id FROM sell_orders ORDER BY id LIMIT 1`)[0].id;
+    const before = (await ok(manager, 'get_sell_order_history', { id: so })).total as number;
+    const note = 'x'.repeat(2_000);
+    // sell_order_events is append-only, so these stay; no test after this one reads the order.
+    await sql`
+      INSERT INTO sell_order_events (sell_order_id, kind, detail, created_at)
+      SELECT ${so}, CASE WHEN g % 10 = 0 THEN 'status_changed' ELSE 'line_edited' END,
+             jsonb_build_object('note', ${note}::text, 'n', g), NOW() + g * INTERVAL '1 second'
+      FROM generate_series(1, 200) g`;
+
+    const seen: string[] = [];
+    let offset: number | undefined;
+    let parts = 0;
+    for (;;) {
+      const page = await ok(manager, 'get_sell_order_history', { id: so, ...(offset ? { offset } : {}) });
+      expect(page.total).toBe(before + 200);
+      seen.push(...page.events.map((e: any) => e.id));
+      parts += 1;
+      if (page.complete) break;
+      offset = page.nextOffset;
+    }
+    expect(parts).toBeGreaterThan(1);
+    expect(new Set(seen).size).toBe(before + 200);
+
+    const changes = await ok(manager, 'get_sell_order_history', { id: so, kind: 'status_changed' });
+    expect(changes.complete).toBe(true);
+    expect(changes.events.filter((e: any) => e.detail?.note === note)).toHaveLength(20);
+    expect(changes.events.every((e: any) => e.kind === 'status_changed')).toBe(true);
+  });
 });
