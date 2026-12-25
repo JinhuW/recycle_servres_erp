@@ -22,6 +22,18 @@ the era before the checks existed and are richer than the generated bullets.
   say how much came back, and `offset = nextOffset` fetches the rest. A new
   `kind` argument keeps only one kind of event, such as `status_changed`.
 
+## [1.543.1] - 2026-12-25
+
+- **Fixes from the review before release** (RS-760). Products saved to
+  an empty Draft that desktop Submit continued now stay on it: the offer to add
+  them to another Draft PO put them, and their fees, on both. Submit continues only a Draft
+  with nothing recorded on it, so a PO made from a package keeps its note and
+  a self-paid one its payer. The Payments link picker shows a CNY sell order's
+  total in dollars, which is what it is, and compares it with the payment. On
+  the phone, Retry after a line edit that didn't reach the server sends the
+  edit rather than the old values. Saving a note on a website submission after
+  a reply or a new PO no longer sets it back to New.
+
 ## [1.543.0] - 2026-12-22
 
 - **Linking a bank payment to a self-paid PO asks to switch it to the

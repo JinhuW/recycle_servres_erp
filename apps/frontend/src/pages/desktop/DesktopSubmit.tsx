@@ -290,14 +290,15 @@ function OrderForm({
   const [resumed, setResumed] = useState<OrderSummary | null>(null);
   const resumeAsked = useRef(false);
   useEffect(() => {
-    if (resumeAsked.current || allDrafts.length === 0 || orderIdRef.current) return;
+    // Filing for someone else needs a new PO: a draft's owner can't change.
+    if (resumeAsked.current || allDrafts.length === 0 || orderIdRef.current || onBehalfOfUserId) return;
     resumeAsked.current = true;
     const empty = resumableDraft(allDrafts, user?.id);
     if (!empty) return;
     orderIdRef.current = empty.id;
     setOrderId(empty.id);
     setResumed(empty);
-  }, [allDrafts, user?.id]);
+  }, [allDrafts, user?.id, onBehalfOfUserId]);
   // Back to a fresh PO, while nothing has been written to the resumed one.
   const startFresh = () => {
     if (!resumed || lines.some(l => l._dbId)) return;
@@ -861,7 +862,8 @@ function OrderForm({
       // creation means there may be none (user merged before confirming a
       // line). The merge already succeeded, so a failure here must not fail it.
       // A resumed draft was there before this visit, and may carry a linked
-      // package or payment screenshots: it is left alone.
+      // package or payment screenshots: it is left alone. Nothing was saved to
+      // it either, or proceedSubmit would not have offered a merge.
       if (orderId && orderId !== resumed?.id) { try { await deleteOrder(orderId); } catch { /* harmless */ } }
       onDone(
         photosLost > 0
@@ -883,7 +885,10 @@ function OrderForm({
   // hard stop. Only once all lines have (or accept) a part # do we proceed into
   // the existing target/duplicate flow.
   const proceedSubmit = (submitLines: Line[] = lines) => {
-    if (targets.length > 0) { setChoice({ selectedId: null }); return; }
+    // Products saved to a resumed draft stay on it: that draft is neither
+    // deleted nor emptied after a merge, so they would end up on both POs.
+    const onResumed = resumed != null && submitLines.some(l => l._dbId);
+    if (targets.length > 0 && !onResumed) { setChoice({ selectedId: null }); return; }
     // Recompute duplicates from the lines we're about to submit — dupGroups is
     // memoized on state, which lags a just-applied part-number patch.
     const dups = submitLines === lines ? dupGroups : findDuplicatePartNumbers(submitLines);
