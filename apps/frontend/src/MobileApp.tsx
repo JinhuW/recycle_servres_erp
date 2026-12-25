@@ -648,7 +648,9 @@ function Shell() {
       const same = (l: DraftLine) => (line._cid && l._cid === line._cid) || (line.id && l.id === line.id);
       const now = c.lines.find(same);
       if (!backToDetail && !now) return;
-      void writeLine(now ?? line, { ...w, draftId: c.draftId, gen: captureGen.current });
+      // An existing order's edit is never written to the capture's list, so
+      // the copy there is the line as it was before the edit.
+      void writeLine(backToDetail ? line : now ?? line, { ...w, draftId: c.draftId, gen: captureGen.current });
     };
     // The draft is created by the first line that needs it.
     const targetOrder = async (): Promise<string | null> => {
