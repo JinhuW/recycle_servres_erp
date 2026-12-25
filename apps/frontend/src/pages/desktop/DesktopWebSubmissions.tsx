@@ -314,17 +314,20 @@ function SubmissionDetail({ id, onToast }: Props & { id: string }) {
   useEffect(() => {
     let live = true;
     api.get<{ submission: WebSubmission }>(`/api/web-submissions/${encodeURIComponent(id)}`)
-      .then(r => { if (live) { setS(r.submission); setNote(r.submission.staffNote ?? ''); setDraftStatus(r.submission.status); } })
+      .then(r => { if (live) { setS(r.submission); setNote(r.submission.staffNote ?? ''); } })
       .catch(e => { if (live) { setMissing(true); onToast?.(errMsg(e), 'error'); } });
     return () => { live = false; };
   }, [id, onToast]);
+  // A reply or a conversion moves the status on the server; left behind here,
+  // the next note saved would move it back.
+  const savedStatus = s?.status;
+  useEffect(() => { if (savedStatus) setDraftStatus(savedStatus); }, [savedStatus]);
 
   const patch = async (body: { status?: Status; staffNote?: string }) => {
     setBusy(true);
     try {
       const r = await api.patch<{ submission: WebSubmission }>(`/api/web-submissions/${encodeURIComponent(id)}`, body);
       setS(r.submission);
-      setDraftStatus(r.submission.status);
       webSubChanged();
       onToast?.(t('webSubSaved'));
     } catch (e) {

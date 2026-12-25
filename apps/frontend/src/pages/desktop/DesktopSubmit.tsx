@@ -290,14 +290,15 @@ function OrderForm({
   const [resumed, setResumed] = useState<OrderSummary | null>(null);
   const resumeAsked = useRef(false);
   useEffect(() => {
-    if (resumeAsked.current || allDrafts.length === 0 || orderIdRef.current) return;
+    // Filing for someone else needs a new PO: a draft's owner can't change.
+    if (resumeAsked.current || allDrafts.length === 0 || orderIdRef.current || onBehalfOfUserId) return;
     resumeAsked.current = true;
     const empty = resumableDraft(allDrafts, user?.id);
     if (!empty) return;
     orderIdRef.current = empty.id;
     setOrderId(empty.id);
     setResumed(empty);
-  }, [allDrafts, user?.id]);
+  }, [allDrafts, user?.id, onBehalfOfUserId]);
   // Back to a fresh PO, while nothing has been written to the resumed one.
   const startFresh = () => {
     if (!resumed || lines.some(l => l._dbId)) return;
@@ -860,9 +861,21 @@ function OrderForm({
       // Best-effort cleanup of the throwaway draft IF one was created — lazy
       // creation means there may be none (user merged before confirming a
       // line). The merge already succeeded, so a failure here must not fail it.
-      // A resumed draft was there before this visit, and may carry a linked
-      // package or payment screenshots: it is left alone.
-      if (orderId && orderId !== resumed?.id) { try { await deleteOrder(orderId); } catch { /* harmless */ } }
+      // A resumed draft was there before this visit, so it stays, emptied of
+      // what this visit saved to it: left behind, the same goods and fees
+      // would be on both POs, so a failure here is said.
+      const savedIds = submitLines.flatMap(l => (l._dbId ? [l._dbId] : []));
+      let leftBehind = false;
+      if (orderId && orderId !== resumed?.id) {
+        try { await deleteOrder(orderId); } catch { /* harmless */ }
+      } else if (orderId && savedIds.length > 0) {
+        try {
+          await api.patch('/api/orders/' + orderId, {
+            removeLineIds: savedIds, otherFees: 0, otherFeesNote: null, notes: null,
+          });
+        } catch { leftBehind = true; }
+      }
+      if (leftBehind) showErrorDialog(t('subMergeLeftBehind', { id: target.id, from: orderId ?? '' }));
       onDone(
         photosLost > 0
           ? { msg: t('subMergePhotosLost', { id: target.id, n: photosLost }), kind: 'error' }

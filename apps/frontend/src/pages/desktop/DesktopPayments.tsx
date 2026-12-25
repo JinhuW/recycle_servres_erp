@@ -2067,14 +2067,13 @@ function LinkPicker({ txnId, amount, currency, anchor, align = 'right', onPick, 
   }, [txnId, query, target]);
 
   // What each candidate still expects, and how far this payment is from it.
-  // Every order is in USD, and a sell order's total is read in its own
-  // currency, so only like against like gets a figure.
+  // Every figure the server sends is in USD, a sell order's too whatever it
+  // was sold in, so only a USD payment gets a gap.
   const dueFor = (r: Suggestion | SoSuggestion | CommissionSuggestion): number | null => {
     if (currency !== 'USD') return null;
     if (target === 'po') { const s = r as Suggestion; return dueOf(s.totalCost, s.linkedTotal); }
     if (target === 'commission') { const s = r as CommissionSuggestion; return dueOf(s.commission, s.linkedTotal); }
-    const s = r as SoSuggestion;
-    return s.currency === 'USD' ? dueOf(s.total) : null;
+    return dueOf((r as SoSuggestion).total);
   };
   const gapFor = (r: Suggestion | SoSuggestion | CommissionSuggestion) => linkGap(amount, dueFor(r));
   // Closest first; a transaction-id match is proof, so it keeps the top.
@@ -2224,7 +2223,7 @@ function LinkPicker({ txnId, amount, currency, anchor, align = 'right', onPick, 
           <button key={s.id} type="button" onClick={() => choose(s, { sellOrderId: s.id })} style={rowStyle}>
             {head(s.id, s.reason === 'exact' ? t('payReasonExact') : null)}
             <span className="muted" style={{ fontSize: 12, whiteSpace: 'normal' }}>
-              {fmtMoney(s.total, s.currency, locale)} · {s.status} · {fmtDateShort(s.createdAt, locale)} · {s.customerName}
+              {fmtUSD(s.total, locale)} · {s.status} · {fmtDateShort(s.createdAt, locale)} · {s.customerName}
             </span>
             {gapChip(s) && <span style={{ display: 'flex', gap: 4 }}>{gapChip(s)}</span>}
           </button>
